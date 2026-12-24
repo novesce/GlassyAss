@@ -790,6 +790,15 @@ static void measure(void) {
     g = grid_make(w, h, 1.95, 77, 29, 4, true, 100);
     uint32_t *bg = calloc(w * h, 4), *fg = calloc(w * h, 4), *second = calloc(w * h, 4);
     assert(bg && fg && second);
+    // All SIMD tails, including rows too narrow for a single vector.
+    // COMPARE_GLASS checks each vector against the scalar paint.
+    for (int width = 1; width <= 17; width++) {
+        int count = width * 31;
+        second[count] = 0;
+        paint_art(second, width, 31, 4);
+        assert(second[count] == 0);
+        for (int i = 0; i < count; i++) assert((second[i] >> 24) == 255);
+    }
     now = ns();
     paint_art(bg, w, h, 4);
     double wallpaper = (ns() - now) * 1e-6;

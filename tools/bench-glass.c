@@ -19,9 +19,12 @@ static double median(double *values) {
     return values[RUNS / 2];
 }
 
-static void measure(int w, int h, bool lens) {
-    bool rim = w == h;
-    const int style[19] = {2, 72, 58, 50, 25, 46, 13, 40, 46, 12, 43, 36, 30, 45, 50, 0, 63, 0, 0};
+enum scene { BENCH_RIM, BENCH_LENS, BENCH_WIDGETS, BENCH_DOCK, BENCH_NIGHT };
+static void measure(int w, int h, enum scene scene) {
+    const char *names[] = {"rim", "lens", "glass", "dock", "night"};
+    const int normal[19] = {2, 72, 65, 50, 16, 28, 3, 2, 22, 0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
+    const int custom[19] = {2, 72, 58, 50, 25, 46, 13, 40, 46, 12, 43, 36, 30, 45, 50, 0, 63, 0, 0};
+    const int *style = scene == BENCH_DOCK ? normal : custom;
     struct grid grid = grid_make(w, h, 1.95f, 77, 29, 4, true, 100);
     size_t n = (size_t)w * h;
     uint32_t *bg = malloc(n * sizeof *bg), *dst = malloc(n * sizeof *dst);
@@ -34,9 +37,13 @@ static void measure(int w, int h, bool lens) {
         struct timespec start, end;
         getrusage(RUSAGE_SELF, &before);
         clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &start);
-        bool ok = rim ? paint_icon_rim(dst, w, 2.8125f, style)
-                       : lens ? paint_lens(bg, dst, w, h, 8, 27, .2f, 2, style)
-                       : paint_glass(&grid, bg, dst, style, true);
+        bool ok = true;
+        switch (scene) {
+        case BENCH_RIM: ok = paint_icon_rim(dst, w, 2.8125f, style); break;
+        case BENCH_LENS: ok = paint_lens(bg, dst, w, h, 8, 27, .2f, 2, style); break;
+        case BENCH_WIDGETS: case BENCH_DOCK: ok = paint_glass(&grid, bg, dst, style, scene == BENCH_WIDGETS); break;
+        case BENCH_NIGHT: paint_art(dst, w, h, 4); break;
+        }
         clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &end);
         getrusage(RUSAGE_SELF, &after);
         if (!ok) abort();
@@ -52,16 +59,18 @@ static void measure(int w, int h, bool lens) {
         faults[i] = after.ru_minflt - before.ru_minflt;
     }
     printf("paint_%-5s %4dx%-4d  %8.3f ms CPU  %5.0f minor faults  %08x\n",
-           rim ? "rim" : lens ? "lens" : "glass", w, h, median(cpu), median(faults), hash);
+           names[scene], w, h, median(cpu), median(faults), hash);
     free(dst);
     free(bg);
 }
 
 int main(void) {
     printf("Medians of %d calls after one warmup\n", RUNS);
-    measure(165, 165, true);
-    measure(243, 217, true);
-    measure(512, 384, true);
-    measure(747, 1619, false);
+    measure(165, 165, BENCH_RIM);
+    measure(243, 217, BENCH_LENS);
+    measure(512, 384, BENCH_LENS);
+    measure(747, 1619, BENCH_WIDGETS);
+    measure(720, 1280, BENCH_DOCK);
+    measure(720, 1280, BENCH_NIGHT);
     return 0;
 }

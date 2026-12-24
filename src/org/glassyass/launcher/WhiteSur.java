@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.glassyass.launcher;
 
-import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.text.Editable;
@@ -15,13 +14,10 @@ import java.util.concurrent.Future;
 // No network, SVG renderer or atlas in the launcher. The catalog scan uses
 // native role matches. Only the interactive picker enumerates the directory.
 final class WhiteSur extends BaseAdapter {
-    static Bitmap load(Context context, String name, int edge) {
-        return load(context, name, edge, false);
-    }
-    static Bitmap load(Context context, String name, int edge, boolean live) {
+    static Bitmap load(Artwork art, String name, int edge, boolean live) {
         if (edge < 1 || name.isEmpty() || name.indexOf('/') >= 0) return null;
         String dir = live ? "whitesur-live/" : "whitesur/";
-        try (InputStream file = context.getAssets().open(dir + name + ".webp")) {
+        try (InputStream file = art.context.getAssets().open(dir + name + ".webp")) {
             BitmapFactory.Options opt = new BitmapFactory.Options();
             // Remove the 5-unit outer desktop margin from the 64-unit artboard.
             opt.inDensity = 162;
@@ -29,11 +25,11 @@ final class WhiteSur extends BaseAdapter {
             opt.inScaled = true;
             Bitmap src = BitmapFactory.decodeStream(file, null, opt);
             if (src == null) return null;
-            int w = src.getWidth(), h = src.getHeight();
-            Bitmap icon = Bitmap.createBitmap(src, (w - edge) / 2, (h - edge) / 2, edge, edge);
-            if (src != icon) src.recycle();
-            icon.setDensity(Bitmap.DENSITY_NONE);
-            return icon;
+            try {
+                return art.whiteSurTile(src, edge);
+            } finally {
+                src.recycle();
+            }
         } catch (IOException | IllegalArgumentException | OutOfMemoryError ignored) {
             return null;
         }
@@ -148,7 +144,7 @@ final class WhiteSur extends BaseAdapter {
             setImageDrawable(null);
             setContentDescription(next.replace('-', ' ').replace('_', ' '));
             job = home.icons.submit(() -> {
-                Bitmap icon = load(home, next, size);
+                Bitmap icon = load(home.art, next, size, false);
                 home.ui.post(() -> {
                     if (next.equals(name) && home.ptr != 0) setImageBitmap(icon);
                 });

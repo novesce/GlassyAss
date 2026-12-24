@@ -44,7 +44,9 @@ app to check the selection. Choose your previous Home app there to switch back.
   resize**, drag its center to move it or drag an edge handle to resize it.
   Try the size presets or **Swap**, then tap **Done** to keep the arrangement.
   **Cancel** restores the previous layout. Removing an Android widget releases
-  its binding. You can add it again through the picker.
+  its binding. Replacing one in the same slot keeps its position and size.
+  Swipe horizontally across a widget to turn pages. Vertical scrolling stays
+  with the widget.
 - **Settings → Mini Apps** controls each built-in shortcut across Home, App
   Library and search. Use **Hide All** or **Show All** for the whole group.
   To get back with Settings Launcher hidden, hold an empty area on Home
@@ -223,7 +225,9 @@ clock hands stay independent of cached pixels.
 
 The WhiteSur icon picker opens the name index on demand and decodes only
 the tiles requested by its scrolling grid. The APK includes pre-rendered
-WebPs, so there is no SVG renderer or theme download at startup. See
+WebPs, so there is no SVG renderer or theme download at startup. Home,
+the dock, App Library and the picker share a continuous corner mask applied
+at decode time, including on the live clock and calendar faces. See
 [WhiteSur source and build instructions](third_party/whitesur/ORIGIN.md)
 for the GPLv3 artwork and the offline converter.
 
@@ -247,7 +251,11 @@ Dense blur buffers can use bounded `MAP_POPULATE` on the first allocation.
 One-shot glass renders alternate between two planes. The reconstruction
 filter shares horizontal samples across 16 rows, with NEON on ARM64,
 SSE2 on x86-64 and a portable ARMv7 path. Icon rims sample the neutral
-card only along the outline and at the center.
+card only along the outline and at the center. On ARM64 and x86-64, the
+default wallpaper computes four pixels at a time in the original grain order.
+Downsampling skips source pixels with zero weight. The lighting pass skips
+edge calculations only where all edge effects have ended and the lens has
+no magnification.
 
 Control Center rims blur a quarter-size coverage mask and reflect it across
 both axes. Directional highlights are still evaluated separately. Refraction
@@ -261,12 +269,14 @@ defers package scans and frees parked scratch memory. Low-RAM devices use a
 512 KiB scratch retention limit. Low memory, moderate thermal pressure or
 a hidden window suppress speculative read-ahead and helper startup. Rendering
 continues at the same material settings. Android 8 and 9 use the visibility
-and memory signals alone.
-App Library cards share
-one wallpaper texture and a C-generated refraction mesh. They sample the
-central ray at the current scroll position, using the same material during
-a fling and at rest. This approximates the full renderer's dispersion and
-avoids a second rendering pass when scrolling stops.
+and memory signals alone. On devices with up to 2 GiB of RAM, App Library
+slides skip the temporary Home and row textures even when Android reports
+a normal memory budget.
+
+App Library cards share one wallpaper texture and a C-generated refraction
+mesh. They sample the central ray at the current scroll position, using
+the same material during a fling and at rest. This approximates the full
+renderer’s dispersion and avoids a second rendering pass when scrolling stops.
 
 For timing diagnostics, enable `adb shell setprop log.tag.GlassyLoad DEBUG`
 before launching a fresh process. Use `adb logcat -s GlassyLoad:D` to inspect
@@ -284,8 +294,9 @@ Drawing a view precedes display presentation. Restore the log level with
 
 Run `./test.sh` first. Use `build/test-blur --bench` for scalar versus packed
 blur timing and `tools/bench-glass.sh` to compare CPU time, Linux minor page
-faults and output hashes for cached and fused glass. The desktop-only CUDA
-checks require GCC, nvcc and a compatible GPU. They use synthetic inputs.
+faults and output hashes for glass, the dock and the default wallpaper.
+The desktop-only CUDA checks require GCC, nvcc and a compatible GPU.
+They use synthetic inputs.
 
 For the Control Center benchmark, compare checksums and median thread CPU
 time over 19 renders per size on the same idle core. Use a CPU number from
@@ -313,8 +324,9 @@ python3 tools/tune-gcc.py
 ```
 
 The filter harness checks 4-, 8- and 16-row C implementations against
-independent CUDA samples across all diffusion and scale steps. It measures
-the candidates on the host CPU. The refraction harness sweeps 101 corner
+independent CUDA samples across all diffusion and scale steps. It also checks
+half-resolution filtering on even, odd and partial tiles. It measures the
+candidates on the host CPU. The refraction harness sweeps 101 corner
 settings by 101 depth settings as well as edge and invalid rectangles.
 
 The port harness inventories Java methods in `build/port/methods.tsv`.

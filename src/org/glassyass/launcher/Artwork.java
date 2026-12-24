@@ -160,7 +160,7 @@ final class Artwork {
     // Ask for the activity's original resource first, respecting icon aliases.
     Bitmap application(PackageManager pm, ResolveInfo ri, String style, int edge) {
         if (style.startsWith("ws-live:")) {
-            Bitmap plate = WhiteSur.load(context, style.substring(8), edge, true);
+            Bitmap plate = WhiteSur.load(this, style.substring(8), edge, true);
             if (plate != null) return plate;
             style = "";
         }
@@ -257,7 +257,7 @@ final class Artwork {
     }
     Bitmap render(String style, Drawable fallback, int edge, boolean usePack) {
         if (style.startsWith("ws:")) {
-            Bitmap image = WhiteSur.load(context, style.substring(3), edge);
+            Bitmap image = WhiteSur.load(this, style.substring(3), edge, false);
             if (image != null || fallback == null) return image;
             style = "";
         }
@@ -287,13 +287,31 @@ final class Artwork {
         } else if (style.isEmpty() || !Mini.settingIcon(bitmap,style)) {
             drawSource(canvas,paint,fallback,edge);
         }
+        roundTile(canvas, edge);
+        return bitmap;
+    }
+    // Crop the desktop margin and apply the same continuous corners as
+    // other shortcut icons on the decode worker, before caching. Preserve
+    // transparent artwork and avoid a second raster on every frame.
+    Bitmap whiteSurTile(Bitmap src, int edge) {
+        if (src.getWidth() < edge || src.getHeight() < edge) return null;
+        int x = (src.getWidth() - edge) / 2, y = (src.getHeight() - edge) / 2;
+        Bitmap bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
+        bitmap.setDensity(Bitmap.DENSITY_NONE);
+        Canvas canvas = new Canvas(bitmap);
+        from.set(x, y, x + edge, y + edge);
+        target.set(0, 0, edge, edge);
+        canvas.drawBitmap(src, from, target, null);
+        roundTile(canvas, edge);
+        return bitmap;
+    }
+    private void roundTile(Canvas canvas, int edge) {
         if (maskEdge != edge) {
             outline(mask, edge);
             mask.setFillType(Path.FillType.INVERSE_WINDING);
             maskEdge = edge;
         }
         canvas.drawPath(mask, clear);
-        return bitmap;
     }
     private void drawLayer(Canvas canvas, Bitmap layer) {
         try {

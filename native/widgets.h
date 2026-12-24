@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "home.h"
 #include <stdbool.h>
 #include <stdint.h>
+
+enum widget_handle { WIDGET_MOVE, WIDGET_LEFT, WIDGET_TOP, WIDGET_RIGHT, WIDGET_BOTTOM };
+// Touch coordinates are relative to the center of the outlined rectangle.
+int widget_grip(float x, float y, float width, float height, float reach);
+struct widget_cells widget_drag(const struct grid *g, struct widget_cells start, int handle,
+                                float dx, float dy);
 
 // Two contiguous drawLines batches (12 major, 48 minor), then 12 digit centers.
 enum { DIAL_FLOATS = 60 * 4 + 12 * 2, MONTH_FLOATS = (7 + 31) * 2 + 1 };

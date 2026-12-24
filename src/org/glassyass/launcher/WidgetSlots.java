@@ -31,6 +31,9 @@ final class WidgetSlots extends FrameLayout {
     private static final int BIND = 271, CONFIGURE = 272, RECONFIGURE = 274;
     private int picking = -1, allocated = -1, pending;
     private ComponentName requested;
+    private MotionEvent widgetDown;
+    private boolean touchedSlot;
+    private static native boolean pageDrag(long ptr, float dx, float dy);
 
     WidgetSlots(Home h, Bundle state) {
         super(h);
@@ -107,6 +110,7 @@ final class WidgetSlots extends FrameLayout {
         }
     }
     void stop() {
+        clearDown();
         try {
             host.stopListening();
         } catch (RuntimeException ignored) {
@@ -128,10 +132,35 @@ final class WidgetSlots extends FrameLayout {
                 home.edit(true);
             });
     }
-    @Override
-    public boolean dispatchTouchEvent(MotionEvent e) {
+    private void clearDown() {
+        if (widgetDown != null) widgetDown.recycle();
+        widgetDown = null;
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
         // A widget provider must never receive a tap on its edit badge.
-        return home.panels.editing() ? home.surface.dispatchTouchEvent(e) : super.dispatchTouchEvent(e);
+        int action = e.getActionMasked();
+        if (action != MotionEvent.ACTION_MOVE) clearDown();
+        if (home.panels.editing()) return home.surface.dispatchTouchEvent(e);
+        if (action == MotionEvent.ACTION_DOWN) touchedSlot = false;
+        boolean handled = super.dispatchTouchEvent(e);
+        if (action == MotionEvent.ACTION_DOWN && touchedSlot)
+            widgetDown = MotionEvent.obtain(e);
+        return handled;
+    }
+    @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+        // Keep taps and vertical scrolling with RemoteViews. A horizontal
+        // page swipe uses the same threshold and coordinates as Home. The
+        // framework cancels the child and sends subsequent events here.
+        if (widgetDown == null || e.getActionMasked() != MotionEvent.ACTION_MOVE ||
+            !pageDrag(home.ptr, e.getX() - widgetDown.getX(), e.getY() - widgetDown.getY()))
+            return false;
+        home.surface.dispatchTouchEvent(widgetDown);
+        clearDown();
+        home.surface.dispatchTouchEvent(e);
+        return true;
+    }
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        return home.surface.dispatchTouchEvent(e);
     }
     @Override
     protected void dispatchDraw(Canvas canvas) {
@@ -432,7 +461,7 @@ final class WidgetSlots extends FrameLayout {
             removeView(children[index]);
         children[index] = slot;
         if (slot != null)
-            addView(slot, new LayoutParams(1, 1));
+            addView(slot, new LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT));
     }
     private void replace(int index, Slot slot, int nextMask) {
         int previous = ids[index];
@@ -445,9 +474,9 @@ final class WidgetSlots extends FrameLayout {
             home.widgets = nextMask != 0;
             prefs.putInt("widgetMask", nextMask).putBoolean("widgets", home.widgets);
         }
-        // Keep placement when showing the same hidden provider. A replacement
-        // must not inherit a removed provider's position or size.
-        if (slot == null || previous != ids[index])
+        // An in-place replacement keeps the chosen slot. Removing the slot
+        // releases its cells, including any previous custom span.
+        if ((nextMask & (1 << index)) == 0 && slot == null)
             prefs.remove("widgetCells" + index);
         prefs.apply();
         release(previous);
@@ -485,8 +514,9 @@ final class WidgetSlots extends FrameLayout {
             setVisibility(INVISIBLE);
             // Expose the same options through Android's accessibility long-click.
             widget.setOnLongClickListener(v -> {
-                if (home.panels.editing())
+                if (home.panels.editing() || home.popup != null)
                     return false;
+                clearDown();
                 change(index);
                 return true;
             });
@@ -513,6 +543,7 @@ final class WidgetSlots extends FrameLayout {
             setFocusable(false);
         }
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) touchedSlot = true;
             hold.onTouchEvent(e);
             super.dispatchTouchEvent(e);
             // Even empty provider space must not launch the clock/calendar behind it.
@@ -537,7 +568,9 @@ final class WidgetSlots extends FrameLayout {
                 lp.height = h;
                 setLayoutParams(lp);
             }
-            if (dw == widthDp && dh == heightDp)
+            // Let the frame follow the drag locally. Publishing temporary
+            // dimensions can reconfigure a provider even if the user cancels.
+            if (home.surface.widgetPreview != null || (dw == widthDp && dh == heightDp))
                 return;
             widthDp = dw;
             heightDp = dh;

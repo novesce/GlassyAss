@@ -7,18 +7,18 @@
 #include <math.h>
 #ifdef COMPARE_GLASS
 #include <assert.h>
-#include <string.h>
 #endif
+#include <string.h>
 #include <stdlib.h>
 
 typedef struct {
     float r, g, b;
 } rgb;
 static float cap(float v) { return fminf(1, fmaxf(0, v)); }
-static rgb lerp(rgb a, rgb b, float t) {
-    t = cap(t);
+static rgb lerp_unit(rgb a, rgb b, float t) {
     return (rgb){a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
 }
+static rgb lerp(rgb a, rgb b, float t) { return lerp_unit(a, b, cap(t)); }
 static unsigned channel(float c) { return (unsigned)(cap(c / 255) * 255 + .5f); }
 static uint32_t pixel(rgb c, float grain) {
     return 0xff000000u | channel(c.r + grain) | (channel(c.g + grain) << 8) | (channel(c.b + grain) << 16);
@@ -55,6 +55,8 @@ static const rgb colors[][7] = {{{9, 18, 56},
                                  {68, 62, 155}}};
 // The near-black wallpaper is a collection of lit folds in normalized space.
 // Cache curve heights per column, then raster in row order for linear writes.
+static const rgb deep = {11, 11, 15}, mid = {29, 30, 42}, shine = {96, 101, 158}, pool = {62, 77, 114};
+static const float shades[4] = {.04f, .16f, .45f, .1f};
 struct fold {
     float edge[5];
 };
@@ -95,37 +97,112 @@ static void night(uint32_t *dst, int w, int h) {
     raster_compute(night_rows, &job, h, (size_t)w * 4);
     free(table);
 }
+#if (defined(__SSE2__) || defined(__aarch64__)) && !defined(GLASS_BENCH_REFERENCE)
+// Four adjacent pixels, one lane per column. Keep the scalar operation order,
+// including division and the original grain sequence. ARMv7 needs no NEON.
+#define NIGHT_SIMD
+typedef float lanes __attribute__((vector_size(16)));
+typedef uint32_t words __attribute__((vector_size(16)));
+static inline lanes choose(words mask, lanes a, lanes b) {
+    return (lanes)((mask & (words)a) | (~mask & (words)b));
+}
+static inline lanes splat(float x) {
+    return (lanes){x, x, x, x};
+}
+static inline words night_channel(lanes c) {
+    // Every channel is in [11, 158] before grain (at most 2.304).
+    lanes v = c / 255.f;
+    return __builtin_convertvector(v * 255.f + .5f, words);
+}
+
+static inline words night_four(const struct fold *table, lanes u, float v, lanes grain) {
+    lanes t = .25f + .48f * u;
+    lanes r = deep.r + (mid.r - deep.r) * t, g = deep.g + (mid.g - deep.g) * t,
+          b = deep.b + (mid.b - deep.b) * t;
+    lanes light = {0};
+    for (int i = 0; i < 5; i++) {
+        lanes edge = {table[0].edge[i], table[1].edge[i], table[2].edge[i], table[3].edge[i]};
+        lanes dist = (v - edge) * 2340.f;
+        words mask = (words)(dist >= 0);
+        lanes q = dist * choose(mask, splat(.018f), splat(.006f));
+        lanes denom = 1.f + q * q;
+        if (i < 4) {
+            rgb base = lerp_unit(deep, mid, shades[i]);
+            r = choose(mask, splat(base.r), r);
+            g = choose(mask, splat(base.g), g);
+            b = choose(mask, splat(base.b), b);
+        } else {
+            lanes f = u * .9f, k = .15f + .67f / denom;
+            lanes pr = deep.r + (pool.r - deep.r) * f, pg = deep.g + (pool.g - deep.g) * f,
+                  pb = deep.b + (pool.b - deep.b) * f;
+            r = choose(mask, pr + (pool.r - pr) * k, r);
+            g = choose(mask, pg + (pool.g - pg) * k, g);
+            b = choose(mask, pb + (pool.b - pb) * k, b);
+        }
+        light += (i == 2 ? .85f : i == 0 ? .46f : .72f) / (1.f + dist * dist * .15f);
+        lanes glow = choose(mask, splat(.057f), splat(.17f)) / denom;
+        r += (shine.r - r) * glow;
+        g += (shine.g - g) * glow;
+        b += (shine.b - b) * glow;
+    }
+    light = choose((words)(light > 1), splat(1), light);
+    return 0xff000000u | night_channel(r + (shine.r - r) * light + grain)
+        | (night_channel(g + (shine.g - g) * light + grain) << 8)
+        | (night_channel(b + (shine.b - b) * light + grain) << 16);
+}
+#endif
 static void night_rows(void *data, int first, int end) {
     struct background *job = data;
     uint32_t *dst = job->dst;
     int w = job->w, h = job->h;
     const struct fold *table = job->folds;
     uint32_t seed = skip_noise(321, (uint32_t)first * w);
-    const rgb deep = {11, 11, 15}, mid = {29, 30, 42}, shine = {96, 101, 158}, pool = {62, 77, 114};
-    for (int y = first; y < end; y++)
-        for (int x = 0; x < w; x++) {
+    for (int y = first; y < end; y++) {
+        int x = 0;
+#ifdef NIGHT_SIMD
+#ifdef COMPARE_GLASS
+        uint32_t start_seed = seed;
+#endif
+        for (; x + 4 <= w; x += 4) {
+            lanes u = ((lanes){.5f, 1.5f, 2.5f, 3.5f} + (float)x) / (float)w;
+            lanes grain;
+            for (int i = 0; i < 4; i++) {
+                seed = seed * 1664525u + 1013904223u;
+                grain[i] = ((int)(seed >> 24) - 128) * .018f;
+            }
+            words pixels = night_four(table + x, u, (y + .5f) / h, grain);
+            memcpy(dst + (size_t)y * w + x, &pixels, sizeof pixels);
+        }
+#ifdef COMPARE_GLASS
+        // Replay this row with scalar arithmetic, including the grain.
+        int vector_end = x;
+        x = 0;
+        seed = start_seed;
+#endif
+#endif
+        for (; x < w; x++) {
             float u = (x + .5f) / w, v = (y + .5f) / h;
-            rgb base = lerp(deep, mid, .25f + .48f * u);
+            rgb base = lerp_unit(deep, mid, .25f + .48f * u);
             float light = 0;
             for (int i = 0; i < 5; i++) {
                 float dist = (v - table[x].edge[i]) * 2340;
                 float q = dist * (dist < 0 ? .006f : .018f);
-                if (dist >= 0)
-                    base = lerp(deep, mid,
-                                i == 0   ? .04f
-                                : i == 1 ? .16f
-                                : i == 2 ? .45f
-                                : i == 3 ? .1f
-                                         : .84f);
-                if (i == 4 && dist >= 0)
-                    base = lerp(lerp(deep, pool, u * .9f), pool, cap(.15f + .67f / (1 + q * q)));
+                if (dist >= 0) {
+                    base = i < 4 ? lerp_unit(deep, mid, shades[i])
+                                 : lerp_unit(lerp_unit(deep, pool, u * .9f), pool, .15f + .67f / (1 + q * q));
+                }
                 float ridge = (i == 2 ? .85f : i == 0 ? .46f : .72f) / (1 + dist * dist * .15f);
                 light += ridge;
-                base = lerp(base, shine, (dist < 0 ? .17f : .057f) / (1 + q * q));
+                base = lerp_unit(base, shine, (dist < 0 ? .17f : .057f) / (1 + q * q));
             }
             seed = seed * 1664525 + 1013904223;
-            dst[(size_t)y * w + x] = pixel(lerp(base, shine, light), ((int)(seed >> 24) - 128) * .018f);
+            uint32_t px = pixel(lerp(base, shine, light), ((int)(seed >> 24) - 128) * .018f);
+#if defined(NIGHT_SIMD) && defined(COMPARE_GLASS)
+            if (x < vector_end) assert(dst[(size_t)y * w + x] == px);
+#endif
+            dst[(size_t)y * w + x] = px;
         }
+    }
 }
 static void silk_cols(void *data, int first, int end) {
     struct background *job = data;

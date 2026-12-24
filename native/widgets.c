@@ -1,8 +1,61 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "widgets.h"
+#include "launcher_math.h"
 #include <math.h>
 
 static const double pi = 3.14159265358979323846;
+
+int widget_grip(float x, float y, float width, float height, float reach) {
+    // The center competes with the four dots. Even a tiny 1x1 tile keeps
+    // a move target, and overlapping touch regions choose the nearest dot.
+    float ax = fabsf(x), ay = fabsf(y);
+    float left = ax - width * .5f, top = ay - height * .5f;
+    float horizontal = left * left + y * y, vertical = top * top + x * x;
+    float limit = fminf(x * x + y * y, reach * reach);
+    if (fminf(horizontal, vertical) >= limit)
+        return WIDGET_MOVE;
+    if (horizontal < vertical)
+        return x < 0 ? WIDGET_LEFT : WIDGET_RIGHT;
+    return y < 0 ? WIDGET_TOP : WIDGET_BOTTOM;
+}
+
+static int steps(float distance, float pitch, int count) {
+    if (pitch <= 0 || !isfinite(distance)) return 0;
+    return (int)roundf(fmaxf(-count, fminf(count, distance / pitch)));
+}
+
+struct widget_cells widget_drag(const struct grid *g, struct widget_cells r, int handle,
+                                float dx, float dy) {
+    if (r.col < 0 || r.row < 0 || r.w < 1 || r.h < 1 ||
+        r.col > g->cols - r.w || r.row > g->rows - r.h)
+        return r;
+    int x = steps(dx, g->cell_w, g->cols), y = steps(dy, g->cell_h, g->rows);
+    // Reserve one app cell and one for an enabled neighbor, as grid_widgets
+    // does. Limit only the dragged edge so the opposite edge stays anchored.
+    int budget = g->capacity - 1 - (g->widgets == BOTH_WIDGETS);
+    int right = r.col + r.w, bottom = r.row + r.h;
+    switch (handle) {
+    case WIDGET_LEFT:
+        r.w = ga_max(1, ga_min(r.w - x, ga_min(right, budget / r.h)));
+        r.col = right - r.w;
+        break;
+    case WIDGET_TOP:
+        r.h = ga_max(1, ga_min(r.h - y, ga_min(bottom, budget / r.w)));
+        r.row = bottom - r.h;
+        break;
+    case WIDGET_RIGHT:
+        r.w = ga_max(1, ga_min(r.w + x, ga_min(g->cols - r.col, budget / r.h)));
+        break;
+    case WIDGET_BOTTOM:
+        r.h = ga_max(1, ga_min(r.h + y, ga_min(g->rows - r.row, budget / r.w)));
+        break;
+    case WIDGET_MOVE:
+        r.col = ga_max(0, ga_min(r.col + x, g->cols - r.w));
+        r.row = ga_max(0, ga_min(r.row + y, g->rows - r.h));
+        break;
+    }
+    return r;
+}
 
 void clock_dial(bool icon, float out[DIAL_FLOATS]) {
     int major = 0, minor = 12 * 4;

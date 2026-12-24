@@ -30,7 +30,7 @@ struct image {
 struct pane {
     struct lens lens;
     float radius, scaled, reach, blend_x, blend_y, softness;
-    float bevel, bend, outer_h, outer_bend, catch, inset;
+    float bevel, bend, outer_h, outer_bend, catch, inset, flat;
 };
 struct tile {
     uint32_t mask, next;
@@ -231,11 +231,33 @@ static void reconstruct(const struct image *src, struct image *dst, float step,
     }
 }
 #endif
-static void filter_tiles(void *ctx, int first, int last) {
+#ifndef GLASS_BENCH_REFERENCE
+// A half-resolution reduction often lands exactly on source texels.
+// Test the quantized fractions, including at odd sizes. A weight rounded
+// UP to one must still blend: a + (b-a) can differ from b by one ULP.
+static inline color reduce_sample(const struct image *src, struct coord x, struct coord y) {
+    const uint32_t *row = src->pixels + y.a * src->w;
+    if (y.frac == 0) {
+        color a = expand_rgba(row[x.a]);
+        return x.frac == 0 ? a : blend(a, expand_rgba(row[x.b]), x.frac);
+    }
+    if (x.frac == 0)
+        return blend(expand_rgba(row[x.a]), expand_rgba(src->pixels[y.b * src->w + x.a]), y.frac);
+    return bilinear(src, x, y);
+}
+#endif
+static inline void filter_range(void *ctx, int first, int last, bool shortcuts) {
     const struct blur_pass *pass = ctx;
     struct image *src = pass->src, *dst = pass->dst;
     bool up = pass->up;
     float step = up ? pass->spread : .5f;
+#ifdef GLASS_BENCH_REFERENCE
+    (void)shortcuts;
+#else
+    // With two odd dimensions almost every sample is fractional. Keep
+    // the branch-free four-tap path in that case.
+    bool reduce = shortcuts && !up && (!(src->w & 1) || !(src->h & 1));
+#endif
     for (int by = first; by < last; by++)
         for (int bx = 0; bx < dst->cols; bx++) {
             unsigned char *state = dst->tiles + by * dst->cols + bx;
@@ -259,6 +281,16 @@ static void filter_tiles(void *ctx, int first, int last) {
                 taps(v, y, dst->h, src->h, (1.f / src->h) * step, up);
                 for (int x = x0; x < end; x++) {
                     const struct coord *u = columns[x - x0];
+#ifndef GLASS_BENCH_REFERENCE
+                    if (reduce) {
+                        color pair = reduce_sample(src, u[3], v[3]) + reduce_sample(src, u[1], v[1]);
+                        color other = reduce_sample(src, u[3], v[1]) + reduce_sample(src, u[1], v[3]);
+                        dst->pixels[y * dst->w + x] = narrow_rgba((pair + other) * .25f);
+#ifndef COMPARE_GLASS
+                        continue;
+#endif
+                    }
+#endif
                     color diag = (bilinear(src, u[3], v[3]) + bilinear(src, u[1], v[1])) +
                                  (bilinear(src, u[3], v[1]) + bilinear(src, u[1], v[3]));
                     color sum = diag * .25f;
@@ -272,13 +304,17 @@ static void filter_tiles(void *ctx, int first, int last) {
                         sum += far * .05633544921875f;
                     }
 #if defined(COMPARE_GLASS) && !defined(GLASS_BENCH_REFERENCE)
-                    if (cached) assert(dst->pixels[y * dst->w + x] == pack(sum));
+                    if (reduce || cached) assert(dst->pixels[y * dst->w + x] == pack(sum));
 #endif
                     dst->pixels[y * dst->w + x] = pack(sum);
                 }
             }
             *state = READY;
         }
+}
+
+static void filter_tiles(void *ctx, int first, int last) {
+    filter_range(ctx, first, last, true);
 }
 
 // Continuous corners, with per-axis interpolation to a circle for capsules.
@@ -296,6 +332,7 @@ static struct pane resolve(const struct software_glass *g, struct lens l) {
     float wall = hi(6 * g->o.rim_width, g->o.kf_lobe1[0] * g->o.rim_width + g->o.kf_lobe1[3]);
     float inset = hi(hi(scale * r, wall * g->m.scale + 1), hi(bevel, outer_h)) + 1;
     return (struct pane){.inset = inset,
+                         .flat = hi(wall * g->m.scale + 1, hi(bevel, outer_h)) + 1,
                          .lens = l,
                          .radius = r,
                          .scaled = r * scale,
@@ -500,6 +537,21 @@ static inline color shade(const struct software_glass *g, const struct pane *p, 
         if (o->shadow <= .00001f || d <= -.5f - g->shadow_span) return under;
         return under * (1 - shadow((-d - .5f) / g->shadow_span) * o->shadow * .44f * opacity);
     }
+#ifndef GLASS_BENCH_REFERENCE
+    // Edge tiles and capsules often contain a large flat interior. Once
+    // both domes, reflection lobes and caustic have expired, the normal
+    // cannot affect any sample unless the lens is magnifying the artwork.
+    bool flat = d >= p->flat && o->magnify <= .00001f;
+    color shortcut;
+    if (flat) {
+        float s = p->softness;
+        color blur = s > .00001f ? unpack(soft->pixels[y * bg->w + x]) : base;
+        shortcut = blend(under, tint(g, blend(base, blur, s), s), opacity);
+#ifndef COMPARE_GLASS
+        return shortcut;
+#endif
+    }
+#endif
     float nx, ny;
     surface_normal(p, px, py, bx, by, &nx, &ny);
     float inner = dome(d, p->bevel), outer = dome(d, p->outer_h);
@@ -525,7 +577,13 @@ static inline color shade(const struct software_glass *g, const struct pane *p, 
     color lit = reflection(g, body, d, nx, ny);
     if (g->specular) lit += (1.f - lit) * (inner * inner * inner * (.035f * o->fresnel));
     float t = sat(d + .5f);
-    return blend(under, lit, opacity * t * t * (3 - 2 * t));
+    color result = blend(under, lit, opacity * t * t * (3 - 2 * t));
+#if defined(COMPARE_GLASS) && !defined(GLASS_BENCH_REFERENCE)
+    if (flat)
+        for (int i = 0; i < 3; i++)
+            assert(shortcut[i] == result[i]);
+#endif
+    return result;
 }
 
 // The foreground changes independently of the glass. Preserve sub-byte
@@ -539,10 +597,25 @@ static inline void store_light(struct software_glass *g, uint32_t *dst, int i, c
     if (dst) {
         // Match bake_span's clamp and ties-to-even rounding, not the
         // intermediate pyramid's half-up UNORM conversion.
+#if defined(__SSE2__) && !defined(GLASS_BENCH_REFERENCE)
+        __m128 bounded = _mm_min_ps(_mm_max_ps(lit, _mm_setzero_ps()), _mm_set1_ps(1));
+        __m128i rgba = _mm_cvtps_epi32(bounded * 255.f);
+        __m128i pairs = _mm_packs_epi32(rgba, rgba);
+        dst[i] = (uint32_t)_mm_cvtsi128_si32(_mm_packus_epi16(pairs, pairs)) | 0xff000000u;
+#elif defined(__aarch64__) && defined(__AARCH64EL__) && !defined(GLASS_BENCH_REFERENCE)
+        float32x4_t bounded = vminq_f32(vmaxq_f32(lit, vdupq_n_f32(0)), vdupq_n_f32(1));
+        uint16x4_t pairs = vmovn_u32(vcvtnq_u32_f32(bounded * 255.f));
+        dst[i] = vget_lane_u32(vreinterpret_u32_u8(vmovn_u16(vcombine_u16(pairs, pairs))), 0) | 0xff000000u;
+#else
         unsigned r = channel(0, sat(lit[0]), 1.f);
         unsigned green = channel(0, sat(lit[1]), 1.f);
         unsigned b = channel(0, sat(lit[2]), 1.f);
         dst[i] = 0xff000000u | (b << 16) | (green << 8) | r;
+#endif
+#ifdef COMPARE_GLASS
+        for (int c = 0; c < 3; c++)
+            assert(((dst[i] >> (8 * c)) & 255) == channel(0, sat(lit[c]), 1.f));
+#endif
     } else {
         for (int c = 0; c < 3; c++)
             g->light[c][i] = sat(lit[c]);

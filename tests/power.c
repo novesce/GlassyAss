@@ -6,11 +6,15 @@ int main(void) {
     for (unsigned mask = 0; mask < 8; ++mask) {
         struct work_budget b = work_budget(mask);
         assert(b.parallel == (mask == 0));
-        assert(slide_layers(b, 720, 1560, 650, 400) == (mask ? 0 : CACHE_HOME + 4));
-        assert(slide_layers(b, 1080, 2340, 960, 550) == (mask ? 0 : 2));
-        assert(slide_layers(b, 1, 1, 1, 0) == 0);
-        assert(slide_layers(b, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX) == 0);
-        assert(slide_layers(b, 1, INT32_MAX, 1, 1) == (mask ? 0 : CACHE_HOME - 1));
+        uint64_t gib = UINT64_C(1) << 30;
+        assert(slide_layers(b, gib, 720, 1280, 650, 400) == 0);
+        assert(slide_layers(b, 2*gib, 720, 1280, 650, 400) == 0);
+        assert(slide_layers(b, 3*gib, 720, 1280, 650, 400) == (mask ? 0 : CACHE_HOME + 4));
+        assert(slide_layers(b, 0, 720, 1560, 650, 400) == (mask ? 0 : CACHE_HOME + 4));
+        assert(slide_layers(b, 0, 1080, 2340, 960, 550) == (mask ? 0 : 2));
+        assert(slide_layers(b, 0, 1, 1, 1, 0) == 0);
+        assert(slide_layers(b, 0, INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX) == 0);
+        assert(slide_layers(b, 0, 1, INT32_MAX, 1, 1) == (mask ? 0 : CACHE_HOME - 1));
         assert(b.prefetch == (mask ? 0u : 4194304u));
         assert(b.spare == ((mask & OFFSCREEN) ? 0u : (mask & LOW_MEMORY) ? 524288u : 3145728u));
     }

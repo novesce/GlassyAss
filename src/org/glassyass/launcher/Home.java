@@ -1440,7 +1440,7 @@ public final class Home extends Activity {
             prefs.edit().putBoolean(key, value).apply();
             if (key.equals("widgets")) {
                 widgets = value;
-                if (value)
+                if (value && prefs.getInt("widgetMask", 3) == 0)
                     prefs.edit().remove("widgetMask").apply();
                 surface.layoutScene(true);
                 settings();

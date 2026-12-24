@@ -391,6 +391,25 @@ JNIEXPORT jfloatArray JNICALL API(monthLayout)(JNIEnv *env, jclass cls, jint fir
     return result;
 }
 
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_WidgetSlots_pageDrag(JNIEnv *env, jclass cls,
+        jlong ptr, jfloat dx, jfloat dy) {
+    return ptr && fabsf(dx) > fabsf(dy) && page_capture(dx, dy, STATE->slop);
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_WidgetEditor_grip(JNIEnv *env, jclass cls,
+        jfloat x, jfloat y, jfloat width, jfloat height, jfloat reach) {
+    return widget_grip(x, y, width, height, reach);
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_WidgetEditor_drag(JNIEnv *env, jclass cls,
+        jlong ptr, jint start, jint handle, jfloat dx, jfloat dy) {
+    if (!ptr) return start;
+    uint32_t v = start;
+    struct widget_cells r = {v & 255, (v >> 8) & 255, (v >> 16) & 255, v >> 24};
+    r = widget_drag(&STATE->g, r, handle, dx, dy);
+    return r.col | (r.row << 8) | (r.w << 16) | ((uint32_t)r.h << 24);
+}
+
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_EditMotion_pose(JNIEnv *env, jclass cls,
         jint slot, jboolean widget, jlong elapsed, jfloatArray out) {
     float values[3];

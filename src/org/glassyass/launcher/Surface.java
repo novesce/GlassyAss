@@ -17,6 +17,7 @@ final class Surface extends View {
     int top, bottom, left, right, dockCount = 4, gridColumns = 4;
     int[] screenProfile;
     int[] widgetPreview;
+    int selectedWidget = -1;
     final ByteBuffer bytes = ByteBuffer.allocateDirect(192 * 32).order(ByteOrder.nativeOrder());
     final FloatBuffer list = bytes.asFloatBuffer();
     // Parallel to the touch scene. See struct dial_row in dialplan.h. The first
@@ -1304,7 +1305,9 @@ final class Surface extends View {
                         if (host.panels.editing())
                             removeBadge(c, x, y, iconSize, editTime);
                     }
-                    caption(c, widgetTitles[kind - 3], row);
+                    // The resize handle occupies the label baseline. The editor
+                    // shows the selected widget name alongside its dimensions.
+                    if (selectedWidget != kind - 3) caption(c, widgetTitles[kind - 3], row);
                     break;
                 case 5:
                     pane(c, at, x, y, w, h, 0x3d858588);

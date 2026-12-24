@@ -4,13 +4,24 @@
 #include "launcher_glass.h"
 #include <jni.h>
 #include <stddef.h>
+#include <pthread.h>
+#include <sys/sysinfo.h>
 
 #define API(f) Java_org_glassyass_launcher_LibraryGlass_##f
+
+static pthread_once_t ram_once = PTHREAD_ONCE_INIT;
+static uint64_t total_ram;
+static void read_ram(void) {
+    struct sysinfo info;
+    if (sysinfo(&info) == 0)
+        total_ram = (uint64_t)info.totalram * info.mem_unit;
+}
 
 JNIEXPORT jint JNICALL API(slideLayers)(JNIEnv *env, jclass cls, jint w, jint h, jint span, jint pitch) {
     (void)env;
     (void)cls;
-    return slide_layers(current_budget(), w, h, span, pitch);
+    pthread_once(&ram_once, read_ram);
+    return slide_layers(current_budget(), total_ram, w, h, span, pitch);
 }
 
 static struct card_mesh *state(JNIEnv *env, jobject buffer) {
