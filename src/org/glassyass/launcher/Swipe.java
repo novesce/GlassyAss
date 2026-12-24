@@ -1,17 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.glassyass.launcher;
 import android.view.*;
+import java.nio.ByteBuffer;
 
-// Android velocity samples include coalesced moves. Thresholds, distance,
-// reversal and release timing are shared with the home screen's native pager.
+// Let Android track coalesced velocity samples. Native paging owns the
+// displacement, fractional pixels, overscroll and release decision.
 final class Swipe {
+    private static native int stateBytes();
+    private static native void startSwipe(ByteBuffer state, int page, int scroll, int slop,
+                                          float x, float y, boolean settling);
+    private static native boolean moveSwipe(ByteBuffer state, int[] pixels, float x, float y,
+                                            int width, int count, boolean rightOnly);
+    private static native void endSwipe(ByteBuffer state, int[] result, int width, int count,
+                                        float x, int speed, float density, boolean tablet, boolean up);
+    private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
+    private final int[] pixels = new int[2]; // raw, displayed
     private final int slop, maximum;
     private final float density;
     final boolean tablet;
     private VelocityTracker tracker;
-    private int pointer, start, raw;
-    private float x0, y0, last, residue, travel;
+    private int pointer;
     boolean active;
+
     Swipe(Home h) {
         ViewConfiguration config = ViewConfiguration.get(h);
         density = h.density;
@@ -24,51 +34,31 @@ final class Swipe {
         tracker = VelocityTracker.obtain();
         tracker.addMovement(event);
         pointer = event.getPointerId(0);
-        start = page;
-        raw = scroll;
-        last = x0 = event.getX();
-        y0 = event.getY();
-        residue = travel = 0;
+        pixels[0] = scroll;
+        startSwipe(state, page, scroll, slop, event.getX(), event.getY(), settling);
         active = settling;
     }
     int move(MotionEvent event, int width, int count, boolean rightOnly) {
         if (tracker == null)
-            return raw;
+            return pixels[0];
         tracker.addMovement(event);
         int i = event.findPointerIndex(pointer);
         if (i < 0)
-            return raw;
-        float x = event.getX(i);
-        if (!active) {
-            float dx = x - x0;
-            if ((int) Math.abs(dx) > slop && (!rightOnly || (dx > 0 && dx > Math.abs(event.getY(i) - y0)))) {
-                active = true;
-                last = x;
-                travel = Math.abs(dx);
-            }
-        } else {
-            float delta = last + residue - x;
-            travel += Math.abs(delta);
-            if (Math.abs(delta) >= 1) {
-                raw += (int) delta;
-                residue = delta - (int) delta;
-                last = x;
-            }
-        }
-        return Home.folderPixel(raw, width, count);
+            return pixels[0];
+        active = moveSwipe(state, pixels, event.getX(i), event.getY(i), width, count, rightOnly);
+        return pixels[1];
     }
     int[] finish(MotionEvent e, int width, int count) {
         int i = e.findPointerIndex(pointer);
-        if (i < 0 || tracker == null || !active || e.getActionMasked() != MotionEvent.ACTION_UP) {
-            close();
-            return new int[] {start, 270};
+        boolean up = i >= 0 && tracker != null && active && e.getActionMasked() == MotionEvent.ACTION_UP;
+        int speed = 0;
+        if (up) {
+            tracker.addMovement(e);
+            tracker.computeCurrentVelocity(1000, maximum);
+            speed = (int) tracker.getXVelocity(pointer);
         }
-        tracker.addMovement(e);
-        tracker.computeCurrentVelocity(1000, maximum);
-        int speed = (int) tracker.getXVelocity(pointer);
-        float x = e.getX(i);
-        int[] result = Home.releasePage(start, count, width, raw, x - x0,
-            travel + Math.abs(last + residue - x), speed, density, slop, tablet);
+        int[] result = new int[2];
+        endSwipe(state, result, width, count, up ? e.getX(i) : 0, speed, density, tablet, up);
         close();
         return result;
     }

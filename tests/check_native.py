@@ -40,3 +40,9 @@ arm = check(root / "arm64-v8a/libglassyass.so", "AArch64")
 x86 = check(root / "x86_64/libglassyass.so", "Advanced Micro Devices X86-64")
 if arm != x86:
     raise SystemExit(f"JNI exports differ across architectures: {arm ^ x86}")
+if len(sys.argv) > 2:
+    declared = set()
+    for header in Path(sys.argv[2]).glob("org_glassyass_launcher_*.h"):
+        declared.update(re.findall(r"JNICALL\s+(Java_org_glassyass_launcher_\w+)", header.read_text()))
+    if arm != declared:
+        raise SystemExit(f"Java/JNI mismatch: missing {declared - arm}, stale {arm - declared}")

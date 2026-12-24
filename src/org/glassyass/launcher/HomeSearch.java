@@ -17,10 +17,11 @@ import android.os.SystemClock;
 import android.text.*;
 import android.util.TypedValue;
 import android.view.*;
-import android.view.animation.OvershootInterpolator;
+import android.view.animation.LinearInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import org.glassyass.launcher.Home.Item;
 import org.json.JSONArray;
@@ -29,8 +30,25 @@ import org.json.JSONException;
 // The Home overlay owns the backdrop, panel progress, safe area and initial focus.
 final class HomeSearch {
     private static final int PRIMARY = 0xbfffffff, SECONDARY = 0x80ffffff, RULE = 0x1affffff;
+    private static final int HIDE_IME = 1, SHOW_IME = 2;
+    private static final LinearInterpolator LINEAR = new LinearInterpolator();
+    private static native int stateBytes();
+    private static native void configure(ByteBuffer state, int[] grid, int columns, int cell, int icon,
+        int width, int height, boolean tablet, float density);
+    private static native void margins(ByteBuffer state, int[] out, int width, int surfaceWidth,
+        int left, int right, int paddingBottom, int insetBottom, int surfaceBottom);
+    private static native int hitStart(ByteBuffer state, int width, int padding, float textWidth);
+    private static native int nextChip(ByteBuffer state, int width);
+    private static native int focusOffset(int height, int top, int row);
+    private static native int pull(ByteBuffer state, int action, int pointer, float x, float y, int slop,
+        boolean canUp, boolean canDown, boolean focused, boolean hasText);
+    private static native int arrivalFrame(float[] out, int position, float fraction);
+
     private final Home h;
-    private final int columns, pitch, icon;
+    private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
+    private final int[] spacing = new int[2]; // list inset, field margin
+    private final float[] frame = new float[2]; // alpha, vertical translation
+    private final int columns, pitch, icon, cellTop, labelWidth;
     private final ScrollView scroll;
     private final LinearLayout content, suggestions;
     private final FrameLayout bar;
@@ -40,8 +58,9 @@ final class HomeSearch {
     private ImageView scanner;
     private final Catalog.SearchIndex index;
     private final ArrayList<Item> matches = new ArrayList<>();
-    private boolean expanded;
+    private boolean expanded, revealFirst;
     private Item target;
+    private Home.Tile firstIcon;
     private long lastSubmit = -500;
 
     static EditText populate(Home h, LinearLayout box) {
@@ -55,9 +74,14 @@ final class HomeSearch {
     private HomeSearch(Home home, LinearLayout box) {
         h = home;
         Surface s = h.surface;
-        columns = Math.max(1, Math.min(4, s.gridColumns));
-        pitch = s.cellWidth > 0 ? s.cellWidth : dp(86);
-        icon = s.iconSize > 0 ? s.iconSize : dp(56);
+        int[] grid = new int[7];
+        configure(state, grid, s.gridColumns, s.cellWidth, s.iconSize, s.getWidth(), s.getHeight(),
+            s.tabletMotion, h.density);
+        columns = grid[0];
+        pitch = grid[1];
+        icon = grid[2];
+        cellTop = grid[4];
+        labelWidth = grid[6];
         scroll = new SearchScroll();
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setClipToPadding(false);
@@ -65,8 +89,7 @@ final class HomeSearch {
         content = h.column();
         scroll.addView(content, -1, -2);
         box.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        boolean rail = s.getWidth() > s.getHeight() && !s.tabletMotion;
-        scroll.setPadding(0, dp(rail ? 10 : 20), 0, dp(18));
+        scroll.setPadding(0, grid[3], 0, dp(18));
         // ScrollView handles its own touch stream, so detect taps only in
         // the unoccupied area. Child taps and swipes keep their normal route.
         GestureDetector blank = new GestureDetector(h, new GestureDetector.SimpleOnGestureListener() {
@@ -85,7 +108,7 @@ final class HomeSearch {
 
         bar = new FrameLayout(h);
         LinearLayout.LayoutParams field = new LinearLayout.LayoutParams(-1, dp(44));
-        field.bottomMargin = (int) (8 * h.density);
+        field.bottomMargin = grid[5];
         field.gravity = Gravity.CENTER_HORIZONTAL;
         box.addView(bar, field);
         boolean glass = h.prefs.getBoolean("blur", true);
@@ -205,22 +228,15 @@ final class HomeSearch {
     }
 
     private void updateMargins(LinearLayout box, WindowInsets insets) {
-        int width = box.getWidth() > 0 ? box.getWidth() : h.surface.getWidth();
-        int safeWidth = width - box.getPaddingLeft() - box.getPaddingRight();
-        int side = (safeWidth - columns * pitch) / 2;
-        int gap = (int) (8 * h.density);
-        int listInset = Math.max(0, side - gap);
+        int bottom = 0;
+        if (insets != null)
+            bottom = Build.VERSION.SDK_INT >= 30 ? insets.getInsets(WindowInsets.Type.ime()).bottom
+                                                  : insets.getSystemWindowInsetBottom();
+        margins(state, spacing, box.getWidth(), h.surface.getWidth(), box.getPaddingLeft(),
+            box.getPaddingRight(), box.getPaddingBottom(), bottom, h.surface.bottom);
+        int listInset = spacing[0], margin = spacing[1];
         if (scroll.getPaddingLeft() != listInset)
             scroll.setPadding(listInset, scroll.getPaddingTop(), listInset, scroll.getPaddingBottom());
-
-        int ime = box.getPaddingBottom();
-        if (insets != null) {
-            int bottom = Build.VERSION.SDK_INT >= 30 ? insets.getInsets(WindowInsets.Type.ime()).bottom
-                                                     : insets.getSystemWindowInsetBottom();
-            ime = Math.max(ime, bottom);
-        }
-        int lift = Math.max(0, ime - h.surface.bottom);
-        int margin = Math.max(gap, side - gap * lift / Math.max(1, ime));
         LinearLayout.LayoutParams field = (LinearLayout.LayoutParams) bar.getLayoutParams();
         if (field.leftMargin != margin || field.rightMargin != margin) {
             field.leftMargin = field.rightMargin = margin;
@@ -287,65 +303,41 @@ final class HomeSearch {
     // clickable row includes the DOWN and the MOVE that ScrollView intercepts.
     private final class SearchScroll extends ScrollView {
         private final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-        private int pointer = -1;
-        private float startX, startY, lastY, pull;
-        private boolean dragging, hidden;
 
         SearchScroll() {
             super(HomeSearch.this.h);
         }
 
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            super.onLayout(changed, l, t, r, b);
+            if ((revealFirst || (changed && getScrollY() == 0)) && target != null
+                    && content.getChildCount() > 1 && getHeight() > 0) {
+                View row = content.getChildAt(1);
+                scrollTo(0, focusOffset(getHeight(), content.getTop() + row.getTop(), row.getHeight()));
+                revealFirst = false;
+            }
+        }
+
         @Override public boolean dispatchTouchEvent(MotionEvent event) {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    pointer = event.getPointerId(0);
-                    startX = event.getX();
-                    startY = lastY = event.getY();
-                    pull = 0;
-                    dragging = hidden = false;
-                    break;
-                case MotionEvent.ACTION_MOVE:
-                    if (pointer != -1 && event.getPointerId(0) == pointer)
-                        observeDrag(event.getX(), event.getY());
-                    break;
-                case MotionEvent.ACTION_POINTER_DOWN:
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    pointer = -1;
-                    break;
+            int action = event.getActionMasked();
+            boolean move = action == MotionEvent.ACTION_MOVE;
+            boolean sample = move || action == MotionEvent.ACTION_DOWN;
+            int ime = pull(state, action, sample ? event.getPointerId(0) : -1,
+                sample ? event.getX() : 0, sample ? event.getY() : 0, slop,
+                move && canScrollVertically(-1), move && canScrollVertically(1),
+                move && input.isAttachedToWindow() && input.hasWindowFocus(), move && !inputEmpty());
+            if (ime == SHOW_IME) {
+                if (input.requestFocus() && input.isAttachedToWindow())
+                    h.getSystemService(InputMethodManager.class)
+                        .showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+            } else if (ime == HIDE_IME) {
+                h.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(), 0);
             }
             return super.dispatchTouchEvent(event);
         }
 
-        private void observeDrag(float x, float y) {
-            float delta = y - lastY;
-            lastY = y;
-            // Count only motion beyond the top edge. Reaching it while
-            // scrolling back through results must not itself reopen the IME.
-            pull = canScrollVertically(-1) ? 0 : Math.max(0, pull + delta);
-            if (!dragging) {
-                float travel = Math.abs(y - startY);
-                if (travel <= slop || travel <= Math.abs(x - startX))
-                    return;
-                dragging = true;
-            }
-            if (!input.isAttachedToWindow() || !input.hasWindowFocus())
-                return;
-            if (pull > 0) {
-                if (pull >= 2 * slop) {
-                    pointer = -1;
-                    if (input.requestFocus() && input.isAttachedToWindow())
-                        h.getSystemService(InputMethodManager.class)
-                            .showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-                }
-            } else if (!hidden && (delta > 0 || canScrollVertically(1) || !inputEmpty())) {
-                hidden = true;
-                h.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(), 0);
-            }
-        }
-
         @Override protected void onDetachedFromWindow() {
-            pointer = -1;
+            pull(state, MotionEvent.ACTION_CANCEL, -1, 0, 0, slop, false, false, false, false);
             super.onDetachedFromWindow();
         }
     }
@@ -354,22 +346,22 @@ final class HomeSearch {
         long now = SystemClock.uptimeMillis();
         if (target != null && now - lastSubmit >= 500) {
             lastSubmit = now;
-            open(target, true);
+            open(target, true, firstIcon);
         }
     }
 
-    private void open(Item app, boolean remember) {
+    private void open(Item app, boolean remember, View source) {
         if (!h.visible(app) || !input.isAttachedToWindow())
             return;
         if (remember && !h.guard.requires(app))
             h.catalog.remember(app);
-        h.close();
-        h.launch(app);
+        h.launchFrom(app, source);
     }
 
     private void placeHit() {
-        int start = input.getPaddingStart() + dp(4) + (int) input.getPaint().measureText(input.getText().toString());
-        if (target == null || start >= bar.getWidth() - dp(54)) {
+        int start = target == null ? -1 : hitStart(state, bar.getWidth(), input.getPaddingStart(),
+            input.getPaint().measureText(input.getText().toString()));
+        if (start < 0) {
             hit.setVisibility(View.GONE);
             return;
         }
@@ -428,9 +420,9 @@ final class HomeSearch {
         return v;
     }
 
-    private void bind(View v, Item item, boolean remember) {
+    private void bind(View v, Home.Tile source, Item item, boolean remember) {
         v.setContentDescription(item.name);
-        v.setOnClickListener(button -> open(item, remember));
+        v.setOnClickListener(button -> open(item, remember, source));
         v.setOnLongClickListener(button -> {
             h.close();
             h.menu(item);
@@ -462,9 +454,10 @@ final class HomeSearch {
                     Item app = apps.get(j);
                     LinearLayout cell = h.column();
                     cell.setGravity(Gravity.CENTER_HORIZONTAL);
-                    cell.setPadding(0, (pitch - icon) / 2, 0, 0);
+                    cell.setPadding(0, cellTop, 0, 0);
                     cell.setBackground(ripple(0, 16));
-                    cell.addView(tile(app), icon, icon);
+                    Home.Tile source = tile(app);
+                    cell.addView(source, icon, icon);
                     if (h.labels) {
                         TextView name = label(app.name, 13, Color.WHITE);
                         name.setTextSize(TypedValue.COMPLEX_UNIT_PX, h.surface.captions.getTextSize() + .3f * h.density);
@@ -474,7 +467,7 @@ final class HomeSearch {
                         name.setPadding(dp(13), 0, dp(13), 0);
                         cell.addView(name, -1, -1);
                     }
-                    bind(cell, app, false);
+                    bind(cell, source, app, false);
                     row.addView(cell, new LinearLayout.LayoutParams(0, pitch, 1));
                 }
                 card.addView(row, -1, first == 0 ? pitch : 0);
@@ -522,34 +515,32 @@ final class HomeSearch {
             h.prefs.edit().remove("history").apply();
             suggestions.removeView(history);
         });
-        int span = columns * pitch;
         LinearLayout line = null;
-        int used = 0, lines = 0;
         for (Item app : recent) {
             LinearLayout chip = new LinearLayout(h);
             chip.setGravity(Gravity.CENTER_VERTICAL);
             chip.setBackground(ripple(0x33efefef, 16));
             chip.setPadding(dp(4), dp(4), dp(8), dp(4));
-            chip.addView(tile(app), dp(20), dp(20));
+            Home.Tile source = tile(app);
+            chip.addView(source, dp(20), dp(20));
             TextView name = label(app.name, 12, Color.WHITE);
             name.setPadding(dp(4), 0, 0, 0);
-            name.setMaxWidth(Math.max(1, span / 2 - dp(38)));
+            name.setMaxWidth(labelWidth);
             chip.addView(name);
-            bind(chip, app, true);
+            bind(chip, source, app, true);
             chip.measure(0, 0);
             int width = chip.getMeasuredWidth();
-            if (line == null || used + dp(12) + width > span) {
-                if (++lines > 2)
-                    break;
+            int gap = nextChip(state, width);
+            if (gap < 0)
+                break;
+            if (gap == 0) {
                 line = new LinearLayout(h);
                 line.setPadding(0, dp(12), 0, 0);
                 history.addView(line, -1, -2);
-                used = 0;
             }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, -2);
-            lp.setMarginStart(used == 0 ? 0 : dp(12));
+            lp.setMarginStart(gap);
             line.addView(chip, lp);
-            used += width + lp.getMarginStart();
         }
     }
 
@@ -567,9 +558,11 @@ final class HomeSearch {
             content.removeAllViews();
             content.addView(suggestions, -1, -2);
             target = null;
+            firstIcon = null;
         } else {
             index.find(q, matches);
             target = matches.isEmpty() ? null : matches.get(0);
+            revealFirst = target != null;
             results();
         }
         placeHit();
@@ -605,7 +598,10 @@ final class HomeSearch {
             LinearLayout row = new LinearLayout(h);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, dp(14), 0, dp(14));
-            row.addView(tile(app), icon, icon);
+            Home.Tile source = tile(app);
+            if (i == 0)
+                firstIcon = source;
+            row.addView(source, icon, icon);
             TextView name = label(app.name, 16, Color.WHITE);
             name.setPaddingRelative(dp(12), 0, 0, 0);
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
@@ -614,7 +610,7 @@ final class HomeSearch {
             cell.addView(row, -1, -2);
             if (i < count - 1)
                 divider(cell, icon + dp(12));
-            bind(cell, app, true);
+            bind(cell, source, app, true);
             append(cell, app, previous);
         }
     }
@@ -656,17 +652,18 @@ final class HomeSearch {
         content.addView(v, -1, -2);
         if (h.reduced || previous.contains(key))
             return;
-        v.setAlpha(0);
-        v.setTranslationY(-50);
         ValueAnimator arrival = ValueAnimator.ofFloat(0, 1);
-        arrival.setStartDelay(50L * (position % 5));
+        arrival.setStartDelay(applyArrival(v, position, 0));
         arrival.setDuration(300);
-        arrival.setInterpolator(new OvershootInterpolator(.5f));
-        arrival.addUpdateListener(a -> {
-            float t = (float) a.getAnimatedValue();
-            v.setAlpha(Math.min(1, Math.max(0, (t - .3f) / .7f)));
-            v.setTranslationY(50 * (t - 1));
-        });
+        arrival.setInterpolator(LINEAR);
+        arrival.addUpdateListener(a -> applyArrival(v, position, a.getAnimatedFraction()));
         arrival.start();
+    }
+
+    private int applyArrival(View v, int position, float fraction) {
+        int delay = arrivalFrame(frame, position, fraction);
+        v.setAlpha(frame[0]);
+        v.setTranslationY(frame[1]);
+        return delay;
     }
 }

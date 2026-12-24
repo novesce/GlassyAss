@@ -20,3 +20,58 @@ int panel_pick(float dx, float dy, int slop, bool first, bool last, int current,
 float panel_span(int kind, int width, int height, int library_inset, int cell);
 float panel_move(struct panel_motion *, float dx, float dy, int64_t ms);
 struct panel_release panel_end(const struct panel_motion *);
+
+// One host per view. The workspace supplies its live motion and dimensions
+// on touch, but the mounted panel keeps its original span until removal.
+enum { PANEL_HISTORY = 16 };
+struct panel_sample {
+    float x, y;
+    int64_t ms;
+};
+enum panel_curve { PANEL_IDLE, PANEL_LINEAR, PANEL_CUBIC, PANEL_QUINTIC };
+struct panel_animation {
+    enum panel_curve curve;
+    float start;
+    bool open;
+    int duration;
+};
+struct panel_host {
+    struct panel_sample pending[PANEL_HISTORY], last;
+    int next, count, edges, slop, kind;
+    float x0, y0, span, progress, visible;
+    bool captured, from_panel;
+    struct panel_animation animation;
+};
+struct panel_surface {
+    struct panel_motion *motion;
+    int edges, width, height, inset, cell;
+};
+// Input and response codes shared with PanelHost.
+enum panel_event { PANEL_DOWN, PANEL_SWITCH, PANEL_MOVE, PANEL_UP, PANEL_DIRECT,
+                   PANEL_FRAME, PANEL_REST, PANEL_RESET };
+enum panel_action { PANEL_PASS, PANEL_BLOCK, PANEL_RESUME, PANEL_CAPTURE, PANEL_DRAW, PANEL_SETTLE };
+struct panel_input {
+    enum panel_event event;
+    float x, y;
+    int64_t ms;
+    int slop, target;
+    bool veto;
+};
+struct panel_frame {
+    float panel_x, panel_y, home_x, scale, home_alpha;
+};
+enum panel_action panel_step(struct panel_host *, struct panel_surface, struct panel_input);
+struct panel_frame panel_transform(int kind, float span, float value, bool reduced);
+
+// Folder pages track raw pixels separately from the rubber-banded display.
+struct swipe {
+    int start, raw, slop;
+    float x0, y0, last, residue, travel;
+    bool active;
+};
+struct swipe_distance {
+    float dx, travel;
+};
+void swipe_begin(struct swipe *, int page, int scroll, int slop, float x, float y, bool settling);
+void swipe_move(struct swipe *, float x, float y, bool right_only);
+struct swipe_distance swipe_distance(const struct swipe *, float x);

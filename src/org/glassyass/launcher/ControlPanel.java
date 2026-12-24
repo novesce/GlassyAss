@@ -188,7 +188,9 @@ final class ControlPanel {
             if (style.equals("voice_icon") && !app.component.getPackageName().contains("record") &&
                 !app.component.getPackageName().contains("voicenote"))
                 continue;
-            shortcut(index, symbol, label, () -> {
+            View source = tile(symbol, label, null);
+            source.setOnClickListener(view -> {
+                Home.Launch origin = h.capture(view);
                 h.close();
                 if (style.equals("ic_clock_adaptive")) {
                     Intent alarms = new Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
@@ -196,7 +198,7 @@ final class ControlPanel {
                     if (alarms.resolveActivity(h.getPackageManager()) != null) {
                         Runnable open = () -> {
                             if (h.visible(app))
-                                h.safe(alarms);
+                                h.safe(alarms, origin);
                         };
                         if (h.guard.requires(app))
                             h.guard.authenticate(open);
@@ -205,15 +207,19 @@ final class ControlPanel {
                         return;
                     }
                 }
-                h.launch(app);
+                h.launch(app, origin);
             });
+            placeShortcut(index, source);
             return index + 1;
         }
         return index;
     }
     private void shortcut(int index, String symbol, String label, Runnable run) {
+        placeShortcut(index, tile(symbol, label, run));
+    }
+    private void placeShortcut(int index, View source) {
         int step = small + gap;
-        put(tile(symbol, label, run), index % 4 * step, 2 * (big + gap) + index / 4 * step, small, small);
+        put(source, index % 4 * step, 2 * (big + gap) + index / 4 * step, small, small);
     }
 
     // Per-dialog cache of transparent tile artwork only. A software canvas keeps the
@@ -323,7 +329,8 @@ final class ControlPanel {
     private void bind(View v, String label, Drawable d, Runnable run) {
         v.setContentDescription(label);
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x50ffffff), d, null));
-        v.setOnClickListener(b -> run.run());
+        if (run != null)
+            v.setOnClickListener(b -> run.run());
         v.setFocusable(true);
     }
     private TextView label(String s, int size) {

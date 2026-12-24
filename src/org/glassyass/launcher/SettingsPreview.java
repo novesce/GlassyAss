@@ -15,6 +15,11 @@ final class SettingsPreview extends FrameLayout {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int columns = 4;
     private ValueAnimator motion;
+    private final float[] tiles = new float[(6 * 10 + 2) * 5], transforms = new float[14];
+    static native void metrics(int[] sizes, int edge, int pitch, float density,
+        boolean compact, int percent, boolean fixed, boolean hidden);
+    private static native int layoutTiles(float[] out, int w, int h, int columns, int mask);
+    private static native void frame(float[] out, int w, int h, int effect, float progress);
 
     SettingsPreview(Home home, boolean dark, boolean transitions) {
         super(home);
@@ -28,26 +33,11 @@ final class SettingsPreview extends FrameLayout {
         for (int i = 0; i < (transitions ? 2 : 1); i++) {
             addView(new View(home) {
                 @Override protected void onDraw(Canvas canvas) {
-                    float step = getWidth() / (columns + 2f / 3);
-                    float side = step * 2 / 3, pad = step * .5f;
-                    float top = step * 2 / 3;
-                    if (transitions || h.widgets) {
-                        float widget = step + side;
-                        for (int k = 0; k < 2; k++) {
-                            if (!transitions && (h.slots.mask() & (1 << k)) == 0)
-                                continue;
-                            float x = k == 0 ? pad : getWidth() - pad - widget;
-                            canvas.drawRoundRect(x, top, x + widget, top + widget, side * .44f, side * .44f, paint);
-                        }
-                        top += step * 13 / 6;
-                    }
-                    float radius = side * .21f;
-                    for (float y = top; y + side < getHeight() - step / 3; y += step * 7 / 6) {
-                        for (int col = 0; col < columns; col++) {
-                            float x = pad + col * step;
-                            canvas.drawRoundRect(x, y, x + side, y + side, radius, radius, paint);
-                        }
-                    }
+                    int mask = transitions ? 3 : h.widgets ? h.slots.mask() : -1;
+                    int length = layoutTiles(tiles, getWidth(), getHeight(), columns, mask);
+                    for (int j = 0; j < length; j += 5)
+                        canvas.drawRoundRect(tiles[j], tiles[j+1], tiles[j+2], tiles[j+3],
+                            tiles[j+4], tiles[j+4], paint);
                 }
             }, new LayoutParams(-1, -1, Gravity.CENTER));
         }
@@ -71,20 +61,18 @@ final class SettingsPreview extends FrameLayout {
         motion = ValueAnimator.ofFloat(0, 1);
         motion.setDuration(2000);
         motion.addUpdateListener(a -> {
-            float progress = (float) a.getAnimatedValue();
+            frame(transforms, getWidth(), getHeight(), effect, (float) a.getAnimatedValue());
             for (int i = 0; i < 2; i++) {
+                int k = i * 7;
                 View page = getChildAt(i);
-                float phase = progress - i, distance = Math.abs(phase);
-                boolean zoom = effect == 4 && distance > 0 && distance < 1;
-                float size = zoom ? 1 - distance / 2 : 1;
-                page.setTranslationX(-phase * getWidth());
-                page.setPivotX(zoom ? getWidth() / 2f : 0);
-                page.setPivotY(zoom ? getHeight() / 2f : 0);
-                page.setRotation(effect == 2 ? 20 * phase : 0);
-                page.setRotationY(effect == 3 ? 40 * phase : 0);
-                page.setScaleX(size);
-                page.setScaleY(size);
-                page.setAlpha(effect == 5 ? 1 - distance : size);
+                page.setTranslationX(transforms[k]);
+                page.setPivotX(transforms[k+1]);
+                page.setPivotY(transforms[k+2]);
+                page.setRotation(transforms[k+3]);
+                page.setRotationY(transforms[k+4]);
+                page.setScaleX(transforms[k+5]);
+                page.setScaleY(transforms[k+5]);
+                page.setAlpha(transforms[k+6]);
             }
         });
         motion.start();

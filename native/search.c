@@ -47,6 +47,29 @@ static enum tier classify(const uint16_t *text, int32_t size, const uint16_t *qu
     return MISS;
 }
 
+// App Library never ranks by usage. Three stable buckets preserve Android's
+// locale order without sorting the matching labels on every keystroke.
+static int32_t library_matches(struct search_batch b, const uint16_t *query, int32_t length,
+                               const int32_t *failure, int32_t *order) {
+    uint8_t local[512];
+    uint8_t *tiers = b.count <= (int32_t)sizeof local ? local : malloc((size_t)b.count);
+    if (!tiers)
+        return SEARCH_NOMEM;
+    int32_t count[MISS + 1] = {0}, start = 0;
+    for (int32_t i = 0; i < b.count; i++) {
+        tiers[i] = classify(b.labels + start, b.ends[i] - start, query, length, failure);
+        ++count[tiers[i]];
+        start = b.ends[i];
+    }
+    int32_t next[MISS] = {0, count[EXACT], count[EXACT] + count[PREFIX]};
+    for (int32_t i = 0; i < b.count; i++)
+        if (tiers[i] < MISS)
+            order[next[tiers[i]]++] = i;
+    if (tiers != local)
+        free(tiers);
+    return b.count - count[MISS];
+}
+
 int32_t search_rank(struct search_batch b, const uint16_t *query, int32_t length,
                     int64_t now, int32_t *order) {
     if (b.count < 0 || b.length < 0 || length < 0 || (b.count && !order) ||
@@ -71,19 +94,29 @@ int32_t search_rank(struct search_batch b, const uint16_t *query, int32_t length
         return b.count;
     }
 
-    struct match *hits = calloc((size_t)b.count, sizeof *hits);
-    int32_t *failure = length ? calloc((size_t)length, sizeof *failure) : NULL;
-    if (!hits || (length && !failure)) {
-        free(hits);
-        free(failure);
+    int32_t local[64];
+    int32_t *failure = length <= 64 ? local : calloc((size_t)length, sizeof *failure);
+    if (!failure)
         return SEARCH_NOMEM;
-    }
+    failure[0] = 0;
     for (int32_t i = 1, prefix = 0; i < length; i++) {
         while (prefix && query[i] != query[prefix])
             prefix = failure[prefix - 1];
         if (query[i] == query[prefix])
             prefix++;
         failure[i] = prefix;
+    }
+    if (!b.opened) {
+        int32_t found = library_matches(b, query, length, failure, order);
+        if (failure != local)
+            free(failure);
+        return found;
+    }
+    struct match *hits = calloc((size_t)b.count, sizeof *hits);
+    if (!hits) {
+        if (failure != local)
+            free(failure);
+        return SEARCH_NOMEM;
     }
     int32_t count = 0, start = 0;
     for (int32_t i = 0; i < b.count; i++) {
@@ -94,10 +127,11 @@ int32_t search_rank(struct search_batch b, const uint16_t *query, int32_t length
             if (tier == MISS)
                 continue;
         }
-        double value = b.opened ? score(now, b.opened[i], b.uses[i]) : 0;
+        double value = score(now, b.opened[i], b.uses[i]);
         hits[count++] = (struct match){value, i, tier};
     }
-    free(failure);
+    if (failure != local)
+        free(failure);
     qsort(hits, (size_t)count, sizeof *hits, compare);
     for (int32_t i = 0; i < count; i++)
         order[i] = hits[i].index;

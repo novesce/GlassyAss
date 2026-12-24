@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "roles.h"
+#include "home.h"
+#include <stdlib.h>
+#include <string.h>
+
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+// Picker order, followed by the live calendar (not a picker option).
+enum style {
+    ORIGINAL, CALL, MESSAGE, WEATHER, CONTACT, STORE, CAMERA, MUSIC, PHOTOS,
+    CLOCK_FACE, CALCULATOR, SETTINGS_ICON, THEME_PACK, MYFILE, APP_LOCK, VOICE,
+    MAIL, HOME_ICON, NOTES, FACETIME, BATTERY, RADIO, CONTROL_CENTER, APP_HUB,
+    GAME_HUB, LAUNCHER_SETTINGS, SIRI, HEATH, CALENDAR, STYLE_COUNT
+};
+static const struct {
+    const char *name;
+    int rank, period;
+} styles[STYLE_COUNT] = {
+    [ORIGINAL] = {"", ROLE_UNRANKED, 0},
+    [CALL] = {"call_icon", ROLE_UNRANKED, 0},
+    [MESSAGE] = {"message_icon", ROLE_UNRANKED, 0},
+    [WEATHER] = {"weather_icon", 1, 0},
+    [CONTACT] = {"contact_icon", 19, 0},
+    [STORE] = {"store_icon", ROLE_UNRANKED, 0},
+    [CAMERA] = {"camera_icon", ROLE_UNRANKED, 0},
+    [MUSIC] = {"music_icon", 17, 0},
+    [PHOTOS] = {"photos_icon", 3, 0},
+    [CLOCK_FACE] = {"ic_clock_adaptive", 5, 1000},
+    [CALCULATOR] = {"calculator_icon", 4, 0},
+    [SETTINGS_ICON] = {"settings_icon", ROLE_UNRANKED, 0},
+    [THEME_PACK] = {"ic_theme_pack", ROLE_UNRANKED, 0},
+    [MYFILE] = {"myfile_icon", ROLE_UNRANKED, 0},
+    [APP_LOCK] = {"ic_app_lock", ROLE_UNRANKED, 0},
+    [VOICE] = {"voice_icon", 16, 0},
+    [MAIL] = {"mail_icon", ROLE_UNRANKED, 0},
+    [HOME_ICON] = {"home_icon", ROLE_UNRANKED, 0},
+    [NOTES] = {"notes_icon", ROLE_UNRANKED, 0},
+    [FACETIME] = {"facetime_icon", ROLE_UNRANKED, 0},
+    [BATTERY] = {"battery_icon", ROLE_UNRANKED, 0},
+    [RADIO] = {"radio_icon", ROLE_UNRANKED, 0},
+    [CONTROL_CENTER] = {"ic_control_center", ROLE_UNRANKED, 0},
+    [APP_HUB] = {"ic_app_hub", ROLE_UNRANKED, 0},
+    [GAME_HUB] = {"ic_game_hub", ROLE_UNRANKED, 0},
+    [LAUNCHER_SETTINGS] = {"launcher_settings_icon", ROLE_UNRANKED, 0},
+    [SIRI] = {"siri_icon", ROLE_UNRANKED, 0},
+    [HEATH] = {"heath_icon", ROLE_UNRANKED, 0},
+    [CALENDAR] = {"calendar_icon", 2, 60000},
+};
+const int role_style_count = STYLE_COUNT;
+
+const struct role_shortcut role_shortcuts[] = {
+    {"HomeSettings", "Settings Launcher", LAUNCHER_SETTINGS, 0, false},
+    {"Forecast", "Weather", WEATHER, 1, true},
+    {"Calculator", "Calculator", CALCULATOR, 4, true},
+    {"Themes", "Themes", THEME_PACK, 6, false},
+    {"Security", "App Lock", APP_LOCK, 8, false},
+    {"GamePicks", "Game Picks", GAME_HUB, 9, false},
+    {"Controls", "Control Center", CONTROL_CENTER, 10, false},
+    {"Library", "App Picks", APP_HUB, 11, false}
+};
+const int role_shortcut_count = COUNT(role_shortcuts);
+_Static_assert(COUNT(role_shortcuts) <= 31, "shortcut mask must fit in a positive int");
+
+// Exact, case-sensitive package identities in strcmp order. Broad suffix
+// rules such as ".music" would replace unrelated applications' artwork.
+static const char popup_calculator[] = "com.sec.android.app.popupcalculator";
+static const struct {
+    const char *name;
+    enum style style;
+} packages[] = {
+    {"com.android.calculator2", CALCULATOR},
+    {"com.android.calendar", CALENDAR},
+    {"com.android.camera", CAMERA},
+    {"com.android.camera2", CAMERA},
+    {"com.android.contacts", CONTACT},
+    {"com.android.deskclock", CLOCK_FACE},
+    {"com.android.dialer", CALL},
+    {"com.android.documentsui", MYFILE},
+    {"com.android.email", MAIL},
+    {"com.android.fmradio", RADIO},
+    {"com.android.gallery", PHOTOS},
+    {"com.android.gallery3d", PHOTOS},
+    {"com.android.incallui", CALL},
+    {"com.android.mms", MESSAGE},
+    {"com.android.music", MUSIC},
+    {"com.android.phone", CALL},
+    {"com.android.settings", SETTINGS_ICON},
+    {"com.android.vending", STORE},
+    {"com.android.weather", WEATHER},
+    {"com.bbk.calendar", CALENDAR},
+    {"com.google.android.GoogleCamera", CAMERA},
+    {"com.google.android.apps.accessibility.voiceaccess", VOICE},
+    {"com.google.android.apps.chromecast.app", HOME_ICON},
+    {"com.google.android.apps.fitness", HEATH},
+    {"com.google.android.apps.messaging", MESSAGE},
+    {"com.google.android.apps.nbu.files", MYFILE},
+    {"com.google.android.apps.photos", PHOTOS},
+    {"com.google.android.apps.weather", WEATHER},
+    {"com.google.android.calculator", CALCULATOR},
+    {"com.google.android.calendar", CALENDAR},
+    {"com.google.android.contacts", CONTACT},
+    {"com.google.android.deskclock", CLOCK_FACE},
+    {"com.google.android.dialer", CALL},
+    {"com.google.android.documentsui", MYFILE},
+    {"com.google.android.gm", MAIL},
+    {"com.google.android.keep", NOTES},
+    {"com.google.android.music", MUSIC},
+    {"com.google.android.wearable.healthservices", HEATH},
+    {"com.hihonor.calendar", CALENDAR},
+    {"com.hihonor.camera", CAMERA},
+    {"com.hihonor.hnmusicplayer", MUSIC},
+    {"com.hihonor.notepad", NOTES},
+    {"com.hihonor.soundrecorder", VOICE},
+    {"com.huawei.calendar", CALENDAR},
+    {"com.lge.camera", CAMERA},
+    {"com.lge.lifetracker", HEATH},
+    {"com.lgeha.nuts", HOME_ICON},
+    {"com.mi.android.globalFileexplorer", MYFILE},
+    {"com.miui.calendar", CALENDAR},
+    {"com.miui.player", MUSIC},
+    {"com.samsung.android.app.contacts", CONTACT},
+    {"com.samsung.android.app.notes", NOTES},
+    {"com.samsung.android.calendar", CALENDAR},
+    {"com.samsung.android.contacts", CONTACT},
+    {"com.samsung.android.dialer", CALL},
+    {"com.samsung.android.email.provider", MAIL},
+    {"com.samsung.android.messaging", MESSAGE},
+    {"com.samsung.android.oneconnect", HOME_ICON},
+    {"com.samsung.android.snote", NOTES},
+    {"com.sec.android.app.camera", CAMERA},
+    {"com.sec.android.app.clockpackage", CLOCK_FACE},
+    {"com.sec.android.app.fm", RADIO},
+    {"com.sec.android.app.music", MUSIC},
+    {"com.sec.android.app.myfiles", MYFILE},
+    {popup_calculator, CALCULATOR},
+    {"com.sec.android.app.shealth", HEATH},
+    {"com.sec.android.app.voicenote", VOICE},
+    {"com.sec.android.daemonapp", WEATHER},
+    {"com.sec.android.gallery3d", PHOTOS},
+    {"com.sonyericsson.android.camera", CAMERA},
+    {"com.sonyericsson.conversations", MESSAGE},
+    {"com.sonymobile.android.contacts", CONTACT},
+    {"com.sonymobile.android.dialer", CALL},
+    {"com.sonymobile.email", MAIL},
+    {"com.vivo.calendarsubmodule", CALENDAR},
+    {"org.codeaurora.snapcam", CAMERA},
+};
+_Static_assert(COUNT(packages) <= UINT8_MAX, "mail identity must fit in one byte");
+
+static int lookup(const char *pkg) {
+    int lo = 0, hi = COUNT(packages);
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        int cmp = strcmp(pkg, packages[mid].name);
+        if (!cmp) return mid;
+        if (cmp < 0) hi = mid;
+        else lo = mid + 1;
+    }
+    return -1;
+}
+
+int role_style(const char *pkg) {
+    int i = lookup(pkg);
+    return i < 0 ? ORIGINAL : packages[i].style;
+}
+
+const char *role_style_name(int style) {
+    return styles[style].name;
+}
+
+static bool ends(const char *pkg, const char *suffix) {
+    size_t n = strlen(pkg), len = strlen(suffix);
+    return n >= len && !memcmp(pkg + n - len, suffix, len);
+}
+
+static int dock_role(const char *pkg, int style) {
+    if (style == CALL) return 0;
+    if (style == MESSAGE) return 1;
+    if (ends(pkg, ".webview.shell") || strstr(pkg, ".fenix") || strstr(pkg, ".firefox") ||
+        ends(pkg, ".browser") || ends(pkg, ".sbrowser") || ends(pkg, ".chrome")) return 2;
+    return style == STORE ? 3 : ROLE_OTHER;
+}
+
+int role_dock(const char *pkg) {
+    return dock_role(pkg, role_style(pkg));
+}
+
+static int rank_of(const char *pkg, const char *activity, int style) {
+    for (int i = 0; i < role_shortcut_count; ++i)
+        if (!strcmp(activity, role_shortcuts[i].id)) return role_shortcuts[i].rank;
+    if (styles[style].rank != ROLE_UNRANKED) return styles[style].rank;
+    if (strstr(pkg, "reminder") || ends(pkg, ".tasks")) return 18;
+    if (!strcmp(pkg, "com.instagram.android")) return 13;
+    if (!strcmp(pkg, "com.zhiliaoapp.musically") || !strcmp(pkg, "com.ss.android.ugc.trill")) return 14;
+    if (!strcmp(pkg, "org.telegram.messenger")) return 15;
+    return ROLE_UNRANKED;
+}
+
+struct role_info role_classify(const char *pkg, const char *activity,
+                               const char *const handlers[ROLE_HANDLERS]) {
+    int index = lookup(pkg);
+    int style = index < 0 ? ORIGINAL : packages[index].style;
+    int role = dock_role(pkg, style);
+    int dock = role;
+    // Only default dock placement used Locale.ROOT lowercase. All identity,
+    // artwork, first-load and scoring comparisons use the original spelling.
+    if (strpbrk(pkg, "ABCDEFGHIJKLMNOPQRSTUVWXYZ")) {
+        char lower[256];
+        size_t n = strlen(pkg);
+        char *copy = n < sizeof lower ? lower : malloc(n + 1);
+        if (copy) {
+            for (size_t i = 0; i <= n; ++i) {
+                char c = pkg[i];
+                copy[i] = c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+            }
+            dock = role_dock(copy);
+            if (copy != lower) free(copy);
+        }
+    }
+    unsigned matches = 0;
+    if (handlers)
+        for (int j = 0; j < ROLE_HANDLERS; ++j)
+            if (!strcmp(pkg, handlers[j])) matches |= 1u << j;
+    bool samsung = !strncmp(pkg, "com.samsung.", 12);
+    bool stock = samsung || !strncmp(pkg, "com.sec.", 8);
+    int google = google_rank(pkg);
+    int score = !strcmp(pkg, "org.mozilla.fenix") ? 1 : samsung ? 2 :
+                ends(pkg, ".webview.shell") ? 99 : 5;
+    int theme = 4;
+    if (style && strcmp(pkg, popup_calculator) && (google < 0 || style == PHOTOS))
+        theme = google >= 0 ? 3 : (matches & 3) ? 0 : stock ? 1 : 2;
+    return (struct role_info){
+        .placement = {.style = style, .rank = rank_of(pkg, activity, style), .dock = dock,
+                      .score = score, .priority = !stock, .handlers = matches,
+                      .mail_id = style == MAIL ? index + 1 : 0, .google = google},
+        .role = role, .period = styles[style].period, .theme_score = theme
+    };
+}
+
+bool role_preload(const struct role_info *app) {
+    return app->placement.rank < ROLE_UNRANKED || app->role < ROLE_OTHER;
+}
+
+int roles_choose(struct role_info *apps, int count, bool themed) {
+    bool present[STYLE_COUNT] = {false};
+    int winner[STYLE_COUNT] = {0};
+    for (int i = 0; i < count; ++i) {
+        int style = apps[i].placement.style;
+        apps[i].theme = ROLE_ORIGINAL;
+        if (!style) continue;
+        present[style] = true;
+        int prev = winner[style] - 1;
+        if (themed && apps[i].theme_score < (prev < 0 ? 4 : apps[prev].theme_score))
+            winner[style] = i + 1;
+    }
+    for (int s = 1; s < STYLE_COUNT; ++s)
+        if (winner[s])
+            apps[winner[s] - 1].theme = s == PHOTOS ? ROLE_PHOTOS : ROLE_THEMED;
+    int mask = 0;
+    for (int i = 0; i < role_shortcut_count; ++i)
+        if (!role_shortcuts[i].fallback || !present[role_shortcuts[i].icon]) mask |= 1 << i;
+    return mask;
+}
+
+static int hint(struct role_placement a, int mail, int camera, bool is_mail) {
+    // Play Store was the fixed fourth handler, overriding any earlier match.
+    if (a.style == STORE) return 300;
+    int role = a.dock;
+    if (role == ROLE_OTHER || role == mail) role = -1;
+    if (camera >= 0 && a.style == CAMERA) role = camera;
+    if (is_mail) role = mail;
+    // On a five-slot dock the mail handler takes over the messaging slot.
+    // For a package handling multiple intents the last matching slot wins.
+    unsigned handlers = a.handlers & ((1u << ROLE_EMAIL) - 1);
+    if (mail == 1) handlers = (handlers & ~2u) | (is_mail ? 2u : 0);
+    for (int j = ROLE_DIAL; j <= ROLE_WEB; ++j)
+        if (handlers & (1u << j)) role = j;
+    if (role < 0) return (10 + a.rank) * 100 + a.priority;
+    return role * 100 + (handlers ? 0 : a.score);
+}
+
+int roles_layout(const struct role_placement *apps, const uint8_t *games, int count,
+                 int columns, int dock, int *out) {
+    if (count < 0 || count > INT32_MAX - 4) return -1;
+    out[0] = out[1] = 0;
+    if (!count) return 2;
+    int *scratch = calloc((size_t)count, 3 * sizeof(int));
+    if (!scratch) return -1;
+    int *codes = scratch, *indices = codes + count, *order = indices + count;
+    int mail = dock == 5 ? 1 : dock >= 6 ? 4 : -1;
+    int camera = dock == 5 ? 4 : dock >= 6 ? 5 : -1;
+    bool other_photos = false, preferred = false;
+    int fallback = 0;
+    for (int i = 0; i < count; ++i) {
+        struct role_placement a = apps[i];
+        if (a.handlers & (1 << ROLE_EMAIL)) preferred = true;
+        if (!fallback) fallback = a.mail_id;
+        if (a.style == PHOTOS && a.google < 0) other_photos = true;
+    }
+    int *google = out + 2, picks[4], ng = 0, np = 0;
+    for (int i = 0; i < count; ++i) {
+        struct role_placement a = apps[i];
+        bool is_mail = mail >= 0 && (preferred ? (a.handlers & (1 << ROLE_EMAIL)) :
+                                      fallback && a.mail_id == fallback);
+        codes[i] = hint(a, mail, camera, is_mail);
+        if (!is_mail && a.google >= 0 && (other_photos || a.style != PHOTOS)) {
+            // A small fixed set of packages, stable across activity aliases.
+            int j = ng++;
+            while (j && apps[google[j - 1]].google > a.google) {
+                google[j] = google[j - 1];
+                --j;
+            }
+            google[j] = i;
+        } else if (games[i] && np < 4) {
+            picks[np++] = i;
+        }
+    }
+    if (ng < 2) ng = 0;
+    if (np < 2) np = 0;
+    out[0] = ng;
+    out[1] = np;
+    for (int i = 0; i < np; ++i) google[ng + i] = picks[i];
+    for (int i = 0; i < ng + np; ++i) codes[google[i]] = -1;
+    int n = 0;
+    for (int i = 0; i < count; ++i) {
+        if (codes[i] < 0) continue;
+        indices[n] = i;
+        codes[n++] = codes[i];
+    }
+    if (ng) {
+        indices[n] = ROLE_GOOGLE_FOLDER;
+        codes[n++] = 1700;
+    }
+    if (np) {
+        indices[n] = ROLE_GAMES_FOLDER;
+        codes[n++] = 2200;
+    }
+    for (int i = 0; i < n; ++i)
+        if (codes[i] >= 1000)
+            codes[i] = 100 * workspace_slot(codes[i] / 100 - 10, columns, dock) + codes[i] % 100;
+    workspace_order(codes, n, order);
+    for (int i = 0; i < n; ++i) google[ng + np + i] = indices[order[i]];
+    free(scratch);
+    return 2 + ng + np + n;
+}

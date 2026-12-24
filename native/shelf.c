@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "shelf.h"
+#include "home.h"
+#include <math.h>
+
+void shelf_reset(struct shelf_edge *e) {
+    // A reset during a cancelled multi-touch stream must not expose its tail.
+    *e = (struct shelf_edge){.target = e->target == SHELF_BLOCK ? SHELF_BLOCK : SHELF_NONE};
+}
+
+static struct shelf_effect release(struct shelf_edge *e, struct shelf_input in) {
+    int actions = SHELF_CONSUME | SHELF_RELEASE;
+    if (!e->direction) actions |= SHELF_CANCEL_CHILD;
+    if (e->target == SHELF_GROUPS) {
+        // Clear the preview unless focus successfully starts the transition.
+        actions |= SHELF_PREVIEW;
+        if (in.action == SHELF_UP && !e->scrolled && e->shift > 0 && in.opacity > 0)
+            actions |= SHELF_OPEN;
+    }
+    e->target = SHELF_BLOCK;
+    e->direction = 0;
+    if (in.reduced || fabsf(e->shift) < .5f) {
+        e->shift = 0;
+        actions |= SHELF_TRANSLATE;
+    } else {
+        actions |= SHELF_SPRING;
+    }
+    e->release_shift = e->shift;
+    return (struct shelf_effect){actions, e->shift, 0};
+}
+
+static struct shelf_effect move(struct shelf_edge *e, struct shelf_input in) {
+    int actions = SHELF_CONSUME | SHELF_TRANSLATE;
+    if (!e->direction) {
+        float dy = in.y - e->anchor;
+        if (!e->scrolled && (fabsf(dy) <= in.slop || fabsf(dy) <= fabsf(in.x - e->down_x)))
+            return (struct shelf_effect){SHELF_PASS};
+        if (dy == 0 || in.can_scroll) {
+            // Handoff at the edge pays no second slop. A scroll back to
+            // the top cannot turn into a search preview in the same drag.
+            e->scrolled = true;
+            e->anchor = in.y;
+            return (struct shelf_effect){.actions = SHELF_TRACK};
+        }
+        actions |= SHELF_CANCEL_CHILD;
+        e->direction = dy > 0 ? 1 : -1;
+        // A new drag may catch a rebound part way through its return.
+        e->anchor += (e->scrolled ? 0 : e->direction * in.slop) - 2 * e->shift;
+    }
+    float offset = (in.y - e->anchor) * .5f;
+    e->shift = e->direction > 0 ? fmaxf(0, offset) : fminf(0, offset);
+    float preview = 0;
+    if (e->target == SHELF_GROUPS && !e->scrolled && e->direction > 0) {
+        actions |= SHELF_PREVIEW;
+        if (in.pull_distance > 0) preview = library_pull(e->shift / in.pull_distance);
+    }
+    return (struct shelf_effect){actions, e->shift, preview};
+}
+
+struct shelf_effect shelf_touch(struct shelf_edge *e, struct shelf_input in) {
+    if (in.action == SHELF_DOWN) {
+        // Keep any running spring independent of the new child gesture.
+        e->target = in.target;
+        e->down_x = in.x;
+        e->anchor = in.y;
+        e->scrolled = false;
+        e->direction = 0;
+    }
+    if (e->target == SHELF_BLOCK) return (struct shelf_effect){.actions = SHELF_CONSUME};
+    if (e->target == SHELF_NONE) return (struct shelf_effect){0};
+    switch (in.action) {
+    case SHELF_DOWN:
+        return (struct shelf_effect){.actions = SHELF_TRACK};
+    case SHELF_MOVE:
+        return move(e, in);
+    case SHELF_POINTER_DOWN:
+        return release(e, in);
+    case SHELF_UP:
+    case SHELF_CANCEL:
+        if (e->direction) return release(e, in);
+        e->target = SHELF_NONE;
+        break;
+    }
+    return (struct shelf_effect){0};
+}
+
+float shelf_rebound(struct shelf_edge *e, int64_t elapsed_ns, bool attached) {
+    float value = e->release_shift * library_return(elapsed_ns * 1e-9f);
+    if (!attached || fabsf(value) < .5f) value = e->release_shift = 0;
+    e->shift = value;
+    return value;
+}
+
+struct shelf_search shelf_search_frame(bool listing, float progress, float mode, float body,
+                                       int initial, int span, int cancel, int hint, int inset, bool rtl) {
+    // The body may already be visible from a pull. Interrupted animations
+    // also start from the current width and two independent opacities.
+    float target = listing ? 1 : 0;
+    mode += (target - mode) * progress;
+    body += (target - body) * progress;
+    float center = span / 2 - hint / 2;
+    float x = center + (inset - center) * mode;
+    int delta = span - (listing ? cancel : 0) - initial;
+    return (struct shelf_search){mode, body, rtl ? -x : x, initial + (int)(delta * progress)};
+}

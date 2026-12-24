@@ -83,107 +83,49 @@ final class Artwork {
                     -> strip.scrollTo(
                         Math.max(0, (h.palette - STARTER) * h.dp(68) - strip.getWidth() / 2 + h.dp(34)), 0));
     }
-    // Match known roles explicitly. A suffix like ".music" is also used by
-    // unrelated apps, including YouTube Music. Preserve their own identities.
-    static String style(String pkg) {
-        switch (pkg) {
-            case "com.android.dialer":
-            case "com.samsung.android.dialer":
-            case "com.android.phone":
-            case "com.google.android.dialer":
-            case "com.android.incallui":
-            case "com.sonymobile.android.dialer":
-                return "call_icon";
-            case "com.android.mms":
-            case "com.samsung.android.messaging":
-            case "com.google.android.apps.messaging":
-            case "com.sonyericsson.conversations":
-                return "message_icon";
-            case "com.android.vending":
-                return "store_icon";
-            case "com.android.calendar":
-            case "com.samsung.android.calendar":
-            case "com.vivo.calendarsubmodule":
-            case "com.hihonor.calendar":
-            case "com.huawei.calendar":
-            case "com.bbk.calendar":
-            case "com.google.android.calendar":
-            case "com.miui.calendar":
-                return "calendar_icon";
-            case "com.android.deskclock":
-            case "com.google.android.deskclock":
-            case "com.sec.android.app.clockpackage":
-                return "ic_clock_adaptive";
-            case "com.android.contacts":
-            case "com.samsung.android.app.contacts":
-            case "com.google.android.contacts":
-            case "com.sonymobile.android.contacts":
-            case "com.samsung.android.contacts":
-                return "contact_icon";
-            case "com.lge.camera":
-            case "com.android.camera2":
-            case "com.android.camera":
-            case "com.hihonor.camera":
-            case "com.sonyericsson.android.camera":
-            case "org.codeaurora.snapcam":
-            case "com.sec.android.app.camera":
-            case "com.google.android.GoogleCamera":
-                return "camera_icon";
-            case "com.android.settings":
-                return "settings_icon";
-            case "com.sec.android.gallery3d":
-            case "com.android.gallery3d":
-            case "com.google.android.apps.photos":
-            case "com.android.gallery":
-                return "photos_icon";
-            case "com.sec.android.daemonapp":
-            case "com.google.android.apps.weather":
-            case "com.android.weather":
-                return "weather_icon";
-            case "com.android.email":
-            case "com.google.android.gm":
-            case "com.samsung.android.email.provider":
-            case "com.sonymobile.email":
-                return "mail_icon";
-            case "com.android.calculator2":
-            case "com.google.android.calculator":
-            case "com.sec.android.app.popupcalculator":
-                return "calculator_icon";
-            case "com.android.documentsui":
-            case "com.google.android.apps.nbu.files":
-            case "com.sec.android.app.myfiles":
-            case "com.mi.android.globalFileexplorer":
-            case "com.google.android.documentsui":
-                return "myfile_icon";
-            case "com.hihonor.notepad":
-            case "com.samsung.android.app.notes":
-            case "com.google.android.keep":
-            case "com.samsung.android.snote":
-                return "notes_icon";
-            case "com.sec.android.app.voicenote":
-            case "com.google.android.apps.accessibility.voiceaccess":
-            case "com.hihonor.soundrecorder":
-                return "voice_icon";
-            case "com.hihonor.hnmusicplayer":
-            case "com.miui.player":
-            case "com.google.android.music":
-            case "com.sec.android.app.music":
-            case "com.android.music":
-                return "music_icon";
-            case "com.sec.android.app.fm":
-            case "com.android.fmradio":
-                return "radio_icon";
-            case "com.lge.lifetracker":
-            case "com.google.android.apps.fitness":
-            case "com.google.android.wearable.healthservices":
-            case "com.sec.android.app.shealth":
-                return "heath_icon";
-            case "com.lgeha.nuts":
-            case "com.samsung.android.oneconnect":
-            case "com.google.android.apps.chromecast.app":
-                return "home_icon";
-            default:
-                return "";
+
+    // One batch in PackageManager order, followed by the launcher's shortcuts.
+    // Only the strings are shared across scans. The rows belong to this scan.
+    static final class Roles {
+        static final String[] styles = Home.roleNames(false);
+        static final String[] shortcuts = Home.roleNames(true); // ID, label, icon
+        static final int FIELDS = 4; // style, preload, live period, theme
+        static final int PHOTOS = 2;
+        final int[] fields;
+        final long[] placement;
+        final int include;
+
+        Roles(ComponentName key) {
+            fields = new int[FIELDS];
+            placement = new long[1];
+            include = Home.classify(new String[] {key.getPackageName(), key.getClassName()},
+                null, false, fields, placement);
+        }
+        Roles(List<ResolveInfo> visible, String[] handlers, String launcher, boolean themed) {
+            int size = visible.size() + shortcuts.length / 3;
+            String[] names = new String[2 * size];
+            int i = 0;
+            for (ResolveInfo ri : visible) {
+                ActivityInfo a = ri.activityInfo;
+                if (a != null && a.exported) {
+                    names[i * 2] = a.packageName;
+                    names[i * 2 + 1] = a.name;
+                }
+                i++;
+            }
+            for (int j = 0; j < shortcuts.length; j += 3, i++) {
+                names[i * 2] = launcher;
+                names[i * 2 + 1] = shortcuts[j];
+            }
+            fields = new int[size * FIELDS];
+            placement = new long[size];
+            include = Home.classify(names, handlers, themed, fields, placement);
+        }
+        String style(int row) {
+            return styles[fields[row * FIELDS]];
+        }
+        int theme(int row) {
+            return fields[row * FIELDS + 3];
         }
     }
 
@@ -358,18 +300,16 @@ final class Artwork {
             h.close();
             h.scan();
         });
-        String[] names = {"call_icon", "message_icon", "weather_icon", "contact_icon", "store_icon",
-            "camera_icon", "music_icon", "photos_icon", "ic_clock_adaptive", "calculator_icon",
-            "settings_icon", "ic_theme_pack", "myfile_icon", "ic_app_lock", "voice_icon", "mail_icon",
-            "home_icon", "notes_icon", "facetime_icon", "battery_icon", "radio_icon", "ic_control_center",
-            "ic_app_hub", "ic_game_hub", "launcher_settings_icon", "siri_icon", "heath_icon"};
+        // The native table starts with no override and ends with the live calendar.
+        String[] names = Roles.styles;
         GridLayout grid = new GridLayout(h);
         grid.setColumnCount(4);
         ScrollView scroll = new ScrollView(h);
         scroll.addView(grid);
         outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         int edge = Math.min(h.dp(96), (h.surface.getWidth() - h.dp(64)) / 4);
-        for (String name : names) {
+        for (int i = 1; i < names.length - 1; i++) {
+            String name = names[i];
             ImageView icon = new ImageView(h);
             icon.setPadding(h.dp(6), h.dp(6), h.dp(6), h.dp(6));
             icon.setContentDescription(name.replace('_', ' '));

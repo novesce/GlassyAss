@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "glass/mobile.h"
 #include "home.h"
+#include "launch.h"
 #include "widgets.h"
 #include "launcher_glass.h"
 #include <android/bitmap.h>
@@ -83,65 +84,9 @@ JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray la
     jint out[] = {g.label, g.icon, g.dock_count, g.cols, g.cell_w};
     (*env)->SetIntArrayRegion(env, layout, 14, 5, out);
 }
-JNIEXPORT jint JNICALL API(boundaries)(JNIEnv *env, jclass cl, jlong ptr) {
-    return ptr ? home_edges(STATE) : -1;
-}
-// Capture route once. The child workspace receives CANCEL at capture.
-// Reuse one small result array for the entire gesture.
-JNIEXPORT jint JNICALL API(panelMotion)(JNIEnv *env, jclass cl, jlong ptr, jint action, jint edges,
-                                        jint current, jfloat origin, jint slop, jfloat dx, jfloat dy,
-                                        jlong ms, jfloatArray output) {
-    if (!ptr || !STATE->pages)
-        return 0;
-    struct panel_motion *m = &STATE->panel;
-    if (action == 0 || action == 3) {
-        if (slop > 0)
-            STATE->touch_slop = slop;
-        int kind = action == 3 ? current : panel_pick(dx, dy, slop, edges & 1, edges & 2, current, origin);
-        if (!kind || (action == 0 && !current && home_edges(STATE) < 0))
-            return 0;
-        float major = kind == PANEL_SEARCH ? dy : kind == PANEL_LIBRARY ? -dx : dx;
-        *m = (struct panel_motion){
-            .kind = kind,
-            .slop = copysignf(slop, major),
-            .origin = origin,
-            .position = origin,
-            .span = panel_span(kind, STATE->g.width, STATE->g.height, STATE->panel_inset, STATE->g.cell_w)};
-    }
-    if (!m->kind)
-        return 0;
-    jfloat result[5] = {origin, m->span};
-    if (action == 2) {
-        struct panel_release r = panel_end(m);
-        result[0] = r.projected;
-        result[2] = r.open;
-        result[3] = r.duration;
-        result[4] = r.fast;
-    } else if (action != 3)
-        result[0] = panel_move(m, dx, dy, ms);
-    (*env)->SetFloatArrayRegion(env, output, 0, 5, result);
-    return m->kind;
-}
 JNIEXPORT void JNICALL API(releaseVelocity)(JNIEnv *env, jclass cl, jlong ptr, jint speed) {
     if (ptr)
         STATE->velocity = speed;
-}
-JNIEXPORT jfloat JNICALL API(pull)(JNIEnv *env, jclass cl, jfloat ratio) { return library_pull(ratio); }
-JNIEXPORT jfloat JNICALL API(pullReturn)(JNIEnv *env, jclass cl, jfloat elapsed) {
-    return library_return(elapsed);
-}
-JNIEXPORT jint JNICALL API(folderPixel)(JNIEnv *env, jclass cl, jint raw, jint width, jint pages) {
-    return page_pixel(raw, width, pages);
-}
-JNIEXPORT jintArray JNICALL API(releasePage)(JNIEnv *env, jclass cl, jint start, jint pages, jint width,
-                                             jint raw, jfloat delta, jfloat travel, jint v, jfloat density,
-                                             jint slop, jboolean tablet) {
-    struct release r = page_release(start, pages, width, raw, delta, travel, v, density, slop, tablet);
-    jint values[] = {r.target, r.ms};
-    jintArray out = (*env)->NewIntArray(env, 2);
-    if (out)
-        (*env)->SetIntArrayRegion(env, out, 0, 2, values);
-    return out;
 }
 static int64_t tick(void) {
     struct timespec t;
@@ -164,11 +109,31 @@ JNIEXPORT jint JNICALL API(touch)(JNIEnv *env, jclass cl, jlong ptr, jint type, 
     }
     return r;
 }
+static struct command *commands(JNIEnv *env, jobject buf) {
+    if (!buf || (*env)->GetDirectBufferCapacity(env, buf) < (jlong)(sizeof(struct command) * MAX_COMMANDS))
+        return NULL;
+    return (*env)->GetDirectBufferAddress(env, buf);
+}
+JNIEXPORT jint JNICALL API(launchPlan)(JNIEnv *env, jclass cl, jobject buf, jint count, jint slot,
+                                       jint w, jint h, jboolean reduced, jboolean animate, jintArray box) {
+    if (!box || (*env)->GetArrayLength(env, box) < 6)
+        return LAUNCH_DEFAULT;
+    jint origin[2];
+    (*env)->GetIntArrayRegion(env, box, 0, 2, origin);
+    struct launch_plan p = launch_plan(commands(env, buf), count, slot, w, h, origin[0], origin[1],
+                                        reduced, animate);
+    jint out[] = {p.left, p.top, p.right, p.bottom, p.x, p.y};
+    (*env)->SetIntArrayRegion(env, box, 0, 6, out);
+    return p.mode;
+}
+JNIEXPORT jint JNICALL API(badgeAt)(JNIEnv *env, jclass cl, jlong ptr, jobject buf, jint count,
+                                   jfloat x, jfloat y) {
+    return badge_at(STATE, commands(env, buf), count, x, y);
+}
 JNIEXPORT jint JNICALL API(scene)(JNIEnv *env, jclass cl, jlong ptr, jobject buf) {
-    if (!ptr || STATE->pages == 0 ||
-        (*env)->GetDirectBufferCapacity(env, buf) < (jlong)(sizeof(struct command) * MAX_COMMANDS))
+    if (!ptr || STATE->pages == 0)
         return 0;
-    struct command *frames = (*env)->GetDirectBufferAddress(env, buf);
+    struct command *frames = commands(env, buf);
     if (!frames)
         return 0;
     int64_t now = tick();
@@ -246,36 +211,6 @@ JNIEXPORT jboolean JNICALL API(lens)(JNIEnv *env, jclass cl, jobject base, jobje
     AndroidBitmap_unlockPixels(env, base);
     return ok;
 }
-JNIEXPORT jintArray JNICALL API(order)(JNIEnv *env, jclass cl, jintArray codes, jint columns, jint dock) {
-    int n = (*env)->GetArrayLength(env, codes);
-    jintArray result = (*env)->NewIntArray(env, n);
-    if (!result || !n)
-        return result;
-    jint *src = (*env)->GetIntArrayElements(env, codes, NULL);
-    if (!src)
-        return NULL;
-    jint *out = (*env)->GetIntArrayElements(env, result, NULL);
-    if (out) {
-        for (int i = 0; i < n; i++)
-            if (src[i] >= 1000) {
-                int kind = src[i] / 100 - 10;
-                src[i] = 100 * workspace_slot(kind, columns, dock) + src[i] % 100;
-            }
-        workspace_order(src, n, out);
-        (*env)->ReleaseIntArrayElements(env, result, out, 0);
-    }
-    (*env)->ReleaseIntArrayElements(env, codes, src, JNI_ABORT);
-    return result;
-}
-JNIEXPORT jint JNICALL API(googleRank)(JNIEnv *env, jclass cl, jstring name) {
-    const char *s = (*env)->GetStringUTFChars(env, name, NULL);
-    if (!s)
-        return -1;
-    int rank = google_rank(s);
-    (*env)->ReleaseStringUTFChars(env, name, s);
-    return rank;
-}
-
 JNIEXPORT jboolean JNICALL API(iconCrop)(JNIEnv *env, jclass cl, jobject bitmap, jintArray out) {
     AndroidBitmapInfo info;
     void *pixels;
@@ -333,35 +268,6 @@ JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_LibraryGlass_material(
     jintArray result = (*env)->NewIntArray(env, 3);
     if (result)
         (*env)->SetIntArrayRegion(env, result, 0, 3, values);
-    return result;
-}
-
-JNIEXPORT jfloat JNICALL Java_org_glassyass_launcher_LibraryGlass_mesh(
-    JNIEnv *env, jclass cl, jint side, jfloat radius, jfloat density, jintArray settings,
-    jint divisions, jfloatArray xy, jfloatArray uv, jshortArray triangles) {
-    if (divisions < 2 || divisions > 64 || !settings || !xy || !uv || !triangles ||
-        (*env)->GetArrayLength(env, settings) != 19)
-        return -1;
-    int pairs = 2 * (divisions + 1) * (divisions + 1), indices = 6 * divisions * divisions;
-    if ((*env)->GetArrayLength(env, xy) != pairs || (*env)->GetArrayLength(env, uv) != pairs ||
-        (*env)->GetArrayLength(env, triangles) != indices)
-        return -1;
-    jint p[19];
-    (*env)->GetIntArrayRegion(env, settings, 0, 19, p);
-    float result = -1;
-    jfloat *vertices = (*env)->GetFloatArrayElements(env, xy, NULL);
-    if (!vertices)
-        return -1;
-    jfloat *tex = (*env)->GetFloatArrayElements(env, uv, NULL);
-    if (tex) {
-        jshort *faces = (*env)->GetShortArrayElements(env, triangles, NULL);
-        if (faces) {
-            result = library_mesh(side, radius, density, p, divisions, vertices, tex, faces);
-            (*env)->ReleaseShortArrayElements(env, triangles, faces, 0);
-        }
-        (*env)->ReleaseFloatArrayElements(env, uv, tex, 0);
-    }
-    (*env)->ReleaseFloatArrayElements(env, xy, vertices, 0);
     return result;
 }
 

@@ -8,6 +8,7 @@ import android.view.*;
 import android.view.animation.*;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import java.nio.ByteBuffer;
 
 // Own the touch stream above both the workspace and hosted app widgets.
 // A panel remains a child of Home from the first captured move through
@@ -16,16 +17,17 @@ final class PanelHost extends FrameLayout {
     static final int LIBRARY = 1, SEARCH = 2, ZERO = 3;
     private final Home h;
     private final int slop;
-    private final float[] motion = new float[5];
-    // Until the route wins, both axes are candidates. Replay recent MOVE
-    // samples once into the selected native velocity filter at capture.
-    private static final int HISTORY = 16;
-    private final float[] pendingX = new float[HISTORY], pendingY = new float[HISTORY];
-    private final long[] pendingTime = new long[HISTORY];
-    private int samples;
-    private float lastDx, lastDy;
-    private long lastMove;
-    private boolean fromPanel;
+    // Event and action codes match panels.h. One call consumes all pending
+    // samples and returns the complete view transform when a frame is due.
+    private static final int DOWN = 0, SWITCH = 1, MOVE = 2, UP = 3, DIRECT = 4, FRAME = 5, REST = 6, RESET = 7;
+    private static final int BLOCK = 1, RESUME = 2, CAPTURE = 3, DRAW = 4, SETTLE = 5;
+    private static final int KIND = 0, PROGRESS = 1, VISIBLE = 2, PANEL_X = 3, PANEL_Y = 4,
+        HOME_X = 5, SCALE = 6, HOME_ALPHA = 7, OPEN = 8, DURATION = 9;
+    private static native int stateBytes();
+    private static native int panelStep(ByteBuffer state, long home, float[] frame, int event, int slop,
+                                   int target, boolean veto, float x, float y, long ms, boolean reduced);
+    private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
+    private final float[] frame = new float[10];
     private final Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint dimmed = new Paint(Paint.FILTER_BITMAP_FLAG);
     private boolean obscured;
@@ -39,9 +41,9 @@ final class PanelHost extends FrameLayout {
         return panel != null;
     }
     private EditText search;
-    private int kind, edgeMask, pointer = -1, ime;
-    private float progress, origin, startX, startY, span;
-    private boolean captured, blocked, closing, blur, restoreStatus;
+    private int kind, pointer = -1, ime;
+    private float progress;
+    private boolean captured, closing, blur, restoreStatus;
     private ValueAnimator animation;
     private View editBar;
     private long editStart;
@@ -119,7 +121,6 @@ final class PanelHost extends FrameLayout {
         dimmed.setColorFilter(new PorterDuffColorFilter(
             kind == SEARCH ? 0x80000000 : 0x66000000, PorterDuff.Mode.SRC_ATOP));
         blur = h.prefs.getBoolean("blur", true);
-        span = motion[1];
         panel = h.column();
         panel.setFocusableInTouchMode(true);
         panel.setClickable(true);
@@ -159,23 +160,26 @@ final class PanelHost extends FrameLayout {
         requestApplyInsets();
         invalidate();
     }
-    private void display(float value) {
-        progress = value;
-        float x = kind == LIBRARY ? span : kind == ZERO ? -span : 0;
-        float scale = 1;
+    private int step(int event, float x, float y, long ms, int target, boolean veto) {
+        return panelStep(state, h.ptr, frame, event, slop, target, veto, x, y, ms, h.reduced);
+    }
+    private void step(int event) {
+        step(event, 0, 0, 0, 0, false);
+    }
+    private void display() {
+        float value = frame[VISIBLE];
+        progress = frame[PROGRESS];
         if (!h.reduced) {
-            panel.setTranslationX((1 - value) * x);
-            h.slots.setTranslationX(-x * value);
-            if (kind == SEARCH) {
-                panel.setTranslationY(-.5f * span * (1 - value));
-                scale -= .05f * value;
-            }
+            panel.setTranslationX(frame[PANEL_X]);
+            h.slots.setTranslationX(frame[HOME_X]);
+            if (kind == SEARCH)
+                panel.setTranslationY(frame[PANEL_Y]);
         }
-        h.slots.setScaleX(scale);
-        h.slots.setScaleY(scale);
+        h.slots.setScaleX(frame[SCALE]);
+        h.slots.setScaleY(frame[SCALE]);
         if (h.slots.getAlpha() == 0 && value < 1)
             h.surface.invalidate();
-        h.slots.setAlpha(1 - value);
+        h.slots.setAlpha(frame[HOME_ALPHA]);
         backdrop.setAlpha(closing ? 1 - tintOut.getInterpolation(1 - value) : tintIn.getInterpolation(value));
         boolean covered = blur && h.surface.softened != null && backdrop.getAlpha() == 1;
         if (shelf != null)
@@ -203,7 +207,8 @@ final class PanelHost extends FrameLayout {
             reset();
             return;
         }
-        display(1);
+        step(REST);
+        display();
         // Re-sample at the resting position after the parent translation.
         GlassPane.reposition(panel);
         if (search != null) {
@@ -215,42 +220,36 @@ final class PanelHost extends FrameLayout {
             });
         }
     }
-    private void direct(boolean open) {
-        if (animation != null && closing == !open)
+    private void direct(int target) {
+        if (step(DIRECT, 0, 0, 0, target, false) != SETTLE)
             return;
         pointer = -1;
         captured = false;
-        fromPanel = !open;
-        settle(open, 320, false, false);
+        if (panel == null) {
+            mount(target);
+            display();
+        }
+        settle();
     }
-    private void settle(boolean open, int ms, boolean fast, boolean interactive) {
+    private void settle() {
         stop();
+        boolean open = frame[OPEN] != 0;
+        int ms = (int) frame[DURATION];
         closing = !open;
         if (closing)
             hideKeyboard();
-        if (h.reduced || ms <= 0 || progress == (open ? 1 : 0)) {
+        if (h.reduced || ms <= 0) {
             finish(open);
             return;
         }
-        animation = ValueAnimator.ofFloat(progress, open ? 1 : 0);
+        // Android supplies the clock (including system animator duration
+        // scale). Native code samples the easing and child timelines.
+        animation = ValueAnimator.ofFloat(0, 1);
         animation.setDuration(ms);
-        // Direct state changes run the linear property clocks. A released
-        // swipe instead drives those clocks with cubic or quintic ease-out.
-        if (interactive)
-            animation.setInterpolator(new DecelerateInterpolator(fast ? 2.5f : 1.5f));
-        else
-            animation.setInterpolator(new LinearInterpolator());
+        animation.setInterpolator(new LinearInterpolator());
         animation.addUpdateListener(a -> {
-            float raw = (Float) a.getAnimatedValue();
-            if (interactive) {
-                int ticks = Math.max(1, (int) (2 * span));
-                float elapsed = fromPanel ? 1 - raw : raw;
-                float frame = (int) (elapsed * ticks) / (float) ticks;
-                display(fromPanel ? 1 - frame : frame);
-                // A new DOWN resumes the playhead, not the truncated child clock.
-                progress = raw;
-            } else
-                display(raw);
+            step(FRAME, a.getAnimatedFraction(), 0, 0, 0, false);
+            display();
         });
         animation.addListener(new AnimatorListenerAdapter() {
             @Override
@@ -263,15 +262,11 @@ final class PanelHost extends FrameLayout {
     void open(int type) {
         if (kind == type && panel != null) {
             if (closing || captured)
-                direct(true);
+                direct(type);
             return;
         }
         h.close();
-        if (Home.panelMotion(h.ptr, 3, 0, type, 0, slop, 0, 0, 0, motion) == 0)
-            return;
-        mount(type);
-        display(0);
-        direct(true);
+        direct(type);
     }
     boolean back() {
         if (editBar != null) {
@@ -290,7 +285,7 @@ final class PanelHost extends FrameLayout {
             hideKeyboard();
             return true;
         }
-        direct(false);
+        direct(0);
         return true;
     }
     boolean reset() {
@@ -299,9 +294,10 @@ final class PanelHost extends FrameLayout {
         edit(false);
         pointer = -1;
         captured = false;
+        step(RESET);
         if (panel != null) {
             hideKeyboard();
-            display(0);
+            display();
             if (zero != null) {
                 zero.reset();
                 zero = null;
@@ -370,105 +366,52 @@ final class PanelHost extends FrameLayout {
         super.dispatchTouchEvent(cancel);
         cancel.recycle();
     }
-    private void resumeDrag() {
-        stop();
-        captured = true;
-        // Retain the original pair of states even if release reversed the
-        // direction. Seed displacement without imparting a fling velocity.
-        origin = fromPanel ? 1 : 0;
-        Home.panelMotion(h.ptr, 3, 0, kind, origin, 0, 0, 0, 0, motion);
-        float offset = (progress - origin) * motion[1];
-        lastDx = kind == LIBRARY ? -offset : kind == ZERO ? offset : 0;
-        lastDy = kind == SEARCH ? offset : 0;
-        startX -= lastDx;
-        startY -= lastDy;
-        Home.panelMotion(h.ptr, 1, 0, kind, origin, 0, lastDx, lastDy, 0, motion);
-        if (lastMove > 0)
-            Home.panelMotion(h.ptr, 1, 0, kind, origin, 0, lastDx, lastDy, lastMove, motion);
-    }
-    private void rememberMove(float dx, float dy, long time) {
-        int index = samples++ % HISTORY;
-        pendingX[index] = dx;
-        pendingY[index] = dy;
-        pendingTime[index] = time;
-    }
-    private void replay(int route, float dx, float dy, long time) {
-        if (samples == 0)
-            return;
-        Home.panelMotion(h.ptr, 3, edgeMask, route, origin, slop, dx, dy, 0, motion);
-        for (int n = Math.max(0, samples - HISTORY); n < samples; ++n) {
-            int i = n % HISTORY;
-            Home.panelMotion(h.ptr, 1, edgeMask, route, origin, slop, pendingX[i], pendingY[i], pendingTime[i],
-                             motion);
-        }
-        Home.panelMotion(h.ptr, 1, edgeMask, route, origin, slop, dx, dy, time, motion);
-    }
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            if (editBar != null) {
+            if (editBar != null)
                 removeCallbacks(exitEdit);
-            }
-            startX = e.getX();
-            startY = e.getY();
-            captured = false;
-            lastDx = lastDy = 0;
-            samples = 0;
-            if (lastMove > 0)
-                rememberMove(0, 0, lastMove);
-            pointer = e.getPointerId(0);
-            edgeMask = Home.boundaries(h.ptr);
-            // An active transition already owns the route. A scrollable
-            // result list only vetoes a fresh dismissal from rest.
-            blocked = edgeMask < 0 || (animation == null &&
+            // Ask children about scrollability only for a fresh dismissal.
+            boolean veto = animation == null &&
                 ((shelf != null && shelf.isCategoryOpen()) || (zero != null && !zero.canDismissLeft())
-                 || (search != null && (search.length() > 0 || panel.getChildAt(0).canScrollVertically(1)))));
-            if (animation != null && !blocked)
-                resumeDrag();
+                 || (search != null && (search.length() > 0 || panel.getChildAt(0).canScrollVertically(1))));
+            int result = step(DOWN, e.getX(), e.getY(), 0, 0, veto);
+            pointer = result == BLOCK ? -1 : e.getPointerId(0);
+            captured = result == RESUME;
+            if (captured)
+                stop();
         }
         if (editBar != null && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
             removeCallbacks(exitEdit);
             postDelayed(exitEdit, 30000);
         }
-        if (!blocked && pointer >= 0) {
+        if (pointer >= 0) {
             int i = e.findPointerIndex(pointer);
             if (action == MotionEvent.ACTION_POINTER_UP && e.getPointerId(e.getActionIndex()) == pointer
                 && i >= 0) {
                 int other = i == 0 ? 1 : 0;
-                // POINTER_UP need not carry the coordinates of the last MOVE.
-                startX = e.getX(other) - lastDx;
-                startY = e.getY(other) - lastDy;
+                step(SWITCH, e.getX(other), e.getY(other), 0, 0, false);
                 pointer = e.getPointerId(other);
             } else if (action == MotionEvent.ACTION_MOVE && i >= 0) {
-                float dx = e.getX(i) - startX, dy = e.getY(i) - startY;
-                lastDx = dx;
-                lastDy = dy;
-                lastMove = e.getEventTime();
-                if (!captured)
-                    origin = progress;
-                int route = Home.panelMotion(
-                    h.ptr, captured ? 1 : 0, edgeMask, kind, origin, slop, dx, dy, lastMove, motion);
-                if (route > 0) {
-                    if (!captured) {
-                        replay(route, dx, dy, lastMove);
-                        cancelChildren(e);
-                        captured = true;
-                        fromPanel = closing = kind != 0;
-                        mount(route);
-                    }
-                    display(motion[0]);
-                } else if (Home.boundaries(h.ptr) < 0)
-                    blocked = true;
-                else
-                    rememberMove(dx, dy, lastMove);
+                int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), 0, false);
+                if (result == CAPTURE) {
+                    cancelChildren(e);
+                    captured = true;
+                    closing = kind != 0;
+                    mount((int) frame[KIND]);
+                }
+                if (result == CAPTURE || result == DRAW)
+                    display();
+                else if (result == BLOCK)
+                    pointer = -1;
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 pointer = -1;
                 if (captured) {
                     captured = false;
-                    Home.panelMotion(h.ptr, 2, edgeMask, kind, origin, slop, 0, 0, e.getEventTime(), motion);
-                    display(motion[0]);
-                    settle(motion[2] > 0, (int) motion[3], motion[4] > 0, true);
+                    step(UP);
+                    display();
+                    settle();
                     return true;
                 }
             }

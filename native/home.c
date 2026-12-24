@@ -14,6 +14,33 @@ static int dp(float units, float density) { return (int)(units * density + .5f);
 static int inset(int cell, int icon) { return (cell - icon) / 2; }
 static int caption_height(float size) { return (int)ceilf(1.45f * size); }
 
+struct cell_metrics cell_metrics(int short_edge, int pitch, float d, bool compact,
+                                 int percent, bool fixed, bool hidden) {
+    int base = (int)(short_edge * (compact ? .153f : .10f));
+    int requested = (int)(base * (limit(percent, 70, 120) / 100.f));
+    // FreeSans needs a full baseline, descenders and a little clearance. The
+    // old four-pixel minimum left a one-pixel caption in a dense six-column grid.
+    int minLabel = (int)limit(dp(8.5f, d), 1, fmaxf(1, floorf(pitch * .15f)));
+    // Leave space below the descenders before the next icon begins.
+    const float lineHeight = 1.8f;
+    int reserved = hidden ? 4 : (int)ceilf(lineHeight * minLabel);
+    int icon = (int)limit(requested, 1, fmaxf(1, pitch - reserved));
+    int padding = inset(pitch, icon);
+    int labelPad = fixed ? inset(pitch, base) : padding;
+    int maxLabel = (int)fminf(dp(12.5f, d), floorf((pitch - icon) / lineHeight));
+    int nominal = (int)(labelPad * (compact ? .7f : .5f));
+    int label = hidden ? 0 : limit(nominal, minLabel, fmaxf(minLabel, maxLabel));
+    return (struct cell_metrics){icon, label};
+}
+
+struct page_effect page_effect(int effect, float phase) {
+    float distance = fabsf(phase);
+    float scale = effect == 4 ? 1.f - .5f * distance : 1.f;
+    float alpha = effect == 5 ? 1.f - distance : scale;
+    float angle = effect == 2 ? 20.f * phase : effect == 3 ? 40.f * phase : 0;
+    return (struct page_effect){scale, alpha, angle};
+}
+
 struct grid grid_profile(int w, int h, float d, struct display screen, bool widgets, int percent) {
     int left = screen.left, right = screen.right, top = screen.top, bottom = screen.bottom;
     int width = w - left - right;
@@ -21,8 +48,6 @@ struct grid grid_profile(int w, int h, float d, struct display screen, bool widg
     bool landscape = w > h, spread = landscape || screen.folded_out;
     bool tablet = screen.tablet, rail = spread && !tablet;
     int cols = screen.columns ? (int)limit(screen.columns, 4, 6) : tablet ? 5 : 4;
-    int base = (int)(fminf(w, h) * (tablet || spread ? .10f : .153f));
-    int requested = (int)(base * (limit(percent, 70, 120) / 100.f));
     int edge = dp(8, d), pad = dp(5.5f, d), head = top + dp(rail ? 10 : 20, d);
     int indicator = dp(22, d), gap = dp(8, d), pill = dp(24, d);
     int dockGap = bottom + pad + (tablet ? 0 : edge);
@@ -61,18 +86,10 @@ struct grid grid_profile(int w, int h, float d, struct display screen, bool widg
     int gridX = left + side;
     if (rail && screen.rtl)
         gridX += pitch + dp(16, d);
-    // FreeSans needs a full baseline, descenders and a little clearance. The
-    // old four-pixel minimum left a one-pixel caption in a dense six-column grid.
-    int minLabel = (int)limit(dp(8.5f, d), 1, fmaxf(1, floorf(pitch * .15f)));
-    // Leave space below the descenders before the next icon begins.
-    const float lineHeight = 1.8f;
-    int reserved = screen.hide_labels ? 4 : (int)ceilf(lineHeight * minLabel);
-    int icon = (int)limit(requested, 1, fmaxf(1, pitch - reserved));
-    int padding = inset(pitch, icon);
-    int labelPad = screen.fixed_labels ? inset(pitch, base) : padding;
-    int maxLabel = (int)fminf(dp(12.5f, d), floorf((pitch - icon) / lineHeight));
-    int nominal = (int)(labelPad * (tablet || spread ? .5f : .7f));
-    g.label = screen.hide_labels ? 0 : limit(nominal, minLabel, fmaxf(minLabel, maxLabel));
+    struct cell_metrics cell = cell_metrics(w < h ? w : h, pitch, d, !tablet && !spread,
+                                            percent, screen.fixed_labels, screen.hide_labels);
+    int icon = cell.icon, padding = inset(pitch, icon);
+    g.label = cell.label;
     g.cell_w = g.cell_h = pitch;
     g.cols = cols;
     g.rows = rows;
@@ -586,13 +603,11 @@ int render(struct home *s, struct command *c, int64_t t) {
         bool effect = s->effect >= 2 && s->effect <= 5 && !s->reduced && phase != 0 && !overscroll &&
                       s->mode != DRAG;
         if (effect) {
-            float scale = s->effect == 4 ? 1.f - .5f * fabsf(phase) : 1.f;
-            float alpha = s->effect == 5 ? 1.f - fabsf(phase) : scale;
-            float angle = s->effect == 2 ? 20.f * phase : s->effect == 3 ? 40.f * phase : 0;
+            struct page_effect pose = page_effect(s->effect, phase);
             float top = g.top - inset(g.cell_h, g.icon);
             float x = -phase * g.width + (s->effect == 2 ? 0.f : g.width * .5f);
             float y = s->effect == 2 ? top : (top + g.bottom) * .5f;
-            emit(c, &n, PAGE_START, p, (struct rect){x, y, scale, angle}, alpha, s->effect);
+            emit(c, &n, PAGE_START, p, (struct rect){x, y, pose.scale, pose.angle}, pose.alpha, s->effect);
         }
         if (!p && (g.widgets & LEFT_WIDGET)) {
             struct rect r = g.clock;

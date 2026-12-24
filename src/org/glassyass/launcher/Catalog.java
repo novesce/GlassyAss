@@ -490,14 +490,18 @@ final class Catalog {
     // A search overlay lives until the next launch or catalog refresh. Snapshot
     // the visible, locale-ordered items and usage once, not on every keystroke.
     final class SearchIndex {
-        private final ArrayList<Item> items = visibleApps();
+        private final ArrayList<Item> items;
         private final long[] opened;
         private final int[] uses;
         private String labels;
         private int[] ends;
 
         SearchIndex() {
-            if (!h.prefs.getBoolean("suggest", true)) {
+            this(visibleApps(), true);
+        }
+        SearchIndex(ArrayList<Item> source, boolean personalize) {
+            items = source;
+            if (!personalize || !h.prefs.getBoolean("suggest", true)) {
                 opened = null;
                 uses = null;
                 return;
@@ -527,6 +531,12 @@ final class Catalog {
                 labels = text.toString();
             }
             boolean suggest = opened != null && h.prefs.getBoolean("suggest", true);
+            if (folded.isEmpty() && !suggest) {
+                for (Item item : items)
+                    if (h.visible(item))
+                        results.add(item);
+                return;
+            }
             int[] order = rank(items.size(), labels, ends, folded, suggest ? opened : null,
                 suggest ? uses : null, System.currentTimeMillis());
             for (int index : order) {
@@ -598,10 +608,10 @@ final class Catalog {
         for (int i = 0; i < keys.length(); i++) {
             for (Item item : h.apps)
                 if (item.key.equals(keys.optString(i)) && h.visible(item) && !h.guard.requires(item)) {
-                    TextView chip = h.button(item.name, () -> {
+                    TextView chip = h.button(item.name, null);
+                    chip.setOnClickListener(v -> {
                         remember(item);
-                        h.close();
-                        h.launch(item);
+                        h.launchFrom(item, v);
                     });
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
                     lp.setMarginEnd(h.dp(6));

@@ -29,25 +29,18 @@ public final class Home extends Activity {
     }
     static native float[] dial(boolean icon);
     static native float[] monthLayout(int first, int days, float header, int width, int height);
-    static native int[] order(int[] codes, int columns, int dock);
-    static native int googleRank(String name);
     static native boolean iconCrop(Bitmap bitmap, int[] crop);
     static native long create();
     private static native void trimOptics();
     static native void destroy(long ptr);
     static native void size(
         long ptr, int[] profile, float density, int count, boolean reduced, byte[] folders);
-    static native int boundaries(long ptr);
-    static native int panelMotion(long ptr, int action, int edges, int current, float start, int slop,
-        float dx, float dy, long ms, float[] result);
     static native void releaseVelocity(long ptr, int speed);
-    static native float pull(float ratio);
-    static native float pullReturn(float seconds);
-    static native int folderPixel(int raw, int width, int pages);
-    static native int[] releasePage(int start, int pages, int width, int raw, float delta, float travel,
-        int velocity, float density, int slop, boolean tablet);
     static native int touch(long ptr, int action, float x, float y, long time, int[] pair);
     static native int scene(long ptr, ByteBuffer out);
+    static native int launchPlan(ByteBuffer scene, int count, int slot, int w, int h,
+        boolean reduced, boolean animate, int[] box);
+    static native int badgeAt(long ptr, ByteBuffer scene, int count, float x, float y);
     static native boolean blurPanel(Bitmap base);
     static native boolean iconRim(Bitmap output, float density, int[] tuning);
     static native boolean rim(Bitmap output, float radius, float density, int color, boolean control);
@@ -59,6 +52,9 @@ public final class Home extends Activity {
 
     static final class Item {
         final String key, original, style;
+        final int livePeriod;
+        final boolean preload;
+        final long placement;
         String name, filter, section;
         long installed;
         int category = ApplicationInfo.CATEGORY_UNDEFINED;
@@ -68,8 +64,16 @@ public final class Home extends Activity {
         final ArrayList<Item> members;
         String label;
         Item(ComponentName activity, String name, Bitmap image, ArrayList<Item> members) {
+            this(activity, name, image, members, activity == null ? null : new Artwork.Roles(activity), 0);
+        }
+        Item(ComponentName activity, String name, Bitmap image, ArrayList<Item> members,
+            Artwork.Roles roles, int row) {
             this.name = original = name;
-            style = activity == null ? "" : Artwork.style(activity.getPackageName());
+            int offset = row * Artwork.Roles.FIELDS;
+            style = roles == null ? "" : roles.style(row);
+            preload = roles != null && roles.fields[offset + 1] != 0;
+            livePeriod = roles == null ? 0 : roles.fields[offset + 2];
+            placement = roles == null ? 0 : roles.placement[row];
             this.filter = fold(name);
             this.component = activity;
             this.image = image;
@@ -118,7 +122,6 @@ public final class Home extends Activity {
     float density;
     int columns, palette, percent;
     volatile int revision;
-    private String[] defaultHandlers;
     Artwork art;
     GlassOptions glass;
     boolean themed;
@@ -325,101 +328,22 @@ public final class Home extends Activity {
         ptr = 0;
         super.onDestroy();
     }
-    static int role(String pkg) {
-        String style = Artwork.style(pkg);
-        if (style.equals("call_icon"))
-            return 0;
-        if (style.equals("message_icon"))
-            return 1;
-        if (pkg.endsWith(".webview.shell") || pkg.contains(".fenix") || pkg.contains(".firefox")
-            || pkg.endsWith(".browser") || pkg.endsWith(".sbrowser") || pkg.endsWith(".chrome"))
-            return 2;
-        if (style.equals("store_icon"))
-            return 3;
-        return 4;
-    }
-    private void shortcut(IconCache cache, ArrayList<Item> list, String id, String name, String key, int edge) {
+    static native String[] roleNames(boolean shortcuts);
+    static native int classify(String[] names, String[] handlers, boolean themed,
+        int[] fields, long[] placement);
+    private static native int[] roleLayout(long[] placement, boolean[] games, int columns, int dock);
+
+    private void shortcut(IconCache cache, ArrayList<Item> list, Artwork.Roles roles,
+        int index, int row, int edge) {
+        String[] data = Artwork.Roles.shortcuts;
+        String id = data[index * 3], name = data[index * 3 + 1], key = data[index * 3 + 2];
         ComponentName cn = new ComponentName(getPackageName(), id);
         Bitmap icon = cache.get(id, key);
         if (icon == null) {
             icon = art.render(key, getDrawable(R.drawable.launcher), edge);
             cache.put(id, key, icon);
         }
-        list.add(new Item(cn, name, icon, null));
-    }
-    static int rank(Item it) {
-        switch (it.component.getClassName()) {
-            case "HomeSettings":
-                return 0;
-            case "Forecast":
-                return 1;
-            case "Themes":
-                return 6;
-            case "Security":
-                return 8;
-            case "GamePicks":
-                return 9;
-            case "Controls":
-                return 10;
-            case "Library":
-                return 11;
-            case "Calculator":
-                return 4;
-        }
-        switch (it.style) {
-            case "weather_icon":
-                return 1;
-            case "calendar_icon":
-                return 2;
-            case "photos_icon":
-                return 3;
-            case "calculator_icon":
-                return 4;
-            case "ic_clock_adaptive":
-                return 5;
-            case "voice_icon":
-                return 16;
-            case "music_icon":
-                return 17;
-            case "contact_icon":
-                return 19;
-        }
-        String k = it.component.getPackageName();
-        if (k.contains("reminder") || k.endsWith(".tasks"))
-            return 18;
-        if (k.equals("com.instagram.android"))
-            return 13;
-        if (k.equals("com.zhiliaoapp.musically") || k.equals("com.ss.android.ugc.trill"))
-            return 14;
-        if (k.equals("org.telegram.messenger"))
-            return 15;
-        return 50;
-    }
-    // When a device has several activities for one role, give the stock
-    // replacement to just one. Keep the other apps recognizable in search.
-    private Map<String, ResolveInfo> themedActivities(List<ResolveInfo> visible, String[] handlers) {
-        Map<String, ResolveInfo> chosen = new HashMap<>();
-        Map<String, Integer> scores = new HashMap<>();
-        String sms = handlers[1], dial = handlers[0];
-        for (ResolveInfo ri : visible) {
-            ActivityInfo activity = ri.activityInfo;
-            if (activity == null || !activity.exported)
-                continue;
-            String pkg = activity.packageName;
-            String style = Artwork.style(pkg);
-            if (style.isEmpty() || pkg.equals("com.sec.android.app.popupcalculator")
-                || (googleRank(pkg) >= 0 && !style.equals("photos_icon")))
-                continue;
-            int score = googleRank(pkg) >= 0                                   ? 3
-                : pkg.equals(sms) || pkg.equals(dial)                          ? 0
-                : pkg.startsWith("com.sec.") || pkg.startsWith("com.samsung.") ? 1
-                                                                               : 2;
-            if (score < scores.getOrDefault(style, 4)) {
-                scores.put(style, score);
-                chosen.put(style, ri);
-            }
-        }
-        return chosen;
+        list.add(new Item(cn, name, icon, null, roles, row));
     }
     // Only the icons worker accesses ResolveInfo. It publishes immutable
     // bitmaps to the UI in batches, tagged with the inventory generation.
@@ -439,7 +363,7 @@ public final class Home extends Activity {
         return new String[] {resolved(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))),
             resolved(new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))),
             resolved(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org"))),
-            "com.android.vending", resolved(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")))};
+            resolved(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")))};
     }
     void scan() {
         int version = ++revision;
@@ -455,28 +379,28 @@ public final class Home extends Activity {
             PackageManager pm = getPackageManager();
             Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
             List<ResolveInfo> visible = pm.queryIntentActivities(q, 0);
-            String[] roles = handlers();
-            Map<String, ResolveInfo> defaults = usePack ? themedActivities(visible, roles) : Collections.emptyMap();
+            Artwork.Roles roles = new Artwork.Roles(visible, handlers(), getPackageName(), usePack);
             loaded("query", scanning);
             int budget = Math.min(32 * 1024 * 1024, (int) (Runtime.getRuntime().maxMemory() / 9));
             int edge =
                 Math.min(dp(76), Math.max(48, (int) Math.sqrt(budget / 4f / Math.max(1, visible.size()))));
             try (IconCache cache = new IconCache(this, edge, usePack)) {
-                collect(version, usePack, scanning, pm, visible, roles, defaults, edge, cache);
+                collect(version, usePack, scanning, pm, visible, roles, edge, cache);
             } finally {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             }
         });
     }
     private void collect(int version, boolean usePack, long scanning, PackageManager pm, List<ResolveInfo> visible,
-        String[] roles, Map<String, ResolveInfo> defaults, int edge, IconCache cache) {
+        Artwork.Roles roles, int edge, IconCache cache) {
         ArrayList<Item> result = new ArrayList<>();
         LinkedHashMap<String, Pending> pending = new LinkedHashMap<>();
         Map<String, PackageInfo> packages = new HashMap<>();
         Set<ComponentName> found = new HashSet<>();
         Map<String, ?> settings = prefs.getAll();
-        int hits = 0;
+        int hits = 0, row = -1;
         for (ResolveInfo ri : visible) {
+            row++;
             if (version != revision || Thread.currentThread().isInterrupted())
                 return;
             ActivityInfo info = ri.activityInfo;
@@ -491,13 +415,13 @@ public final class Home extends Activity {
             } catch (RuntimeException ignored) {
                 label = info.packageName;
             }
-            String type = Artwork.style(info.packageName);
-            if (defaults.get(type) != ri)
-                type = "";
-            if (type.equals("photos_icon"))
+            int theme = roles.theme(row);
+            String type = theme == 0 ? "" : roles.style(row);
+            if (theme == Artwork.Roles.PHOTOS)
                 label = "Photos";
+            Item entry = new Item(key, label, null, null, roles, row);
             if (usePack)
-                type = prefs.getString("icon." + key.flattenToString(), type);
+                type = prefs.getString("icon." + entry.key, type);
             PackageInfo pkg = packages.computeIfAbsent(info.packageName, name -> {
                 try {
                     return pm.getPackageInfo(name, 0);
@@ -506,7 +430,7 @@ public final class Home extends Activity {
                 }
             });
             long stamp = pkg == null ? 0 : pkg.lastUpdateTime;
-            Item entry = new Item(key, label, cache.get(ri, type, stamp), null);
+            entry.image = cache.get(ri, type, stamp);
             entry.live = type.equals(entry.style);
             entry.installed = pkg == null ? 0 : pkg.firstInstallTime;
             entry.category = info.applicationInfo.category;
@@ -517,16 +441,9 @@ public final class Home extends Activity {
                 hits++;
             result.add(entry);
         }
-        shortcut(cache, result, "HomeSettings", "Settings Launcher", "launcher_settings_icon", edge);
-        if (result.stream().noneMatch(it -> it.style.equals("weather_icon")))
-            shortcut(cache, result, "Forecast", "Weather", "weather_icon", edge);
-        if (result.stream().noneMatch(it -> it.style.equals("calculator_icon")))
-            shortcut(cache, result, "Calculator", "Calculator", "calculator_icon", edge);
-        shortcut(cache, result, "Themes", "Themes", "ic_theme_pack", edge);
-        shortcut(cache, result, "Security", "App Lock", "ic_app_lock", edge);
-        shortcut(cache, result, "GamePicks", "Game Picks", "ic_game_hub", edge);
-        shortcut(cache, result, "Controls", "Control Center", "ic_control_center", edge);
-        shortcut(cache, result, "Library", "App Picks", "ic_app_hub", edge);
+        for (int i = 0; i < Artwork.Roles.shortcuts.length / 3; i++)
+            if ((roles.include & (1 << i)) != 0)
+                shortcut(cache, result, roles, i, visible.size() + i, edge);
         for (Item item : result) {
             Object custom = settings.get("name." + item.key);
             if (custom instanceof String) {
@@ -552,7 +469,7 @@ public final class Home extends Activity {
             }
         }
         loaded("front", scanning);
-        Runnable publish = () -> bind(version, result, discovered, roles);
+        Runnable publish = () -> bind(version, result, discovered);
         if (version == 1) {
             firstCatalog = publish;
             ui.post(this::presentCatalog);
@@ -613,7 +530,7 @@ public final class Home extends Activity {
         if (front.isEmpty()) {
             // Initial setup, before there is a saved placement.
             for (Item item : result)
-                if (rank(item) < 50 || role(item.component.getPackageName()) < 4)
+                if (item.preload)
                     front.add(item.key);
             for (Item item : result) {
                 if (front.size() >= 24)
@@ -623,7 +540,7 @@ public final class Home extends Activity {
         }
         return front;
     }
-    private void bind(int version, ArrayList<Item> result, ArrayList<Item> discovered, String[] roles) {
+    private void bind(int version, ArrayList<Item> result, ArrayList<Item> discovered) {
         if (ptr == 0 || revision != version)
             return;
         if (surface.getWidth() == 0) {
@@ -632,7 +549,7 @@ public final class Home extends Activity {
                 @Override public void onLayoutChange(View v, int l, int t, int r, int b,
                     int oldL, int oldT, int oldR, int oldB) {
                     v.removeOnLayoutChangeListener(this);
-                    bind(version, result, discovered, roles);
+                    bind(version, result, discovered);
                 }
             });
             return;
@@ -652,7 +569,6 @@ public final class Home extends Activity {
             panels.reset();
         apps.clear();
         apps.addAll(result);
-        defaultHandlers = roles;
         catalog.scanned(discovered);
         arrange();
         loaded("arranged", launchNs);
@@ -717,71 +633,28 @@ public final class Home extends Activity {
         return info != null && info.activityInfo != null ? info.activityInfo.packageName : "";
     }
     void defaults(ArrayList<Item> rest) {
-        int columns = surface.gridColumns, dock = surface.dockCount;
-        int mail = dock == 5 ? 1 : dock >= 6 ? 4 : -1;
-        int camera = dock >= 5 ? dock == 5 ? 4 : 5 : -1;
-        String[] handlers = defaultHandlers == null ? handlers() : defaultHandlers.clone();
-        String mailApp = "";
-        if (mail >= 0) {
-            mailApp = handlers[4];
-            String preferred = mailApp;
-            if (rest.stream().noneMatch(it -> preferred.equals(it.component.getPackageName()))) {
-                for (Item app : rest)
-                    if (app.style.equals("mail_icon")) {
-                        mailApp = app.component.getPackageName();
-                        break;
-                    }
-            }
-            if (mail == 1)
-                handlers[1] = mailApp;
+        long[] placement = new long[rest.size()];
+        boolean[] games = new boolean[rest.size()];
+        for (int i = 0; i < rest.size(); i++) {
+            Item app = rest.get(i);
+            placement[i] = app.placement;
+            games[i] = app.game;
         }
-        ArrayList<Item> google = new ArrayList<>(), games = new ArrayList<>();
-        boolean otherPhotos = rest.stream().anyMatch(
-            it -> it.style.equals("photos_icon") && googleRank(it.component.getPackageName()) < 0);
-        for (Item it : rest) {
-            String pkg = it.component.getPackageName();
-            if (!pkg.equals(mailApp) && googleRank(pkg) >= 0
-                && (otherPhotos || !it.style.equals("photos_icon")))
-                google.add(it);
-            else if (it.game && games.size() < 4)
-                games.add(it);
+        // Two member counts, their indices, then the final page order.
+        int[] plan = roleLayout(placement, games, surface.gridColumns, surface.dockCount);
+        int cursor = 2;
+        ArrayList<Item> google = new ArrayList<>(plan[0]), picks = new ArrayList<>(plan[1]);
+        for (int i = 0; i < plan[0]; i++) google.add(rest.get(plan[cursor++]));
+        for (int i = 0; i < plan[1]; i++) picks.add(rest.get(plan[cursor++]));
+        while (cursor < plan.length) {
+            int index = plan[cursor++];
+            if (index == -1)
+                items.add(new Item(null, "Google", null, google));
+            else if (index == -2)
+                items.add(new Item(null, "Games", null, picks));
+            else
+                items.add(rest.get(index));
         }
-        if (google.size() >= 2) {
-            google.sort(Comparator.comparingInt(it -> googleRank(it.component.getPackageName())));
-            rest.removeAll(google);
-            rest.add(new Item(null, "Google", null, google));
-        }
-        if (games.size() >= 2) {
-            rest.removeAll(games);
-            rest.add(new Item(null, "Games", null, games));
-        }
-        int[] hints = new int[rest.size()];
-        for (int i = 0; i < hints.length; i++) {
-            Item it = rest.get(i);
-            if (it.folder()) {
-                hints[i] = it.name.equals("Google") ? 1700 : 2200;
-                continue;
-            }
-            String pkg = it.component.getPackageName();
-            int role = role(pkg.toLowerCase(Locale.ROOT));
-            if (role == 4 || role == mail)
-                role = -1;
-            if (camera >= 0 && it.style.equals("camera_icon"))
-                role = camera;
-            if (mail >= 0 && pkg.equals(mailApp))
-                role = mail;
-            for (int j = 0; j < 4; j++)
-                if (handlers[j].equals(pkg))
-                    role = j;
-            int score = role >= 0 && role < 4 && handlers[role].equals(pkg) ? 0
-                : pkg.equals("org.mozilla.fenix")                           ? 1
-                : pkg.startsWith("com.samsung.")                            ? 2
-                : pkg.endsWith(".webview.shell")                            ? 99
-                                                                            : 5;
-            int priority = pkg.startsWith("com.samsung.") || pkg.startsWith("com.sec.") ? 0 : 1;
-            hints[i] = role >= 0 ? role * 100 + score : (10 + rank(it)) * 100 + priority;
-        }
-        for (int i : order(hints, columns, dock)) items.add(rest.get(i));
     }
     void restoreLayout() {
         new AlertDialog.Builder(this)
@@ -831,21 +704,50 @@ public final class Home extends Activity {
             .apply();
         surface.layoutScene(false);
     }
+    // Freeze both coordinate spaces while the tile is attached. Panels and
+    // dialogs can disappear synchronously when close() clears their focus.
+    static final class Launch {
+        final Rect bounds;
+        final Bundle options;
+        Launch(Rect bounds, Bundle options) {
+            this.bounds = bounds;
+            this.options = options;
+        }
+    }
+    Launch capture(View tile) {
+        return capture(tile, null, 0, -1);
+    }
+    private Launch capture(View tile, ByteBuffer scene, int count, int slot) {
+        int[] box = new int[6];
+        boolean attached = tile != null && tile.isAttachedToWindow() && tile.isShown();
+        if (attached)
+            tile.getLocationOnScreen(box);
+        int mode = launchPlan(scene, count, slot, attached ? tile.getWidth() : 0,
+            attached ? tile.getHeight() : 0, reduced, prefs.getBoolean("remote_animation", true), box);
+        Rect bounds = new Rect(box[0], box[1], box[2], box[3]);
+        if (traceLoad)
+            android.util.Log.d("GlassyLoad", "launch mode=" + mode + " bounds=" + bounds.toShortString());
+        ActivityOptions options;
+        switch (mode) {
+            case 1: // LAUNCH_REVEAL
+                options = ActivityOptions.makeClipRevealAnimation(tile, box[4], box[5], bounds.width(), bounds.height());
+                break;
+            case 2: // LAUNCH_INSTANT
+                options = ActivityOptions.makeCustomAnimation(this, 0, 0);
+                break;
+            default:
+                return null;
+        }
+        return new Launch(bounds.isEmpty() ? null : bounds, options.toBundle());
+    }
     void safe(Intent intent) {
         safe(intent, null);
     }
-    private void safe(Intent intent, Rect icon) {
+    void safe(Intent intent, Launch origin) {
         try {
-            if (icon == null)
-                startActivity(intent);
-            else {
-                intent.setSourceBounds(icon);
-                boolean motion = !reduced && prefs.getBoolean("remote_animation", true);
-                ActivityOptions options = motion
-                    ? ActivityOptions.makeScaleUpAnimation(surface, icon.left, icon.top, icon.width(), icon.height())
-                    : ActivityOptions.makeCustomAnimation(this, 0, 0);
-                startActivity(intent, options.toBundle());
-            }
+            if (origin != null)
+                intent.setSourceBounds(origin.bounds);
+            startActivity(intent, origin == null ? null : origin.options);
         } catch (ActivityNotFoundException | SecurityException e) {
             Toast.makeText(this, "No available app for this action", Toast.LENGTH_SHORT).show();
         }
@@ -853,8 +755,12 @@ public final class Home extends Activity {
     boolean visible(Item app) {
         return !concealed.contains(app.key);
     }
-    void launch(Item it) { launch(it, null); }
-    private void launch(Item it, Rect icon) {
+    void launchFrom(Item item, View tile) {
+        Launch origin = capture(tile);
+        close();
+        launch(item, origin);
+    }
+    void launch(Item it, Launch icon) {
         if (!visible(it))
             return;
         if (!it.folder() && guard.requires(it)) {
@@ -863,7 +769,7 @@ public final class Home extends Activity {
         }
         open(it, icon);
     }
-    private void open(Item it, Rect icon) {
+    private void open(Item it, Launch icon) {
         if (!visible(it))
             return;
         if (!it.folder() && prefs.getBoolean("suggest", true))
@@ -914,27 +820,30 @@ public final class Home extends Activity {
     }
     void action(int code, int[] match) {
         if (code >= 0) {
-            if (code < items.size())
-                launch(items.get(code), surface.iconBounds(code));
+            if (code < items.size()) {
+                Item item = items.get(code);
+                launch(item, item.folder() ? null : capture(surface, surface.bytes, surface.commandCount, code));
+            }
             return;
         }
         int a = match[0], b = match[1];
         switch (code) {
             case -2:
             case -3: {
+                Launch widget = capture(surface, surface.bytes, surface.commandCount, code);
                 String type = code == -2 ? "ic_clock_adaptive" : "calendar_icon";
                 for (Item it : apps)
                     if (type.equals(it.style)) {
                         if (!visible(it))
                             return;
-                        launch(it);
+                        launch(it, widget);
                         return;
                     }
                 if (code == -2)
-                    safe(new Intent(AlarmClock.ACTION_SHOW_ALARMS));
+                    safe(new Intent(AlarmClock.ACTION_SHOW_ALARMS), widget);
                 else
                     safe(new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("content://com.android.calendar/time/" + System.currentTimeMillis())));
+                        Uri.parse("content://com.android.calendar/time/" + System.currentTimeMillis())), widget);
                 break;
             }
 
@@ -1026,7 +935,8 @@ public final class Home extends Activity {
         b.setMinHeight(dp(46));
         b.setBackground(new RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x337effeb), rounded(0x13ffffff, 15), null));
-        b.setOnClickListener(v -> run.run());
+        if (run != null)
+            b.setOnClickListener(v -> run.run());
         return b;
     }
     void close() {
@@ -1037,13 +947,14 @@ public final class Home extends Activity {
     void edit(boolean enabled) {
         panels.edit(enabled);
     }
-    void row(LinearLayout box, String s, Runnable run) {
+    TextView row(LinearLayout box, String s, Runnable run) {
         TextView v = button(s, run);
         v.setGravity(Gravity.CENTER_VERTICAL);
         v.setPadding(dp(16), 0, dp(16), 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(6);
         box.addView(v, lp);
+        return v;
     }
     void header(LinearLayout box, String heading, String label, Runnable action) {
         LinearLayout bar = new LinearLayout(this);
@@ -1155,9 +1066,7 @@ public final class Home extends Activity {
                 waiting.add(this);
             surface.drawTile(c, item, 0, 0, getWidth(), 1);
             if (themed && item.live && isShown() && hasWindowFocus()) {
-                int period = item.style.equals("ic_clock_adaptive") ? 1000
-                    : item.style.equals("calendar_icon")            ? 60000
-                                                                    : 0;
+                int period = item.livePeriod;
                 if (period > 0)
                     postInvalidateDelayed(period - System.currentTimeMillis() % period);
             }
@@ -1165,9 +1074,11 @@ public final class Home extends Activity {
     }
     final class Library extends BaseAdapter {
         final ArrayList<Item> source, visible = new ArrayList<>();
+        private final Catalog.SearchIndex index;
         boolean rows, forceRows;
         Library(ArrayList<Item> source) {
             this.source = source;
+            index = catalog.new SearchIndex(source, false);
             visible.addAll(source);
         }
         void filter(String value, GridView grid) {
@@ -1178,15 +1089,7 @@ public final class Home extends Activity {
                 grid.setVerticalSpacing(rows ? 0 : dp(8));
                 grid.setSelection(0);
             }
-            visible.clear();
-            for (Item it : source)
-                if (it.filter.contains(q))
-                    visible.add(it);
-            if (!q.isEmpty())
-                visible.sort(Comparator.comparingInt(it
-                    -> it.filter.equals(q)        ? 0
-                        : it.filter.startsWith(q) ? 1
-                                                  : 2));
+            index.find(q, visible);
             notifyDataSetChanged();
         }
         public int getCount() {
@@ -1195,15 +1098,14 @@ public final class Home extends Activity {
         public Item getItem(int i) {
             return visible.get(i);
         }
-        void select(int i, boolean remember) {
+        void select(int i, boolean remember, View row) {
             if (i < 0 || i >= getCount())
                 return;
             // Closing the search field can synchronously clear the filter.
             Item selected = getItem(i);
             if (remember)
                 catalog.remember(selected);
-            close();
-            launch(selected);
+            launchFrom(selected, LibraryShelf.resultIcon(row, selected));
         }
         public long getItemId(int i) {
             return i;
@@ -1242,7 +1144,7 @@ public final class Home extends Activity {
         });
         e.setOnEditorActionListener((v, id, key) -> {
             if (!e.getText().toString().trim().isEmpty())
-                list.select(0, true);
+                list.select(0, true, grid.getFirstVisiblePosition() == 0 ? grid.getChildAt(0) : null);
             return true;
         });
         FrameLayout body = new FrameLayout(this);
@@ -1252,7 +1154,7 @@ public final class Home extends Activity {
         grid.setVerticalSpacing(dp(8));
         grid.setClipToPadding(false);
         grid.setPadding(0, dp(14), 0, dp(12));
-        grid.setOnItemClickListener((p, v, i, id) -> list.select(i, !e.getText().toString().trim().isEmpty()));
+        grid.setOnItemClickListener((p, v, i, id) -> list.select(i, !e.getText().toString().trim().isEmpty(), v));
         grid.setOnItemLongClickListener((p, v, i, id) -> {
             menu(list.getItem(i));
             return true;
@@ -1284,11 +1186,14 @@ public final class Home extends Activity {
                 ShortcutInfo shortcut = list.get(i);
                 if (!shortcut.isEnabled())
                     continue;
-                row(box, shortcut.getShortLabel().toString(), () -> {
+                TextView row = row(box, shortcut.getShortLabel().toString(), null);
+                row.setOnClickListener(v -> {
+                    Launch origin = capture(v);
                     close();
                     Runnable run = () -> {
                         try {
-                            la.startShortcut(shortcut, null, null);
+                            la.startShortcut(shortcut, origin == null ? null : origin.bounds,
+                                origin == null ? null : origin.options);
                         } catch (RuntimeException ex) {
                             Toast.makeText(this, "Shortcut unavailable", Toast.LENGTH_SHORT).show();
                         }

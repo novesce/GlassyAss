@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "find.h"
+#include <stdint.h>
+#include <math.h>
+
+enum find_ime find_touch(struct find_pull *p, struct find_input in) {
+    switch (in.event) {
+    case FIND_DOWN:
+        *p = (struct find_pull){.pointer = in.pointer, .x0 = in.x, .y0 = in.y,
+                                .last_y = in.y, .tracking = true};
+        return FIND_KEEP;
+    case FIND_POINTER_DOWN:
+    case FIND_UP:
+    case FIND_CANCEL:
+        p->tracking = false;
+        return FIND_KEEP;
+    case FIND_MOVE:
+        if (!p->tracking || p->pointer != in.pointer)
+            return FIND_KEEP;
+        break;
+    default:
+        return FIND_KEEP;
+    }
+
+    float delta = in.y - p->last_y;
+    p->last_y = in.y;
+    // Sample before ScrollView consumes this MOVE. Returning through the
+    // list earns no pull distance, even on the MOVE that reaches the top.
+    p->pull = in.can_up ? 0 : fmaxf(0, p->pull + delta);
+    if (!p->dragging) {
+        float travel = fabsf(in.y - p->y0);
+        if (travel <= in.slop || travel <= fabsf(in.x - p->x0))
+            return FIND_KEEP;
+        p->dragging = true;
+    }
+    if (!in.focused)
+        return FIND_KEEP;
+    if (p->pull > 0) {
+        if (p->pull < 2 * in.slop)
+            return FIND_KEEP;
+        p->tracking = false;
+        return FIND_SHOW;
+    }
+    if (!p->hidden && (delta > 0 || in.can_down || in.has_text)) {
+        p->hidden = true;
+        return FIND_HIDE;
+    }
+    return FIND_KEEP;
+}
+
+static int max(int a, int b) { return a > b ? a : b; }
+
+struct find_grid find_grid(int columns, int cell, int icon, int width, int height, bool tablet, float d) {
+    int count = columns > 4 ? 4 : max(1, columns);
+    int pitch = cell > 0 ? cell : (int)roundf(86 * d);
+    int size = icon > 0 ? icon : (int)roundf(56 * d);
+    bool rail = width > height && !tablet;
+    // Home.dp rounds positive dimensions. The field gap alone truncates.
+    return (struct find_grid){
+        .columns = count, .pitch = pitch, .icon = size,
+        .top = (int)roundf((rail ? 10 : 20) * d), .cell_top = (pitch - size) / 2,
+        .gap = (int)(8 * d), .label_width = max(1, count * pitch / 2 - (int)roundf(38 * d)),
+        .chip_gap = (int)roundf(12 * d), .hit_gap = (int)roundf(4 * d), .hit_end = (int)roundf(54 * d)
+    };
+}
+
+struct find_margins find_margins(const struct find_grid *g, struct find_bounds b) {
+    int width = b.width > 0 ? b.width : b.surface_width;
+    int side = (width - b.left - b.right - g->columns * g->pitch) / 2;
+    // The list stays put. Only the field widens as the keyboard rises
+    // above the navigation inset, respecting PanelHost's existing padding.
+    int ime = max(b.padding_bottom, b.inset_bottom);
+    int lift = max(0, ime - b.surface_bottom);
+    int shrink = (int)((long long)g->gap * lift / max(1, ime));
+    return (struct find_margins){max(0, side - g->gap), max(g->gap, side - shrink)};
+}
+
+int find_hit(const struct find_grid *g, int width, int padding, float text_width) {
+    int start = padding + g->hit_gap + (int)text_width;
+    return start < width - g->hit_end ? start : -1;
+}
+
+// The keyboard can leave less room than the heading and one result.
+// Keep the first icon centered if even the row's padding cannot fit.
+int find_focus(int height, int row_top, int row_height) {
+    if (height <= 0 || row_height <= 0 || (int64_t)row_top + row_height <= height)
+        return 0;
+    int64_t offset = (int64_t)row_top + (row_height - height) / 2;
+    return offset > INT32_MAX ? INT32_MAX : max(0, (int)offset);
+}
+
+int find_chip(struct find_history *h, const struct find_grid *g, int width) {
+    if (!h->rows || h->used + g->chip_gap + width > g->columns * g->pitch) {
+        if (h->rows == 2)
+            return -1;
+        ++h->rows;
+        h->used = 0;
+    }
+    int gap = h->used ? g->chip_gap : 0;
+    h->used += width + gap;
+    return gap;
+}
+
+struct find_arrival find_arrival(int position, float fraction) {
+    // OvershootInterpolator(.5). Only alpha is clamped, so the row
+    // travels slightly past its final baseline before settling back.
+    float u = fraction - 1;
+    float t = u * u * (1.5f * u + .5f) + 1;
+    float alpha = fminf(1, fmaxf(0, (t - .3f) / .7f));
+    return (struct find_arrival){alpha, 50 * (t - 1), 50 * (position % 5)};
+}

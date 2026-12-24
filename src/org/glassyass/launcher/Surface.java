@@ -62,28 +62,12 @@ final class Surface extends View {
     private final android.util.SparseArray<GlassPane> folderGlass = new android.util.SparseArray<>();
     private final RectF folderBounds = new RectF();
     private Home.Item sourceFolder;
-    private int commandCount;
+    int commandCount;
     private int removeTarget = -1;
     private Home.Item pressedItem;
     // Match the on-screen command so the badge moves with its page.
     private int removeAt(float x, float y) {
-        if (!host.panels.editing())
-            return -1;
-        for (int j = 0; j < commandCount * 8; j += 8) {
-            int kind = (int) list.get(j);
-            if (kind != 1 && kind != 3 && kind != 4)
-                continue;
-            float dx = x - list.get(j + 2), dy = y - list.get(j + 3);
-            float r = (kind == 1 ? list.get(j + 4) : iconSize) * .235f;
-            if (dx * dx + dy * dy > r * r)
-                continue;
-            int i = (int) list.get(j + 1);
-            if (kind != 1)
-                return i; // OPEN_CLOCK (-2), OPEN_MONTH (-3)
-            if (list.get(j + 7) == 0 && i >= 0 && i < host.items.size() && !host.items.get(i).folder())
-                return i;
-        }
-        return -1;
+        return host.panels.editing() ? Home.badgeAt(host.ptr, bytes, commandCount, x, y) : -1;
     }
     void removeBadge(Canvas c, float x, float y, float w, long time) {
         float alpha = time >= 0 ? Math.max(0, Math.min(1, (time - 50) / 150f)) : 1;
@@ -551,32 +535,16 @@ final class Surface extends View {
         event(7, slot, 0, 0);
         postDelayed(clearLocation, 1800);
     }
-    Rect iconBounds(int slot) {
-        for (int j = 0; j < commandCount * 8; j += 8) {
-            if (list.get(j) != 1 || list.get(j + 1) != slot)
-                continue;
-            int x = Math.round(list.get(j + 2)), y = Math.round(list.get(j + 3));
-            int edge = Math.round(list.get(j + 4));
-            if (edge > 0 && x >= 0 && y >= 0 && x + edge <= getWidth() && y + edge <= getHeight())
-                return new Rect(x, y, x + edge, y + edge);
-        }
-        return null;
-    }
     void event(int type, float x, float y, long time) {
         int action = Home.touch(host.ptr, type, x, y, time, pair);
         if (type == 2 && action == -7 && host.panels.editing() && pair[0] >= 0
             && pair[0] < host.items.size() && host.items.get(pair[0]).folder())
             action = pair[0];
         if (action >= 0 && action < host.items.size() && host.items.get(action).folder()) {
-            sourceFolder = host.items.get(action);
-            for (int i = 0; i < commandCount; i++) {
-                int j = i * 8;
-                if (list.get(j) == 1 && list.get(j + 1) == action) {
-                    float l = list.get(j + 2), t = list.get(j + 3);
-                    folderBounds.set(l, t, l + iconSize, t + iconSize);
-                    break;
-                }
-            }
+            int[] box = new int[6];
+            Home.launchPlan(bytes, commandCount, action, getWidth(), getHeight(), false, true, box);
+            folderBounds.set(box[0], box[1], box[2], box[3]);
+            sourceFolder = folderBounds.isEmpty() ? null : host.items.get(action);
         } else if (type == 0)
             sourceFolder = null;
         if (action != -1)

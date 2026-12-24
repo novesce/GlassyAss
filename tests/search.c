@@ -138,10 +138,28 @@ static void differential(void) {
     }
 }
 
+static void large_library(void) {
+    enum { N = 1000, WIDTH = 80 };
+    uint16_t text[N * WIDTH] = {0}, q[WIDTH] = {0};
+    int32_t ends[N], order[N];
+    for (int i = 0; i < N; ++i) {
+        ends[i] = (i + 1) * WIDTH;
+        if (i % 2 == 0)
+            text[i * WIDTH] = 1;
+    }
+    struct search_batch b = {N, text, N * WIDTH, ends, NULL, NULL};
+    assert(search_rank(b, q, WIDTH - 1, 0, order) == N);
+    for (int i = 0; i < N / 2; ++i) {
+        assert(order[i] == i * 2 + 1);
+        assert(order[i + N / 2] == i * 2);
+    }
+}
+
 int main(void) {
     suggestions();
     matching();
     boundaries();
     differential();
+    large_library();
     return 0;
 }

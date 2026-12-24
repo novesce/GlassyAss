@@ -53,6 +53,17 @@ struct home {
     float travel, last_x, residue;
     const unsigned char *folders;
 };
+// The settings preview uses the same constrained icon and caption sizes
+// and page effects as the full-size workspace.
+struct cell_metrics {
+    int icon, label;
+};
+struct cell_metrics cell_metrics(int short_edge, int pitch, float density, bool compact,
+                                 int percent, bool fixed, bool hidden);
+struct page_effect {
+    float scale, alpha, angle;
+};
+struct page_effect page_effect(int effect, float phase);
 struct library_grid {
     int cols, side, gap, span, icon, mini;
 };

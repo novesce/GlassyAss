@@ -535,17 +535,17 @@ final class SettingsHub {
         block.addView(slider, -1, dp(48));
         Configuration config = h.getResources().getConfiguration();
         boolean compact = config.smallestScreenWidthDp < 500 && config.screenWidthDp < 600
-            && config.orientation != Configuration.ORIENTATION_LANDSCAPE;
-        int base = (int) (Math.min(h.surface.getWidth(), h.surface.getHeight()) * (compact ? .153f : .10f));
+            && h.surface.getWidth() <= h.surface.getHeight();
+        int shortEdge = Math.min(h.surface.getWidth(), h.surface.getHeight());
+        int[] sizes = new int[2];
         Runnable update = () -> {
             int percent = 80 + slider.getProgress();
-            int edge = (int) (base * (percent / 100f));
-            sample.getLayoutParams().width = sample.getLayoutParams().height = edge;
+            SettingsPreview.metrics(sizes, shortEdge, pitch, h.density, compact, percent,
+                !flexible.isChecked(), hide.isChecked());
+            sample.getLayoutParams().width = sample.getLayoutParams().height = sizes[0];
             sample.requestLayout();
             caption.setVisibility(hide.isChecked() ? View.GONE : View.VISIBLE);
-            float gap = (pitch - (flexible.isChecked() ? edge : base)) * .5f;
-            caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
-                Math.max(1, (int) (gap * (compact ? .7f : .5f))));
+            caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sizes[1]);
             value.setText(percent + "%");
         };
         hide.setOnCheckedChangeListener((v, checked) -> {

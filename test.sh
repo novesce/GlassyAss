@@ -11,19 +11,25 @@ if [[ $# -gt 0 && $1 == --sanitize ]]; then
 fi
 gcc "${flags[@]}" native/{home,panels,indicator,icon,workspace,art,launcher_glass,mobile,glass/software_glass}.c tests/core.c -pthread -lm -o build/test
 build/test
+for suite in shelf launch preview; do
+    gcc "${flags[@]}" native/{home,indicator,panels}.c "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
+    "build/test-$suite"
+done
 gcc "${flags[@]}" native/indicator.c tests/indicator.c -lm -o build/test-indicator
 build/test-indicator
 gcc "${flags[@]}" native/{art,launcher_glass,mobile,glass/software_glass}.c tests/launcher_glass.c -pthread -lm -o build/test-glass
 build/test-glass
 gcc "${flags[@]}" native/{workspace,calculator}.c tests/calculator.c -lm -o build/test-calculator
 build/test-calculator
+gcc "${flags[@]}" native/{workspace,roles}.c tests/roles.c -lm -o build/test-roles
+build/test-roles
 gcc "${flags[@]}" native/{art,launcher_glass,mobile,glass/software_glass}.c tests/blur.c -pthread -lm -o build/test-blur
 build/test-blur
 gcc "${flags[@]}" native/mobile.c tests/scratch.c -pthread -o build/test-scratch
 build/test-scratch
 gcc "${flags[@]}" native/{scene_cache,icon_cache}.c tests/scene_cache.c -o build/test-scene-cache
 build/test-scene-cache
-for suite in search folder widgets icon_cache; do
+for suite in cards find toggle panels search folder widgets icon_cache; do
     gcc "${flags[@]}" "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
     "build/test-$suite"
 done

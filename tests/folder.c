@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "folder.h"
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 
 static struct folder_grid grid(int count) {
@@ -18,6 +19,113 @@ static void layout(void) {
     assert(folder_first_dot(&g, 25) == 18);
     g = folder_grid(0, false, -80, -1, 0, 0, 8, 56, 64, 12, 9);
     assert(g.height == 64 && g.width == 1 && g.rows == 1 && g.dots == 1);
+}
+
+static void positioning(void) {
+    struct folder_grid g = grid(9);
+    assert(folder_icon_side(&g, 64, 4, 22) == 64);
+    assert(folder_icon_side(&g, 96, 4, 22) == 78);
+    g.width = 117;
+    assert(folder_icon_side(&g, 96, 4, 22) == 29);
+    g.width = 1;
+    assert(folder_icon_side(&g, 96, 4, 22) == 1);
+
+    struct folder_position p = folder_position(801, 30, 740, 50, 320, 36);
+    assert(p.title == 90 && p.panel == 210 && p.exit == 530);
+    p = folder_position(801, 30, 440, 50, 320, 36);
+    assert(p.title == 27 && p.panel == 84 && p.exit == 404);
+    p = folder_position(320, 18, 302, 50, 320, 36);
+    assert(p.title == 0 && p.panel == 50 && p.exit == 370);
+}
+
+static void viewports(void) {
+    struct folder_grid g = grid(90);
+    for (int width = 1; width <= 320; ++width) {
+        g.width = width;
+        for (int x = 0; x <= 10 * width; ++x) {
+            struct folder_view v = folder_view(&g, x);
+            int page = (x + (width - 1) / 2) / width;
+            int dot = x / width + (x % width > .9f * width);
+            assert(v.page == (page < 10 ? page : 9));
+            assert(v.selected == (dot < 10 ? dot : 9));
+            assert(v.first == (v.page ? v.page - 1 : 0));
+            assert(v.limit == (v.page < 9 ? v.page + 2 : 10));
+        }
+    }
+    g.dots = 3;
+    struct folder_view v = folder_view(&g, 5 * 320 + 288);
+    assert(v.page == 6 && v.selected == 5 && v.first_dot == 5);
+    assert(folder_view(&g, 5 * 320 + 289).selected == 6);
+    assert(folder_view(&g, -1).page == 0);
+    assert(folder_snap(&g, -1, 0, -1).pixel == 0);
+    assert(folder_snap(&g, 12, 0, -1).pixel == 2880);
+    assert(folder_snap(&g, 0, -1, -1).duration == 270);
+    assert(folder_snap(&g, 9, 2880, -1).duration == 750);
+    assert(folder_snap(&g, 9, 2881, -1).duration == 270);
+    assert(folder_snap(&g, 3, 2881, 420).duration == 420);
+    g = grid(0);
+    v = folder_view(&g, 100);
+    assert(!v.first && v.limit == 1 && !v.page && !v.selected);
+}
+
+static void animation(void) {
+    struct folder_panel panel = {
+        .width = 300, .height = 240, .grid_top = 16,
+        .home_x = 10, .home_y = 30, .panel_x = 60, .panel_y = 70,
+        .left = 4, .top = 12, .source_width = 60, .source_height = 60,
+        .translation_x = 7.5f, .translation_y = -5, .unit = 1
+    };
+    struct folder_tile tiles[FOLDER_MINIS] = {
+        [0] = {8, 0, 10, 4, 48, 48},
+        [4] = {8, 60, 10, 4, 48, 48}, // Second row, first column on a wide page.
+        [8] = {8, 120, 10, 4, 48, 48}
+    };
+    struct folder_animation a = folder_animation(panel, tiles);
+    assert(a.panel.x == -38.5f && a.panel.y == -33);
+    assert(a.panel.sx == .2f && a.panel.sy == .25f && a.radius == 75);
+    assert(fabsf(a.tiles[0].x - 20.5f) < .0001f && fabsf(a.tiles[0].y - 6) < .0001f);
+    assert(fabsf(a.tiles[4].x - 108) < .0001f && fabsf(a.tiles[4].y - 16) < .0001f);
+    assert(fabsf(a.tiles[8].x - 195.5f) < .0001f && fabsf(a.tiles[8].y - 26) < .0001f);
+    assert(fabsf(a.tiles[8].sx * a.panel.sx * 48 - 16) < .0001f);
+    assert(fabsf(a.tiles[8].sy * a.panel.sy * 48 - 16) < .0001f);
+    assert(a.tiles[3].sx == 0 && a.tiles[3].sy == 0);
+    assert(folder_radius(75, 30, .5f, true, 0) == 52.5f);
+    assert(folder_radius(75, 30, .5f, true, 1) == 30);
+    assert(folder_radius(75, 30, .5f, false, .5f) == 63.75f);
+    assert(folder_radius(75, 30, .5f, false, 1) == 75);
+}
+
+static void sampling(void) {
+    struct folder_drag d = {.grid = grid(91)};
+    d.grid.dots = 3;
+    struct folder_bounds b = {
+        .box_left = 10, .box_top = 20, .panel_left = 5, .panel_top = 80,
+        .panel_height = 340, .title_top = 30, .grid_top = 16,
+        .dots_top = 320, .dots_bottom = 332, .dot_left = 144, .pitch = 9, .first_dot = 4,
+        .exit_left = 5, .exit_top = 420, .exit_right = 321, .exit_bottom = 456
+    };
+    folder_start(&d, 91, 5, 45);
+    struct folder_hit h = folder_sample(&d, FOLDER_MOVE, 15, 50, &b);
+    assert(h.inside && h.x == 0 && h.y == -66 && h.dot == -1);
+    assert(!folder_sample(&d, FOLDER_MOVE, 15, 49, &b).inside);
+    assert(!folder_sample(&d, FOLDER_MOVE, 331, 50, &b).inside);
+    assert(folder_sample(&d, FOLDER_MOVE, 158.99f, 420, &b).dot == -1);
+    assert(folder_sample(&d, FOLDER_MOVE, 159, 420, &b).dot == 4);
+    assert(folder_sample(&d, FOLDER_MOVE, 167.99f, 420, &b).dot == 4);
+    assert(folder_sample(&d, FOLDER_MOVE, 168, 420, &b).dot == 5);
+    assert(folder_sample(&d, FOLDER_MOVE, 186, 420, &b).dot == -1);
+    assert(folder_sample(&d, FOLDER_MOVE, 170, 432, &b).dot == -1);
+    assert(folder_sample(&d, FOLDER_MOVE, 177, 420, &b).dot == 6);
+    b.first_dot++;
+    assert(folder_sample(&d, FOLDER_ALARM, 0, 0, &b).dot == 7);
+    b.pitch = 0;
+    assert(folder_sample(&d, FOLDER_ALARM, 0, 0, &b).dot == -1);
+    assert(!folder_sample(&d, FOLDER_MOVE, 15, 440, &b).strip);
+    assert(!folder_sample(&d, FOLDER_DROP, 15, 476, &b).strip);
+    h = folder_sample(&d, FOLDER_DROP, 15, 440, &b);
+    assert(!h.inside && h.strip);
+    struct folder_effect r = folder_step(&d, FOLDER_DROP, h);
+    assert((r.actions & FOLDER_COMMIT) && r.rank == -1);
 }
 
 static void hover(void) {
@@ -126,12 +234,26 @@ static void placements(void) {
     assert(out[18 * 4 + 3] == -2);
     folder_moves(&g, 1, 0, 0, 17, true, true, out);
     assert(out[38] == -1 && out[39] == -1);
+    int32_t sizes[FOLDER_WORDS / 2] = {0};
+    sizes[18] = 99;
+    sizes[19] = 101;
+    sizes[20] = 100;
+    folder_preview(&g, 1, 0, 0, 17, true, true, sizes, out);
+    assert(out[2] == 0 && out[38] == 1);
+    assert(out[36] == 2 * 99 - 316 && out[37] == 202 && out[39] == -1);
+    assert(out[40] == -100);
+    folder_preview(&g, 1, 0, 17, -1, false, false, sizes, out);
+    assert(out[2] == 1 && out[36] == 0 && out[37] == 0);
     g = folder_grid(48, true, 500, 500, 100, 100, 8, 56, 64, 12, 9);
     assert(folder_moves(&g, 1, 47, 47, 0, true, false, out) == FOLDER_WORDS);
 }
 
 int main(void) {
     layout();
+    positioning();
+    viewports();
+    animation();
+    sampling();
     hover();
     paging();
     exit_drag();

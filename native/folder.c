@@ -22,9 +22,97 @@ int folder_first_dot(const struct folder_grid *g, int page) {
     return max_i(0, min_i(g->pages - g->dots, page - g->dots / 2));
 }
 
+int folder_icon_side(const struct folder_grid *g, int icon, int gutter, int label) {
+    int width = (g->width - 2 * g->pad) / g->columns - gutter;
+    return max_i(1, min_i(icon, min_i(width, g->height / g->rows - label)));
+}
+
+struct folder_position folder_position(int root, int top, int height, int title, int panel, int exit) {
+    int center = (root - panel) / 2 - top;
+    int y = max_i(title, min_i(height - panel - exit, center));
+    int name = max_i(0, min_i(y - title, (y - top) / 2));
+    return (struct folder_position){name, y, y + panel};
+}
+
+struct folder_view folder_view(const struct folder_grid *g, int pixel) {
+    // Switch the page just past halfway, but keep its preceding dot until
+    // the integer part of the indicator's half-step target advances.
+    int x = max_i(0, pixel);
+    int base = x / g->width, offset = x % g->width;
+    int page = min_i(g->pages - 1, base + (offset > g->width / 2));
+    int dot = min_i(g->pages - 1, base + (offset > .9f * g->width));
+    return (struct folder_view){page, max_i(0, page - 1), min_i(g->pages, page + 2),
+                                folder_first_dot(g, page), dot};
+}
+
+struct folder_snap folder_snap(const struct folder_grid *g, int page, int shown, int duration) {
+    int target = max_i(0, min_i(g->pages - 1, page));
+    if (duration < 0)
+        duration = shown < 0 || shown > (g->pages - 1) * g->width ? 270 : 750;
+    return (struct folder_snap){target * g->width, duration};
+}
+
+struct folder_animation folder_animation(struct folder_panel p,
+                                         const struct folder_tile tiles[FOLDER_MINIS]) {
+    struct folder_animation a = {0};
+    if (p.width <= 0 || p.height <= 0) return a;
+    // Preserve the live transform when reopening during an unfinished exit.
+    a.panel = (struct folder_transform){
+        p.left + p.home_x - p.panel_x + p.translation_x,
+        p.top + p.home_y - p.panel_y + p.translation_y,
+        p.source_width / p.width, p.source_height / p.height};
+    a.radius = p.width * .25f;
+    // Home always displays a 3x3 miniature, even for four-column folders.
+    // Scale independently on each axis to undo the parent aspect ratio.
+    float mini = (1 - .2f * p.unit) / 3;
+    float pitch = mini + .025f * p.unit;
+    float center = .075f * p.unit + mini / 2;
+    for (int i = 0; i < FOLDER_MINIS; ++i) {
+        struct folder_tile t = tiles[i];
+        if (t.width <= 0 || t.height <= 0) continue;
+        float cx = (center + (i % 3) * pitch) * p.width;
+        float cy = (center + (i / 3) * pitch) * p.height;
+        a.tiles[i] = (struct folder_transform){
+            cx - t.column_left - t.left - t.width / 2.f,
+            cy - p.grid_top - t.row_top - t.top - t.height / 2.f,
+            mini * p.width / t.width, mini * p.height / t.height};
+    }
+    return a;
+}
+
+float folder_radius(float small, float large, float initial, bool open, float fraction) {
+    float t = initial + ((open ? 1.f : 0.f) - initial) * fraction;
+    return small + (large - small) * t;
+}
+
 void folder_start(struct folder_drag *d, int count, int page, int origin) {
     *d = (struct folder_drag){.grid = d->grid, .count = count, .page = page,
         .origin = origin, .gap = origin, .hover = -1, .phase = FD_TRACK};
+}
+
+struct folder_hit folder_sample(struct folder_drag *d, enum folder_event event,
+                                float x, float y, const struct folder_bounds *b) {
+    const struct folder_grid *g = &d->grid;
+    bool strip = false;
+    if (event == FOLDER_MOVE || event == FOLDER_DROP) {
+        x -= b->box_left;
+        y -= b->box_top;
+        strip = event == FOLDER_DROP && x >= b->exit_left && x < b->exit_right &&
+                y >= b->exit_top && y < b->exit_bottom;
+        d->x = x - b->panel_left;
+        d->y = y - b->panel_top;
+    }
+    bool inside = d->x >= 0 && d->x < g->width &&
+                  d->y >= b->title_top - b->panel_top && d->y < b->panel_height;
+    int dot = -1;
+    // The LTR strip consists of contiguous equal-width hit targets. A
+    // rebuilt strip has no targets until its first child has been laid out.
+    if (inside && g->pages > 1 && b->pitch > 0 && d->y >= b->dots_top &&
+        d->y < b->dots_bottom && d->x >= b->dot_left) {
+        int i = ((int)d->x - b->dot_left) / b->pitch;
+        if (i < g->dots) dot = b->first_dot + i;
+    }
+    return (struct folder_hit){d->x, d->y - b->grid_top, dot, inside, strip};
 }
 
 static int cell(float offset, int span, int cells) {
@@ -176,6 +264,20 @@ int folder_moves(const struct folder_grid *g, int current, int origin, int gap,
         out[n++] = dy;
         out[n++] = dp;
         out[n++] = delay;
+    }
+    return n;
+}
+
+int folder_preview(const struct folder_grid *g, int current, int origin, int gap,
+                   int target, bool animate, bool reduced, const int32_t sizes[FOLDER_WORDS / 2],
+                   int32_t out[FOLDER_WORDS]) {
+    int n = folder_moves(g, current, origin, gap, target, animate, reduced, out);
+    int rank = max_i(0, current - 1) * g->size;
+    for (int i = 0; i < n; i += FOLDER_STRIDE, ++rank) {
+        out[i] = out[i] * sizes[0] + out[i + 2] * g->width;
+        out[i + 1] *= sizes[1];
+        out[i + 2] = rank != origin || target < 0;
+        sizes += 2;
     }
     return n;
 }

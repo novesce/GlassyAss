@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import java.nio.ByteBuffer;
 import java.util.*;
 
 final class LibraryShelf extends ScrollView {
@@ -111,11 +112,11 @@ final class LibraryShelf extends ScrollView {
         return t;
     }
 
-    private void launch(Item app) {
-        if (h.visible(app)) {
-            h.close();
-            h.launch(app);
-        }
+    static View resultIcon(View row, Item item) {
+        if (!(row instanceof Result))
+            return null;
+        Home.Tile icon = ((Result) row).image;
+        return icon.item == item ? icon : null;
     }
 
     private Home.Tile tile(Item app) {
@@ -179,9 +180,10 @@ final class LibraryShelf extends ScrollView {
                     lp.topMargin = pad;
                 else
                     lp.bottomMargin = pad;
-                cell.addView(tile(app), lp);
+                Home.Tile iconView = tile(app);
+                cell.addView(iconView, lp);
                 cell.setContentDescription(app.name);
-                cell.setOnClickListener(v -> launch(app));
+                cell.setOnClickListener(v -> h.launchFrom(app, iconView));
                 cell.setOnLongClickListener(v -> {
                     if (h.visible(app))
                         h.menu(app);
@@ -269,7 +271,7 @@ final class LibraryShelf extends ScrollView {
                         if (item == null)
                             closeCategory();
                         else
-                            launch(item);
+                            h.launchFrom(item, image);
                     });
                     cell.setOnLongClickListener(item == null ? null : v -> {
                         if (h.visible(item))
@@ -522,7 +524,8 @@ final class LibraryShelf extends ScrollView {
         hint.setCompoundDrawablePadding(h.dp(9));
         hint.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         bar.addView(hint, new FrameLayout.LayoutParams(-2, -1, Gravity.START));
-        hint.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> positionHint(mode.getAlpha()));
+        hint.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) ->
+            positionHint(listing, 0, mode.getAlpha(), body.getAlpha(), field.getLayoutParams().width));
         // A 16dp clear glyph, inset 12dp, inside a full-height hit area.
         View clear = new View(h) {
             private final Path shape = new Path();
@@ -619,10 +622,15 @@ final class LibraryShelf extends ScrollView {
         });
     }
 
-    private void positionHint(float t) {
-        float center = span / 2 - hint.getWidth() / 2;
-        float x = center + (h.dp(12) - center) * t;
-        hint.setTranslationX(hint.getLayoutDirection() == LAYOUT_DIRECTION_RTL ? -x : x);
+    private static native int searchFrame(float[] out, boolean list, float progress, float mode,
+        float body, int initial, int span, int cancel, int hint, int inset, boolean rtl);
+    private final float[] search = new float[3]; // Cancel alpha, results alpha, hint translation.
+
+    private int positionHint(boolean list, float progress, float from, float opacity, int initial) {
+        int width = searchFrame(search, list, progress, from, opacity, initial, span, cancelWidth,
+            hint.getWidth(), h.dp(12), hint.getLayoutDirection() == LAYOUT_DIRECTION_RTL);
+        hint.setTranslationX(search[2]);
+        return width;
     }
 
     private void setList(boolean list, boolean typing) {
@@ -655,23 +663,19 @@ final class LibraryShelf extends ScrollView {
         body.setImportantForAccessibility(list ? IMPORTANT_FOR_ACCESSIBILITY_AUTO
                                               : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         int initial = field.getLayoutParams().width;
-        int delta = span - (list ? cancelWidth : 0) - initial;
         searchAnimation = ValueAnimator.ofFloat(0, 1);
         searchAnimation.setDuration(h.reduced ? 0 : 300);
         searchAnimation.addUpdateListener(a -> {
-            float u = (float) a.getAnimatedValue();
-            float t = from + ((list ? 1 : 0) - from) * u;
-            mode.setAlpha(t);
-            positionHint(t);
-            float fade = opacity + ((list ? 1 : 0) - opacity) * u;
-            body.setAlpha(fade);
-            setAlpha(1 - fade);
-            int width = initial + (int) (delta * u);
+            float progress = a.getAnimatedFraction();
+            int width = positionHint(list, progress, from, opacity, initial);
+            mode.setAlpha(search[0]);
+            body.setAlpha(search[1]);
+            setAlpha(1 - search[1]);
             if (field.getLayoutParams().width != width) {
                 field.getLayoutParams().width = width;
                 field.requestLayout();
             }
-            if (a.getAnimatedFraction() >= 1) {
+            if (progress >= 1) {
                 searchAnimation = null;
                 if (list) {
                     scrollTo(0, 0);
@@ -689,15 +693,26 @@ final class LibraryShelf extends ScrollView {
         searchAnimation.start();
     }
 
+    // Protocol shared with native/shelf.h. Only child scroll queries need
+    // a copy of the current anchor on the Java side.
+    private static final int NONE = 0, BLOCK = 1, GROUPS = 2, LIST = 3;
+    private static final int TRACK = -1, PASS = 0, CANCEL_CHILD = 2, TRANSLATE = 4,
+        PREVIEW = 8, RELEASE = 16, SPRING = 32, OPEN = 64;
+    private static native int edgeBytes();
+    private static native void resetPull(ByteBuffer state);
+    private static native int edgeTouch(ByteBuffer state, float[] out, int action, int target,
+        float x, float y, boolean canScroll, boolean reduced, int slop, int pullDistance, float opacity);
+    private static native float rebound(ByteBuffer state, boolean attached);
+
     // The same signed displacement applies to the grouped grid, A–Z and
     // expanded categories. Only the top edge of the grouped grid previews A–Z.
     private final class EdgeFrame extends FrameLayout {
         private final ListView panel;
         private View scroll;
-        private float downX, anchor, shift, releaseShift;
-        private long released;
-        private int edge;
-        private boolean consumed, scrolled;
+        private float childY;
+        private final ByteBuffer state = ByteBuffer.allocateDirect(edgeBytes());
+        private final float[] effect = new float[2]; // Displacement and preview alpha.
+        private final int pullDistance = h.dp(100);
 
         EdgeFrame(ListView panel) {
             super(LibraryShelf.this.h);
@@ -730,8 +745,7 @@ final class LibraryShelf extends ScrollView {
             }
         }
 
-        private View scrollTarget(MotionEvent event) {
-            float x = event.getX(), y = event.getY();
+        private View scrollTarget(float x, float y) {
             if (panel != null) {
                 return x >= panel.getX() && x < panel.getX() + panel.getWidth()
                     && y >= panel.getY() && y < panel.getY() + panel.getHeight() ? panel : null;
@@ -749,7 +763,6 @@ final class LibraryShelf extends ScrollView {
         }
 
         private void translate(float amount) {
-            shift = amount;
             if (h.reduced)
                 return;
             if (panel != null) {
@@ -768,44 +781,18 @@ final class LibraryShelf extends ScrollView {
 
         private final Runnable spring = new Runnable() {
             @Override public void run() {
-                float seconds = (System.nanoTime() - released) * 1e-9f;
-                float value = releaseShift * Home.pullReturn(seconds);
-                if (Math.abs(value) < .5f || !isAttachedToWindow()) {
-                    translate(0);
-                    return;
-                }
+                float value = rebound(state, isAttachedToWindow());
                 translate(value);
-                postOnAnimation(this);
+                if (value != 0)
+                    postOnAnimation(this);
             }
         };
 
         private void resetEdge() {
             removeCallbacks(spring);
+            resetPull(state);
             translate(0);
             scroll = null;
-            edge = 0;
-        }
-
-        private void release(boolean commit) {
-            boolean grouped = scroll == LibraryShelf.this;
-            // Returning to the top from lower rows is still a scroll. A new
-            // pull starting at the top can deliberately reveal the index.
-            boolean enter = grouped && !scrolled && commit && shift > 0 && body.getAlpha() > 0;
-            scroll = null;
-            edge = 0;
-            consumed = true;
-            removeCallbacks(spring);
-            if (h.reduced || Math.abs(shift) < .5f) {
-                translate(0);
-            } else {
-                releaseShift = shift;
-                released = System.nanoTime();
-                postOnAnimation(spring);
-            }
-            if (enter && field.requestFocus())
-                setList(true, true);
-            else if (grouped)
-                preview(0);
         }
 
         private void cancelChild(MotionEvent event) {
@@ -819,60 +806,42 @@ final class LibraryShelf extends ScrollView {
         public boolean dispatchTouchEvent(MotionEvent event) {
             int action = event.getActionMasked();
             float x = event.getX(), y = event.getY();
+            int target = NONE;
             if (action == MotionEvent.ACTION_DOWN) {
                 // A fading layer must never deliver a tap to the app below.
-                consumed = closingCategory || (panel == null && (category != null
+                boolean blocked = closingCategory || (panel == null && (category != null
                     || (!listing && body.getVisibility() == VISIBLE && y >= bar.getBottom())));
-                if (consumed)
-                    return true;
-                downX = x;
-                anchor = y;
-                scrolled = false;
-                edge = 0;
-                scroll = scrollTarget(event);
+                scroll = blocked ? null : scrollTarget(x, y);
+                if (blocked)
+                    target = BLOCK;
+                else if (scroll != null)
+                    target = scroll == LibraryShelf.this ? GROUPS : LIST;
             }
-            if (consumed)
-                return true;
-            if (scroll == null)
+            boolean canScroll = action == MotionEvent.ACTION_MOVE && scroll != null && y != childY
+                && scroll.canScrollVertically(y > childY ? -1 : 1);
+            int actions = edgeTouch(state, effect, action, target, x, y, canScroll, h.reduced,
+                slop, pullDistance, action == MotionEvent.ACTION_UP ? body.getAlpha() : 0);
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+                scroll = null;
+            if (actions == TRACK)
+                childY = y;
+            if (actions <= PASS)
                 return super.dispatchTouchEvent(event);
-            if (action == MotionEvent.ACTION_POINTER_DOWN) {
-                if (edge == 0)
-                    cancelChild(event);
-                release(false);
-                return true;
-            }
-            if (action == MotionEvent.ACTION_MOVE) {
-                if (edge == 0) {
-                    float dy = y - anchor;
-                    if (!scrolled && (Math.abs(dy) <= slop || Math.abs(dy) <= Math.abs(x - downX)))
-                        return super.dispatchTouchEvent(event);
-                    int direction = dy > 0 ? 1 : -1;
-                    if (dy == 0 || scroll.canScrollVertically(-direction)) {
-                        // Leave ordinary scroll and fling entirely with the child.
-                        // Rebase so reaching an edge costs no second touch slop.
-                        scrolled = true;
-                        anchor = y;
-                        return super.dispatchTouchEvent(event);
-                    }
-                    cancelChild(event);
-                    removeCallbacks(spring);
-                    edge = direction;
-                    anchor += (scrolled ? 0 : direction * slop) - 2 * shift;
-                }
-                float offset = (y - anchor) * .5f;
-                translate(edge > 0 ? Math.max(0, offset) : Math.min(0, offset));
-                if (scroll == LibraryShelf.this && !scrolled && edge > 0)
-                    preview(Home.pull(shift / h.dp(100)));
-                return true;
-            }
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                if (edge != 0) {
-                    release(action == MotionEvent.ACTION_UP);
-                    return true;
-                }
+            if ((actions & CANCEL_CHILD) != 0) {
+                cancelChild(event);
                 scroll = null;
             }
-            return super.dispatchTouchEvent(event);
+            if ((actions & (CANCEL_CHILD | RELEASE)) != 0)
+                removeCallbacks(spring);
+            if ((actions & TRANSLATE) != 0)
+                translate(effect[0]);
+            if ((actions & SPRING) != 0)
+                postOnAnimation(spring);
+            if ((actions & OPEN) != 0 && field.requestFocus())
+                setList(true, true);
+            else if ((actions & PREVIEW) != 0)
+                preview(effect[1]);
+            return true;
         }
 
         @Override

@@ -252,7 +252,7 @@ final class ZeroPage {
             time.setOnClickListener(v -> search());
             for (Home.Item app : h.apps)
                 if ("ic_clock_adaptive".equals(app.style) && h.visible(app) && !h.hidden.contains(app.key)) {
-                    time.setOnClickListener(v -> launch(app));
+                    time.setOnClickListener(v -> launch(app, v));
                     break;
                 }
             line.addView(widget(time, 2, true), 2 * cell, 2 * row);
@@ -310,7 +310,7 @@ final class ZeroPage {
             tile.item = item;
             slot.addView(tile, new FrameLayout.LayoutParams(icon, icon, Gravity.CENTER));
             slot.setContentDescription(item.name);
-            slot.setOnClickListener(v -> launch(item));
+            slot.setOnClickListener(v -> launch(item, tile));
             slot.setOnLongClickListener(this::edit);
             FrameLayout.LayoutParams lp =
                 new FrameLayout.LayoutParams(w, half - trim, Gravity.TOP | Gravity.START);
@@ -325,10 +325,9 @@ final class ZeroPage {
         return grid;
     }
 
-    private void launch(Home.Item item) {
+    private void launch(Home.Item item, View source) {
         if (!editing && h.visible(item) && !h.hidden.contains(item.key) && h.apps.contains(item)) {
-            h.close();
-            h.launch(item);
+            h.launchFrom(item, source);
         }
     }
 

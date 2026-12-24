@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "home.h"
+
+// One plan is captured before the originating panel is detached. Android
+// wants the reveal relative to its View and the intent bounds on screen.
+enum launch_mode { LAUNCH_DEFAULT, LAUNCH_REVEAL, LAUNCH_INSTANT };
+struct launch_plan {
+    enum launch_mode mode;
+    int left, top, right, bottom, x, y;
+};
+struct launch_plan launch_plan(const struct command *scene, int count, int slot,
+                               int width, int height, int screen_x, int screen_y,
+                               bool reduced, bool animate);
+int badge_at(const struct home *s, const struct command *scene, int count, float x, float y);
