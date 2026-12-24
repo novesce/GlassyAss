@@ -3,6 +3,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 flags=(-std=c11 -D_GNU_SOURCE -I native -Wall -Wextra -Werror -O3)
+if [[ ${GLASSYASS_HOST_TUNE:-} == znver4 ]]; then
+    flags+=(-mtune=znver4)
+fi
 if [[ $# -gt 0 && $1 == --sanitize ]]; then
     flags+=(-DCOMPARE_GLASS -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
 fi

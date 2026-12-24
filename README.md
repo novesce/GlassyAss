@@ -110,12 +110,18 @@ Users can still override a specific app in the icon picker.
 
 ## Getting an APK
 
-Open [Android on CachyOS](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
-and select the run for a commit. Its artifact contains the standard
-`GlassyAss.apk` and a SHA-256 checksum. GitHub Actions prepares the Android
-SDK on the host, then tests and compiles each pushed commit offline in a
-[CachyOS container](https://github.com/CachyOS/docker). Multi-commit pushes
-include an APK for each successful revision.
+Download the [latest standard APK](https://github.com/novesce/GlassyAss/releases/latest/download/GlassyAss.apk)
+or find a specific build and SHA-256 checksum in [Releases](https://github.com/novesce/GlassyAss/releases).
+[Android on CachyOS](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
+tests and builds each pushed commit in an offline container. Each passing
+revision gets its own release, including commits pushed together. Reruns
+preserve the published files.
+
+The [CachyOS container](https://github.com/CachyOS/docker) uses the
+[Zen 4 repositories](https://wiki.cachyos.org/features/optimized_repos/)
+on runners with x86-64-v4 support. On other CPUs the workflow logs the
+fallback and uses portable CachyOS with Zen 4 scheduling in the host
+test compiler. Android libraries target arm64-v8a and x86_64 in both cases.
 
 CI generates a temporary debug key per build. Android requires matching
 signatures for in-place upgrades. Build locally with a consistent key if you

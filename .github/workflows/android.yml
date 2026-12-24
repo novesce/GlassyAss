@@ -3,6 +3,7 @@ name: Android on CachyOS
 
 on:
   push:
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
@@ -59,13 +60,32 @@ jobs:
             test -x "$llvm/$tool"
           done
 
-      - name: Prepare the generic x86-64 CachyOS image
+      - name: Build the CachyOS toolchain for the runner CPU
         run: |
           set -euo pipefail
-          # No source tree or runner credentials in the Docker build context.
-          docker build --pull --tag glassyass-ci - <<'DOCKERFILE'
-          FROM docker.io/cachyos/cachyos:latest
-          RUN pacman -Syu --needed --noconfirm base-devel clang compiler-rt jdk17-openjdk python tar
+          # Hosted runner CPUs vary. Probe exposed instructions, including OS
+          # support, before executing a single v4 program.
+          host=portable
+          image=cachyos
+          grep -m1 'model name' /proc/cpuinfo
+          if /lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v4 (supported'; then
+            host=znver4
+            image=cachyos-v4
+          else
+            echo "::warning::No AVX-512 on this runner. Using portable CachyOS with Zen 4 host tuning."
+          fi
+          echo "CachyOS host profile $host" >> "$GITHUB_STEP_SUMMARY"
+          docker build --pull --build-arg "IMAGE=$image" --build-arg "HOST=$host" --tag glassyass-ci - <<'DOCKERFILE'
+          ARG IMAGE
+          FROM docker.io/cachyos/${IMAGE}:latest
+          ARG HOST
+          RUN if [ "$HOST" = znver4 ]; then \
+                sed -i '/^\[cachyos.*-v4\]$/s/-v4\]/-znver4]/' /etc/pacman.conf && \
+                test "$(grep -c -- '-znver4\]' /etc/pacman.conf)" = 3 || exit 1; \
+              fi
+          RUN pacman -Syu --noconfirm base-devel clang compiler-rt jdk17-openjdk python tar && \
+              pacman -Sl | grep -E '^[^ ]+ clang ' && pacman -Q clang
+          ENV GLASSYASS_HOST_TUNE=znver4
           ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk
           ENV PATH="$JAVA_HOME/bin:$PATH" LANG=C.UTF-8
           RUN clang --version && javac -version && python3 --version
@@ -128,3 +148,56 @@ jobs:
           path: |
             ${{ runner.temp }}/public-apks/*/GlassyAss.apk
             ${{ runner.temp }}/public-apks/*/GlassyAss.apk.sha256
+
+  release:
+    name: Publish verified APKs
+    needs: [plan, apk]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: publish-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      # No checkout, APK execution, or build scripts in the write-enabled job.
+      - name: Publish one release per successful revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PLAN: ${{ needs.plan.outputs.matrix }}
+          BUILD_RESULT: ${{ needs.apk.result }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --pattern 'GlassyAss-*' --dir artifacts
+          mapfile -t revisions < <(jq -r '.include[].revisions | split(" ")[]' <<< "$PLAN")
+          (( ${#revisions[@]} > 0 ))
+          for sha in "${revisions[@]}"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            dir=$(find artifacts -type d -name "$sha" -print -quit)
+            if [[ -z "$dir" && "$BUILD_RESULT" != success ]]; then
+              echo "::warning::No passing APK for $sha"
+              continue
+            fi
+            test -n "$dir"
+            (cd "$dir" && test -s GlassyAss.apk && sha256sum GlassyAss.apk | cmp - GlassyAss.apk.sha256)
+            tag="commit-$sha"
+            # A rerun must never replace a published APK with a different signature.
+            if gh release view "$tag" --json assets --jq '.assets[].name' >assets.txt 2>/dev/null; then
+              grep -Fx GlassyAss.apk assets.txt
+              grep -Fx GlassyAss.apk.sha256 assets.txt
+              continue
+            fi
+            latest=false
+            if [[ "$GITHUB_REF" == refs/heads/main && "$sha" == "$GITHUB_SHA" ]]; then
+              tip=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+              [[ "$sha" != "$tip" ]] || latest=true
+            fi
+            url="$GITHUB_SERVER_URL/$GH_REPO"
+            gh release create "$tag" --target "$sha" --latest="$latest" \
+              --title "GlassyAss · ${sha:0:12}" \
+              --notes "Standard APK for arm64-v8a and x86_64. [Source]($url/commit/$sha) · [CachyOS build]($url/actions/runs/$GITHUB_RUN_ID). This test build uses a temporary signature. In-place upgrades across CI builds are unavailable." \
+              "$dir/GlassyAss.apk" "$dir/GlassyAss.apk.sha256"
+            echo "[Download ${sha:0:12}]($url/releases/download/$tag/GlassyAss.apk)" >> "$GITHUB_STEP_SUMMARY"
+          done
