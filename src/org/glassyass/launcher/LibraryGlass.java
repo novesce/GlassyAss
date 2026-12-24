@@ -30,12 +30,12 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private final int[] origin = new int[2], location = new int[2];
     private final float[] vertices = new float[FLOATS * BATCH], coords = new float[vertices.length];
     private final short[] faces = new short[INDICES * BATCH];
-    private int shelfX, shelfY;
-    private float subpixelX;
+    private int shelfX, shelfY, clipTop, clipBottom;
+    private float subpixelX, shiftY, scale = 1;
     private final Matrix matrix = new Matrix();
     private final Paint image = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Home home;
-    private final View shelf;
+    private final LibraryShelf shelf;
     private final int side;
     private final float radius;
     private final ArrayList<View> cards = new ArrayList<>();
@@ -48,7 +48,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private boolean fused;
     private int fallbackFill;
 
-    LibraryGlass(Home h, View v, int size) {
+    LibraryGlass(Home h, LibraryShelf v, int size) {
         super(h);
         setOrientation(VERTICAL);
         setWillNotDraw(false);
@@ -132,10 +132,8 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     }
 
     @Override public boolean onPreDraw() {
-        if (!shelf.isShown() || shelf.getAlpha() == 0) {
-            generation = -1;
+        if (!shelf.isShown() || shelf.getAlpha() == 0)
             return true;
-        }
         Surface s = home.surface;
         Bitmap next = launcher ? (blurred ? s.softened : s.wallpaper) : s.libraryBackdrop;
         if (next == null)
@@ -149,7 +147,10 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             width = w;
             height = h;
             generation = s.generation;
-            source = next;
+            if (source != next) {
+                source = next;
+                image.setShader(new BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+            }
             boolean combined = !launcher && source != s.wallpaper;
             if (combined != fused) {
                 fused = combined;
@@ -158,17 +159,22 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
                         .setColor(fused ? Color.TRANSPARENT : fallbackFill);
             }
             image.setAlpha(fused ? s.libraryAlpha : opacity);
-            image.setShader(new BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
         }
         home.panels.getLocationOnScreen(origin);
-        getLocationOnScreen(location);
-        // Separate ancestor motion from ScrollView's own offset. A fling
-        // can advance between pre-draw and recording this display list.
-        int x = location[0] - origin[0] + shelf.getScrollX();
-        int y = location[1] - origin[1] + shelf.getScrollY();
-        if (changed || shelfX != x || shelfY != y) {
+        shelf.getLocationOnScreen(location);
+        // Sample the viewport origin, independent of scroll position. The
+        // category zoom scales the shelf uniformly around its screen pivot.
+        int x = location[0] - origin[0], y = location[1] - origin[1];
+        float zoom = shelf.getScaleY(), shift = getTranslationY();
+        int top = zoom == 1 ? shelf.coveredTop() : 0, bottom = shelf.getHeight();
+        if (changed || shelfX != x || shelfY != y || scale != zoom || shiftY != shift
+                || clipTop != top || clipBottom != bottom) {
             shelfX = x;
             shelfY = y;
+            scale = zoom;
+            shiftY = shift;
+            clipTop = top;
+            clipBottom = bottom;
             invalidate();
         }
         return true;
@@ -178,16 +184,23 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     // changes. Coordinates stay in stack space, so the moving shader matrix
     // updates once and a new batch is needed only when a row enters/leaves.
     @Override protected void onDraw(Canvas canvas) {
-        if (source == null)
+        if (source == null || clipBottom <= clipTop || scale <= 0)
             return;
-        int offsetX = shelfX - shelf.getScrollX(), offsetY = shelfY - shelf.getScrollY();
-        matrix.setScale((float) width / source.getWidth(), (float) height / source.getHeight());
-        matrix.postTranslate(-offsetX - subpixelX, -offsetY);
+        // A fling can advance after pre-draw. Cull in the actual scroll
+        // viewport, while the shader stays registered to the full backdrop.
+        int left = getLeft() - shelf.getScrollX(), top = getTop() - shelf.getScrollY();
+        matrix.setScale(width / (scale * source.getWidth()), height / (scale * source.getHeight()));
+        matrix.postTranslate(-left - (shelfX + subpixelX) / scale, -top - shiftY - shelfY / scale);
         image.getShader().setLocalMatrix(matrix);
+        // Include fractional edge pixels during slides and spring returns.
+        int dx = scale == 1 ? shelfX + left + (int) Math.ceil(subpixelX) : left;
+        int dy = top + (int) Math.ceil(shiftY) - clipTop;
+        int w = width + (subpixelX == 0 ? 0 : 1);
+        int h = clipBottom - clipTop + (shiftY == (int) shiftY ? 0 : 1);
         boolean flat = Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated();
         int first = 0;
         do {
-            long result = batch(state, positions, first, offsetX, offsetY, width, height,
+            long result = batch(state, positions, first, dx, dy, w, h,
                 vertices, flat ? null : coords);
             int count = (int) result;
             first = (int) (result >>> 32);

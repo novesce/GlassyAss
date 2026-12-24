@@ -23,7 +23,8 @@ public abstract class MiniTask extends Activity {
 
     private static WeakReference<Home> live=new WeakReference<>(null);
     private static final WeakHashMap<MiniTask,Boolean> tasks=new WeakHashMap<>();
-    private static Class<? extends MiniTask> waiting;
+    private static Intent waiting;
+    private Bundle settingsPage;
     private Home home;
     private Dialog parked;
     private boolean opened;
@@ -47,9 +48,9 @@ public abstract class MiniTask extends Activity {
     static void ready(Home h) {
         live=new WeakReference<>(h);
         if (waiting!=null && !h.apps.isEmpty() && h.hasWindowFocus()) {
-            Class<? extends MiniTask> cls=waiting;
+            Intent next=waiting;
             waiting=null;
-            h.safe(new Intent(h,cls));
+            h.safe(next);
         }
     }
     static void forget(Home h) {
@@ -70,10 +71,19 @@ public abstract class MiniTask extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (this instanceof Settings)
+            settingsPage=state==null ? getIntent().getBundleExtra("settingsPage") : state.getBundle("settingsPage");
         tasks.put(this,Boolean.TRUE);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         if (this instanceof Lock) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         describe(this);
+    }
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (this instanceof Settings) {
+            if (home!=null && home.tool==this) settingsPage=SettingsHub.save(home.popup);
+            state.putBundle("settingsPage",settingsPage);
+        }
     }
     private boolean acquire() {
         Home h=live.get();
@@ -95,7 +105,8 @@ public abstract class MiniTask extends Activity {
         super.onResume();
         if (!acquire()) {
             // A cold restore from Recents needs the launcher model first.
-            waiting=getClass();
+            waiting=new Intent(this,getClass());
+            if (settingsPage!=null) waiting.putExtra("settingsPage",settingsPage);
             startActivity(new Intent(this,Home.class).setAction(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             finish();
@@ -103,7 +114,11 @@ public abstract class MiniTask extends Activity {
         }
         if (!opened) {
             opened=true;
-            if (this instanceof Settings) home.settings();
+            if (this instanceof Settings) {
+                if (settingsPage==null) home.settings();
+                else new SettingsHub(home).restore(settingsPage);
+                settingsPage=null;
+            }
             else if (this instanceof Themes) home.glass.panel();
             else if (this instanceof Lock) home.guard.panel();
             else if (this instanceof Games) {
@@ -124,6 +139,8 @@ public abstract class MiniTask extends Activity {
     private void park() {
         if (home==null || home.tool!=this) return;
         parked=home.popup;
+        // Home can be released before Android asks this task for its state.
+        if (this instanceof Settings) settingsPage=SettingsHub.save(parked);
         home.popup=null;
         home.tool=null;
         if (parked instanceof LockPanel) {

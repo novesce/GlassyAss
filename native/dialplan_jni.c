@@ -28,20 +28,3 @@ JNIEXPORT void JNICALL API(layoutPlan)(JNIEnv *env, jclass cls, jint w, jint h, 
                     m.control_height, m.shelf_width, m.shelf_height};
     (*env)->SetFloatArrayRegion(env, out, 0, sizeof data / sizeof *data, data);
 }
-
-JNIEXPORT jboolean JNICALL API(framePlan)(JNIEnv *env, jclass cls, jobject scene, jint count, jobject rows,
-        jint w, jint h, jint gw, jint gh, jfloat density, jfloat baseline, jfloat unit,
-        jfloat search_width, jfloat search_baseline, jint roundness, jint seed, jlong elapsed,
-        jboolean retained, jboolean launcher) {
-    (void)cls;
-    if (!scene || !rows || (*env)->GetDirectBufferCapacity(env, scene) !=
-            (jlong)(MAX_COMMANDS * sizeof(struct command)) ||
-        (*env)->GetDirectBufferCapacity(env, rows) != (jlong)(MAX_COMMANDS * sizeof(struct dial_row)))
-        return JNI_FALSE;
-    struct dial_view view = {.width = w, .height = h, .glass_width = gw, .glass_height = gh,
-        .density = density, .baseline = baseline, .folder_unit = unit, .search_width = search_width,
-        .search_baseline = search_baseline, .roundness = roundness, .seed = seed, .elapsed = elapsed,
-        .retained = retained, .launcher = launcher};
-    return dial_frame(&view, (*env)->GetDirectBufferAddress(env, scene), count,
-                      (*env)->GetDirectBufferAddress(env, rows));
-}

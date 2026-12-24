@@ -62,6 +62,14 @@ JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass cls, jobject buffer, j
     return shelf_rebound(&s->edge, attached ? now - s->released : 0, attached);
 }
 
+JNIEXPORT jlong JNICALL API(layerRows)(JNIEnv *env, jclass cls, jint rows, jint pitch,
+                                       jint budget, jint top, jint bottom) {
+    (void)env;
+    (void)cls;
+    struct shelf_rows range = shelf_layers(rows, pitch, budget, top, bottom);
+    return ((jlong)range.first << 32) | range.end;
+}
+
 JNIEXPORT jint JNICALL API(searchFrame)(JNIEnv *env, jclass cls, jfloatArray out, jboolean listing,
         jfloat progress, jfloat mode, jfloat body, jint initial, jint span, jint cancel,
         jint hint, jint inset, jboolean rtl) {

@@ -42,7 +42,7 @@ JNIEXPORT jobjectArray JNICALL API(roleNames)(JNIEnv *env, jclass cls, jboolean 
 // Names are borrowed for this row only. Long fully-qualified class names
 // cannot match a shortcut ID, so avoid transcoding them at all.
 static bool read_activity(JNIEnv *env, jobjectArray names, int row, const char *const *handlers,
-                          struct role_info *out) {
+                          struct role_info *out, jobjectArray icons) {
     jstring name = (*env)->GetObjectArrayElement(env, names, row * 2);
     if (!name) return !(*env)->ExceptionCheck(env);
     jstring activity = (*env)->GetObjectArrayElement(env, names, row * 2 + 1);
@@ -62,6 +62,16 @@ static bool read_activity(JNIEnv *env, jobjectArray names, int row, const char *
         (*env)->GetStringUTFRegion(env, name, 0, len, pkg);
         if ((*env)->ExceptionCheck(env)) return false;
         *out = role_classify(pkg, id, handlers);
+        if (icons) {
+            const char *key = whitesur_icon(pkg, id, out->placement.style);
+            if (key) {
+                jstring style = (*env)->NewStringUTF(env, key);
+                if (!style) return false;
+                (*env)->SetObjectArrayElement(env, icons, row, style);
+                (*env)->DeleteLocalRef(env, style);
+                if ((*env)->ExceptionCheck(env)) return false;
+            }
+        }
     } else {
         const char *pkg = (*env)->GetStringUTFChars(env, name, NULL);
         if (!pkg) return false;
@@ -73,11 +83,12 @@ static bool read_activity(JNIEnv *env, jobjectArray names, int row, const char *
 }
 
 JNIEXPORT jint JNICALL API(classify)(JNIEnv *env, jclass cls, jobjectArray names,
-        jobjectArray handlers, jboolean themed, jintArray fields, jlongArray placements) {
+        jobjectArray handlers, jboolean themed, jintArray fields, jlongArray placements, jobjectArray icons) {
     (void)cls;
     int count = (*env)->GetArrayLength(env, placements);
     if (count > INT32_MAX / FIELDS || (*env)->GetArrayLength(env, fields) != FIELDS * count ||
         (*env)->GetArrayLength(env, names) != 2 * count ||
+        (icons && (*env)->GetArrayLength(env, icons) != count) ||
         (handlers && (*env)->GetArrayLength(env, handlers) != ROLE_HANDLERS)) {
         fail(env, "java/lang/IllegalArgumentException");
         return 0;
@@ -102,7 +113,7 @@ JNIEXPORT jint JNICALL API(classify)(JNIEnv *env, jclass cls, jobjectArray names
         }
     }
     for (int i = 0; i < count; ++i)
-        if (!read_activity(env, names, i, handlers ? pkg : NULL, &rows[i])) goto done;
+        if (!read_activity(env, names, i, handlers ? pkg : NULL, &rows[i], icons)) goto done;
     mask = roles_choose(rows, count, themed);
     if (!count || !(data = (*env)->GetIntArrayElements(env, fields, NULL))) goto done;
     if (!(keys = (*env)->GetLongArrayElements(env, placements, NULL))) goto done;

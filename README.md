@@ -65,6 +65,12 @@ app to check the selection. Choose your previous Home app there to switch back.
   for display under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   The [public endpoints](https://open-meteo.com/en/terms) are for
   noncommercial use.
+- [WhiteSur](third_party/whitesur/ORIGIN.md) is on by default. **Settings
+  Launcher → Change App Icon** lets you select an app and search 1,537
+  built-in icons, including the 90 alternative designs. Search for
+  `alternative` to see them together. **Reset** restores automatic matching.
+  Turn **WhiteSur icons** off under **Local Icons** to use Android's
+  original artwork. Your individual choices are kept for next time.
 - **Settings → Local Icons → Import icons** adds your own matching artwork
   to a public build. See [Optional private artwork](#optional-private-artwork).
 - Hold an icon for 300 ms to see its shortcut menu. Release to choose a
@@ -192,8 +198,11 @@ Icons are loaded once on the worker. Adaptive layers are painted before
 Android masks them. The C fitter examines the alpha channel and checks
 coverage along the tile outline. Artwork that can fill the tile gets one
 mask. Transparent marks retain their proportions on a backing plate.
-When several apps serve one role, only one gets its default replacement.
-Users can still override a specific app in the icon picker.
+The C11 scanner matches WhiteSur by package ID and known app roles.
+Unmatched apps keep their Android icons. An active imported pack takes
+priority for its matching apps, and a personal choice takes priority over
+both packs. **Browse WhiteSur** opens the full picker when an imported
+pack is active. The clock and calendar use the device's local time and date.
 
 ## Startup and rendering
 
@@ -201,6 +210,12 @@ The package scanner runs alongside window setup. It prepares the alphabetic
 index off the UI thread and publishes the dock and first page before decoding
 uncached offscreen icons in small batches. Labels, shortcut actions and live
 clock hands stay independent of cached pixels.
+
+The WhiteSur icon picker opens the name index on demand and decodes only
+the tiles requested by its scrolling grid. The APK includes pre-rendered
+WebPs, so there is no SVG renderer or theme download at startup. See
+[WhiteSur source and build instructions](third_party/whitesur/ORIGIN.md)
+for the GPLv3 artwork and the offline converter.
 
 The Android cache directory holds up to 40 MiB of decoded icons and one pair
 of built-in wallpaper and glass layers (under 11 MiB). The C readers validate

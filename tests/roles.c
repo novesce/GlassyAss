@@ -135,6 +135,19 @@ static void folders(void) {
 }
 
 int main(void) {
+    for (int i = 1; i < role_style_count; ++i)
+        assert(whitesur_icon("example.app", "Main", i));
+    for (int i = 0; i < role_shortcut_count; ++i)
+        assert(whitesur_icon("org.glassyass.launcher", role_shortcuts[i].id, 0));
+    assert(!strcmp(whitesur_icon("org.mozilla.fenix", "", 0), "ws:firefox-nightly"));
+    assert(!strcmp(whitesur_icon("ai.perplexity.app.android", "", 0), "ws:perplexity"));
+    assert(!strcmp(whitesur_icon("com.microsoft.copilot", "", 0), "ws:copilot"));
+    assert(!strcmp(whitesur_icon("us.zoom.videomeetings", "", 0), "ws:Zoom"));
+    assert(!strcmp(whitesur_icon("com.sec.android.app.samsungapps", "", 0), "ws:softwarecenter"));
+    assert(!strcmp(whitesur_icon("com.android.settings", "", role_style("com.android.settings")),
+                   "ws:preferences-system"));
+    assert(!whitesur_icon("other.firefox", "", 0));
+    assert(!whitesur_icon("unrelated.android.music", "Calculator", 0));
     identities();
     themes();
     docks();

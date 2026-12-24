@@ -7,9 +7,12 @@
 #define MINI(name) Java_org_glassyass_launcher_Mini_##name
 
 JNIEXPORT void JNICALL MINI(keypad)(JNIEnv *env, jclass cls, jint width, jint height, jfloat density, jintArray out) {
+    if (!out || (*env)->GetArrayLength(env, out) != MINI_BOXES*4) return;
     int boxes[MINI_BOXES][4];
-    if (out && (*env)->GetArrayLength(env, out) == MINI_BOXES*4 && keypad_layout(width,height,density,boxes))
-        (*env)->SetIntArrayRegion(env,out,0,MINI_BOXES*4,&boxes[0][0]);
+    // A transient zero-size measure must not reuse the previous viewport.
+    static const jint empty[MINI_BOXES*4];
+    const jint *layout = keypad_layout(width,height,density,boxes) ? &boxes[0][0] : empty;
+    (*env)->SetIntArrayRegion(env,out,0,MINI_BOXES*4,layout);
 }
 JNIEXPORT jint JNICALL MINI(columns)(JNIEnv *env, jclass cls, jint w, jfloat d, jint zoom) {
     return gallery_columns(w,d,zoom);

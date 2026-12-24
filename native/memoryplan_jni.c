@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "memoryplan.h"
+#include "power.h"
 #include <jni.h>
 #include <stdlib.h>
 
@@ -48,6 +49,7 @@ JNIEXPORT jboolean JNICALL API(configure)(JNIEnv *env, jclass cls, jstring conte
     unsigned limit = memory_window((unsigned)edge, heap > 0 ? (uint64_t)heap : 0);
     if (!limit || !context || !shortcuts || !result)
         return JNI_FALSE;
+    if (!current_budget().prefetch) limit = 1;
     int n = (*env)->GetArrayLength(env, shortcuts);
     if (n % 3 || (*env)->GetArrayLength(env, result) != 2 * (n / 3 + 1))
         return JNI_FALSE;

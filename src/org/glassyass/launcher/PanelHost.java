@@ -19,11 +19,12 @@ final class PanelHost extends FrameLayout {
     private final int slop;
     // Event and action codes match panels.h. One call updates the active
     // detectors and returns the complete transform when a frame is due.
-    private static final int DOWN = 0, SWITCH = 1, MOVE = 2, UP = 3, DIRECT = 4, FRAME = 5, REST = 6, RESET = 7;
+    private static final int DOWN = 0, SWITCH = 1, MOVE = 2, UP = 3, DIRECT = 4, FRAME = 5, REST = 6,
+        RESET = 7, CANCEL = 8;
     private static final int BLOCK = 1, RESUME = 2, CAPTURE = 3, DRAW = 4, SETTLE = 5, CONTROL = 6;
     static final int SEARCH_TINT = 0x99000000;
-    private static final int KIND = 0, PROGRESS = 1, VISIBLE = 2, PANEL_X = 3, PANEL_Y = 4,
-        HOME_X = 5, SCALE = 6, HOME_ALPHA = 7, OPEN = 8, DURATION = 9;
+    private static final int KIND = 0, PROGRESS = 1, PANEL_X = 2, PANEL_Y = 3,
+        HOME_X = 4, SCALE = 5, HOME_ALPHA = 6, OPEN = 7, DURATION = 8;
     private static native int stateBytes();
     private static native int panelStep(ByteBuffer state, long home, int event, int slop,
                                    int target, boolean veto, float x, float y, long ms, boolean reduced);
@@ -43,7 +44,8 @@ final class PanelHost extends FrameLayout {
     private HomeSearch search;
     private int kind, pointer = -1, ime;
     private boolean captured, closing, blur, restoreStatus, searchShown;
-    private ValueAnimator animation;
+    private final ValueAnimator animation = ValueAnimator.ofFloat(0, 1);
+    private boolean animating;
     private View editBar;
     private long editStart;
     boolean editing() {
@@ -59,6 +61,24 @@ final class PanelHost extends FrameLayout {
         h = home;
         edge = new ControlPosition(home);
         slop = ViewConfiguration.get(home).getScaledTouchSlop();
+        // One Android clock per host. Native code owns the curve and
+        // position. cancel() also calls onAnimationEnd synchronously.
+        animation.setInterpolator(new LinearInterpolator());
+        animation.addUpdateListener(a -> {
+            if (!animating || a.getAnimatedFraction() >= 1) return;
+            if (h.reduced) {
+                a.end();
+                return;
+            }
+            if (step(FRAME, a.getAnimatedFraction(), 0, 0, 0, false) == DRAW)
+                display();
+        });
+        animation.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator a) {
+                if (animating)
+                    finish(!closing);
+            }
+        });
         addView(h.slots);
         setWillNotDraw(false);
     }
@@ -180,18 +200,17 @@ final class PanelHost extends FrameLayout {
         step(event, 0, 0, 0, 0, false);
     }
     private void display() {
-        float value = frame.get(VISIBLE);
         panel.setTranslationX(frame.get(PANEL_X));
         h.slots.setTranslationX(frame.get(HOME_X));
         if (kind == SEARCH)
             panel.setTranslationY(frame.get(PANEL_Y));
         h.slots.setScaleX(frame.get(SCALE));
         h.slots.setScaleY(frame.get(SCALE));
-        panel.setAlpha(value);
+        panel.setAlpha(frame.get(PROGRESS));
         updateBackdrop(false);
     }
     private void updateBackdrop(boolean changed) {
-        float value = frame.get(VISIBLE);
+        float value = frame.get(PROGRESS);
         if (h.slots.getAlpha() == 0 && value < 1)
             h.surface.invalidate();
         // The full-screen scrim follows the playhead. With a wallpaper
@@ -202,7 +221,7 @@ final class PanelHost extends FrameLayout {
         h.slots.setAlpha(sampled && !covered ? 1 : frame.get(HOME_ALPHA));
         if (shelf != null) {
             shelf.sliding(value > 0 && value < 1, panel.getTranslationX());
-            shelf.backdrop(covered && frame.get(PROGRESS) == 1, changed);
+            shelf.backdrop(covered, changed);
         }
         if (covered != obscured) {
             obscured = covered;
@@ -210,10 +229,9 @@ final class PanelHost extends FrameLayout {
         }
     }
     private void stop() {
-        if (animation != null) {
-            animation.removeAllListeners();
+        if (animating) {
+            animating = false;
             animation.cancel();
-            animation = null;
         }
     }
     private void hideKeyboard() {
@@ -221,7 +239,7 @@ final class PanelHost extends FrameLayout {
             h.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(panel.getWindowToken(), 0);
     }
     private void finish(boolean open) {
-        animation = null;
+        animating = false;
         if (!open) {
             reset();
             return;
@@ -236,7 +254,7 @@ final class PanelHost extends FrameLayout {
             EditText field = search.input;
             field.requestFocus();
             field.post(() -> {
-                if (search != null && field == search.input && !closing && !captured
+                if (search != null && field == search.input && !closing && !captured && !animating
                     && field.isAttachedToWindow() && field.hasFocus())
                     h.getSystemService(InputMethodManager.class).showSoftInput(field, 0);
             });
@@ -258,27 +276,16 @@ final class PanelHost extends FrameLayout {
         boolean open = frame.get(OPEN) != 0;
         int ms = (int) frame.get(DURATION);
         closing = !open;
-        if (closing)
+        if (closing) {
+            searchShown = false;
             hideKeyboard();
+        }
         if (h.reduced || ms <= 0) {
             finish(open);
             return;
         }
-        // Android supplies the clock (including system animator duration
-        // scale). Native code samples the easing and child timelines.
-        animation = ValueAnimator.ofFloat(0, 1);
+        animating = true;
         animation.setDuration(ms);
-        animation.setInterpolator(new LinearInterpolator());
-        animation.addUpdateListener(a -> {
-            step(FRAME, a.getAnimatedFraction(), 0, 0, 0, false);
-            display();
-        });
-        animation.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator a) {
-                finish(open);
-            }
-        });
         animation.start();
     }
     // Show the real shelf or search page behind the guide. Keep the
@@ -413,11 +420,11 @@ final class PanelHost extends FrameLayout {
             if (editBar != null)
                 removeCallbacks(exitEdit);
             // Ask children about scrollability only for a fresh dismissal.
-            boolean veto = animation == null &&
+            boolean veto = !animating &&
                 ((shelf != null && shelf.isCategoryOpen()) || (zero != null && !zero.canDismissLeft())
                  || (search != null && !search.canDismiss()));
             int side = panel == null && editBar == null ? edge.hit(e.getX(), e.getY()) : 0;
-            int result = step(DOWN, e.getX(), e.getY(), 0, side, veto);
+            int result = step(DOWN, e.getX(), e.getY(), e.getEventTime(), side, veto);
             pointer = result == BLOCK ? -1 : e.getPointerId(0);
             captured = result == RESUME;
             if (captured)
@@ -432,10 +439,16 @@ final class PanelHost extends FrameLayout {
             if (action == MotionEvent.ACTION_POINTER_UP && e.getPointerId(e.getActionIndex()) == pointer
                 && i >= 0) {
                 int other = i == 0 ? 1 : 0;
-                step(SWITCH, e.getX(other), e.getY(other), 0, 0, false);
+                step(SWITCH, e.getX(other), e.getY(other), e.getEventTime(), 0, false);
                 pointer = e.getPointerId(other);
             } else if (action == MotionEvent.ACTION_MOVE && i >= 0) {
                 int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), 0, false);
+                if (result == SETTLE) {
+                    pointer = -1;
+                    captured = false;
+                    settle();
+                    return true;
+                }
                 if (result == CONTROL) {
                     pointer = -1;
                     cancelChildren(e);
@@ -452,13 +465,13 @@ final class PanelHost extends FrameLayout {
                     display();
                 else if (result == BLOCK)
                     pointer = -1;
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL || i < 0) {
                 pointer = -1;
                 if (captured) {
                     captured = false;
-                    step(UP);
-                    display();
-                    settle();
+                    int event = action == MotionEvent.ACTION_UP && i >= 0 ? UP : CANCEL;
+                    if (step(event, 0, 0, e.getEventTime(), 0, false) == SETTLE)
+                        settle();
                     return true;
                 }
             }

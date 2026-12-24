@@ -36,10 +36,18 @@ struct icon_key memory_shortcut(struct memory_text id, struct memory_text style,
 unsigned memory_window(unsigned edge, uint64_t heap) {
     if (!edge || edge > 512)
         return 0;
-    // Speculative RGBA planes only. Allow 1/256 of the app heap, with
-    // two destinations even at large icon sizes so warm reads stay batched.
+    // One destination is sufficient for a complete batch of misses. Never
+    // force a second plane when it would exceed the speculative budget.
     uint64_t count = (heap / 256) / (4u * edge * edge);
-    if (count < 2)
-        return 2;
+    if (!count)
+        return 1;
     return count < MEMORYPLAN_BATCH ? (unsigned)count : MEMORYPLAN_BATCH;
+}
+
+size_t memory_staging(uint64_t heap, bool constrained) {
+    // Home already owns the decoded bitmaps. Allow one extra copy of its
+    // normal inventory plus shortcuts, with less headroom on small devices.
+    uint64_t bytes = heap / (constrained ? 16 : 8);
+    size_t ceiling = constrained ? 4u << 20 : ICON_CACHE_LIMIT;
+    return bytes < ceiling ? (size_t)bytes : ceiling;
 }

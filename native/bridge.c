@@ -2,6 +2,7 @@
 #include "glass/mobile.h"
 #include "power.h"
 #include "home.h"
+#include "dialplan.h"
 #include "launch.h"
 #include "widgets.h"
 #include "launcher_glass.h"
@@ -190,13 +191,20 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_ShortcutMenu_place(
     shortcut_rect(a, density);
     (*env)->SetIntArrayRegion(env, bounds, 0, 6, a);
 }
-JNIEXPORT jint JNICALL API(scene)(JNIEnv *env, jclass cl, jlong ptr, jobject buf) {
-    if (!ptr || STATE->pages == 0)
+// The touch scene and draw rows describe the same frame. Write both into
+// the view's reusable direct buffers in one transition per draw.
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
+        JNIEnv *env, jclass cl, jlong ptr, jlong frame_ns, jobject buf, jobject rows,
+        jint w, jint h, jint gw, jint gh, jfloat density, jfloat baseline, jfloat unit,
+        jfloat search_width, jfloat search_baseline, jint roundness, jint seed, jlong elapsed,
+        jboolean retained, jboolean launcher) {
+    if (!ptr || STATE->pages == 0 || !rows || (*env)->GetDirectBufferCapacity(env, rows) !=
+            (jlong)(MAX_COMMANDS * sizeof(struct dial_row)))
         return 0;
     struct command *frames = commands(env, buf);
     if (!frames)
         return 0;
-    int64_t now = tick();
+    int64_t now = frame_ns > 0 ? frame_ns : tick();
     int count = render(STATE, frames, now);
     // Carry locate animation with the scene. It starts once the target
     // page has finished moving, without a second JNI call or Java timer.
@@ -214,6 +222,12 @@ JNIEXPORT jint JNICALL API(scene)(JNIEnv *env, jclass cl, jlong ptr, jobject buf
             meta->y = p.dim;
         }
     }
+    struct dial_view view = {.width = w, .height = h, .glass_width = gw, .glass_height = gh,
+        .density = density, .baseline = baseline, .folder_unit = unit, .search_width = search_width,
+        .search_baseline = search_baseline, .roundness = roundness, .seed = seed, .elapsed = elapsed,
+        .retained = retained && meta->slot < 0, .launcher = launcher};
+    if (!dial_frame(&view, frames, count, (*env)->GetDirectBufferAddress(env, rows)))
+        return 0;
     meta->flags = wait_ms(STATE, now);
     frames[MAX_COMMANDS - 1].alpha = STATE->haptic;
     STATE->haptic = false;

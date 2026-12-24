@@ -56,17 +56,22 @@ bool launch_zoom(float *out, int width, int height, float density, struct rect t
         !(tile.x < width && tile.y < height && tile.x > -tile.w && tile.y > -tile.h))
         return false;
     float size = fminf(tile.w, tile.h);
-    float final_size = fminf(76 * density, fminf(width, height) * .25f);
+    float side = fminf(width, height);
+    float final_size = fminf(76 * density, side * .25f);
+    float radius = fminf(32 * density, side * .5f);
+    float right = tile.x + tile.w, bottom = tile.y + tile.h;
     for (int i = 0; i <= ZOOM_MS; ++i) {
         float t = i * (1.f / ZOOM_MS), u = 1 - t;
-        float left = u * u * u, fill = 1 - left;
+        // Velocity 20t(1-t)^3 starts and ends at rest. Reach 95.5% by
+        // handoff without moving a quarter screen on the first vsync.
+        float left = u * u * u * u * (1 + 4 * t), fill = 1 - left;
         float fade = fminf(1, t * 3);
         out[0] = tile.x * left;
         out[1] = tile.y * left;
-        out[2] = (tile.x + tile.w) * left + width * fill;
-        out[3] = (tile.y + tile.h) * left + height * fill;
-        out[4] = size * .23f * left + 32 * density * fill * u;
-        out[5] = size * left + final_size * fill;
+        out[2] = right + (width - right) * fill;
+        out[3] = bottom + (height - bottom) * fill;
+        out[4] = size * .23f * left + radius * fill * u * u * (1 + 2 * t);
+        out[5] = size + (final_size - size) * fill;
         out[6] = 88 * fill;
         out[7] = 255 * fade * fade * (3 - 2 * fade);
         out += ZOOM_FIELDS;

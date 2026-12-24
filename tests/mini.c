@@ -10,11 +10,14 @@ static void controls(void) {
     int box[MINI_BOXES][4];
     assert(!keypad_layout(0, 1000, 1, box));
     assert(!keypad_layout(512, 512, NAN, box));
-    const int sizes[][2]={{320,420},{320,600},{390,814},{768,1024},{800,360},{1080,2400},{2400,1080}};
+    const int sizes[][2]={{320,420},{320,600},{390,814},{768,1024},{800,360},{1080,2400},{2400,1080},
+                         {40,50},{96,112},{192,88},{4096,120},{120,4096},{224,200},{225,200}};
     for (unsigned k=0;k<sizeof sizes/sizeof sizes[0];k++) {
         int w=sizes[k][0],h=sizes[k][1];
         for (int scale=2;scale<=8;scale++) {
             assert(keypad_layout(w,h,scale*.5f,box));
+            int end = box[20][2] + 2*box[20][0];
+            assert(box[21][2] >= (end < 46*scale ? end : 46*scale));
             for (int i=0;i<MINI_BOXES;i++) {
                 const int *a=box[i];
                 assert(a[0]>=0 && a[1]>=0 && a[2]>0 && a[3]>0);

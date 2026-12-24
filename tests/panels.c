@@ -33,19 +33,18 @@ static void routing(void) {
     assert(panel_step(&p, s, touch(PANEL_MOVE, 150, 200, 1000010)) == PANEL_BLOCK);
     s.edges = 3;
     assert(panel_step(&p, s, start) == PANEL_PASS);
-    assert(p.detectors[PANEL_LIBRARY].time == 0);
-    assert(p.detectors[PANEL_SEARCH].time == 1000000 && !p.detectors[PANEL_SEARCH].velocity);
+    assert(!p.detectors[PANEL_SEARCH].time && !p.detectors[PANEL_SEARCH].velocity);
     assert(panel_step(&p, s, touch(PANEL_MOVE, 77, 223, 1001010)) == PANEL_CAPTURE);
     assert(p.kind == PANEL_LIBRARY && p.span == 1000 && m.slop == 23);
     panel_step(&p, s, touch(PANEL_SWITCH, 800, 300, 0));
     assert(panel_step(&p, s, touch(PANEL_MOVE, 300, 310, 1002010)) == PANEL_DRAW);
-    assert(p.last.x == -523 && p.last.y == 33 && p.visible == .5f);
-    struct panel_frame f = panel_transform(p.kind, p.span, p.visible, false);
+    assert(p.last.x == -523 && p.last.y == 33 && p.progress == .5f);
+    struct panel_frame f = panel_transform(p.kind, p.span, p.progress, false);
     assert(f.panel_x == 500 && f.home_x == -500 && f.scale == 1 && f.home_alpha == .5f);
     assert(panel_step(&p, s, touch(PANEL_UP, 0, 0, 1003000)) == PANEL_SETTLE);
-    assert(!p.animation.open && p.animation.duration == 300 && m.time == 1002010);
+    assert(!p.animation.open && p.animation.duration < 320 && m.time == 1002010);
     panel_step(&p, s, touch(PANEL_RESET, 0, 0, 0));
-    assert(!p.kind && !p.captured && p.last.ms == 1002010 && !p.progress);
+    assert(!p.kind && !p.captured && !p.last.ms && !p.progress);
 }
 
 static void history(void) {
@@ -60,14 +59,15 @@ static void history(void) {
     }
     assert(p.detectors[PANEL_SEARCH].velocity == reference.velocity);
     assert(panel_step(&p, s, touch(PANEL_MOVE, 12, 80, 1000220)) == PANEL_CAPTURE);
-    assert(p.visible == panel_move(&reference, 12, 80, 1000220));
+    panel_move(&reference, 12, 80, 1000220);
+    assert(p.progress == reference.position);
     assert(p.kind == PANEL_SEARCH && m.velocity == reference.velocity);
     assert(p.detectors[PANEL_LIBRARY].time == 1000220);
     assert(p.detectors[PANEL_ZERO].time == 1000210);
-    struct panel_frame f = panel_transform(p.kind, p.span, p.visible, false);
-    assert(f.panel_y == -234 * (1 - p.visible) && f.scale == 1 - .05f * p.visible);
-    f = panel_transform(p.kind, p.span, p.visible, true);
-    assert(f.scale == 1 && !f.home_x && !f.panel_y && f.home_alpha == 1 - p.visible);
+    struct panel_frame f = panel_transform(p.kind, p.span, p.progress, false);
+    assert(f.panel_y == -234 * (1 - p.progress) && f.scale == 1 - .05f * p.progress);
+    f = panel_transform(p.kind, p.span, p.progress, true);
+    assert(f.scale == 1 && !f.home_x && !f.panel_y && f.home_alpha == 1 - p.progress);
 }
 
 static void home_gestures(void) {
@@ -86,9 +86,10 @@ static void home_gestures(void) {
     edge.veto = true;
     assert(panel_step(&p, s, edge) == PANEL_PASS);
     assert(panel_step(&p, s, touch(PANEL_MOVE, 500, 547.3f, 100210)) == PANEL_CAPTURE);
-    assert(p.kind == PANEL_SEARCH && p.progress != p.visible && m.velocity > 1);
+    assert(p.kind == PANEL_SEARCH && p.progress == m.position && m.velocity > 1);
+    float start = p.progress;
     assert(panel_step(&p, s, touch(PANEL_UP, 500, 510, 100230)) == PANEL_SETTLE);
-    assert(p.animation.open && p.visible == (int)(936 * p.progress) / 936.f);
+    assert(p.animation.open && p.progress == start && p.animation.start == start);
     panel_step(&p, s, touch(PANEL_RESET, 0, 0, 0));
     s.edges = 2;
     panel_step(&p, s, down);
@@ -97,11 +98,47 @@ static void home_gestures(void) {
     assert(p.kind == PANEL_LIBRARY);
     panel_step(&p, s, touch(PANEL_MOVE, -490, 499, 100270));
     panel_step(&p, s, touch(PANEL_UP, 0, 0, 0));
-    // Projection reached the end, but the release clock still runs.
-    assert(p.progress == 1 && p.animation.open && p.animation.duration == 100);
+    // Even a fast fling near the end cannot skip ahead on release.
+    assert(fabsf(p.progress - .967f) < 1e-6f && p.animation.open && p.animation.duration > 0);
     s.width = 1300;
     assert(panel_step(&p, s, down) == PANEL_RESUME);
-    assert(m.span == 1000 && m.position == 1 && !m.velocity);
+    assert(m.span == 1000 && m.position == p.progress && !m.velocity);
+}
+
+static void interpolation(void) {
+    // Exercise both axes, at rest through very fast flings, including
+    // releases too fast to preserve speed and still land monotonically.
+    for (int k = PANEL_LIBRARY; k <= PANEL_ZERO; ++k)
+        for (int open = 0; open <= 1; ++open)
+            for (int speed = 0; speed <= 16; ++speed) {
+                struct panel_motion m = {0};
+                struct panel_surface s = surface(&m);
+                float span = panel_span(k, s.width, s.height, s.inset, s.cell);
+                float start = open ? .6f : .4f;
+                float v = open ? speed : -speed;
+                struct panel_host p = {.kind = k, .span = span, .progress = start, .captured = true};
+                m = (struct panel_motion){.kind = k, .span = span, .position = start,
+                                          .velocity = v, .time = 500};
+                assert(panel_step(&p, s, touch(PANEL_UP, 0, 0, 508)) == PANEL_SETTLE);
+                assert(p.animation.open == open && p.progress == start);
+                int ms = p.animation.duration;
+                assert(ms > 0 && ms <= 320);
+                assert(panel_step(&p, s, touch(PANEL_FRAME, 0, 0, 0)) == PANEL_PASS);
+                float prev = start;
+                for (int i = 1; i <= 1000; ++i) {
+                    float t = i / 1000.f;
+                    assert(panel_step(&p, s, touch(PANEL_FRAME, t, 0, 0)) == PANEL_DRAW);
+                    assert(p.progress >= 0 && p.progress <= 1);
+                    assert(open ? p.progress >= prev : p.progress <= prev);
+                    float observed = (p.progress - prev) * span * 1000 / ms;
+                    if (i == 1 && speed * ms <= 3 * fabsf(open - start) * span)
+                        assert(fabsf(observed - v) < .06f);
+                    if (i == 1000)
+                        assert(fabsf(observed) < .06f);
+                    prev = p.progress;
+                }
+                assert(p.progress == open);
+            }
 }
 
 static void interruption(void) {
@@ -109,42 +146,114 @@ static void interruption(void) {
     struct panel_surface s = surface(&m);
     struct panel_host p = {0};
     assert(panel_step(&p, s, direct(PANEL_LIBRARY)) == PANEL_SETTLE);
-    assert(p.animation.duration == 320 && p.animation.curve == PANEL_LINEAR);
+    assert(p.animation.duration == 320);
     assert(panel_step(&p, s, direct(PANEL_LIBRARY)) == PANEL_PASS);
-    panel_step(&p, s, touch(PANEL_FRAME, .7003f, 0, 0));
-    assert(p.visible == .7003f);
-    struct panel_input down = touch(PANEL_DOWN, 200, 150, 0);
+    panel_step(&p, s, touch(PANEL_FRAME, .249f, 0, 0));
+    float prev = p.progress;
+    panel_step(&p, s, touch(PANEL_FRAME, .25f, 0, 0));
+    float start = p.progress;
+    assert(start == .15625f);
+    float speed = (start - prev) * p.span / .32f;
+    struct panel_input down = touch(PANEL_DOWN, 200, 150, 10000);
     down.veto = true;
     assert(panel_step(&p, s, down) == PANEL_RESUME);
-    assert(!m.velocity && !m.origin && fabsf(m.position - .7003f) < 1e-6f);
-    panel_step(&p, s, touch(PANEL_MOVE, 200, 150, 1000000));
-    panel_step(&p, s, touch(PANEL_MOVE, 240, 150, 1000010));
-    panel_step(&p, s, touch(PANEL_UP, 0, 0, 0));
-    assert(!p.animation.open && !p.from_panel && p.animation.curve == PANEL_CUBIC);
-    float start = p.progress;
-    panel_step(&p, s, touch(PANEL_FRAME, .5f, 0, 0));
-    assert(p.progress == start - .875f * start);
-    assert(p.visible == (int)(2000 * p.progress) / 2000.f && p.visible != p.progress);
-    assert(panel_step(&p, s, down) == PANEL_RESUME);
-    assert(!m.velocity && !m.origin && m.time == 1000010);
-    assert(fabsf(m.position - p.progress) < 1e-6f);
-    panel_step(&p, s, touch(PANEL_MOVE, 80, 150, 1000020));
-    panel_step(&p, s, touch(PANEL_UP, 0, 0, 0));
-    assert(p.animation.open && p.animation.curve == PANEL_QUINTIC);
+    assert(!m.velocity && m.position == start && m.time == down.ms);
+    assert(panel_step(&p, s, touch(PANEL_FRAME, .8f, 0, 0)) == PANEL_PASS);
+    assert(panel_step(&p, s, touch(PANEL_REST, 0, 0, 0)) == PANEL_PASS);
+    assert(p.progress == start);
+    // Tap before halfway resumes the interrupted target and its tangent.
+    panel_step(&p, s, touch(PANEL_UP, 0, 0, 10030));
+    assert(p.animation.open && p.progress == start && p.animation.duration == 240);
+    panel_step(&p, s, touch(PANEL_FRAME, .001f, 0, 0));
+    assert(fabsf((p.progress - start) * p.span * 1000 / p.animation.duration - speed) < .03f);
+    panel_step(&p, s, touch(PANEL_FRAME, .7f, 0, 0));
     start = p.progress;
+    assert(start > .5f);
+    down.ms = 11000;
+    assert(panel_step(&p, s, down) == PANEL_RESUME);
+    panel_step(&p, s, touch(PANEL_MOVE, 240, 150, 11010));
+    assert(fabsf(p.progress - (start - .04f)) < 1e-6f);
+    panel_step(&p, s, touch(PANEL_UP, 0, 0, 11020));
+    assert(!p.animation.open && p.animation.slope > 0);
+    panel_step(&p, s, touch(PANEL_FRAME, .4f, 0, 0));
+    start = p.progress;
+    assert(panel_step(&p, s, direct(PANEL_LIBRARY)) == PANEL_SETTLE);
+    assert(p.progress == start && p.animation.duration < 320);
+    assert(panel_step(&p, s, direct(PANEL_SEARCH)) == PANEL_PASS);
     panel_step(&p, s, touch(PANEL_FRAME, .5f, 0, 0));
-    assert(p.progress == start + .96875f * (1 - start));
+    assert(p.progress > start);
     panel_step(&p, s, touch(PANEL_REST, 0, 0, 0));
-    assert(p.progress == 1 && p.animation.curve == PANEL_IDLE);
+    assert(p.progress == 1 && !p.animation.running);
+    assert(panel_step(&p, s, direct(PANEL_LIBRARY)) == PANEL_PASS);
     assert(panel_step(&p, s, down) == PANEL_BLOCK);
     assert(panel_step(&p, s, direct(0)) == PANEL_SETTLE);
     panel_step(&p, s, touch(PANEL_FRAME, .25f, 0, 0));
     assert(panel_step(&p, s, down) == PANEL_RESUME);
-    assert(m.origin == 1 && p.from_panel && m.last == -250 && !m.velocity);
-    panel_step(&p, s, touch(PANEL_UP, 0, 0, 0));
-    assert(p.animation.open && p.from_panel);
-    panel_step(&p, s, touch(PANEL_FRAME, .3f, 0, 0));
-    assert(p.visible == 1 - (int)(2000 * (1 - p.progress)) / 2000.f);
+    panel_step(&p, s, touch(PANEL_UP, 0, 0, 11030));
+    assert(!p.animation.open && p.progress > .5f);
+    // A second pause in the last 60 ms must not extend the tail.
+    panel_step(&p, s, touch(PANEL_FRAME, .75f, 0, 0));
+    start = p.progress;
+    down.ms = 11210;
+    assert(panel_step(&p, s, down) == PANEL_RESUME);
+    panel_step(&p, s, touch(PANEL_UP, 0, 0, 11220));
+    assert(!p.animation.open && p.progress == start && p.animation.duration == 60);
+    panel_step(&p, s, touch(PANEL_RESET, 0, 0, 0));
+    assert(panel_step(&p, s, touch(PANEL_FRAME, 1, 0, 0)) == PANEL_PASS);
+    assert(!p.kind && !p.progress);
+}
+
+static void cancellations(void) {
+    struct panel_motion m = {0};
+    struct panel_surface s = surface(&m);
+    struct panel_host p = {0};
+    for (int i = 0; i < 20; ++i) {
+        int time = 1000 + i * 500;
+        panel_step(&p, s, touch(PANEL_DOWN, 0, 0, time));
+        assert(panel_step(&p, s, touch(PANEL_MOVE, 0, 350, time + 40)) == PANEL_CAPTURE);
+        assert(p.kind == PANEL_SEARCH && p.progress > .5f);
+        assert(panel_step(&p, s, touch(PANEL_CANCEL, 0, 0, time + 41)) == PANEL_SETTLE);
+        assert(!p.animation.open && !p.animation.slope);
+        assert(panel_step(&p, s, touch(PANEL_UP, 0, 0, time + 42)) == PANEL_PASS);
+        panel_step(&p, s, touch(PANEL_RESET, 0, 0, 0));
+    }
+    struct panel_input open = direct(PANEL_SEARCH);
+    open.reduced = true;
+    panel_step(&p, s, open);
+    assert(p.animation.open && !p.animation.duration);
+    panel_step(&p, s, touch(PANEL_REST, 0, 0, 0));
+    panel_step(&p, s, touch(PANEL_DOWN, 0, 500, 20000));
+    panel_step(&p, s, touch(PANEL_MOVE, 0, 90, 20040));
+    assert(p.progress < .5f);
+    struct panel_input cancel = touch(PANEL_CANCEL, 0, 0, 20050);
+    cancel.reduced = true;
+    panel_step(&p, s, cancel);
+    assert(p.animation.open && !p.animation.duration);
+    panel_step(&p, s, touch(PANEL_REST, 0, 0, 0));
+    panel_step(&p, s, touch(PANEL_DOWN, 0, 500, 21000));
+    panel_step(&p, s, touch(PANEL_MOVE, 0, 350, 21020));
+    m = (struct panel_motion){0};
+    assert(panel_step(&p, s, touch(PANEL_MOVE, 0, 340, 21030)) == PANEL_SETTLE);
+    assert(!p.captured && !p.animation.open && !p.animation.duration);
+}
+
+static void release_history(void) {
+    for (int i = 0; i < 3; ++i) {
+        struct panel_motion m = {0};
+        struct panel_surface s = surface(&m);
+        struct panel_host p = {0};
+        panel_step(&p, s, touch(PANEL_DOWN, 0, 0, 900000));
+        panel_step(&p, s, touch(PANEL_MOVE, -100, 0, 900020));
+        assert(m.velocity == 5 && p.progress < .5f);
+        if (i == 1) {
+            float start = p.progress;
+            panel_step(&p, s, touch(PANEL_SWITCH, 800, 300, 900023));
+            panel_step(&p, s, touch(PANEL_MOVE, 800, 300, 900027));
+            assert(!m.velocity && p.progress == start);
+        }
+        panel_step(&p, s, touch(PANEL_UP, 0, 0, i == 2 ? 900200 : 900030));
+        assert(p.animation.open == (i == 0));
+    }
 }
 
 static void zero_page(void) {
@@ -154,7 +263,7 @@ static void zero_page(void) {
     panel_step(&p, s, touch(PANEL_DOWN, 0, 0, 0));
     assert(panel_step(&p, s, touch(PANEL_MOVE, 544, 10, 1000000)) == PANEL_CAPTURE);
     assert(p.kind == PANEL_ZERO && p.span == 1042);
-    struct panel_frame f = panel_transform(p.kind, p.span, p.visible, false);
+    struct panel_frame f = panel_transform(p.kind, p.span, p.progress, false);
     assert(f.panel_x == -521 && f.home_x == 521);
     panel_step(&p, s, touch(PANEL_MOVE, 1100, 10, 1001000));
     panel_step(&p, s, touch(PANEL_UP, 0, 0, 0));
@@ -162,7 +271,7 @@ static void zero_page(void) {
     panel_step(&p, s, touch(PANEL_REST, 0, 0, 0));
     panel_step(&p, s, touch(PANEL_DOWN, 400, 0, 0));
     assert(panel_step(&p, s, touch(PANEL_MOVE, 200, 0, 1002000)) == PANEL_CAPTURE);
-    assert(p.from_panel && m.origin == 1 && m.slop == -23);
+    assert(p.return_open && m.origin == 1 && m.slop == -23);
     m = (struct panel_motion){0};
     assert(panel_step(&p, s, touch(PANEL_UP, 0, 0, 0)) == PANEL_SETTLE);
     assert(!p.animation.open && !p.animation.duration);
@@ -197,7 +306,10 @@ int main(void) {
     routing();
     history();
     home_gestures();
+    interpolation();
     interruption();
+    cancellations();
+    release_history();
     zero_page();
     swipes();
     puts("panels: ok");

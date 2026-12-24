@@ -450,16 +450,17 @@ static void advance(struct home *s, int64_t now) {
     }
     if ((s->mode != REST && s->mode != DRAG) || !s->duration || now <= s->step)
         return;
-    // Match the integer animation clock. Rounding to the last pixel does
-    // not finish the scroller or start the indicator's idle countdown.
-    int64_t elapsed = now / 1000000 - s->step / 1000000;
+    // Subtract timestamps before conversion. A 120 Hz display advances by
+    // 8.333 ms, so rounding the endpoints independently introduces judder.
+    int64_t elapsed = now - s->step;
+    int64_t span = (int64_t)s->duration * 1000000;
     // i79.o is quintic on phones. i79.p is cubic on tablets, even unfolded.
-    float t = elapsed >= s->duration ? 1.f : elapsed * (1.f / s->duration);
+    float t = elapsed >= span ? 1.f : (float)elapsed / (float)span;
     float progress = s->g.pager.tablet ? ga_cubic(t) : ga_quintic(t);
     int goal = s->goal * s->g.pager.stride;
     s->raw = ga_interpolate(s->origin, goal, progress);
     position_page(s);
-    if (elapsed >= s->duration)
+    if (elapsed >= span)
         s->duration = 0;
     if (s->mode == DRAG)
         hover(s, now);
@@ -701,8 +702,11 @@ int input(struct home *s, int action, float x, float y, int64_t t) {
     }
     return NONE;
 }
+static bool settling(const struct home *s) {
+    return (s->mode == DRAG || s->mode == REST) && s->duration > 0;
+}
 bool animating(const struct home *s) {
-    return s->dot_animation || ((s->mode == DRAG || s->mode == REST) && s->duration > 0);
+    return s->dot_animation || (settling(s) && s->raw != s->goal * s->g.pager.stride);
 }
 static int drag_delay(const struct home *s, int64_t now) {
     if (s->mode != DRAG)
@@ -714,7 +718,16 @@ static int drag_delay(const struct home *s, int64_t now) {
 }
 int wait_ms(const struct home *s, int64_t now) {
     int drag = drag_delay(s, now);
-    return drag > 0 && (!s->dot_delay || drag < s->dot_delay) ? drag : s->dot_delay;
+    int wait = drag > 0 && (!s->dot_delay || drag < s->dot_delay) ? drag : s->dot_delay;
+    // The last fraction of a pixel can last over 150 ms. Keep the logical
+    // stop time (and indicator countdown), but stop repainting identical frames.
+    if (settling(s) && s->raw == s->goal * s->g.pager.stride) {
+        int64_t left = (int64_t)s->duration * 1000000 - (now - s->step);
+        int finish = left > 0 ? (int)((left + 999999) / 1000000) : 1;
+        if (!wait || finish < wait)
+            wait = finish;
+    }
+    return wait;
 }
 static void emit(struct command *cmd, int *n, int kind, int slot, struct rect r, float a, int flags) {
     if (*n < MAX_COMMANDS - 1)

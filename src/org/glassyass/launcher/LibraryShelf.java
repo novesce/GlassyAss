@@ -25,9 +25,8 @@ final class LibraryShelf extends ScrollView {
     private final LinearLayout stack;
     private final LibraryGlass lenses;
     private final int[] positions;
-    private final int cacheRows;
-    private final boolean cacheHome;
-    private boolean cached;
+    private int firstLayer, endLayer;
+    private boolean cached, cacheHome;
     private LinearLayout row;
     private int n;
     private TextView mode, hint;
@@ -58,14 +57,13 @@ final class LibraryShelf extends ScrollView {
         span = grid[3];
         icon = grid[4];
         mini = grid[5];
-        int layers = h.reduced ? 0 : LibraryGlass.slideLayers(h.surface.getWidth(),
-            h.surface.getHeight(), span, side + h.dp(37));
-        cacheRows = layers & 0xffff;
-        cacheHome = (layers & 0x10000) != 0;
         lenses = new LibraryGlass(h, this, side);
-        stack = lenses;
+        // Keep all static rows in one child display list. A moving shader
+        // can then be recorded without dispatching every row again.
+        stack = h.column();
         stack.setGravity(Gravity.CENTER_HORIZONTAL);
-        addView(stack, new FrameLayout.LayoutParams(span, -2, Gravity.CENTER_HORIZONTAL));
+        lenses.addView(stack, -1, -2);
+        addView(lenses, new FrameLayout.LayoutParams(span, -2, Gravity.CENTER_HORIZONTAL));
         List<Item> suggestions = h.prefs.getBoolean("suggest", true)
             ? h.catalog.suggestions(all) : Collections.emptyList();
         Catalog.Sections sections = h.catalog.shelf(suggestions.size());
@@ -356,16 +354,38 @@ final class LibraryShelf extends ScrollView {
         return true;
     }
 
+    private static native long layerRows(int rows, int pitch, int budget, int top, int bottom);
+
     // Keep the moving refraction mesh live. Discard temporary layers at
     // both endpoints, including a cancelled swipe or a direct panel reset.
     void sliding(boolean moving, float x) {
         lenses.translation(moving ? x : 0);
         if (cached == moving) return;
         cached = moving;
+        if (moving) {
+            int pitch = side + h.dp(37);
+            int layers = h.reduced ? 0 : LibraryGlass.slideLayers(h.surface.getWidth(),
+                h.surface.getHeight(), span, pitch);
+            cacheHome = (layers & 0x10000) != 0;
+            // A dismissal may start far down the shelf. Keep the same range
+            // until release even if a fling or rebound continues underneath.
+            int offset = getScrollY() - getPaddingTop() - Math.round(lenses.getTranslationY());
+            int height = isLaidOut() ? getHeight() : h.surface.getHeight() - h.surface.top;
+            int budget = getVisibility() == VISIBLE ? layers & 0xffff : 0;
+            long range = budget == 0 ? 0 : layerRows(stack.getChildCount(), pitch, budget,
+                offset + coveredTop(), offset + height);
+            firstLayer = (int) (range >>> 32);
+            endLayer = (int) range;
+        }
         int layer = moving ? LAYER_TYPE_HARDWARE : LAYER_TYPE_NONE;
         if (cacheHome) h.slots.setLayerType(layer, null);
-        for (int i = 0; i < Math.min(cacheRows, stack.getChildCount()); ++i)
+        for (int i = firstLayer; i < endLayer; ++i)
             stack.getChildAt(i).setLayerType(layer, null);
+    }
+
+    int coveredTop() {
+        Bitmap soft = h.surface.softened;
+        return aligned || (blurHeader && soft != null && !soft.hasAlpha()) ? bar.getBottom() : 0;
     }
 
     void backdrop(boolean stationary, boolean changed) {
@@ -711,9 +731,7 @@ final class LibraryShelf extends ScrollView {
             // it, keeping the fade below the bar and the bar itself intact.
             // During a slide the header itself must move. Its fully opaque
             // strip still covers the rows underneath inside the alpha group.
-            Bitmap soft = h.surface.softened;
-            if (panel != null || child == bar || (!aligned &&
-                    (child == headerShade || soft == null || soft.hasAlpha() || !blurHeader)))
+            if (panel != null || child == bar || (child == headerShade ? !aligned : coveredTop() == 0))
                 return super.drawChild(c, child, time);
             int save = c.save();
             c.clipRect(0, bar.getBottom(), getWidth(), getHeight());
@@ -757,7 +775,7 @@ final class LibraryShelf extends ScrollView {
             if (panel != null) {
                 panel.setTranslationY(amount);
             } else {
-                stack.setTranslationY(amount);
+                lenses.setTranslationY(amount);
                 body.setTranslationY(amount);
             }
         }

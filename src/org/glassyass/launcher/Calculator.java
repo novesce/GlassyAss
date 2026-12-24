@@ -29,6 +29,7 @@ public final class Calculator extends Activity {
     private final ArrayList<byte[]> saved = new ArrayList<>();
     private final TextView[] keys = new TextView[20];
     private TextView expression, value;
+    private Dialog historyDialog;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -45,13 +46,19 @@ public final class Calculator extends Activity {
         Mini.insets(getWindow(),root,false);
         setContentView(root);
         update();
+        if (b!=null && b.getBoolean("history")) history();
     }
     @Override protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putByteArray("state",state);
         b.putString("frame",frame);
         b.putStringArrayList("lines",lines);
+        b.putBoolean("history",historyDialog!=null && historyDialog.isShowing());
         for (int i=0;i<saved.size();i++) b.putByteArray("at"+i,saved.get(i));
+    }
+    @Override protected void onDestroy() {
+        if (historyDialog!=null) historyDialog.dismiss();
+        super.onDestroy();
     }
     private void key(char ch) {
         if (ch=='C') ch=frame.charAt(0);
@@ -82,6 +89,8 @@ public final class Calculator extends Activity {
     }
     private void history() {
         Dialog dialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);
+        historyDialog=dialog;
+        dialog.setOnDismissListener(d -> { if (historyDialog==dialog) historyDialog=null; });
         dialog.getWindow().setBackgroundDrawable(new ColorDrawable(0xff101010));
         FrameLayout root=new FrameLayout(this);
         Mini.insets(dialog.getWindow(),root,false);
@@ -92,6 +101,8 @@ public final class Calculator extends Activity {
         LinearLayout bar=new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         TextView heading=Mini.text(this,"History",32,Color.WHITE,true);
+        heading.setMaxLines(1);
+        heading.setAutoSizeTextTypeUniformWithConfiguration(12,32,1,TypedValue.COMPLEX_UNIT_SP);
         heading.setGravity(Gravity.START);
         bar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         if (!saved.isEmpty())

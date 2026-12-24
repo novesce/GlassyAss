@@ -166,6 +166,41 @@ static void shortcuts(void) {
     assert(!icon_cache_get(c, restyled, &out, 4) && icon_cache_close(c));
 }
 
+static void staging(void) {
+    uint8_t pixels[3][16] = {{11}, {12}, {13}}, out[3][16] = {{0}};
+    const size_t plane = 3 * 3 * 4;
+    struct icon_cache *c = icon_cache_open_bounded(directory, 3, 123, 2 * plane - 1);
+    assert(c && icon_cache_put(c, a, pixels, 16));
+    assert(!icon_cache_put(c, b, pixels, 16));
+    pixels[0][0] = 22;
+    assert(icon_cache_put(c, a, pixels, 16)); // update within the same slot
+    assert(icon_cache_get(c, a, out, 16) && out[0][0] == 22);
+    assert(icon_cache_close(c));
+
+    // Keep the disk capacity independent of the per-scan staging limit.
+    c = icon_cache_open_bounded(directory, 3, 123, plane);
+    pixels[2][15] = 99; // Row padding must not count as a change.
+    assert(icon_cache_put(c, a, pixels, 16));
+    assert(icon_cache_put(c, b, pixels, 16));
+    pixels[1][0] = 42;
+    assert(!icon_cache_put(c, a, pixels, 16));
+    assert(icon_cache_get(c, a, out, 16) && out[1][0] == 12);
+    assert(icon_cache_close(c));
+    struct stat before = file_info();
+
+    c = icon_cache_open_bounded(directory, 3, 123, plane);
+    assert(icon_cache_put(c, newer, pixels, 16));
+    assert(icon_cache_get(c, newer, out, 16) && out[1][0] == 42);
+    icon_cache_discard(c);
+    assert(file_info().st_ino == before.st_ino);
+    c = icon_cache_open_bounded(directory, 3, 123, 0);
+    assert(icon_cache_get(c, a, out, 16) && out[1][0] == 12);
+    assert(icon_cache_get(c, b, out, 16) && out[1][0] == 12);
+    assert(!icon_cache_get(c, newer, out, 16));
+    assert(!icon_cache_put(c, newer, pixels, 16));
+    assert(icon_cache_close(c) && file_info().st_ino == before.st_ino);
+}
+
 static void bounded(void) {
     struct icon_cache *c = start(1);
     for (unsigned i = 0; i < ICON_CACHE_ENTRIES; i++)
@@ -199,6 +234,7 @@ int main(void) {
     corruption();
     interrupted();
     shortcuts();
+    staging();
     bounded();
     assert(!unlinkat(dir, ICON_CACHE_FILE, 0));
     close(dir);

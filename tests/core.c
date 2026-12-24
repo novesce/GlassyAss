@@ -481,10 +481,14 @@ static void interruptions(struct home s) {
     assert(s.raw == 280);
     input(&s, UP, 200, 1180, 50000000);
     assert(s.goal == 1 && s.duration == 750);
+    render(&s, c, 50000000); // start the page indicator transition
     render(&s, c, 720000000);
     assert(s.page == 1 && s.duration == 750);
+    assert(!animating(&s) && wait_ms(&s, 720000000) == 80);
+    assert(wait_ms(&s, 799999999) == 1);
     render(&s, c, 800000000);
     assert(s.page == 1 && !s.duration);
+    assert(wait_ms(&s, 800000000) == 1999);
 
     s.effect = 3;
     input(&s, PAGE, 1, 0, 900000000);
@@ -509,6 +513,31 @@ static void interruptions(struct home s) {
 }
 static void page_motion(struct home phone) {
     struct command c[MAX_COMMANDS];
+    // A fractional start time, high refresh rates and skipped frames must
+    // all describe the same path. The end of a snap only needs one wake.
+    const int hz[] = {30, 60, 90, 120, 144, 240};
+    for (unsigned j = 0; j < sizeof hz / sizeof *hz; ++j) {
+        struct home motion = phone;
+        int64_t start = INT64_C(1840000000999950);
+        input(&motion, PAGE, 1, 0, start);
+        int draws = 0, last = 0;
+        for (int i = 0; i <= hz[j]; i++) {
+            int64_t now = start + (int64_t)i * 1000000000 / hz[j];
+            render(&motion, c, now);
+            double remaining = 1. - (double)(now - start) / 750000000;
+            int pixel = (int)lround(1058 * (1. - pow(remaining, 5)));
+            assert(abs(motion.raw - pixel) <= 1 && motion.raw >= last);
+            last = motion.raw;
+            ++draws;
+            if (!animating(&motion)) {
+                assert(last == 1058 && wait_ms(&motion, now) > 0);
+                break;
+            }
+        }
+        assert(draws < .65 * hz[j]);
+        render(&motion, c, start + 750000000);
+        assert(!motion.duration && !animating(&motion));
+    }
     // 23px margins, a 24px gap. The swipe threshold uses the measured
     // child, whereas fling timing uses the viewport and remaining pixels.
     assert(phone.g.pager.width == 1034 && phone.g.pager.stride == 1058);

@@ -73,17 +73,57 @@ static void zoom(void) {
     assert(launch_zoom(a, 720, 1560, 1.84f, tile));
     assert(a[0] == 388 && a[1] == 944 && a[2] == 498 && a[3] == 1054);
     assert(a[5] == 110 && a[6] == 0 && a[7] == 0);
+    // No first-frame lurch. Follow the elapsed-time table on a missed
+    // vsync too, and leave only the last few percent for task handoff.
+    assert(a[16 * ZOOM_FIELDS] > tile.x * .90f);
+    assert(a[33 * ZOOM_FIELDS] > tile.x * .70f);
+    const float *handoff = a + (2 * ZOOM_MS / 3) * ZOOM_FIELDS;
+    assert(handoff[0] > 0 && handoff[0] < .05f * tile.x && handoff[7] == 255);
+    float speed = 0;
     for (int i = 1; i <= ZOOM_MS; ++i) {
         const float *p = a + i * ZOOM_FIELDS, *prev = p - ZOOM_FIELDS;
         assert(p[0] <= prev[0] && p[1] <= prev[1]);
         assert(p[2] >= prev[2] && p[3] >= prev[3]);
         assert(p[4] >= 0 && p[5] <= p[2] - p[0] && p[5] <= p[3] - p[1]);
         assert(p[6] >= prev[6] && p[6] <= 88 && p[7] >= prev[7] && p[7] <= 255);
+        float step = (prev[1] - p[1]) / tile.y;
+        assert(fabsf(step - speed) < .001f);
+        speed = step;
     }
+    assert(speed < 1e-5f);
     float *end = a + ZOOM_MS * ZOOM_FIELDS;
     assert(end[0] == 0 && end[1] == 0 && end[2] == 720 && end[3] == 1560);
     assert(end[4] == 0 && end[7] == 255);
     assert(launch_zoom(a, 1560, 720, 1.84f, (struct rect){-15, 5, 97, 97}));
+}
+
+static void zoom_windows(void) {
+    float frames[ZOOM_FLOATS];
+    // A clipped popup, a tiny multi-window root at high density, a
+    // landscape dock and a widget as wide as the available surface.
+    const struct { int w, h; float density; struct rect tile; } cases[] = {
+        {320, 568, 2, {-19, -8, 55, 74}}, {48, 36, 4, {0, 0, 8, 8}},
+        {1280, 720, 2, {1210, 650, 70, 70}}, {540, 960, 1.5f, {0, 8, 540, 182}}
+    };
+    for (unsigned k = 0; k < sizeof cases / sizeof *cases; ++k) {
+        int w = cases[k].w, h = cases[k].h;
+        struct rect tile = cases[k].tile;
+        assert(launch_zoom(frames, w, h, cases[k].density, tile));
+        for (int i = 0; i <= ZOOM_MS; ++i) {
+            float *p = frames + i * ZOOM_FIELDS;
+            float side = fminf(p[2] - p[0], p[3] - p[1]);
+            assert(side > 0 && p[4] >= 0 && 2 * p[4] <= side + .001f);
+            assert(p[5] > 0 && p[5] <= side + .001f);
+            if (tile.x + tile.w == w) assert(p[2] == w);
+            if (tile.y + tile.h == h) assert(p[3] == h);
+        }
+        float *last = frames + ZOOM_MS * ZOOM_FIELDS;
+        assert(last[0] == 0 && last[1] == 0 && last[2] == w && last[3] == h);
+        assert(last[4] == 0 && last[6] == 88 && last[7] == 255);
+    }
+    assert(!launch_zoom(frames, 0, 0, 2, cases[0].tile));
+    assert(!launch_zoom(frames, 320, 568, 2, (struct rect){320, 0, 55, 74}));
+    assert(!launch_zoom(frames, 320, 568, 2, (struct rect){0, 0, INFINITY, 74}));
 }
 
 static void spotlight(void) {
@@ -115,6 +155,7 @@ static void menu_edges(void) {
 
 int main(void) {
     zoom();
+    zoom_windows();
     spotlight();
     menu_edges();
     workspace();

@@ -21,3 +21,4 @@ struct icon_key memory_application(struct memory_text package, struct memory_tex
                                    int64_t stamp, struct memory_icons icons);
 struct icon_key memory_shortcut(struct memory_text id, struct memory_text style, int version);
 unsigned memory_window(unsigned edge, uint64_t heap);
+size_t memory_staging(uint64_t heap, bool constrained);

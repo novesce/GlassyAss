@@ -26,7 +26,7 @@ final class Surface extends View {
     private final ByteBuffer planBytes = ByteBuffer.allocateDirect(192 * STRIDE * Float.BYTES)
         .order(ByteOrder.nativeOrder());
     private final FloatBuffer plan = planBytes.asFloatBuffer();
-    private static native boolean framePlan(ByteBuffer scene, int count, ByteBuffer rows, int width,
+    private static native int framePlan(long ptr, long frameNs, ByteBuffer scene, ByteBuffer rows, int width,
         int height, int glassWidth, int glassHeight, float density, float baseline, float folderUnit,
         float searchWidth, float searchBaseline, int roundness, int seed, long elapsed, boolean retained,
         boolean launcher);
@@ -129,7 +129,7 @@ final class Surface extends View {
                     for (int i = 0; i < count; i++) {
                         int j = (start + i) * 8, slot = (int) list.get(j + 1);
                         Home.Item item = host.items.get(slot);
-                        if (host.themed && liveClock(item))
+                        if (liveClock(item))
                             clocks[k] = true;
                         drawApp(record, slot, (start + i) * STRIDE, 1, false);
                     }
@@ -1061,7 +1061,34 @@ final class Surface extends View {
         bounds.set(x, y, x + w, y + w);
         paint.setColor(Color.WHITE);
         paint.setAlpha((int) (255 * alpha));
-        if (host.themed && it.style.equals("ic_clock_adaptive") && it.live) {
+        if (it.whiteSurLive && it.image != null) {
+            c.drawBitmap(it.image, null, bounds, paint);
+            c.save();
+            c.translate(x + w / 2, y + w / 2);
+            if (it.style.equals("calendar_icon")) {
+                c.scale(w / 338, w / 338);
+                int color = dateType.getColor();
+                dateType.setColor(Color.argb((int)(255 * alpha), 230, 67, 47));
+                c.drawText(days[today], dateOrigin.x, dateOrigin.y, dateType);
+                dateType.setColor(color);
+            } else {
+                c.scale(w, w);
+                int tick = (int)(System.currentTimeMillis() / 1000 % 60) * ANGLES;
+                line.setColor(Color.WHITE);
+                line.setAlpha((int)(alpha * 255));
+                hand(c, angles[tick + SWEEP_HOUR], .238f);
+                hand(c, angles[tick + SWEEP_MINUTE], .328f);
+                c.rotate(angles[tick + SECOND]);
+                line.setColor(0xffd35f5f);
+                line.setAlpha((int)(alpha * 255));
+                line.setStrokeWidth(.014f);
+                c.drawLine(0, 0, 0, -.328f, line);
+                paint.setColor(0xffd35f5f);
+                paint.setAlpha((int)(alpha * 255));
+                c.drawCircle(0, 0, .024f, paint);
+            }
+            c.restore();
+        } else if (host.themed && it.style.equals("ic_clock_adaptive") && it.live) {
             second = (int) (System.currentTimeMillis() / 1000 % 60);
             clockIcon(c, x, y, w);
         } else if (host.themed && it.style.equals("calendar_icon") && it.live) {
@@ -1085,6 +1112,22 @@ final class Surface extends View {
             paint.setAlpha(Math.round(255 * alpha));
             c.drawBitmap(iconRim, null, bounds, paint);
         }
+    }
+    // One callback covers paging, the page indicator, drag holds and edits.
+    // A clock tick or an icon arriving must not leave duplicate delayed draws.
+    private final Choreographer display = Choreographer.getInstance();
+    private long vsyncNs, wakeAt = -1;
+    private final Choreographer.FrameCallback redraw = frameNs -> {
+        wakeAt = -1;
+        vsyncNs = frameNs;
+        invalidate();
+    };
+    private void nextFrame(int delayMs) {
+        long at = delayMs <= 0 ? delayMs : SystemClock.uptimeMillis() + delayMs;
+        if (at == wakeAt) return;
+        if (wakeAt >= 0) display.removeFrameCallback(redraw);
+        wakeAt = at;
+        if (delayMs >= 0) display.postFrameCallbackDelayed(redraw, delayMs);
     }
     private boolean hasDrawnHome;
     @Override
@@ -1113,15 +1156,18 @@ final class Surface extends View {
         second = (int) (System.currentTimeMillis() / 1000 % 60);
         boolean clockVisible = false;
         host.slots.begin();
-        int count = Home.scene(host.ptr, bytes);
-        if (count < 0) {
-            postInvalidateOnAnimation();
-            count = -count;
-        } else if (count > 0) {
-            int ms = (int) list.get(192 * 8 - 1);
-            if (ms > 0)
-                postInvalidateDelayed(ms);
-        }
+        if (Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated() && retained == null)
+            retained = new Pages();
+        long editTime = host.panels.editElapsed();
+        boolean cachePages = retained != null && c.isHardwareAccelerated();
+        int result = framePlan(host.ptr, vsyncNs, bytes, planBytes, getWidth(), getHeight(),
+            glass == null ? 0 : glass.getWidth(), glass == null ? 0 : glass.getHeight(),
+            d, captionBaseline, folderScale, searchWidth, searchBaseline, material[3],
+            EditMotion.seed(), editTime, cachePages, material[0] == GlassOptions.LAUNCHER);
+        vsyncNs = 0;
+        int count = Math.abs(result);
+        int wait = count > 0 ? (int) list.get(192 * 8 - 1) : 0;
+        nextFrame(result < 0 || (editTime >= 0 && hasWindowFocus()) ? 0 : wait > 0 ? wait : -1);
         if (count > 0 && list.get(192 * 8 - 2) > 0)
             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         commandCount = count;
@@ -1129,17 +1175,7 @@ final class Surface extends View {
         locateSlot = count == 0 ? -1 : (int)list.get(meta + 1);
         if (shade != 0 || locateSlot >= 0) host.slots.invalidate();
         shade = 0;
-        if (Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated() && retained == null)
-            retained = new Pages();
-        long editTime = host.panels.editElapsed();
-        if (editTime >= 0 && hasWindowFocus())
-            postInvalidateOnAnimation();
-        boolean cachePages = retained != null && c.isHardwareAccelerated() && locateSlot < 0;
-        if (count > 0 && !framePlan(bytes, count, planBytes, getWidth(), getHeight(),
-                glass == null ? 0 : glass.getWidth(), glass == null ? 0 : glass.getHeight(),
-                d, captionBaseline, folderScale, searchWidth, searchBaseline, material[3],
-                EditMotion.seed(), editTime, cachePages, material[0] == GlassOptions.LAUNCHER))
-            count = 0;
+        cachePages &= locateSlot < 0;
         int layer = 0;
         for (int i = 0; i < count; i++) {
             int j = i * 8, kind = (int) list.get(j), slot = (int) list.get(j + 1);
@@ -1199,7 +1235,7 @@ final class Surface extends View {
                     if (host.panels.editing() && flags == 0 && slot >= 0 && slot < host.items.size()
                         && !host.items.get(slot).folder())
                         removeBadge(c, x, y, w, editTime);
-                    if (host.themed && slot >= 0 && slot < host.items.size()) {
+                    if (slot >= 0 && slot < host.items.size()) {
                         Home.Item item = host.items.get(slot);
                         if (item.live && item.style.equals("ic_clock_adaptive"))
                             clockVisible = true;
@@ -1272,7 +1308,20 @@ final class Surface extends View {
             updateClock(false);
     }
     @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility == VISIBLE) {
+            invalidate();
+        } else {
+            nextFrame(-1);
+            vsyncNs = 0;
+            updateClock(false);
+        }
+    }
+    @Override
     protected void onDetachedFromWindow() {
+        nextFrame(-1);
+        vsyncNs = 0;
         updateClock(false);
         releasePages();
         removeCallbacks(hold);

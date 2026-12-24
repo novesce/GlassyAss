@@ -104,7 +104,10 @@ final class Mini {
             hint.setPadding(0,dp(h,8),0,margin);
             empty.addView(hint);
             empty.addView(button(h,"Browse Apps","Open App Library",() -> {h.close();h.library(false,null);}));
-            page.addView(empty,-1,-1);
+            ScrollView scroll=new ScrollView(h);
+            scroll.setFillViewport(true);
+            scroll.addView(empty);
+            page.addView(scroll,-1,-1);
         } else {
             ListView list=new ListView(h);
             list.setDivider(null);

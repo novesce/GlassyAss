@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Fail the build if an unexpected font or unexpected local asset enters a package."""
 import sys
+import re
 from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile
@@ -12,6 +13,27 @@ allowed = {
     "res/font/freesans_bold.ttf": "982534a3731416a15e2756601721f26053f68bf4239011550f3dd23ce6308215",
 }
 with ZipFile(sys.argv[1]) as apk:
+    theme = Path("third_party/whitesur")
+    for notice in ("AUTHORS", "COPYING", "ORIGIN.md"):
+        assert apk.read("assets/licenses/whitesur/" + notice) == (theme / notice).read_bytes()
+    with ZipFile(theme / "source.zip") as src, ZipFile(theme / "apps.zip") as art:
+        names = {Path(f).stem for f in src.namelist()}
+        assert len(names) == len(src.namelist()) == 1537 and len(art.namelist()) == len(names) + 2
+        assert sum(n.endswith("-alternative") for n in names) == 90
+        assert {f for f in apk.namelist() if f.startswith("assets/whitesur/")} == {
+            "assets/whitesur/" + n + ".webp" for n in names}
+        for live in ('date-plate.webp', 'clock-plate.webp'):
+            assert apk.read('assets/whitesur-live/' + live) == art.read(live)
+        for name in names:
+            data = art.read(name + ".webp")
+            assert data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+            assert apk.read("assets/whitesur/" + name + ".webp") == data
+        tables = Path("native/whitesur.c").read_text().split("static const struct match ")[1:3]
+        for table in tables:
+            rules = re.findall(r'\{"([^"]+)", "ws:([^"]+)"\}', table.split("};")[0])
+            assert rules and [k for k, v in rules] == sorted({k for k, v in rules})
+            assert all(v in names for k, v in rules)
+        print("Verified WhiteSur assets, licenses and exact icon mappings.")
     local = {}
     private_art = 0
     for name in apk.namelist():

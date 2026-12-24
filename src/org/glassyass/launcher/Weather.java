@@ -154,6 +154,8 @@ public final class Weather extends Activity {
         root.addView(page,-1,-1);
         LinearLayout bar=row();
         TextView title=text("Weather",34,WHITE,true);
+        title.setMaxLines(1);
+        title.setAutoSizeTextTypeUniformWithConfiguration(12,34,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         title.setGravity(Gravity.START);
         bar.addView(title,weight());
         bar.addView(button(fahrenheit?"°F":"°C","Change temperature unit",() -> {
@@ -173,10 +175,14 @@ public final class Weather extends Activity {
         input.setBackground(Mini.glass(this,0xff1c1c1e,24));
         LinearLayout.LayoutParams searchBox=new LinearLayout.LayoutParams(-1,dp(48));
         searchBox.setMargins(0,dp(14),0,dp(12));
-        page.addView(input,searchBox);
+        // With a landscape keyboard the search box alone can fill the
+        // remaining height. Let it scroll with the results.
         ScrollView scroll=new ScrollView(this);
+        LinearLayout search=Mini.column(this);
+        search.addView(input,searchBox);
         results=Mini.column(this);
-        scroll.addView(results);
+        search.addView(results);
+        scroll.addView(search);
         page.addView(scroll);
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence t,int s,int c,int a) {}
@@ -390,7 +396,10 @@ public final class Weather extends Activity {
         msg.setPadding(0,dp(16),0,dp(24)); center.addView(msg);
         if (error) center.addView(button("Try Again","Retry forecast",this::refresh));
         center.addView(button("Cities","Choose city",this::cities));
-        root.addView(center,-1,-1);
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(center);
+        root.addView(scroll,-1,-1);
     }
     private void divider(LinearLayout card) {
         View line=new View(this); line.setBackgroundColor(0x30ffffff);
@@ -424,6 +433,7 @@ public final class Weather extends Activity {
         Mini.forecast(f.values,fahrenheit,p);
         background(f.day?p[2]:1);
         ScrollView scroll=new ScrollView(this);
+        scroll.setId(android.R.id.list);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout page=Mini.column(this);
         page.setPadding(dp(16),dp(32),dp(16),dp(84));
@@ -488,7 +498,9 @@ public final class Weather extends Activity {
         controls.setPadding(dp(5),dp(5),dp(5),dp(5));
         controls.addView(button(fahrenheit?"°F":"°C","Change temperature unit",() -> {toggleUnit(); render();}));
         update=button("Refresh","Refresh forecast",this::refresh);
-        controls.addView(update);
+        update.setMaxLines(1);
+        update.setAutoSizeTextTypeUniformWithConfiguration(10,17,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        controls.addView(update,new LinearLayout.LayoutParams(-2,-2,1));
         controls.addView(button("Cities","Manage cities",this::cities));
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
         lp.bottomMargin=dp(8);

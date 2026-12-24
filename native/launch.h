@@ -14,8 +14,9 @@ struct launch_plan launch_plan(const struct command *scene, int count, int slot,
                                bool reduced, bool animate);
 int badge_at(const struct home *s, const struct command *scene, int count, float x, float y);
 
-// One row per millisecond. Left, top, right, bottom, corner radius,
-// centered icon size, workspace dim and surface alpha.
+// One row per millisecond, including both endpoints. Left, top, right,
+// bottom, corner radius, centered icon size, workspace dim and surface
+// alpha. LaunchZoom hands off at 2/3 time while the surface settles.
 enum { ZOOM_MS = 180, ZOOM_FIELDS = 8, ZOOM_FLOATS = (ZOOM_MS + 1) * ZOOM_FIELDS };
 bool launch_zoom(float *out, int width, int height, float density, struct rect tile);
 

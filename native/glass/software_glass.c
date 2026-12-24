@@ -8,6 +8,7 @@
 #ifdef COMPARE_GLASS
 #include <assert.h>
 #endif
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -114,6 +115,21 @@ static inline uint32_t pack(color c) {
     return narrow_rgba(c);
 #endif
 }
+// Both subtexel and channel values are in [0, 256]. Binary32 spacing
+// at 2^23 is one, so adding the bias rounds once in the current mode.
+// Subtraction is exact. Avoid a libm call per coordinate on ARMv7.
+static inline float round_grid(float x) {
+#if FLT_RADIX == 2 && FLT_MANT_DIG == 24 && FLT_EVAL_METHOD == 0 && \
+    !defined(__FAST_MATH__) && !defined(GLASS_BENCH_REFERENCE)
+    float rounded = (x + 0x1p23f) - 0x1p23f;
+#ifdef COMPARE_GLASS
+    assert(rounded == nearbyintf(x));
+#endif
+    return rounded;
+#else
+    return nearbyintf(x);
+#endif
+}
 struct coord {
     int a, b;
     float frac;
@@ -122,7 +138,7 @@ static inline struct coord coord(float uv, int n) {
     float p = lo(hi(uv * n - .5f, 0.f), n - 1.f);
     int a = (int)p;
     // Match the 8-bit subtexel grid measured against the Vulkan snapshots.
-    return (struct coord){a, min_i(a + 1, n - 1), nearbyintf((p - a) * 256.f) / 256.f};
+    return (struct coord){a, min_i(a + 1, n - 1), round_grid((p - a) * 256.f) / 256.f};
 }
 static inline color bilinear(const struct image *im, struct coord x, struct coord y) {
     const uint32_t *a = im->pixels + y.a * im->w, *b = im->pixels + y.b * im->w;
@@ -239,7 +255,7 @@ static void filter_tiles(void *ctx, int first, int last) {
             for (int x = x0; x < end; x++)
                 taps(columns[x - x0], x, dst->w, src->w, (1.f / src->w) * step, up);
             for (int y = by * TH; y < bottom; y++) {
-                struct coord v[5];
+                struct coord v[5] = {0};
                 taps(v, y, dst->h, src->h, (1.f / src->h) * step, up);
                 for (int x = x0; x < end; x++) {
                     const struct coord *u = columns[x - x0];
@@ -305,6 +321,15 @@ static inline float distance_to_edge(const struct pane *p, float x, float y) {
     float inv = 1.f / hi(p->scaled, .0001f);
     float u = hi((x + p->scaled) * inv, 0), v = hi((y + p->scaled) * inv, 0);
     float len = sqrtf(u * u + v * v);
+#ifndef GLASS_BENCH_REFERENCE
+    // On a straight edge t is zero, so the polynomial's denominator
+    // is one. For v > u only blend_x survives. On the other axis keep
+    // both blends unless disabled: mix(a, b, 1) can round differently.
+    if (p->blend_x == 0 && ((u == 0 && v > 0) || (v == 0 && p->blend_y == 0))) {
+        float curve = (len + 1) - 1;
+        return lo(side + p->reach, 0) + p->scaled * (curve - 1);
+    }
+#endif
     float t = hi(u, v) > .00001f ? lo(u, v) / hi(hi(u, v), .0001f) : 0;
     float k = fmaf(-.9260540008544922f, t, 3.1560099124908447f);
     k = fmaf(k, t, -3.6412200927734375f);
@@ -331,13 +356,43 @@ static inline float shadow(float x) {
     p = fmaf(p, x * x, -.560546875f);
     return sat(fmaf(p, x, .5f));
 }
+#ifndef GLASS_BENCH_REFERENCE
+static inline color sample_line(const uint32_t *line, int stride, int n, float uv) {
+    struct coord c = coord(uv, n);
+    return blend(unpack(line[c.a * stride]), unpack(line[c.b * stride]), c.frac);
+}
+#endif
 static inline color fringe(const struct image *im, float u, float v, float du, float dv) {
-    color mid = sample(im, u, v);
+    struct coord x = coord(u, im->w), y = coord(v, im->h);
+    color mid = bilinear(im, x, y);
     if (du == 0 && dv == 0) return mid;
     const float a = 1.f / 3.f, b = 2.f / 3.f;
-    color p1 = sample(im, u + du * a, v + dv * a), m1 = sample(im, u - du * a, v - dv * a);
-    color p2 = sample(im, u + du * b, v + dv * b), m2 = sample(im, u - du * b, v - dv * b);
-    color p3 = sample(im, u + du, v + dv), m3 = sample(im, u - du, v - dv);
+    color p1, m1, p2, m2, p3, m3;
+#ifndef GLASS_BENCH_REFERENCE
+    // Along a straight rim all six neighbours can share one texel
+    // row or column. Only skip a zero-weight interpolation, never a
+    // fraction rounded up to one or shifted off-grid by magnification.
+    bool column = du == 0 && x.frac == 0;
+    if (column || (dv == 0 && y.frac == 0)) {
+        const uint32_t *line = im->pixels + (column ? x.a : y.a * im->w);
+        int stride = column ? im->w : 1, n = column ? im->h : im->w;
+        float t = column ? v : u, d = column ? dv : du;
+        p1 = sample_line(line, stride, n, t + d * a);
+        m1 = sample_line(line, stride, n, t - d * a);
+        p2 = sample_line(line, stride, n, t + d * b);
+        m2 = sample_line(line, stride, n, t - d * b);
+        p3 = sample_line(line, stride, n, t + d);
+        m3 = sample_line(line, stride, n, t - d);
+    } else
+#endif
+    {
+        p1 = sample(im, u + du * a, v + dv * a);
+        m1 = sample(im, u - du * a, v - dv * a);
+        p2 = sample(im, u + du * b, v + dv * b);
+        m2 = sample(im, u - du * b, v - dv * b);
+        p3 = sample(im, u + du, v + dv);
+        m3 = sample(im, u - du, v - dv);
+    }
     return (color){.5f * fmaf(p1[0], a, fmaf(p2[0], b, p3[0])),
                    a * fmaf(p2[1] + m2[1], a, fmaf(p1[1] + m1[1], b, mid[1])),
                    .5f * fmaf(m1[2], a, fmaf(m2[2], b, m3[2])), 1};
@@ -477,7 +532,7 @@ static inline color shade(const struct software_glass *g, const struct pane *p, 
 // precision until source-over, just as the final imageStore does.
 static inline unsigned channel(unsigned front, float light, float k) {
     float value = (front * (1.f / 255.f) + light * k) * 255.f;
-    return (unsigned)nearbyintf(lo(value, 255.f));
+    return (unsigned)round_grid(lo(value, 255.f));
 }
 
 static inline void store_light(struct software_glass *g, uint32_t *dst, int i, color lit) {

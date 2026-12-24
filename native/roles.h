@@ -22,6 +22,7 @@ extern const int role_style_count;
 const char *role_style_name(int style);
 int role_style(const char *pkg);
 int role_dock(const char *pkg);
+const char *whitesur_icon(const char *pkg, const char *activity, int style);
 
 // Copied as an opaque eight-byte value on each Item. Only C interprets it.
 // No pointers or references to the scan survive publication to the UI.

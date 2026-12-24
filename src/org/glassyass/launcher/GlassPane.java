@@ -29,6 +29,7 @@ final class GlassPane extends GradientDrawable
         return cell;
     }
     private int sampledX = Integer.MIN_VALUE, sampledY, sw, sh, revision;
+    private int textureId, originWidth, originHeight;
     private volatile int request;
     private float round;
     private boolean queued, recording, blurContainer;
@@ -93,7 +94,8 @@ final class GlassPane extends GradientDrawable
     }
     @Override
     public void onViewAttachedToWindow(View v) {
-        v.getViewTreeObserver().addOnScrollChangedListener(this);
+        if (panelScrim == 0)
+            v.getViewTreeObserver().addOnScrollChangedListener(this);
         schedule(0);
     }
     @Override
@@ -150,6 +152,10 @@ final class GlassPane extends GradientDrawable
             schedule(0);
         }
     }
+    private Bitmap backdrop(Surface screen) {
+        boolean soft = depth == 0 || (panelScrim != 0 && rim != null && h.prefs.getBoolean("blur", true));
+        return soft ? screen.softened : screen.wallpaper;
+    }
     @Override
     public void draw(Canvas c) {
         if (recording)
@@ -175,7 +181,7 @@ final class GlassPane extends GradientDrawable
         if (w < 2 || height < 2 || h.ptr == 0 || !owner.isAttachedToWindow() || !owner.isShown())
             return;
         if (!h.glass.enabled || (!h.glass.launcher() && h.glass.values[1] == 0) || (depth == 0 && !h.prefs.getBoolean("blur", true))) {
-            paint.setShader(null);
+            cancelSample();
             setColor(fill);
             revision = screen.generation;
             return;
@@ -205,34 +211,37 @@ final class GlassPane extends GradientDrawable
             x = homeCell == null ? position[0] - base[0] : homeCell.left;
             y = homeCell == null ? position[1] - base[1] : homeCell.top;
         }
-        if (sampledX == x && sampledY == y && sw == w && sh == height && revision == screen.generation)
-            return;
         int fullW = origin.getWidth(), fullH = origin.getHeight();
         if (fullW <= 0 || fullH <= 0 || h.optics.isShutdown())
+            return;
+        // Surface advances its generation before publishing the new textures.
+        // A header opened during that interval can have the right generation
+        // but still be sampling the previous wallpaper at the old scale.
+        Bitmap wallpaper = source == null ? backdrop(screen) : null;
+        if (source == null && wallpaper == null) return;
+        int texture = wallpaper == null ? 0 : wallpaper.getGenerationId();
+        if (sampledX == x && sampledY == y && sw == w && sh == height && revision == screen.generation
+                && textureId == texture && originWidth == fullW && originHeight == fullH)
             return;
         int[] style = h.glass.snapshot();
         if (homeCell != null)
             style[2] = -1;
         else if (style[18] != 0 && height <= h.dp(70)) {
             revision = screen.generation;
-            paint.setShader(null);
+            cancelSample();
             return;
         }
         boolean frost = depth == 0;
-        // A library card sits over the already softened and dimmed panel.
-        // Refracting a sharp wallpaper here would reintroduce bright streaks.
         boolean panel = panelScrim != 0 && rim != null;
-        Bitmap wallpaper = frost || (panel && h.prefs.getBoolean("blur", true))
-            ? screen.softened : screen.wallpaper;
-        // The first Home frame can precede the blur for secondary panels.
-        // PanelHost retries when that texture is published.
-        if (source == null && wallpaper == null) return;
         int serial = ++request, gen = screen.generation;
         sampledX = x;
         sampledY = y;
         sw = w;
         sh = height;
         revision = gen;
+        textureId = texture;
+        originWidth = fullW;
+        originHeight = fullH;
         float k = Math.min(.65f, (float) Math.sqrt(82000.0 / w / height));
         if (style[0] == GlassOptions.LAUNCHER && style[2] > 0)
             style[2] = source == null && !blurContainer
@@ -253,6 +262,7 @@ final class GlassPane extends GradientDrawable
                 canvas.scale(k, k);
                 source.draw(canvas);
             } catch (OutOfMemoryError | IllegalArgumentException ex) {
+                sampledX = Integer.MIN_VALUE;
                 return;
             } finally {
                 recording = false;
@@ -262,6 +272,7 @@ final class GlassPane extends GradientDrawable
         inFlight = navigation;
         try {
             h.optics.execute(() -> {
+                boolean posted = false;
                 try {
                     if (serial != request || gen != screen.generation)
                         return;
@@ -296,19 +307,31 @@ final class GlassPane extends GradientDrawable
                     if (serial != request || gen != screen.generation)
                         return;
                     done.prepareToDraw();
-                    h.ui.post(() -> {
+                    posted = h.ui.post(() -> {
                         if (h.ptr == 0 || serial != request || gen != screen.generation
                             || !owner.isAttachedToWindow())
                             return;
+                        if (source == null && wallpaper != backdrop(screen)) {
+                            sampledX = Integer.MIN_VALUE;
+                            schedule(0);
+                            return;
+                        }
                         apply(done, pad, ww, hh, style[13]);
                     });
                 } catch (OutOfMemoryError ignored) { /* Rounded tint remains usable. */
                 } finally {
+                    // A failed lens is not a cache hit. Allow the next layout
+                    // or reposition to retry, without looping under memory pressure.
+                    if (!posted && serial == request)
+                        h.ui.post(() -> {
+                            if (serial == request) sampledX = Integer.MIN_VALUE;
+                        });
                     if (navigation) h.ui.post(this::finished);
                 }
             });
         } catch (RejectedExecutionException ignored) {
             inFlight = false;
+            sampledX = Integer.MIN_VALUE;
         }
     }
 

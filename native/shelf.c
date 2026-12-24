@@ -91,6 +91,21 @@ float shelf_rebound(struct shelf_edge *e, int64_t elapsed_ns, bool attached) {
     return value;
 }
 
+struct shelf_rows shelf_layers(int rows, int pitch, int budget, int top, int bottom) {
+    if (top < 0) top = 0;
+    if (pitch <= 0 || budget <= 0 || bottom <= top || top / pitch >= rows)
+        return (struct shelf_rows){0};
+    int first = top / pitch, end = 1 + (bottom - 1) / pitch;
+    if (end > rows) end = rows;
+    if (end - first > budget) {
+        // Prefer whole rows, then the more visible of the two clipped edges.
+        int after = first + budget;
+        if (top % pitch && bottom - after * pitch > pitch - top % pitch) first++;
+        end = first + budget;
+    }
+    return (struct shelf_rows){first, end};
+}
+
 struct shelf_search shelf_search_frame(bool listing, float progress, float mode, float body,
                                        int initial, int span, int cancel, int hint, int inset, bool rtl) {
     // The body may already be visible from a pull. Interrupted animations

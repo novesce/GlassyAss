@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "icon_cache.h"
+#include "memoryplan.h"
+#include "power.h"
 #include <android/bitmap.h>
 #include <jni.h>
 
 #define API(name) Java_org_glassyass_launcher_IconCache_##name
 
-JNIEXPORT jlong JNICALL API(open)(JNIEnv *env, jclass cls, jstring directory, jint edge, jlong context) {
+JNIEXPORT jlong JNICALL API(open)(JNIEnv *env, jclass cls, jstring directory, jint edge, jlong context,
+                                  jlong heap) {
     (void)cls;
     if (!directory)
         return 0;
     const char *path = (*env)->GetStringUTFChars(env, directory, NULL);
     if (!path)
         return 0;
-    struct icon_cache *cache = icon_cache_open(path, edge, (uint64_t)context);
+    size_t limit = memory_staging(heap > 0 ? (uint64_t)heap : 0, !current_budget().prefetch);
+    struct icon_cache *cache = icon_cache_open_bounded(path, edge, (uint64_t)context, limit);
     (*env)->ReleaseStringUTFChars(env, directory, path);
     return (jlong)(intptr_t)cache;
 }
@@ -43,7 +46,7 @@ JNIEXPORT jboolean JNICALL API(transfer)(JNIEnv *env, jclass cls, jlong handle, 
 // One bit per activity. Successful reads occupy a dense prefix of images in
 // ascending bit order. A miss leaves its destination available for the next
 // key, so the cold path can submit a full batch with just one destination.
-enum { READ_BATCH = 12 };
+enum { READ_BATCH = MEMORYPLAN_BATCH };
 JNIEXPORT jint JNICALL API(readBatch)(JNIEnv *env, jclass cls, jlong handle, jlongArray keys,
         jint requested, jobjectArray images, jint capacity) {
     (void)cls;
@@ -87,8 +90,10 @@ JNIEXPORT jint JNICALL API(readBatch)(JNIEnv *env, jclass cls, jlong handle, jlo
     return hits;
 }
 
-JNIEXPORT void JNICALL API(finish)(JNIEnv *env, jclass cls, jlong handle) {
+JNIEXPORT void JNICALL API(finish)(JNIEnv *env, jclass cls, jlong handle, jboolean commit) {
     (void)env;
     (void)cls;
-    icon_cache_close((struct icon_cache *)(intptr_t)handle);
+    struct icon_cache *cache = (struct icon_cache *)(intptr_t)handle;
+    if (commit) icon_cache_close(cache);
+    else icon_cache_discard(cache);
 }

@@ -27,11 +27,9 @@ struct panel_sample {
     float x, y;
     int64_t ms;
 };
-enum panel_curve { PANEL_IDLE, PANEL_LINEAR, PANEL_CUBIC, PANEL_QUINTIC };
 struct panel_animation {
-    enum panel_curve curve;
-    float start;
-    bool open;
+    float start, slope, fraction;
+    bool open, running;
     int duration;
 };
 struct panel_host {
@@ -39,8 +37,8 @@ struct panel_host {
     struct panel_motion detectors[PANEL_ZERO + 1];
     struct panel_sample last;
     int edges, slop, kind;
-    float x0, y0, span, progress, visible;
-    bool captured, from_panel;
+    float x0, y0, span, progress;
+    bool captured, return_open, resumed;
     struct panel_animation animation;
 };
 struct panel_surface {
@@ -49,7 +47,7 @@ struct panel_surface {
 };
 // Input and response codes shared with PanelHost.
 enum panel_event { PANEL_DOWN, PANEL_SWITCH, PANEL_MOVE, PANEL_UP, PANEL_DIRECT,
-                   PANEL_FRAME, PANEL_REST, PANEL_RESET };
+                   PANEL_FRAME, PANEL_REST, PANEL_RESET, PANEL_CANCEL };
 enum panel_action { PANEL_PASS, PANEL_BLOCK, PANEL_RESUME, PANEL_CAPTURE, PANEL_DRAW, PANEL_SETTLE,
                     PANEL_CONTROL };
 struct panel_input {
@@ -57,7 +55,7 @@ struct panel_input {
     float x, y;
     int64_t ms;
     int slop, target;
-    bool veto;
+    bool veto, reduced;
 };
 struct panel_frame {
     float panel_x, panel_y, home_x, scale, home_alpha;

@@ -36,7 +36,8 @@ struct icon_cache {
     size_t bytes, mapped;
     const uint8_t *file;
     uint8_t *changes;
-    bool dirty;
+    unsigned staged, limit;
+    uint16_t plane[ICON_CACHE_ENTRIES]; // dense staging index + 1, zero for mapped originals
     uint16_t table[SLOTS]; // index + 1, zero ends a probe
     struct record entries[ICON_CACHE_ENTRIES];
     const uint8_t *pixels[ICON_CACHE_ENTRIES];
@@ -135,6 +136,11 @@ static bool load(struct icon_cache *c, int fd) {
 }
 
 struct icon_cache *icon_cache_open(const char *directory, unsigned edge, uint64_t context) {
+    return icon_cache_open_bounded(directory, edge, context, ICON_CACHE_LIMIT);
+}
+
+struct icon_cache *icon_cache_open_bounded(const char *directory, unsigned edge, uint64_t context,
+                                          size_t staging_bytes) {
     if (!directory || !edge || edge > 512)
         return NULL;
     int dir = open(directory, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
@@ -152,6 +158,8 @@ struct icon_cache *icon_cache_open(const char *directory, unsigned edge, uint64_
     c->capacity = (ICON_CACHE_LIMIT - sizeof(struct header)) / (sizeof(struct record) + c->bytes);
     if (c->capacity > ICON_CACHE_ENTRIES)
         c->capacity = ICON_CACHE_ENTRIES;
+    size_t planes = staging_bytes / c->bytes;
+    c->limit = planes < c->capacity ? (unsigned)planes : c->capacity;
     int fd = openat(dir, ICON_CACHE_FILE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd >= 0) {
         if (!load(c, fd) && c->file) {
@@ -209,11 +217,30 @@ static void remove_slot(struct icon_cache *c, uint64_t activity) {
     }
 }
 
+static bool same_pixels(const struct icon_cache *c, unsigned i, const uint8_t *rgba, size_t stride) {
+    size_t row = c->edge * 4u;
+    for (unsigned y = 0; y < c->edge; ++y)
+        if (memcmp(c->pixels[i] + y * row, rgba + y * stride, row))
+            return false;
+    // A matching input must still repair a corrupt checksum.
+    return c->used[i] || icon_cache_hash(c->pixels[i], c->bytes, c->entries[i].key.revision)
+                            == c->entries[i].check;
+}
+
 bool icon_cache_put(struct icon_cache *c, struct icon_key key, const void *rgba, size_t stride) {
     if (!valid(c, rgba, stride))
         return false;
     unsigned slot = probe(c, key.activity);
     unsigned pos = c->table[slot];
+    if (pos && c->entries[pos - 1].key.revision == key.revision &&
+        same_pixels(c, pos - 1, rgba, stride)) {
+        c->used[pos - 1] = true;
+        return true;
+    }
+    // Never evict an old entry for a write we cannot stage. A later scan
+    // can populate the remaining misses without losing this scan's hits.
+    if (c->staged == c->limit && (!pos || !c->plane[pos - 1]))
+        return false;
     if (!pos && c->count == c->capacity) {
         while (c->victim < c->count && c->used[c->victim])
             c->victim++;
@@ -221,8 +248,7 @@ bool icon_cache_put(struct icon_cache *c, struct icon_key key, const void *rgba,
             return false;
     }
     if (!c->changes) {
-        // One lazy reservation. Only changed planes consume physical pages.
-        void *p = mmap(NULL, c->capacity * c->bytes, PROT_READ | PROT_WRITE,
+        void *p = mmap(NULL, c->limit * c->bytes, PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (p == MAP_FAILED)
             return false;
@@ -238,14 +264,12 @@ bool icon_cache_put(struct icon_cache *c, struct icon_key key, const void *rgba,
         remove_slot(c, c->entries[i].key.activity);
         slot = probe(c, key.activity);
     }
-    uint8_t *dest = c->changes + i * c->bytes;
+    if (!c->plane[i])
+        c->plane[i] = ++c->staged;
+    uint8_t *dest = c->changes + (c->plane[i] - 1) * c->bytes;
     copy_rows(dest, c->edge * 4u, rgba, stride, c->edge);
     uint64_t check = icon_cache_hash(dest, c->bytes, key.revision);
     c->used[i] = true;
-    if (pos && c->entries[i].key.revision == key.revision && c->entries[i].check == check &&
-        !memcmp(dest, c->pixels[i], c->bytes))
-        return true;
-    c->dirty = true;
     c->table[slot] = i + 1;
     c->entries[i] = (struct record){key, check};
     c->pixels[i] = dest;
@@ -304,15 +328,19 @@ static bool save(struct icon_cache *c) {
     return ok;
 }
 
-bool icon_cache_close(struct icon_cache *c) {
+void icon_cache_discard(struct icon_cache *c) {
     if (!c)
-        return true;
-    bool ok = !c->dirty || save(c);
+        return;
     if (c->file)
         munmap((void *)c->file, c->mapped);
     if (c->changes)
-        munmap(c->changes, c->capacity * c->bytes);
+        munmap(c->changes, c->limit * c->bytes);
     close(c->dir);
     free(c);
+}
+
+bool icon_cache_close(struct icon_cache *c) {
+    bool ok = !c || !c->staged || save(c);
+    icon_cache_discard(c);
     return ok;
 }

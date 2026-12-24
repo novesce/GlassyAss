@@ -3,9 +3,9 @@
 #include "control_edge.h"
 #include <jni.h>
 
-// The frame is the first ten native-order floats in the view-owned buffer.
+// The frame is the first nine native-order floats in the view-owned buffer.
 struct shared_panel {
-    jfloat frame[10];
+    jfloat frame[9];
     int side;
     struct panel_host host;
 };
@@ -36,7 +36,8 @@ JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass cls, jobject buffer, 
     struct panel_host *p = &shared->host;
     struct home *h = (struct home *)(intptr_t)ptr;
     struct panel_surface s = {.edges = -1};
-    if ((event == PANEL_DOWN || event == PANEL_MOVE || event == PANEL_UP || event == PANEL_DIRECT)
+    if ((event == PANEL_DOWN || event == PANEL_SWITCH || event == PANEL_MOVE || event == PANEL_UP ||
+         event == PANEL_CANCEL || event == PANEL_DIRECT)
         && h && h->pages) {
         s = (struct panel_surface){.motion = &h->panel, .width = h->g.width, .height = h->g.height,
                                    .inset = h->panel_inset, .cell = h->g.cell_w};
@@ -65,17 +66,17 @@ JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass cls, jobject buffer, 
     } else if (event != PANEL_SWITCH)
         shared->side = 0;
     struct panel_input in = {.event = event, .x = x, .y = y, .ms = ms, .slop = slop,
-                             .target = target, .veto = veto};
+                             .target = target, .veto = veto, .reduced = reduced};
     // RESET draws the outgoing view once at zero before Java removes it.
     int kind = p->kind;
     float span = p->span;
     enum panel_action action = panel_step(p, s, in);
     if (action == PANEL_CAPTURE || action == PANEL_DRAW || action == PANEL_SETTLE) {
         struct panel_frame f = panel_transform(event == PANEL_RESET ? kind : p->kind,
-                                               event == PANEL_RESET ? span : p->span, p->visible, reduced);
-        jfloat values[] = {p->kind, p->progress, p->visible, f.panel_x, f.panel_y, f.home_x, f.scale,
+                                               event == PANEL_RESET ? span : p->span, p->progress, reduced);
+        jfloat values[] = {p->kind, p->progress, f.panel_x, f.panel_y, f.home_x, f.scale,
                            f.home_alpha, p->animation.open, p->animation.duration};
-        for (int i = 0; i < 10; ++i) shared->frame[i] = values[i];
+        for (int i = 0; i < 9; ++i) shared->frame[i] = values[i];
     }
     return action;
 }
@@ -122,6 +123,7 @@ JNIEXPORT void JNICALL SWIPE(endSwipe)(JNIEnv *env, jclass cls, jobject buffer, 
 }
 
 JNIEXPORT void JNICALL SWIPE(switchPointer)(JNIEnv *env, jclass cls, jobject buffer, jfloat x, jfloat y) {
+    (void)cls;
     struct swipe *s = state(env, buffer, sizeof *s);
     if (!s) return;
     s->last = s->x0 = x;

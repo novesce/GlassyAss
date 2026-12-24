@@ -13,6 +13,7 @@ final class PowerBudget {
     private final boolean lowRam;
     private boolean hot, hidden;
     private Runnable stopThermal;
+    private int thermalSession;
 
     PowerBudget(Home home) {
         power = home.getSystemService(PowerManager.class);
@@ -23,9 +24,9 @@ final class PowerBudget {
     void start() {
         hidden = false;
         configure(lowRam, hot, false);
-        if (!lowRam && Build.VERSION.SDK_INT >= 29) {
+        if (!lowRam && stopThermal == null && Build.VERSION.SDK_INT >= 29) {
             try {
-                stopThermal = Thermal.listen(power, this);
+                stopThermal = Thermal.listen(power, this, ++thermalSession);
             } catch (RuntimeException unsupported) {
                 // A vendor without a working thermal service can still render.
                 hot = false;
@@ -38,6 +39,8 @@ final class PowerBudget {
         hidden = true;
         configure(lowRam, hot, true);
         if (stopThermal == null) return;
+        // A queued callback can outlive removal and arrive after the next start.
+        ++thermalSession;
         try {
             stopThermal.run();
         } catch (RuntimeException unavailable) {
@@ -48,10 +51,10 @@ final class PowerBudget {
 
     // Isolate Android 10 classes from the Android 8 class loader.
     private static final class Thermal {
-        static Runnable listen(PowerManager pm, PowerBudget owner) {
+        static Runnable listen(PowerManager pm, PowerBudget owner, int session) {
             PowerManager.OnThermalStatusChangedListener listener = level -> {
                 boolean warm = level >= PowerManager.THERMAL_STATUS_MODERATE;
-                if (owner.hidden || warm == owner.hot) return;
+                if (session != owner.thermalSession || owner.hidden || warm == owner.hot) return;
                 owner.hot = warm;
                 configure(owner.lowRam, warm, false);
             };

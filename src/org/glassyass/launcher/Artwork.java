@@ -114,15 +114,17 @@ final class Artwork {
         static final int PHOTOS = 2;
         final int[] fields;
         final long[] placement;
+        final String[] whiteSur;
         final int include;
 
         Roles(ComponentName key) {
+            whiteSur = null;
             fields = new int[FIELDS];
             placement = new long[1];
             include = Home.classify(new String[] {key.getPackageName(), key.getClassName()},
-                null, false, fields, placement);
+                null, false, fields, placement, null);
         }
-        Roles(List<ResolveInfo> visible, String[] handlers, String launcher, boolean themed) {
+        Roles(List<ResolveInfo> visible, String[] handlers, String launcher, boolean themed, boolean useWhiteSur) {
             int size = visible.size() + shortcuts.length / 3;
             String[] names = new String[2 * size];
             int i = 0;
@@ -140,7 +142,11 @@ final class Artwork {
             }
             fields = new int[size * FIELDS];
             placement = new long[size];
-            include = Home.classify(names, handlers, themed, fields, placement);
+            whiteSur = useWhiteSur ? new String[size] : null;
+            include = Home.classify(names, handlers, themed, fields, placement, whiteSur);
+        }
+        String image(int row, String fallback) {
+            return whiteSur != null && whiteSur[row] != null ? whiteSur[row] : fallback;
         }
         String style(int row) {
             return styles[fields[row * FIELDS]];
@@ -153,7 +159,12 @@ final class Artwork {
     // loadIcon() on One UI can return an already masked and padded bitmap.
     // Ask for the activity's original resource first, respecting icon aliases.
     Bitmap application(PackageManager pm, ResolveInfo ri, String style, int edge) {
-        if (local && !style.isEmpty()) {
+        if (style.startsWith("ws-live:")) {
+            Bitmap plate = WhiteSur.load(context, style.substring(8), edge, true);
+            if (plate != null) return plate;
+            style = "";
+        }
+        if (!style.isEmpty() && (local || style.startsWith("ws:"))) {
             Bitmap themed = render(style, null, edge);
             if (themed != null)
                 return themed;
@@ -245,6 +256,11 @@ final class Artwork {
         return render(style, fallback, edge, local);
     }
     Bitmap render(String style, Drawable fallback, int edge, boolean usePack) {
+        if (style.startsWith("ws:")) {
+            Bitmap image = WhiteSur.load(context, style.substring(3), edge);
+            if (image != null || fallback == null) return image;
+            style = "";
+        }
         boolean themed = local && usePack && !style.isEmpty();
         Bitmap layer = themed ? read(style + "_background.webp") : null;
         boolean background = layer != null;
@@ -301,13 +317,19 @@ final class Artwork {
         p.close();
     }
     void choose(Home h, Home.Item item) {
+        if (!h.themed || item.mini) {
+            WhiteSur.choose(h, item);
+            return;
+        }
         LinearLayout outer = h.column();
         h.header(outer, "Change icon", "Reset", () -> {
-            h.prefs.edit().remove("icon." + item.key).apply();
+            h.prefs.edit().remove("icon." + item.key).remove("ws." + item.key).apply();
             h.close();
             h.scan();
         });
         // The native table starts with no override and ends with the live calendar.
+        if (h.whiteSur)
+            h.row(outer, "Browse WhiteSur", () -> WhiteSur.choose(h, item));
         String[] names = Roles.styles;
         GridLayout grid = new GridLayout(h);
         grid.setColumnCount(4);
@@ -321,7 +343,7 @@ final class Artwork {
             icon.setPadding(h.dp(6), h.dp(6), h.dp(6), h.dp(6));
             icon.setContentDescription(name.replace('_', ' '));
             icon.setOnClickListener(v -> {
-                h.prefs.edit().putString("icon." + item.key, name).apply();
+                h.prefs.edit().remove("ws." + item.key).putString("icon." + item.key, name).apply();
                 h.close();
                 h.scan();
             });

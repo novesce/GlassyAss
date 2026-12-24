@@ -40,6 +40,10 @@ struct shelf_effect shelf_touch(struct shelf_edge *edge, struct shelf_input in);
 float shelf_rebound(struct shelf_edge *edge, int64_t elapsed_ns, bool attached);
 void shelf_reset(struct shelf_edge *edge);
 
+// Half-open row range to promote for one slide. The viewport is in stack pixels.
+struct shelf_rows { int first, end; };
+struct shelf_rows shelf_layers(int rows, int pitch, int budget, int top, int bottom);
+
 struct shelf_search {
     float mode, body, hint_x;
     int width;

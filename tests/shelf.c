@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "shelf.h"
 #include <assert.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 
@@ -104,6 +105,40 @@ static void list_and_cancel(void) {
     assert(end(&e, SHELF_UP, 0, false) & SHELF_SPRING);
 }
 
+static void layers(void) {
+    // Opening before layout, a deep dismissal, and the last partial row.
+    struct shelf_rows r = shelf_layers(20, 100, 3, -50, 325);
+    assert(r.first == 0 && r.end == 3);
+    r = shelf_layers(20, 100, 3, 1180, 1450);
+    assert(r.first == 12 && r.end == 15);
+    r = shelf_layers(20, 100, 3, 1850, 2200);
+    assert(r.first == 18 && r.end == 20);
+    assert(!shelf_layers(20, 100, 0, 0, 800).end);
+    assert(!shelf_layers(20, 0, 3, 0, 800).end);
+    r = shelf_layers(INT_MAX, 1, INT_MAX, INT_MAX - 4, INT_MAX);
+    assert(r.first == INT_MAX - 4 && r.end == INT_MAX);
+
+    // Compare the constant-time selection with every possible window.
+    for (int top = -30; top <= 120; top++)
+        for (int bottom = top; bottom <= top + 90; bottom++)
+            for (int budget = 1; budget <= 9; budget++) {
+                r = shelf_layers(8, 13, budget, top, bottom);
+                assert(0 <= r.first && r.first <= r.end && r.end <= 8 && r.end - r.first <= budget);
+                int actual = 0, coverage[8] = {0};
+                for (int y = top; y < bottom; y++)
+                    if (y >= 0 && y < 8 * 13) coverage[y / 13]++;
+                for (int i = r.first; i < r.end; i++) {
+                    assert(coverage[i] > 0);
+                    actual += coverage[i];
+                }
+                for (int i = 0; i < 8; i++) {
+                    int possible = 0;
+                    for (int j = i; j < 8 && j < i + budget; j++) possible += coverage[j];
+                    assert(possible <= actual);
+                }
+            }
+}
+
 static void search(void) {
     struct shelf_search f = shelf_search_frame(true, .5f, 0, .5f, 301, 301, 51, 100, 12, true);
     assert(f.width == 276 && f.hint_x == -56 && f.mode == .5f && f.body == .75f);
@@ -117,6 +152,7 @@ int main(void) {
     arbitration();
     preview();
     list_and_cancel();
+    layers();
     search();
     puts("shelf tests passed");
     return 0;

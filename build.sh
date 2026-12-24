@@ -134,6 +134,16 @@ with zipfile.ZipFile(root/'unsigned.apk', 'a') as apk:
     for notice in ('COPYING','CREDITS','AUTHORS','README','ORIGIN.md'):
         apk.write('third_party/freefont/'+notice, 'assets/licenses/freefont/'+notice,compress_type=zipfile.ZIP_DEFLATED)
     apk.write('LICENSE', 'assets/licenses/GlassyAss.txt',compress_type=zipfile.ZIP_DEFLATED)
+    ws = Path('third_party/whitesur')
+    for notice in ('COPYING', 'AUTHORS', 'ORIGIN.md'):
+        apk.write(ws/notice, 'assets/licenses/whitesur/'+notice, compress_type=zipfile.ZIP_DEFLATED)
+    # Flat assets let Android open just one WebP without unpacking a theme.
+    with zipfile.ZipFile(ws/'apps.zip') as icons:
+        for name in icons.namelist():
+            if Path(name).name != name or not name.endswith('.webp'):
+                raise SystemExit('Unexpected WhiteSur asset')
+            folder = 'whitesur-live' if name in ('date-plate.webp', 'clock-plate.webp') else 'whitesur'
+            apk.writestr('assets/'+folder+'/'+name, icons.read(name), compress_type=zipfile.ZIP_STORED)
     # Private optional artwork pack. No code, resources.arsc or app data are imported.
     reference=os.environ.get('GLASSYASS_ICON_APK', '')
     if reference and not Path(reference).is_file():

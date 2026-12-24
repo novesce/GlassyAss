@@ -66,7 +66,9 @@ static void windows(void) {
     assert(memory_window(0, 64 * MIB) == 0);
     assert(memory_window(513, UINT64_MAX) == 0);
     assert(memory_window(UINT32_MAX, UINT64_MAX) == 0);
-    assert(memory_window(512, 0) == 2);
+    assert(memory_window(512, 0) == 1);
+    assert(memory_window(256, 32 * MIB) == 1);
+    assert(memory_window(256, 128 * MIB) == 2);
     assert(memory_window(512, UINT64_MAX) == MEMORYPLAN_BATCH);
     assert(memory_window(128, 64 * MIB) == 4);
     assert(memory_window(128, 64 * MIB - 1) == 3);
@@ -77,12 +79,18 @@ static void windows(void) {
         for (unsigned mb = 1; mb <= 512; mb++) {
             uint64_t budget = mb * MIB / 256;
             unsigned n = memory_window(edge, mb * MIB);
-            assert(n >= previous && n >= 2 && n <= MEMORYPLAN_BATCH);
-            assert(n == 2 || plane * n <= budget);
+            assert(n >= previous && n >= 1 && n <= MEMORYPLAN_BATCH);
+            assert(n == 1 || plane * n <= budget);
             assert(n == MEMORYPLAN_BATCH || plane * (n + 1) > budget);
             previous = n;
         }
     }
+    assert(memory_staging(0, true) == 0);
+    assert(memory_staging(32 * MIB, true) == 2 * MIB);
+    assert(memory_staging(64 * MIB, true) == 4 * MIB);
+    assert(memory_staging(UINT64_MAX, true) == 4 * MIB);
+    assert(memory_staging(128 * MIB, false) == 16 * MIB);
+    assert(memory_staging(UINT64_MAX, false) == ICON_CACHE_LIMIT);
 }
 
 int main(void) {

@@ -7,9 +7,11 @@
 // Geometry is calculated once per viewport, including a split landscape layout.
 // 20 keys, result pane, then the toolbar. All rectangles are x, y, width, height.
 bool keypad_layout(int w, int h, float d, int boxes[MINI_BOXES][4]) {
-    if (w < 100 || h < 120 || w > 32768 || h > 32768 || !(d > 0 && d <= 16)) return false;
+    if (w < 40 || h < 50 || w > 32768 || h > 32768 || !(d > 0 && d <= 16)) return false;
     bool wide = w > h * 1.12f;
-    int pad = (int)fminf(d * 16, w * .039f);
+    // Side bars and a short split window can leave less than two normal
+    // margins of height. Reserve at least four fifths for the five rows.
+    int pad = (int)fminf(fminf(d * 16, w * .039f), h * .1f);
     int bar = (int)fminf(h * .18f, d * 54);
     int usable = wide ? w * 56 / 100 : w;
     int maxh = wide ? h - 2 * pad : h - bar - pad - (int)fminf(h * .17f, d * 128);
@@ -27,7 +29,9 @@ bool keypad_layout(int w, int h, float d, int boxes[MINI_BOXES][4]) {
     int bottom = (wide ? h : y) - pad/2;
     int top = (int)fmaxf(bar, bottom - d*148);
     int display[4] = {pad, top, end - 2*pad, bottom - top};
-    int tools[4] = {pad, 0, end - 2*pad, bar};
+    // Sacrifice the margin first to fit both 46 dp toolbar buttons.
+    int inset = (int)fmaxf(0, fminf(pad, (end - 92*d) * .5f));
+    int tools[4] = {inset, 0, end - 2*inset, bar};
     memcpy(boxes[20], display, sizeof display);
     memcpy(boxes[21], tools, sizeof tools);
     return true;

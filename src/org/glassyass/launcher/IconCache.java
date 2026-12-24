@@ -15,6 +15,8 @@ import java.util.Objects;
 // shortcut artwork, before live overlays, badges or any user-visible labels are added.
 final class IconCache implements AutoCloseable {
     private static final int RENDER_VERSION = 2;
+    private final Home home;
+    private final int revision;
     private final int edge;
     private long handle;
     private Bitmap spare;
@@ -29,7 +31,7 @@ final class IconCache implements AutoCloseable {
     private final Home.Item[] entries = new Home.Item[BATCH];
     private final ResolveInfo[] activities = new ResolveInfo[BATCH];
     private final long[] stamps = new long[BATCH];
-    private int count, requested, window;
+    private int count, requested, window, available;
     private boolean warm;
 
     // Home decodes the front page first, then the other misses in scan order.
@@ -48,14 +50,16 @@ final class IconCache implements AutoCloseable {
         int edge, long heap, long[] result);
     private static native int applicationKeys(String[] names, int[] fields, long[] stamps,
         int requested, long[] keys);
-    private static native long open(String directory, int edge, long context);
+    private static native long open(String directory, int edge, long context, long heap);
     private static native int readBatch(long handle, long[] keys, int requested,
         Bitmap[] destinations, int capacity);
     private static native boolean transfer(long handle, long activity, long revision, boolean shortcut,
         Bitmap image, boolean put);
-    private static native void finish(long handle);
+    private static native void finish(long handle, boolean commit);
 
-    IconCache(Home h, int edge, boolean usePack) {
+    IconCache(Home h, int edge, boolean usePack, int revision) {
+        home = h;
+        this.revision = revision;
         this.edge = edge;
         try {
             File dir = h.getCacheDir();
@@ -71,10 +75,10 @@ final class IconCache implements AutoCloseable {
                 + "/" + c.getLocales().toLanguageTags() + "/" + c.screenLayout + "/" + c.colorMode
                 + "/" + c.orientation + "/" + c.screenWidthDp + "/" + c.screenHeightDp
                 + "/" + c.smallestScreenWidthDp + "/" + c.mcc + "/" + c.mnc + "/" + c.fontScale;
-            if (configure(context, Artwork.Roles.shortcuts, RENDER_VERSION, edge,
-                    Runtime.getRuntime().maxMemory(), shortcuts)) {
+            long heap = Runtime.getRuntime().maxMemory();
+            if (configure(context, Artwork.Roles.shortcuts, RENDER_VERSION, edge, heap, shortcuts)) {
                 window = (int) shortcuts[shortcuts.length - 1];
-                handle = open(dir.getAbsolutePath(), edge, shortcuts[shortcuts.length - 2]);
+                handle = open(dir.getAbsolutePath(), edge, shortcuts[shortcuts.length - 2], heap);
             }
         } catch (PackageManager.NameNotFoundException | SecurityException ignored) {
             // A failed cache open leaves the normal renderer available.
@@ -123,12 +127,20 @@ final class IconCache implements AutoCloseable {
         if (requested != 0)
             requested = applicationKeys(names, fields, stamps, requested, keys);
         int eligible = requested;
-        while (requested != 0) {
+        while (requested != 0 && window > 0) {
             // Until the first hit, reuse one bitmap across every miss.
             int capacity = warm ? Math.min(window, Integer.bitCount(requested)) : 1;
-            for (int i = 0; i < capacity; i++)
-                if (destinations[i] == null)
-                    destinations[i] = destination();
+            while (available < capacity) {
+                try {
+                    destinations[available] = destination();
+                    available++;
+                } catch (OutOfMemoryError pressure) {
+                    // Fall back to ordinary misses if even one plane won't fit.
+                    window = capacity = available;
+                    break;
+                }
+            }
+            if (capacity == 0) break;
             int hits = readBatch(handle, keys, requested, destinations, capacity);
             if (hits == 0)
                 break;
@@ -136,8 +148,13 @@ final class IconCache implements AutoCloseable {
             for (int bits = hits; bits != 0; bits &= bits - 1) {
                 entries[Integer.numberOfTrailingZeros(bits)].image = destinations[used];
                 // Ownership passes to the item. Never recycle a published hit.
-                destinations[used++] = null;
+                used++;
             }
+            // Reuse the unused tail first, even for a smaller next batch.
+            available -= used;
+            if (available > 0)
+                System.arraycopy(destinations, used, destinations, 0, available);
+            for (int i = available; i < available + used; i++) destinations[i] = null;
             warm = true;
             if (used < capacity)
                 break;
@@ -167,9 +184,9 @@ final class IconCache implements AutoCloseable {
     }
 
     private void releaseDestinations(boolean keepSpare) {
-        for (int i = 0; i < BATCH; i++) {
+        while (available > 0) {
+            int i = --available;
             Bitmap image = destinations[i];
-            if (image == null) continue;
             if (keepSpare && spare == null) spare = image;
             else image.recycle();
             destinations[i] = null;
@@ -201,8 +218,15 @@ final class IconCache implements AutoCloseable {
             return null;
         }
         // A cold scan needs only one spare, never a new destination per miss.
-        if (spare == null)
-            spare = destination();
+        if (spare == null) {
+            if (window == 0) return null;
+            try {
+                spare = destination();
+            } catch (OutOfMemoryError pressure) {
+                window = 0;
+                return null;
+            }
+        }
         if (!transfer(handle, identity, version, true, spare, false))
             return null;
         Bitmap hit = spare;
@@ -284,7 +308,9 @@ final class IconCache implements AutoCloseable {
             spare = null;
         }
         if (handle != 0) {
-            finish(handle);
+            // A newer inventory or shutdown can interrupt decoding after
+            // the first page. Leave the last complete cache intact.
+            finish(handle, count == 0 && home.revision == revision && !Thread.currentThread().isInterrupted());
             handle = 0;
         }
     }

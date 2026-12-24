@@ -36,7 +36,6 @@ public final class Home extends Activity {
     static native void size(
         long ptr, int[] profile, float density, int count, boolean reduced, byte[] folders);
     static native int touch(long ptr, int action, float x, float y, long time, int velocity, int[] pair);
-    static native int scene(long ptr, ByteBuffer out);
     static native int launchPlan(ByteBuffer scene, int count, int slot, int w, int h,
         boolean reduced, boolean animate, int[] box);
     static native int badgeAt(long ptr, ByteBuffer scene, int count, float x, float y);
@@ -61,7 +60,7 @@ public final class Home extends Activity {
         int category = ApplicationInfo.CATEGORY_UNDEFINED;
         final ComponentName component;
         Bitmap image;
-        boolean game, live;
+        boolean game, live, whiteSurLive;
         boolean mini, miniDefault, miniHidden;
         final ArrayList<Item> members;
         String label;
@@ -142,7 +141,7 @@ public final class Home extends Activity {
     volatile int revision;
     Artwork art;
     GlassOptions glass;
-    boolean themed;
+    boolean themed, whiteSur;
     boolean widgets, labels, reduced;
     Dialog popup;
     MiniTask tool;
@@ -270,6 +269,7 @@ public final class Home extends Activity {
         if (!art.bundled && palette >= Artwork.STARTER)
             palette = 4;
         themed = art.local && prefs.getBoolean("icons", true);
+        whiteSur = prefs.getBoolean("whiteSur", true);
         glass = new GlassOptions(this);
         widgets = prefs.getBoolean("widgets", true);
         labels = prefs.getBoolean("labels", true);
@@ -447,7 +447,7 @@ public final class Home extends Activity {
     }
     static native String[] roleNames(boolean shortcuts);
     static native int classify(String[] names, String[] handlers, boolean themed,
-        int[] fields, long[] placement);
+        int[] fields, long[] placement, String[] whiteSur);
     private static native int[] roleLayout(long[] placement, boolean[] games, int columns, int dock);
 
     private void shortcut(IconCache cache, ArrayList<Item> list, Artwork.Roles roles,
@@ -455,6 +455,8 @@ public final class Home extends Activity {
         String[] data = Artwork.Roles.shortcuts;
         String id = data[index * 3], name = data[index * 3 + 1], key = data[index * 3 + 2];
         ComponentName cn = new ComponentName(getPackageName(), id);
+        if (!usePack) key = roles.image(row, key);
+        if (roles.whiteSur != null) key = prefs.getString("ws." + cn.flattenToString(), key);
         Bitmap icon = cache.get(id, key);
         if (icon == null) {
             icon = art.render(key, getDrawable(R.drawable.launcher), edge, usePack);
@@ -488,6 +490,7 @@ public final class Home extends Activity {
     void scan() {
         int version = ++revision;
         boolean usePack = themed;
+        boolean useWhiteSur = whiteSur;
         icons.execute(() -> {
             if (version != revision || Thread.currentThread().isInterrupted())
                 return;
@@ -499,12 +502,12 @@ public final class Home extends Activity {
             PackageManager pm = getPackageManager();
             Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
             List<ResolveInfo> visible = pm.queryIntentActivities(q, 0);
-            Artwork.Roles roles = new Artwork.Roles(visible, handlers(), getPackageName(), usePack);
+            Artwork.Roles roles = new Artwork.Roles(visible, handlers(), getPackageName(), usePack, useWhiteSur);
             loaded("query", scanning);
             int budget = Math.min(32 * 1024 * 1024, (int) (Runtime.getRuntime().maxMemory() / 9));
             int edge =
                 Math.min(dp(76), Math.max(48, (int) Math.sqrt(budget / 4f / Math.max(1, visible.size()))));
-            try (IconCache cache = new IconCache(this, edge, usePack)) {
+            try (IconCache cache = new IconCache(this, edge, usePack, version)) {
                 collect(version, usePack, scanning, pm, visible, roles, edge, cache);
             } finally {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
@@ -538,12 +541,14 @@ public final class Home extends Activity {
                 label = info.packageName;
             }
             int theme = roles.theme(row);
-            String type = theme == 0 ? "" : roles.style(row);
+            String type = theme == 0 ? roles.image(row, "") : roles.style(row);
             if (theme == Artwork.Roles.PHOTOS)
                 label = "Photos";
             Item entry = new Item(key, label, null, null, roles, row);
             if (usePack)
                 type = prefs.getString("icon." + entry.key, type);
+            if (roles.whiteSur != null)
+                type = prefs.getString("ws." + entry.key, type);
             PackageInfo pkg = packages.computeIfAbsent(info.packageName, name -> {
                 try {
                     return pm.getPackageInfo(name, 0);
@@ -552,7 +557,12 @@ public final class Home extends Activity {
                 }
             });
             long stamp = pkg == null ? 0 : pkg.lastUpdateTime;
-            entry.live = type.equals(entry.style);
+            if (type.equals("ws:calendar") && entry.style.equals("calendar_icon"))
+                type = "ws-live:date-plate";
+            else if (type.equals("ws:preferences-system-time") && entry.style.equals("ic_clock_adaptive"))
+                type = "ws-live:clock-plate";
+            entry.whiteSurLive = type.startsWith("ws-live:");
+            entry.live = entry.whiteSurLive || (usePack && !type.isEmpty() && type.equals(entry.style));
             entry.installed = pkg == null ? 0 : pkg.firstInstallTime;
             entry.category = info.applicationInfo.category;
             entry.game = entry.category == ApplicationInfo.CATEGORY_GAME;
@@ -1146,10 +1156,27 @@ public final class Home extends Activity {
         return e;
     }
     private final Set<Tile> waiting = Collections.newSetFromMap(new WeakHashMap<>());
-    final class Tile extends View {
+    final class Tile extends View implements Runnable {
         Item item;
+        private int scheduledPeriod;
         Tile() {
             super(Home.this);
+        }
+        @Override
+        public void run() {
+            scheduledPeriod = 0;
+            if (item != null && item.live && isShown() && hasWindowFocus()) invalidate();
+        }
+        @Override
+        protected void onDetachedFromWindow() {
+            if (scheduledPeriod > 0) removeCallbacks(this);
+            scheduledPeriod = 0;
+            super.onDetachedFromWindow();
+        }
+        @Override
+        public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (focused && item != null && item.live) invalidate();
         }
         @Override
         protected void onDraw(Canvas c) {
@@ -1158,10 +1185,11 @@ public final class Home extends Activity {
             if (item.image == null)
                 waiting.add(this);
             surface.drawTile(c, item, 0, 0, getWidth(), 1);
-            if (themed && item.live && isShown() && hasWindowFocus()) {
-                int period = item.livePeriod;
-                if (period > 0)
-                    postInvalidateDelayed(period - System.currentTimeMillis() % period);
+            int period = item.live && isShown() && hasWindowFocus() ? item.livePeriod : 0;
+            if (period != scheduledPeriod) {
+                if (scheduledPeriod > 0) removeCallbacks(this);
+                scheduledPeriod = period;
+                if (period > 0) postDelayed(this, period - System.currentTimeMillis() % period);
             }
         }
     }
@@ -1339,6 +1367,8 @@ public final class Home extends Activity {
                 close();
                 arrange();
             });
+            if ((themed && !it.mini) || whiteSur)
+                row(box, "Change icon", () -> art.choose(this, it));
             if (it.mini) {
                 row(box, "Hide mini app", () -> {
                     close();
@@ -1346,8 +1376,6 @@ public final class Home extends Activity {
                 });
             } else if (!it.component.getPackageName().equals(getPackageName())) {
                 row(box, "Hide app", () -> catalog.hide(it));
-                if (themed)
-                    row(box, "Change icon", () -> art.choose(this, it));
                 row(box, guard.requires(it) ? "Remove app lock" : "Require device unlock",
                     () -> guard.change(it));
                 addShortcuts(box, it);
@@ -1438,6 +1466,10 @@ public final class Home extends Activity {
             }
             if (key.equals("icons")) {
                 themed = value;
+                scan();
+            }
+            if (key.equals("whiteSur")) {
+                whiteSur = value;
                 scan();
             }
             if (key.equals("labels"))

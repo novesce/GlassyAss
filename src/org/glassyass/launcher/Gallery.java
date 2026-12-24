@@ -103,27 +103,6 @@ public final class Gallery extends Activity {
         return b;
     }
 
-    @SuppressWarnings("deprecation") // System bar compatibility through Android 14.
-    private void inset(Window window, View controls, boolean light) {
-        if (SDK_INT < 30) {
-            if (light) window.getDecorView().setSystemUiVisibility(
-                SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-            return;
-        }
-        if (light) controls.post(() -> {
-            int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            WindowInsetsController bars = window.getInsetsController();
-            if (bars != null) bars.setSystemBarsAppearance(flags, flags);
-        });
-        if (SDK_INT < 35) window.setDecorFitsSystemWindows(false);
-        controls.setOnApplyWindowInsetsListener((v, in) -> {
-            Insets safe = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-            return in;
-        });
-    }
-
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         MiniTask.describe(this);
@@ -181,10 +160,11 @@ public final class Gallery extends Activity {
         albumsTab = button("Collections", 0, () -> browse(COLLECTIONS));
         for (Button b : new Button[]{libraryTab,albumsTab}) {
             b.setPadding(dp(11),0,dp(11),0);
-            b.setTextSize(15);
-            pair.addView(b,-2,dp(44));
+            b.setMaxLines(1);
+            b.setAutoSizeTextTypeUniformWithConfiguration(10,15,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            pair.addView(b,new LinearLayout.LayoutParams(-2,dp(44),1));
         }
-        tabs.addView(pair);
+        tabs.addView(pair,new LinearLayout.LayoutParams(-2,-2,1));
         tabs.addView(new Space(this),dp(12),1);
         ImageButton search = new ImageButton(this);
         search.setContentDescription("Search photos");
@@ -266,7 +246,8 @@ public final class Gallery extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setPadding(dp(24), dp(16), dp(24), dp(44));
+        // Leave the first and last lines reachable under the floating bars.
+        box.setPadding(dp(24), dp(84), dp(24), tabs.getVisibility()==VISIBLE ? dp(82) : dp(44));
         box.addView(label(title, 26, ink, true));
         TextView note = label(detail, 17, muted, false);
         note.setMaxWidth(dp(340));
@@ -331,7 +312,9 @@ public final class Gallery extends Activity {
     }
 
     private void remember() {
-        if (grid.getChildCount() > 0) first = grid.getFirstVisiblePosition();
+        View child = body.getChildAt(0);
+        if (child instanceof AbsListView && ((AbsListView) child).getChildCount() > 0)
+            first = ((AbsListView) child).getFirstVisiblePosition();
         if (viewer != null) reopen = viewer.dialog.isShowing() && viewer.index >= 0 ? photos[viewer.index].id : -1;
     }
 
@@ -522,6 +505,7 @@ public final class Gallery extends Activity {
                 browse(ALBUM);
             });
             body.addView(list);
+            if (count>0) list.setSelection(Math.min(first,count-1));
             return;
         }
         if (mode==ALBUM) {
@@ -727,7 +711,7 @@ public final class Gallery extends Activity {
             frame.addView(this);
             frame.addView(status);
             frame.addView(controls);
-            inset(dialog.getWindow(), controls, false);
+            Mini.insets(dialog.getWindow(), controls, false);
             addControl(arrow(false, GLASS, "Back to Gallery", dialog::dismiss), Gravity.TOP | Gravity.START);
             zoom = button("2×", GLASS, () -> toggleZoom(getWidth() / 2f, getHeight() / 2f));
             addControl(zoom, Gravity.TOP | Gravity.END);
@@ -749,16 +733,17 @@ public final class Gallery extends Activity {
             nav.setMinimumHeight(dp(54));
             previous = arrow(false, Color.TRANSPARENT, "Previous photo", () -> go(index - 1));
             next = arrow(true, Color.TRANSPARENT, "Next photo", () -> go(index + 1));
-            nav.addView(previous);
+            nav.addView(previous,dp(48),dp(48));
             for (int i = 0; i < strip.length; i++) {
                 final int slot = i;
                 Cell cell = strip[i] = new Cell();
                 cell.setBackground(rounded(0xff333336, 5));
                 cell.setClipToOutline(true);
                 cell.setOnClickListener(v -> go(start + slot));
-                nav.addView(cell, dp(36), dp(36));
+                // Shrink thumbnails inside the inset-safe width before clipping either arrow.
+                nav.addView(cell, new LinearLayout.LayoutParams(dp(36),dp(36),1));
             }
-            nav.addView(next);
+            nav.addView(next,dp(48),dp(48));
             if (photos.length > 1) addControl(nav, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             dialog.setContentView(frame);
             dialog.setOnDismissListener(d -> {

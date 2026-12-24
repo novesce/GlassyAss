@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "panels.h"
-#include "launcher_math.h"
 #include <math.h>
 static float unit(float p) { return fmaxf(0, fminf(1, p)); }
 static float along(int kind, float x, float y) {
@@ -23,7 +22,7 @@ int panel_pick(float x, float y, int slop, bool first, bool last, int current, f
 }
 float panel_span(int kind, int width, int height, int inset, int cell) {
     if (kind == PANEL_SEARCH)
-        return .20f * height;
+        return fmaxf(1, .20f * height);
     if (kind == PANEL_ZERO)
         inset = (width - 4 * cell) / 2;
     return fmaxf(1, width - inset);
@@ -31,7 +30,7 @@ float panel_span(int kind, int width, int height, int inset, int cell) {
 static void sample(struct panel_motion *p, float pos, int64_t ms) {
     float dt = (float)(ms - p->time);
     float speed = dt > 0 ? (pos - p->last) / dt : 0;
-    if (fabsf(p->velocity) < .001f)
+    if (dt >= 96 || fabsf(p->velocity) < .001f)
         p->velocity = speed;
     else if (dt > 0) {
         float weight = dt / (15.915494f + dt);
@@ -44,20 +43,28 @@ static float play_time(float span, float fraction) {
     int ticks = (int)(2 * span);
     return ticks ? (int)(unit(fraction) * ticks) / (float)ticks : unit(fraction);
 }
-float panel_move(struct panel_motion *p, float x, float y, int64_t ms) {
+static float track(struct panel_motion *p, float x, float y, int64_t ms) {
     float pos = along(p->kind, x, y);
     sample(p, pos, ms);
     float delta = (pos - p->slop) * (1.f / p->span);
     p->position = p->origin + delta;
+    return delta;
+}
+float panel_move(struct panel_motion *p, float x, float y, int64_t ms) {
+    float delta = track(p, x, y, ms);
     // Play time advances from the starting state, including on a return
     // swipe. Keep unrounded progress for release and interruption.
     float frame = play_time(p->span, p->origin == 1 ? -delta : p->position);
     return p->origin == 1 ? 1 - frame : frame;
 }
+static bool release_open(const struct panel_motion *p) {
+    // Strictly more than halfway from the starting side wins a slow drag.
+    return fabsf(p->velocity) > 1 ? p->velocity > 0 :
+           (p->position > .5f || (p->position == .5f && p->origin == 1));
+}
 struct panel_release panel_end(const struct panel_motion *p) {
     float v = p->velocity, pos = p->position;
-    // Strictly more than halfway from the starting side wins a slow drag.
-    bool open = fabsf(v) > 1 ? v > 0 : (pos > .5f || (pos == .5f && p->origin == 1));
+    bool open = release_open(p);
     float left = fabsf(open - unit(pos));
     if (left == 0)
         return (struct panel_release){open, open, fabsf(v) > 10, 0};
@@ -74,29 +81,26 @@ static enum panel_action down(struct panel_host *p, struct panel_surface s, stru
     p->slop = in.slop;
     p->x0 = in.x;
     p->y0 = in.y;
-    p->captured = false;
-    p->last.x = p->last.y = 0;
-    // DOWN resets velocity but does not replace the previous MOVE time.
+    p->last = (struct panel_sample){.ms = in.ms};
     for (int k = PANEL_LIBRARY; k <= PANEL_ZERO; ++k)
-        p->detectors[k] = (struct panel_motion){.time = p->detectors[k].time};
-    if (s.edges < 0 || !s.motion)
+        p->detectors[k] = (struct panel_motion){.time = in.ms};
+    if (s.edges < 0 || !s.motion) {
+        p->captured = false;
         return PANEL_BLOCK;
-    if (p->animation.curve == PANEL_IDLE)
+    }
+    if (!p->animation.running && !p->captured)
         return in.veto ? PANEL_BLOCK : PANEL_PASS;
 
-    // Interrupt at the unrounded playhead. Even after reversing on release,
-    // measure the drag from the original side and seed it with zero speed.
-    p->animation.curve = PANEL_IDLE;
+    // Anchor the new finger to the exact last rendered position. Keep
+    // animation velocity separate until we know whether this was a tap.
+    if (p->animation.running) {
+        p->return_open = p->animation.open;
+        p->resumed = true;
+        p->animation.running = false;
+    }
     p->captured = true;
-    struct panel_motion *m = s.motion;
-    *m = (struct panel_motion){.kind = p->kind, .origin = p->from_panel, .span = p->span,
-                               .time = p->detectors[p->kind].time, .position = p->progress};
-    float offset = (p->progress - m->origin) * m->span;
-    p->last.x = p->kind == PANEL_LIBRARY ? -offset : p->kind == PANEL_ZERO ? offset : 0;
-    p->last.y = p->kind == PANEL_SEARCH ? offset : 0;
-    p->x0 -= p->last.x;
-    p->y0 -= p->last.y;
-    m->last = offset;
+    *s.motion = (struct panel_motion){.kind = p->kind, .origin = p->progress, .span = p->span,
+                                      .time = in.ms, .position = p->progress};
     return PANEL_RESUME;
 }
 
@@ -124,7 +128,7 @@ static enum panel_action drag(struct panel_host *p, struct panel_surface s, stru
         }
         if (!route)
             return PANEL_PASS;
-        p->from_panel = p->kind != PANEL_NONE;
+        p->return_open = p->kind != PANEL_NONE;
         p->captured = true;
         if (!p->kind)
             p->span = span(s, route);
@@ -135,88 +139,135 @@ static enum panel_action drag(struct panel_host *p, struct panel_surface s, stru
         m->span = p->span;
         m->slop = copysignf(p->slop, along(route, dx, dy));
     }
-    if (!m->kind)
-        return s.edges < 0 ? PANEL_BLOCK : PANEL_PASS;
-    p->visible = panel_move(m, dx, dy, in.ms);
-    p->progress = unit(m->position);
-    p->detectors[m->kind].time = m->time;
+    if (fabsf(along(p->kind, dx, dy)) > p->slop)
+        p->resumed = false;
+    track(m, dx, dy, in.ms);
+    // The host applies transforms directly. Keep subpixel precision on
+    // both sides of the handoff instead of rounding to child play times.
+    float progress = unit(m->position);
+    if (!capture && p->progress == progress)
+        return PANEL_PASS;
+    p->progress = progress;
     return capture ? PANEL_CAPTURE : PANEL_DRAW;
 }
 
-static void settle(struct panel_host *p, bool open, int duration, enum panel_curve curve) {
-    p->captured = false;
-    p->animation = (struct panel_animation){curve, p->progress, open, duration};
+// Cubic Hermite with a stationary endpoint. The starting slope is in
+// fractions of the remaining distance per animation, velocity in px/ms.
+// Shorten fast releases before limiting slope to the monotone range [0,3].
+static enum panel_action settle(struct panel_host *p, bool open, float velocity, bool reduced) {
+    float distance = fabsf(open - p->progress);
+    float pixels = distance * p->span;
+    float speed = fmaxf(0, open ? velocity : -velocity);
+    struct panel_animation a = {.start = p->progress, .open = open, .running = true};
+    if (!reduced && pixels >= 1) {
+        float ms = 90 + 230 * distance;
+        // A paused cubic with its remaining time and tangent traces
+        // the same path. Repeated taps must not restart a full settle.
+        bool continuing = p->resumed && open == p->animation.open;
+        if (continuing)
+            ms = p->animation.duration * (1 - p->animation.fraction);
+        if (speed > 0)
+            ms = fminf(ms, 3 * pixels / speed);
+        a.duration = (int)fmaxf(continuing ? 0 : 80, ms);
+        a.slope = fminf(3, speed * a.duration / pixels);
+    }
+    p->captured = p->resumed = false;
+    p->animation = a;
+    return PANEL_SETTLE;
 }
 
-static void advance(struct panel_host *p, float fraction) {
-    struct panel_animation a = p->animation;
-    // The release interpolators multiply in float. A one-ulp difference
-    // can change the integer play time sent to every child animator.
-    if (a.curve == PANEL_QUINTIC) fraction = ga_quintic(fraction);
-    if (a.curve == PANEL_CUBIC) fraction = ga_cubic(fraction);
-    float start = p->from_panel ? 1 - a.start : a.start;
-    float target = p->from_panel ? !a.open : a.open;
-    float elapsed = start + fraction * (target - start);
-    p->progress = p->from_panel ? 1 - elapsed : elapsed;
-    float frame = a.curve == PANEL_LINEAR ? elapsed : play_time(p->span, elapsed);
-    p->visible = p->from_panel ? 1 - frame : frame;
+static float animation_velocity(const struct panel_host *p) {
+    const struct panel_animation *a = &p->animation;
+    if (!a->duration)
+        return 0;
+    float t = a->fraction;
+    float derivative = (1 - t) * (a->slope + (6 - 3 * a->slope) * t);
+    return derivative * (a->open - a->start) * p->span / a->duration;
+}
+
+static enum panel_action advance(struct panel_host *p, float fraction) {
+    struct panel_animation *a = &p->animation;
+    float t = unit(fraction);
+    if (!a->running || !a->duration || t <= a->fraction)
+        return PANEL_PASS;
+    a->fraction = t;
+    float u = 1 - t;
+    float remaining = u * u * (u + (3 - a->slope) * t);
+    p->progress = a->open + (a->start - a->open) * remaining;
+    return PANEL_DRAW;
 }
 
 enum panel_action panel_step(struct panel_host *p, struct panel_surface s, struct panel_input in) {
+    struct panel_motion *m = s.motion;
+    // A resize can clear Home's motion mid-drag. End ownership now, even
+    // if the next event is a MOVE and the host will never see the UP.
+    if (p->captured && (in.event == PANEL_MOVE || in.event == PANEL_UP || in.event == PANEL_CANCEL)
+        && (!m || m->kind != p->kind))
+        return settle(p, false, 0, true);
     switch (in.event) {
     case PANEL_DOWN:
         return down(p, s, in);
     case PANEL_SWITCH:
-        // POINTER_UP coordinates may differ from the last MOVE.
+        // Preserve displacement, but don't fling with the old finger.
         p->x0 = in.x - p->last.x;
         p->y0 = in.y - p->last.y;
+        for (int k = PANEL_LIBRARY; k <= PANEL_ZERO; ++k) {
+            struct panel_motion *d = &p->detectors[k];
+            d->velocity = 0;
+            d->time = in.ms;
+            d->last = along(k, p->last.x, p->last.y);
+        }
+        if (p->captured && m) {
+            m->velocity = 0;
+            m->time = in.ms;
+        }
         return PANEL_PASS;
     case PANEL_MOVE:
         return drag(p, s, in);
+    case PANEL_CANCEL:
     case PANEL_UP: {
         if (!p->captured)
             return PANEL_PASS;
-        // Resizing Home clears its motion. Finish the old stream without
-        // projecting from an uninitialized span.
-        if (!s.motion || !s.motion->kind) {
-            settle(p, false, 0, PANEL_CUBIC);
-            return PANEL_SETTLE;
-        }
-        struct panel_release r = panel_end(s.motion);
-        p->progress = r.projected;
-        settle(p, r.open, r.duration, r.fast ? PANEL_QUINTIC : PANEL_CUBIC);
-        advance(p, 0);
-        return PANEL_SETTLE;
+        // A touch that only paused the clock continues the same motion.
+        // Cancellation rolls a drag back, irrespective of fling velocity.
+        if (p->resumed || in.event == PANEL_CANCEL)
+            return settle(p, p->return_open, p->resumed ? animation_velocity(p) : 0, in.reduced);
+        // UP isn't another movement sample. Let a held finger come to rest
+        // without penalizing a normal one- or two-frame delivery gap.
+        m->velocity *= unit((96 - (float)(in.ms - m->time)) / 64);
+        return settle(p, release_open(m), m->velocity, in.reduced);
     }
     case PANEL_DIRECT: {
         bool open = in.target != PANEL_NONE;
-        if (p->animation.curve != PANEL_IDLE && p->animation.open == open)
+        if (open && (in.target < PANEL_LIBRARY || in.target > PANEL_ZERO ||
+                     (p->kind && p->kind != in.target)))
+            return PANEL_PASS;
+        if (p->animation.running && p->animation.open == open)
             return PANEL_PASS;
         if (!p->kind) {
-            if (!open || !s.motion || in.target < PANEL_LIBRARY || in.target > PANEL_ZERO)
+            if (!open || !m)
                 return PANEL_PASS;
             p->kind = in.target;
             p->span = span(s, p->kind);
-            *s.motion = (struct panel_motion){.kind = p->kind, .span = p->span};
-        }
-        p->from_panel = !open;
-        settle(p, open, p->progress == open ? 0 : 320, PANEL_LINEAR);
-        return PANEL_SETTLE;
+            *m = (struct panel_motion){.kind = p->kind, .span = p->span};
+        } else if (!p->captured && !p->animation.running && p->progress == open)
+            return PANEL_PASS;
+        float velocity = p->captured && m ? m->velocity : 0;
+        if (p->animation.running || p->resumed)
+            velocity = animation_velocity(p);
+        return settle(p, open, velocity, in.reduced);
     }
     case PANEL_FRAME:
-        advance(p, in.x);
-        return PANEL_DRAW;
+        return advance(p, in.x);
     case PANEL_REST:
-        p->animation.curve = PANEL_IDLE;
-        p->progress = p->visible = 1;
+        if (!p->animation.running || !p->animation.open)
+            return PANEL_PASS;
+        p->animation.running = false;
+        p->progress = 1;
         return PANEL_DRAW;
-    case PANEL_RESET: {
-        struct panel_host fresh = {.last.ms = p->last.ms};
-        for (int k = PANEL_LIBRARY; k <= PANEL_ZERO; ++k)
-            fresh.detectors[k].time = p->detectors[k].time;
-        *p = fresh;
+    case PANEL_RESET:
+        *p = (struct panel_host){0};
         return PANEL_DRAW;
-    }
     }
     return PANEL_PASS;
 }
