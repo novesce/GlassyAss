@@ -65,7 +65,7 @@ jobs:
           # No source tree or runner credentials in the Docker build context.
           docker build --pull --tag glassyass-ci - <<'DOCKERFILE'
           FROM docker.io/cachyos/cachyos:latest
-          RUN pacman -Syu --needed --noconfirm base-devel clang compiler-rt jdk17-openjdk python zlib tar
+          RUN pacman -Syu --needed --noconfirm base-devel clang compiler-rt jdk17-openjdk python tar
           ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk
           ENV PATH="$JAVA_HOME/bin:$PATH" LANG=C.UTF-8
           RUN clang --version && javac -version && python3 --version
