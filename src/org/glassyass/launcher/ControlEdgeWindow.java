@@ -23,7 +23,7 @@ final class ControlEdgeWindow extends BroadcastReceiver implements AppOpsManager
 
     private boolean enabled() {
         return !h.isFinishing() && !h.isDestroyed() && !h.isChangingConfigurations()
-            && h.prefs.getBoolean("cc_enabled", false) && h.prefs.getBoolean("cc_overlay", false)
+            && ControlPosition.enabled(h) && h.prefs.getBoolean("cc_overlay", false)
             && Settings.canDrawOverlays(h);
     }
     private boolean unlocked() {

@@ -81,6 +81,17 @@ static void reuse_and_alignment(void) {
     empty(zero);
     release(&zero);
 
+    empty(scratch_dense(0));
+    struct area full = scratch_dense(131072);
+    fill(&full, 0x61);
+    struct pages populated = pages_of(full);
+    release(&full);
+    assert(retained(populated));
+    struct area reused = acquire(65536);
+    assert((uintptr_t)reused.base == populated.first);
+    release(&reused);
+    scratch_trim();
+
     struct area a = acquire(8 * page_size + 37);
     fill(&a, 0xdb);
     struct pages parked = pages_of(a);

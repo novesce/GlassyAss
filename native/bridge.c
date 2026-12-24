@@ -155,6 +155,15 @@ JNIEXPORT jint JNICALL API(launchPlan)(JNIEnv *env, jclass cl, jobject buf, jint
     (*env)->SetIntArrayRegion(env, box, 0, 6, out);
     return p.mode;
 }
+JNIEXPORT jfloatArray JNICALL Java_org_glassyass_launcher_LaunchZoom_plan(
+        JNIEnv *env, jclass cls, jint w, jint h, jfloat density, jint x, jint y, jint width, jint height) {
+    float rows[ZOOM_FLOATS];
+    if (!launch_zoom(rows, w, h, density, (struct rect){x, y, width, height}))
+        return NULL;
+    jfloatArray result = (*env)->NewFloatArray(env, ZOOM_FLOATS);
+    if (result) (*env)->SetFloatArrayRegion(env, result, 0, ZOOM_FLOATS, rows);
+    return result;
+}
 JNIEXPORT jint JNICALL API(badgeAt)(JNIEnv *env, jclass cl, jlong ptr, jobject buf, jint count,
                                    jfloat x, jfloat y) {
     return badge_at(STATE, commands(env, buf), count, x, y);

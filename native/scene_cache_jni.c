@@ -3,6 +3,25 @@
 #include <android/bitmap.h>
 #include <jni.h>
 
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Home_sceneHint(
+    JNIEnv *env, jclass cls, jstring directory, jintArray key, jintArray size) {
+    (void)cls;
+    if (!directory || !key || !size || (*env)->GetArrayLength(env, size) != 2) return JNI_FALSE;
+    jsize count = (*env)->GetArrayLength(env, key);
+    if (count < 1 || (size_t)count > SCENE_CACHE_KEYS) return JNI_FALSE;
+    const char *dir = (*env)->GetStringUTFChars(env, directory, NULL);
+    if (!dir) return JNI_FALSE;
+    jint words[SCENE_CACHE_KEYS], dimensions[2];
+    bool ok = scene_hint(dir, words, (size_t)count, dimensions);
+    (*env)->ReleaseStringUTFChars(env, directory, dir);
+    if (ok) {
+        (*env)->SetIntArrayRegion(env, key, 0, count, words);
+        if (!(*env)->ExceptionCheck(env))
+            (*env)->SetIntArrayRegion(env, size, 0, 2, dimensions);
+    }
+    return ok;
+}
+
 JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Home_sceneCache(
     JNIEnv *env, jclass cls, jstring directory, jintArray key, jobject bg, jobject glass, jboolean store) {
     (void)cls;

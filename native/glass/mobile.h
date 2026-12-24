@@ -11,6 +11,8 @@ struct area area_new(size_t bytes, bool prefault);
 void area_free(struct area *a);
 // Dirty storage for short-lived optics. Initialize every byte before reading.
 struct area scratch_new(size_t bytes);
+// For filters which will write the entire area, including both blur axes.
+struct area scratch_dense(size_t bytes);
 void scratch_free(struct area *a);
 void scratch_trim(void);
 void *take(struct area *a, size_t bytes);

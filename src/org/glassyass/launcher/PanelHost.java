@@ -101,8 +101,10 @@ final class PanelHost extends FrameLayout {
     }
 
     void backgroundChanged() {
-        if (panel != null)
+        if (panel != null) {
             updateBackdrop(true);
+            GlassPane.reposition(panel);
+        }
         backdrop.invalidate();
         invalidate();
     }
@@ -199,7 +201,7 @@ final class PanelHost extends FrameLayout {
         boolean covered = sampled && value == 1;
         h.slots.setAlpha(sampled && !covered ? 1 : frame.get(HOME_ALPHA));
         if (shelf != null) {
-            shelf.sliding(value > 0 && value < 1);
+            shelf.sliding(value > 0 && value < 1, panel.getTranslationX());
             shelf.backdrop(covered && frame.get(PROGRESS) == 1, changed);
         }
         if (covered != obscured) {
@@ -226,7 +228,8 @@ final class PanelHost extends FrameLayout {
         }
         step(REST);
         display();
-        // Re-sample at the resting position after the parent translation.
+        // Recheck layout after settling. Fixed headers use the same layout
+        // coordinates throughout the slide and reuse their existing sample.
         GlassPane.reposition(panel);
         if (search != null && !searchShown) {
             searchShown = true;

@@ -358,7 +358,8 @@ final class LibraryShelf extends ScrollView {
 
     // Keep the moving refraction mesh live. Discard temporary layers at
     // both endpoints, including a cancelled swipe or a direct panel reset.
-    void sliding(boolean moving) {
+    void sliding(boolean moving, float x) {
+        lenses.translation(moving ? x : 0);
         if (cached == moving) return;
         cached = moving;
         int layer = moving ? LAYER_TYPE_HARDWARE : LAYER_TYPE_NONE;
@@ -855,7 +856,7 @@ final class LibraryShelf extends ScrollView {
 
     @Override
     protected void onDetachedFromWindow() {
-        sliding(false);
+        sliding(false, 0);
         lenses.detach();
         if (searchAnimation != null)
             searchAnimation.cancel();

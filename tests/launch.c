@@ -65,6 +65,27 @@ static void views(void) {
     assert(launch_plan(NULL, 0, 2, 100, 200, 0, 0, false, true).mode == LAUNCH_DEFAULT);
 }
 
+static void zoom(void) {
+    float a[ZOOM_FLOATS];
+    struct rect tile = {388, 944, 110, 110};
+    assert(!launch_zoom(a, 720, 1560, NAN, tile));
+    assert(!launch_zoom(a, 720, 1560, 2, (struct rect){-100, 0, 80, 80}));
+    assert(launch_zoom(a, 720, 1560, 1.84f, tile));
+    assert(a[0] == 388 && a[1] == 944 && a[2] == 498 && a[3] == 1054);
+    assert(a[5] == 110 && a[6] == 0 && a[7] == 0);
+    for (int i = 1; i <= ZOOM_MS; ++i) {
+        const float *p = a + i * ZOOM_FIELDS, *prev = p - ZOOM_FIELDS;
+        assert(p[0] <= prev[0] && p[1] <= prev[1]);
+        assert(p[2] >= prev[2] && p[3] >= prev[3]);
+        assert(p[4] >= 0 && p[5] <= p[2] - p[0] && p[5] <= p[3] - p[1]);
+        assert(p[6] >= prev[6] && p[6] <= 88 && p[7] >= prev[7] && p[7] <= 255);
+    }
+    float *end = a + ZOOM_MS * ZOOM_FIELDS;
+    assert(end[0] == 0 && end[1] == 0 && end[2] == 720 && end[3] == 1560);
+    assert(end[4] == 0 && end[7] == 255);
+    assert(launch_zoom(a, 1560, 720, 1.84f, (struct rect){-15, 5, 97, 97}));
+}
+
 static void spotlight(void) {
     const int t[] = {-1, 0, 50, 100, 175, 250, 325, 400, 550, 700, 750, 800};
     const float zoom[] = {1, 1, 1, 1, 1.25f, 1.5f, 1.25f, 1, 1.5f, 1, 1, 1};
@@ -93,6 +114,7 @@ static void menu_edges(void) {
 }
 
 int main(void) {
+    zoom();
     spotlight();
     menu_edges();
     workspace();

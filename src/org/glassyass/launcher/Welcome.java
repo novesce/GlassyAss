@@ -18,8 +18,8 @@ final class Welcome {
     private static final String[] NOTES = {
         "Hold an empty spot to move apps or add widgets. Open Liquid Ass in Settings to tune the glass.",
         "Swipe left past your last Home page. Tap a group of small icons to see the rest of that category.",
-        "Swipe down on Home or tap Search. Type the first letters of an app’s name to open it.",
-        "Set up the edge swipe for brightness, volume and music. Choose which controls work outside Home.",
+        "Swipe down in the middle of Home or tap Search. Type the first letters of an app’s name to open it.",
+        "Set up the edge swipe for brightness, volume and music.",
         "Choose GlassyAss as your Home app to see this layout whenever you go Home."
     };
     private final Home h;
@@ -192,7 +192,8 @@ final class Welcome {
         if (controls != null) controls.setVisibility(page == 3 ? View.VISIBLE : View.GONE);
         title.setText(TITLES[page]);
         title.setContentDescription(TITLES[page] + ", " + (page + 1) + " of " + TITLES.length);
-        note.setText(last && isHome ? "GlassyAss is your Home app. Find this guide again in Settings Launcher." : NOTES[page]);
+        if (page == 3 && ControlPosition.enabled(h)) note.setText(ControlPosition.hint(h));
+        else note.setText(last && isHome ? "GlassyAss is your Home app. Find this guide again in Settings Launcher." : NOTES[page]);
         action.setVisibility(page == 3 || (last && !isHome) ? View.VISIBLE : View.GONE);
         action.setText(page == 3 ? "Set up Control Center" : "Set as default");
         next.setText(last ? "Done" : "Continue");

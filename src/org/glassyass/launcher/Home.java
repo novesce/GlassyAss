@@ -45,6 +45,7 @@ public final class Home extends Activity {
     static native boolean rim(Bitmap output, float radius, float density, int color, boolean control);
     static native boolean lens(
         Bitmap base, Bitmap glass, int pad, float radius, float depth, float density, int[] tuning);
+    static native boolean sceneHint(String dir, int[] key, int[] dimensions);
     static native boolean sceneCache(String dir, int[] key, Bitmap bg, Bitmap glass, boolean store);
     static native boolean bake(
         Bitmap base, Bitmap glass, float density, int[] profile, int palette, int[] tuning);
@@ -211,6 +212,7 @@ public final class Home extends Activity {
         }
     }
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (zoom != null) return true;
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN && slots != null && slots.getAnimation() != null)
             slots.clearAnimation();
         return super.dispatchTouchEvent(e);
@@ -321,9 +323,10 @@ public final class Home extends Activity {
     @Override
     protected void onStop() {
         active = false;
+        if (zoom != null) zoom.remove();
         if (leavingPanel) {
             leavingPanel = false;
-            panels.reset();
+            close();
         }
         unregisterReceiver(clock);
         powerBudget.stop();
@@ -354,6 +357,7 @@ public final class Home extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (zoom != null) zoom.remove();
         leavingPanel = false;
         panels.updateControlEdge();
         refreshMode();
@@ -370,6 +374,7 @@ public final class Home extends Activity {
     }
     @Override
     protected void onPause() {
+        if (zoom != null && zoom.waiting()) zoom.remove();
         slots.clearAnimation();
         dismissShortcuts();
         surface.cancel();
@@ -378,10 +383,11 @@ public final class Home extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (zoom != null) zoom.remove();
         boolean edge = edgeRequested != 0 && SystemClock.uptimeMillis() - edgeRequested < 2000
             && (getPackageName() + ".EDGE").equals(intent.getAction());
         edgeRequested = 0;
-        if (edge && prefs.getBoolean("cc_enabled", false) && prefs.getBoolean("cc_overlay", false)
+        if (edge && ControlPosition.enabled(this) && prefs.getBoolean("cc_overlay", false)
                 && Settings.canDrawOverlays(this) && guard.km != null && !guard.km.isKeyguardLocked()) {
             guard.cancelPending();
             showControls(() -> moveTaskToBack(true));
@@ -397,6 +403,10 @@ public final class Home extends Activity {
     }
     @Override
     public void onBackPressed() {
+        if (zoom != null) {
+            zoom.remove();
+            return;
+        }
         if (shortcuts != null)
             shortcuts.dismiss(true);
         else if (!panels.back())
@@ -404,6 +414,7 @@ public final class Home extends Activity {
     }
     @Override
     protected void onDestroy() {
+        if (zoom != null) zoom.remove();
         edgeWindow.hide();
         controlActions.stop();
         guard.cancelPending();
@@ -758,9 +769,11 @@ public final class Home extends Activity {
     static final class Launch {
         final Rect bounds;
         final Bundle options;
-        Launch(Rect bounds, Bundle options) {
+        final boolean animate;
+        Launch(Rect bounds, Bundle options, boolean animate) {
             this.bounds = bounds;
             this.options = options;
+            this.animate = animate;
         }
     }
     Launch capture(View tile) {
@@ -779,8 +792,7 @@ public final class Home extends Activity {
         ActivityOptions options;
         switch (mode) {
             case 1: // LAUNCH_ZOOM
-                // Scale the incoming task itself from the icon. A clip reveal
-                // only uncovers it and can look like a lateral wipe on One UI.
+                // Platform fallback for widgets, shortcuts and detached sources.
                 options = ActivityOptions.makeScaleUpAnimation(tile, box[4], box[5],
                     bounds.width(), bounds.height());
                 break;
@@ -790,17 +802,21 @@ public final class Home extends Activity {
             default:
                 return null;
         }
-        return new Launch(bounds.isEmpty() ? null : bounds, options.toBundle());
+        return new Launch(bounds.isEmpty() ? null : bounds, options.toBundle(), mode == 1);
     }
     void safe(Intent intent) {
         safe(intent, null);
     }
     void safe(Intent intent, Launch origin) {
         try {
-            if (origin != null)
+            if (origin != null) {
                 intent.setSourceBounds(origin.bounds);
-            startActivity(intent, origin == null ? null : origin.options);
+                if (!origin.animate) intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            }
+            boolean instant = (intent.getFlags() & Intent.FLAG_ACTIVITY_NO_ANIMATION) != 0;
+            startActivity(intent, origin == null || instant ? null : origin.options);
         } catch (ActivityNotFoundException | SecurityException e) {
+            if (zoom != null) zoom.remove();
             leavingPanel = false;
             Toast.makeText(this, "No available app for this action", Toast.LENGTH_SHORT).show();
         }
@@ -808,19 +824,21 @@ public final class Home extends Activity {
     boolean visible(Item app) {
         return !concealed.contains(app.key);
     }
-    private boolean leavingPanel;
+    LaunchZoom zoom;
+    boolean leavingPanel;
     void launchFrom(Item item, View tile) {
+        if (zoom != null) return;
         Launch origin = capture(tile);
-        // Leave Library/Search underneath an opening task until the screen
-        // is actually hidden. Dismissing it on tap flashes Home for a frame.
-        leavingPanel = origin != null && popup == null && panels.overlayVisible()
+        // Retain the source window until the task covers it, including
+        // folders and Control Center. An early dismiss flashes Home.
+        leavingPanel = origin != null && (popup != null || panels.overlayVisible())
             && !item.folder() && visible(item) && !guard.requires(item)
             && !getPackageName().equals(item.component.getPackageName());
         if (!leavingPanel) close();
         launch(item, origin);
     }
     void launch(Item it, Launch icon) {
-        if (!visible(it))
+        if (zoom != null || !visible(it))
             return;
         if (!it.folder() && guard.requires(it)) {
             guard.authenticate(() -> open(it, icon));
@@ -864,7 +882,7 @@ public final class Home extends Activity {
                     break;
                 }
                 case "Controls":
-                    if (prefs.getBoolean("cc_setup_done", prefs.getBoolean("cc_enabled", false)))
+                    if (prefs.getBoolean("cc_setup_done", prefs.contains("cc_enabled")))
                         controls();
                     else
                         ControlSettings.setup(this);
@@ -873,8 +891,19 @@ public final class Home extends Activity {
         } else {
             // A launcher entry point must start or resume the app's own task.
             // Some splash activities finish immediately when nested in Home.
-            safe(Intent.makeMainActivity(it.component).addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED), icon);
+            Intent intent = Intent.makeMainActivity(it.component).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                    | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            if (icon != null && icon.animate && !reduced && !guard.requires(it)
+                    && LaunchZoom.start(this, icon.bounds, it.image, () -> {
+                        if (visible(it) && !guard.requires(it)) {
+                            safe(intent, icon);
+                        } else {
+                            leavingPanel = false;
+                            zoom.remove();
+                        }
+                    })) return;
+            safe(intent, icon);
         }
     }
     private Runnable controlReturn;

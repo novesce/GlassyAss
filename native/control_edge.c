@@ -34,6 +34,24 @@ void cc_edge(int *r, int w, int h, int side, int thickness, int length, int offs
     // Anchor the extra touch depth inward, including on the two far edges.
     r[EDGE_HIT_X] = side == CC_RIGHT ? w - r[EDGE_HIT_W] : r[EDGE_X];
     r[EDGE_HIT_Y] = side == CC_BOTTOM ? h - r[EDGE_HIT_H] : r[EDGE_Y];
+
+    if (side == CC_TOP) {
+        // The system owns the status bar. Let a pull start well below it,
+        // including on the first row of icons. Only a downward drag wins.
+        // Across apps cc_limit_overlay still trims this to a narrow strip.
+        int dp7 = bound(seven_dp, 1, unit);
+        int reach = bound(h / 3, 1, 32 * dp7);
+        if (reach > travel) r[EDGE_HIT_H] = reach;
+        if (thickness < 0 && length < 0) {
+            // Center a short grip inside the touch region. Leave the same
+            // space for the user's width and length overrides.
+            int grip = bound(8 * dp7, 1, span);
+            r[EDGE_X] += (span - grip) / 2;
+            r[EDGE_W] = grip;
+            r[EDGE_H] = bound((3 * dp7 + 3) / 7, 1, thick);
+            r[EDGE_Y] = thick - r[EDGE_H];
+        }
+    }
 }
 
 // A Home gesture can start well inside the screen. Over another app
@@ -41,7 +59,9 @@ void cc_edge(int *r, int w, int h, int side, int thickness, int length, int offs
 void cc_limit_overlay(int *r, int side, int depth) {
     int horizontal = side == CC_TOP || side == CC_BOTTOM;
     int hit = horizontal ? EDGE_HIT_H : EDGE_HIT_W;
-    int narrow = bound(depth, r[horizontal ? EDGE_H : EDGE_W], r[hit]);
+    int visible = horizontal ? r[EDGE_H] : r[EDGE_W];
+    if (side == CC_TOP) visible += r[EDGE_Y];
+    int narrow = bound(depth, visible, r[hit]);
     if (side == CC_RIGHT || side == CC_BOTTOM)
         r[horizontal ? EDGE_HIT_Y : EDGE_HIT_X] += r[hit] - narrow;
     r[hit] = narrow;

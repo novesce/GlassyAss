@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Run tools/bench-refraction.sh. Only synthetic images are used.
 #ifdef REFRACTION_C
-// Compile the actual renderer as C. Its unchanged, full-row blur prepass
-// also provides the former no-blur path for the CPU timing comparison.
+// Keep the full-row baseline independent of the production half-row traversal.
 #include "../native/launcher_glass.c"
 
 static bool buffered(const struct grid *g, const uint32_t *src, uint32_t *dst, struct rect r, float radius,
@@ -26,7 +25,13 @@ static bool buffered(const struct grid *g, const uint32_t *src, uint32_t *dst, s
                       fminf(radius, side * .5f),
                       fmaxf(.001f, side * depth),
                       side * (depth <= .1f ? .1f : .5f)};
-    raster_compute(refract, &f, rows, cols * 4);
+    for (int j = 0; j < rows; ++j)
+        for (int i = 0; i < cols; ++i) {
+            float dx, dy;
+            buf[j * cols + i] = offset(&f, i + .5f - cols * .5f, j + .5f - rows * .5f, &dx, &dy)
+                                     ? sample(&f, i - dx, j - dy)
+                                     : src[(y + j) * w + x + i];
+        }
     for (int j = 0; j < rows; ++j)
         memcpy(dst + (y + j) * w + x, buf + j * cols, (size_t)cols * sizeof *dst);
     free(buf);
@@ -227,6 +232,11 @@ int main() {
                        {960, 640, {8, 8, 944, 624}, {}, 120, .1f}};
     for (const auto &test : fixtures)
         verify(test);
+    // Sweep each percent of the corner and depth ranges on an asymmetric
+    // panel with an odd center row and a one-pixel guard on every side.
+    for (int radius = 0; radius <= 100; ++radius)
+        for (int depth = 0; depth <= 100; ++depth)
+            verify({63, 47, {1, 1, 61, 45}, {}, radius * (22.5f / 100), depth / 100.f});
     for (int w : {1, 2, 3, 7, 16, 17, 63, 64, 101, 166, 233, 8192}) {
         int h = w > 500 ? 3 : w / 2 + 1;
         for (float d : {0.f, .1f, .10001f, .2f, .3f, .5f, .75f}) {

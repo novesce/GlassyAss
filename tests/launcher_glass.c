@@ -94,6 +94,15 @@ static void rims(void) {
     assert(paint_icon_rim(other, n, 2.8125f, p));
     assert(memcmp(img, other, sizeof img));
     assert(other[center+n/2] > other[n/2]);
+    // Compare sampled rim pixels with the complete lens in sanitizer builds.
+    const int sides[] = {2, 3, 16, 31, 64, 101, 164};
+    for (int i = 0; i < 7; ++i) {
+        p[0] = 2 + i % 5;
+        p[2] = i & 1 ? 100 : 0;
+        p[8] = i & 2 ? 100 : 0;
+        p[15] = i & 1 ? 0 : 100;
+        assert(paint_icon_rim(other, sides[i], 1 + i * .55f, p));
+    }
     p[1] = 0;
     assert(!paint_icon_rim(img, n, 2.8125f, p));
 }

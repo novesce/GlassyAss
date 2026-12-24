@@ -254,9 +254,12 @@ final class ControlSettings {
         title.setPadding(0, 0, 0, dp(32));
         content.addView(title, -1, -2);
         LinearLayout access = group(content, null);
-        boolean enabled = h.prefs.getBoolean("cc_enabled", false);
+        boolean enabled = ControlPosition.enabled(h);
         LinearLayout enable = row(access, null, words.enable);
         Slide master = addSwitch(enable, enabled, words.enable);
+        TextView hint = text(ControlPosition.hint(h), 14, dark ? 0xffbebec5 : 0xff595961);
+        hint.setPadding(dp(12), dp(10), dp(12), 0);
+        hint.setVisibility(enabled ? View.VISIBLE : View.GONE);
         tap(enable, () -> {
             if (!master.on) {
                 permissions(true, false);
@@ -264,9 +267,11 @@ final class ControlSettings {
             }
             h.prefs.edit().putBoolean("cc_enabled", false).apply();
             master.flip();
+            hint.setVisibility(View.GONE);
             h.panels.updateControlEdge();
         });
         link(access, null, "Permissions", () -> permissions(false, false));
+        content.addView(hint, -1, -2);
         LinearLayout customize = group(content, words.customize);
         link(customize, Icon.BACKGROUND, words.background, () -> ControlBackground.show(h));
         link(customize, Icon.POSITION, words.position, () -> ControlPosition.show(h));
@@ -305,7 +310,8 @@ final class ControlSettings {
         TextView title = text("Permissions", 28, ink);
         heading(title);
         content.addView(title, -1, -2);
-        TextView caption = text("Use Control Center on Home with no extra permissions. Choose what else you want to control.", 15, ink);
+        TextView caption = text((enable || ControlPosition.enabled(h) ? ControlPosition.hint(h)
+            : "Turn on " + words.enable + " to use the edge swipe.") + " No permissions are needed on Home.", 15, ink);
         caption.setPadding(0, dp(6), 0, dp(20));
         content.addView(caption);
         LinearLayout group = group(content, null);
@@ -343,23 +349,13 @@ final class ControlSettings {
         Intent auto = autoStart();
         if (auto != null)
             link(group, Icon.START, words.auto, () -> manage(auto, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)));
-        TextView edge = text("", 15, dark ? 0xffbebec5 : 0xff595961);
-        edge.setGravity(Gravity.CENTER);
-        edge.setMinHeight(dp(48));
-        String[] swipes = {"", "down from the top right", "up from the bottom right",
-            "right from the left edge", "left from the right edge"};
-        int side = h.prefs.getInt("cc_side", 1);
-        edge.setText(enable || h.prefs.getBoolean("cc_enabled", false)
-            ? "Swipe " + swipes[side >= 1 && side <= 4 ? side : 1] + " on Home."
-            : "Turn on " + words.enable + " to use the edge swipe.");
-        content.addView(edge, -1, -2);
         // Settings grants special access out of process. Recheck when the
         // dialog regains focus, also after denial or returning via Back.
         content.getViewTreeObserver().addOnWindowFocusChangeListener(focus -> {
             if (focus) for (Runnable check : checks) check.run();
         });
         tap(done, () -> {
-            h.prefs.edit().putBoolean("cc_enabled", enable || h.prefs.getBoolean("cc_enabled", false))
+            h.prefs.edit().putBoolean("cc_enabled", enable || ControlPosition.enabled(h))
                 .putBoolean("cc_overlay", overlay[0] && Settings.canDrawOverlays(h))
                 .putBoolean("cc_setup_done", true).apply();
             h.panels.updateControlEdge();

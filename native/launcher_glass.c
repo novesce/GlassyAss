@@ -123,7 +123,7 @@ static bool panel(const struct grid *g, const uint32_t *src, uint32_t *out, stru
     bool packed = radiusPx && cols != w;
     struct area work = {0};
     if (radiusPx) {
-        work = scratch_new(packed ? bytes * 2 : bytes);
+        work = scratch_dense(packed ? bytes * 2 : bytes);
         if (!work.base)
             return false;
     }
@@ -223,7 +223,7 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
     struct area work = {0};
     if (control && blur > 0) {
         size_t area = (size_t)cols * rows;
-        work = scratch_new(area * 2);
+        work = scratch_dense(area * 2);
         mask = (uint8_t *)work.base;
         if (!mask)
             return false;

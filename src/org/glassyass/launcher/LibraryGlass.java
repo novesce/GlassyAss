@@ -31,6 +31,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private final float[] vertices = new float[FLOATS * BATCH], coords = new float[vertices.length];
     private final short[] faces = new short[INDICES * BATCH];
     private int shelfX, shelfY;
+    private float subpixelX;
     private final Matrix matrix = new Matrix();
     private final Paint image = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Home home;
@@ -108,6 +109,15 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             invalidate();
     }
 
+    void translation(float x) {
+        // Android rounds window positions, but the panel's render node
+        // retains the fractional slide. Keep the wallpaper fixed beneath it.
+        float rest = x - Math.round(x);
+        if (rest == subpixelX) return;
+        subpixelX = rest;
+        scrolled();
+    }
+
     void attach() {
         if (opacity > 0)
             shelf.getViewTreeObserver().addOnPreDrawListener(this);
@@ -172,7 +182,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             return;
         int offsetX = shelfX - shelf.getScrollX(), offsetY = shelfY - shelf.getScrollY();
         matrix.setScale((float) width / source.getWidth(), (float) height / source.getHeight());
-        matrix.postTranslate(-offsetX, -offsetY);
+        matrix.postTranslate(-offsetX - subpixelX, -offsetY);
         image.getShader().setLocalMatrix(matrix);
         boolean flat = Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated();
         int first = 0;

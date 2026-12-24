@@ -85,7 +85,7 @@ static struct optics *optics(bool create) {
     }
     return o;
 }
-struct area scratch_new(size_t bytes) {
+static struct area scratch(size_t bytes, bool dense) {
     if (!bytes)
         return (struct area){0};
     if (bytes <= current_budget().spare) {
@@ -114,7 +114,20 @@ struct area scratch_new(size_t bytes) {
             return result;
         }
     }
+    // Populate bounded, fully written buffers in one Linux VM operation
+    // on the optics thread. Never prefault sparse wallpaper tiles or
+    // penalize a cache hit. Older kernels may ignore or reject the flag.
+    if (dense && bytes >= 64u * 1024 && bytes <= current_budget().prefetch) {
+        struct area populated = area_new(bytes, true);
+        if (populated.base) return populated;
+    }
     return area_new(bytes, false);
+}
+struct area scratch_new(size_t bytes) {
+    return scratch(bytes, false);
+}
+struct area scratch_dense(size_t bytes) {
+    return scratch(bytes, true);
 }
 void scratch_free(struct area *a) {
     if (!a->base || a->len > current_budget().spare) {

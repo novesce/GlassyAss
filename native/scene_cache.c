@@ -13,11 +13,12 @@
 #include <unistd.h>
 
 #define TEMP SCENE_CACHE_FILE ".tmp"
-#define MAGIC UINT64_C(0x47415343454e4501)
+#define MAGIC UINT64_C(0x47415343454e4502)
 
 struct header {
     uint64_t magic, key_hash;
     uint32_t width, height, count, reserved;
+    int32_t key[SCENE_CACHE_KEYS];
     uint64_t bg, glass;
 };
 _Static_assert(sizeof(struct header) + 8u * SCENE_CACHE_PIXELS < 11u * 1024 * 1024, "scene cache bound");
@@ -61,6 +62,37 @@ static bool save(int dir, struct header h, void *bg, void *glass, size_t bytes) 
         ok = renameat(dir, TEMP, dir, SCENE_CACHE_FILE) == 0;
     if (!ok)
         unlinkat(dir, TEMP, 0);
+    return ok;
+}
+
+// Peek only at the fixed-size layout key before Android measures the window.
+// The later load reopens and checks the complete file, even after a rename.
+bool scene_hint(const char *directory, int32_t *key, size_t count, int32_t size[2]) {
+    size_t budget = current_budget().prefetch;
+    if (!budget || !directory || !key || !size || !count || count > SCENE_CACHE_KEYS)
+        return false;
+    int dir = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (dir < 0) return false;
+    int fd = openat(dir, SCENE_CACHE_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    close(dir);
+    if (fd < 0) return false;
+    struct stat st;
+    struct header h;
+    bool ok = !fstat(fd, &st) && S_ISREG(st.st_mode) &&
+              pread(fd, &h, sizeof h, 0) == sizeof h && h.magic == MAGIC && h.count == count &&
+              h.width && h.height && h.width <= 8192 && h.height <= 8192 &&
+              (uint64_t)h.width * h.height <= SCENE_CACHE_PIXELS &&
+              st.st_size == (off_t)(sizeof h + 8u * h.width * h.height) &&
+              h.key_hash == icon_cache_hash(h.key, count * sizeof *key,
+                                            MAGIC ^ ((uint64_t)h.width << 32) ^ h.height);
+    if (ok) {
+        size[0] = h.width;
+        size[1] = h.height;
+        memcpy(key, h.key, count * sizeof *key);
+        size_t bytes = (size_t)st.st_size;
+        (void)posix_fadvise(fd, 0, bytes < budget ? bytes : budget, POSIX_FADV_WILLNEED);
+    }
+    close(fd);
     return ok;
 }
 
@@ -110,6 +142,7 @@ bool scene_cache(const char *directory, const int32_t *key, size_t count,
     if (dir < 0)
         return false;
     struct header h = {.magic = MAGIC, .width = bg.width, .height = bg.height, .count = (uint32_t)count};
+    memcpy(h.key, key, count * sizeof *key);
     h.key_hash = icon_cache_hash(key, count * sizeof *key, MAGIC ^ ((uint64_t)bg.width << 32) ^ bg.height);
     bool ok = store ? save(dir, h, bg.pixels, glass.pixels, bytes)
                     : load(dir, h, bg.pixels, glass.pixels, bytes);

@@ -26,6 +26,10 @@ static void round_trip(bool store, size_t count) {
         y[i] = store ? UINT32_MAX - i : 0;
     }
     assert(scene_cache(path, key, count, a, b, store));
+    int32_t saved[SCENE_CACHE_KEYS], size[2];
+    assert(scene_hint(path, saved, count, size));
+    assert(size[0] == 7 && size[1] == 5 && !memcmp(saved, key, count * sizeof *key));
+    assert(!scene_hint(path, saved, count == 1 ? 2 : 1, size));
     for (size_t i = 0; i < 35; i++)
         assert(x[i] == i * 17 && y[i] == UINT32_MAX - i);
 }
@@ -61,12 +65,14 @@ static void damage(int dir) {
     struct stat st;
     assert(fd >= 0 && !fstat(fd, &st) && !(st.st_mode & 077));
     off_t size = st.st_size;
-    off_t offsets[] = {0, 9, size - sizeof y - 1, size - 1};
+    off_t offsets[] = {0, 9, 16, 32, size - sizeof y - 1, size - 1};
     for (size_t i = 0; i < sizeof offsets / sizeof offsets[0]; i++) {
         uint8_t byte;
         assert(pread(fd, &byte, 1, offsets[i]) == 1);
         byte ^= 0x80;
         assert(pwrite(fd, &byte, 1, offsets[i]) == 1);
+        int32_t saved[SCENE_CACHE_KEYS], dims[2];
+        if (offsets[i] <= 32) assert(!scene_hint(path, saved, SCENE_CACHE_KEYS, dims));
         miss(key, SCENE_CACHE_KEYS, a, b);
         byte ^= 0x80;
         assert(pwrite(fd, &byte, 1, offsets[i]) == 1);

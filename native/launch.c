@@ -47,6 +47,33 @@ struct launch_plan launch_plan(const struct command *scene, int count, int slot,
                                 screen_x + l, screen_y + t, screen_x + r, screen_y + b, l, t};
 }
 
+// Expand from the touched tile, without reading pixels from the target app.
+// Sample by elapsed time so a late display frame skips work instead of
+// extending the animation. The icon grows independently of the window.
+bool launch_zoom(float *out, int width, int height, float density, struct rect tile) {
+    if (!out || width <= 0 || height <= 0 || !(density > 0 && density <= 32) ||
+        !(tile.w > 0 && tile.h > 0 && tile.w <= width && tile.h <= height) ||
+        !(tile.x < width && tile.y < height && tile.x > -tile.w && tile.y > -tile.h))
+        return false;
+    float size = fminf(tile.w, tile.h);
+    float final_size = fminf(76 * density, fminf(width, height) * .25f);
+    for (int i = 0; i <= ZOOM_MS; ++i) {
+        float t = i * (1.f / ZOOM_MS), u = 1 - t;
+        float left = u * u * u, fill = 1 - left;
+        float fade = fminf(1, t * 3);
+        out[0] = tile.x * left;
+        out[1] = tile.y * left;
+        out[2] = (tile.x + tile.w) * left + width * fill;
+        out[3] = (tile.y + tile.h) * left + height * fill;
+        out[4] = size * .23f * left + 32 * density * fill * u;
+        out[5] = size * left + final_size * fill;
+        out[6] = 88 * fill;
+        out[7] = 255 * fade * fade * (3 - 2 * fade);
+        out += ZOOM_FIELDS;
+    }
+    return true;
+}
+
 int badge_at(const struct home *s, const struct command *scene, int count, float x, float y) {
     if (!s || !scene || count >= MAX_COMMANDS || !isfinite(x) || !isfinite(y))
         return NONE;

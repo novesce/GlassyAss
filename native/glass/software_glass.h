@@ -8,6 +8,9 @@ struct software_glass;
 bool glass_bake(uint32_t *dst, const uint32_t *background, unsigned width, unsigned height,
                 const struct glass_material *, const struct glass_optics *, const struct lens *,
                 unsigned count);
+// Uniform square input. Writes only the icon stroke and its center reference.
+void glass_rim_samples(uint32_t *dst, uint32_t *uniform, int side, int pad, float radius, float width,
+                       const struct glass_material *, const struct glass_optics *, struct lens);
 void glass_rays(const struct glass_material *, const struct glass_optics *, struct lens,
                 const float *xy, float *uv, int count);
 // The caller advances generation whenever it repaints the backdrop, even

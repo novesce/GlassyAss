@@ -182,8 +182,7 @@ final class Surface extends View {
 
     // Used once on cold start, before any pixels are exposed to the UI.
     // Personal wallpapers and app content never enter this disk cache.
-    private int[] sceneKey(int palette, int[] profile, int[] style) {
-        long apk = new File(host.getApplicationInfo().sourceDir).lastModified();
+    private int[] sceneKey(int palette, int[] profile, int[] style, long apk) {
         if (apk == 0)
             return null;
         int[] key = Arrays.copyOf(profile, profile.length + style.length + 7);
@@ -197,6 +196,53 @@ final class Surface extends View {
         key[at++] = (int) (apk >>> 32);
         key[at] = Build.FINGERPRINT.hashCode();
         return key;
+    }
+
+    // Start reading while Android constructs the window. The hint is never
+    // displayed until the actual window, insets and full material key match.
+    private static final class WarmScene {
+        final int[] key;
+        final long apk;
+        final Bitmap bg, fg, rim;
+        WarmScene(int[] key, long apk, Bitmap bg, Bitmap fg, Bitmap rim) {
+            this.key = key;
+            this.apk = apk;
+            this.bg = bg;
+            this.fg = fg;
+            this.rim = rim;
+        }
+    }
+    private volatile WarmScene warmScene;
+    private Bitmap renderRim(int size, int[] style) {
+        if (size < 1) return null;
+        Bitmap layer = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        if (!Home.iconRim(layer, d, style)) return null;
+        layer.prepareToDraw();
+        return layer;
+    }
+    private void preload(int palette, boolean rims) {
+        try {
+            String path = new File(host.getCacheDir(), "scene").getPath();
+            int[] key = new int[30 + 19 + 7], size = new int[2];
+            if (!Home.sceneHint(path, key, size)) return;
+            long apk = new File(host.getApplicationInfo().sourceDir).lastModified();
+            int[] style = Arrays.copyOfRange(key, 30, 49);
+            if (!Arrays.equals(key, sceneKey(palette, Arrays.copyOf(key, 30), style, apk))) return;
+            Bitmap bg = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
+            Bitmap fg = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
+            if (!Home.sceneCache(path, key, bg, fg, false)) return;
+            bg.setHasAlpha(false);
+            Bitmap rim = renderRim(rims ? Math.min(512, key[15]) : 0, style);
+            warmScene = new WarmScene(key, apk, bg, fg, rim);
+            host.loaded("scene-preloaded", host.launchNs);
+        } catch (OutOfMemoryError ignored) {
+            // Speculation is optional. Normal loading handles reduced memory.
+        }
+    }
+    private boolean matches(WarmScene s, int w, int h, int palette, int[] profile, int[] style, int rim) {
+        return s != null && s.bg.getWidth() == w && s.bg.getHeight() == h
+            && (s.rim == null ? 0 : s.rim.getWidth()) == rim
+            && Arrays.equals(s.key, sceneKey(palette, profile, style, s.apk));
     }
     int pointer = -1;
     float downX, downY;
@@ -222,6 +268,11 @@ final class Surface extends View {
         d = h.density;
         medium = h.art.font;
         material = h.glass.snapshot();
+        if (h.palette >= 0 && material[0] > 0 && material[1] > 0) {
+            int palette = h.palette;
+            boolean rims = h.glass.iconRims();
+            h.optics.execute(() -> preload(palette, rims));
+        }
         setFocusable(true);
         setClickable(true);
         dialType.setTypeface(medium);
@@ -420,26 +471,38 @@ final class Surface extends View {
             : null;
         // Only cold starts read or populate the disk cache. Interactive
         // adjustments and layout changes always stay in memory.
-        final boolean cold = wallpaper == null && palette >= 0 && style[0] > 0 && style[1] > 0;
+        final boolean first = wallpaper == null;
+        final boolean cold = first && palette >= 0 && style[0] > 0 && style[1] > 0;
+        int[] opticalProfile = profile.clone();
+        opticalProfile[13] = 0; // Widgets have their own surfaces.
+        if (style[0] == GlassOptions.LAUNCHER && style[2] > 0)
+            style[2] = Math.max(1, Math.round(25 * k));
+        WarmScene early = warmScene;
+        if (cold && matches(early, width, height, palette, opticalProfile, style, rimSize)) {
+            wallpaper = early.bg;
+            wallpaperType = palette;
+            glass = early.fg;
+            iconRim = early.rim;
+            material = style;
+            host.loaded("home-glass", host.launchNs);
+        }
         host.optics.execute(() -> {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            WarmScene warm = warmScene;
+            warmScene = null;
             if (id != generation)
                 return;
             try {
-                Bitmap bg =
-                    reuse != null ? reuse : Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                Bitmap fg = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                // Opaque calendar and clock faces have their own surfaces.
-                int[] opticalProfile = profile.clone();
-                opticalProfile[13] = 0;
-                if (style[0] == GlassOptions.LAUNCHER && style[2] > 0)
-                    style[2] = Math.max(1, Math.round(25 * k));
+                boolean preloaded = cold && matches(warm, width, height, palette, opticalProfile, style, rimSize);
+                Bitmap bg = preloaded ? warm.bg : reuse != null ? reuse :
+                    Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                Bitmap fg = preloaded ? warm.fg : Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 // Keep the directory locks for icons and glass independent.
-                File base = cold ? host.getCacheDir() : null;
+                File base = cold && !preloaded ? host.getCacheDir() : null;
                 File dir = base != null ? new File(base, "scene") : null;
                 int[] key = dir != null && (dir.isDirectory() || dir.mkdir())
-                    ? sceneKey(palette, opticalProfile, style) : null;
-                boolean cached = key != null && Home.sceneCache(dir.getPath(), key, bg, fg, false);
+                    ? sceneKey(palette, opticalProfile, style,
+                        new File(host.getApplicationInfo().sourceDir).lastModified()) : null;
+                boolean cached = preloaded || (key != null && Home.sceneCache(dir.getPath(), key, bg, fg, false));
                 int theme = palette;
                 if (!cached && reuse == null && (theme < 0 || theme >= Artwork.STARTER)) {
                     boolean personal = theme < 0;
@@ -471,21 +534,34 @@ final class Surface extends View {
                 host.loaded(cached ? "scene-hit" : "scene-rendered", host.launchNs);
                 if (id != generation)
                     return;
-                Bitmap rim = null;
-                if (ok && rimSize > 0) {
-                    Bitmap layer = Bitmap.createBitmap(rimSize, rimSize, Bitmap.Config.ARGB_8888);
-                    if (Home.iconRim(layer, d, style)) {
-                        layer.prepareToDraw();
-                        rim = layer;
-                    }
-                }
-                final Bitmap readyRim = rim;
+                final Bitmap readyRim = preloaded ? warm.rim : ok ? renderRim(rimSize, style) : null;
                 // A single small wallpaper pyramid for the three Home overlays.
                 // Never recompute it in response to a finger or a frame callback.
                 int sw = (int) layout[9], sh = (int) layout[10];
                 // Every wallpaper starts with an opaque fill. Skip destination
                 // blending during every Home frame, including partial swipes.
-                if (reuse == null && ok) bg.setHasAlpha(false);
+                if (!preloaded && reuse == null && ok) bg.setHasAlpha(false);
+                bg.prepareToDraw();
+                if (ok)
+                    fg.prepareToDraw();
+                // Let the first Home frame use the final dock and wallpaper
+                // as soon as both are immutable. The blur for hidden panels
+                // can finish later. Subsequent theme edits still swap all
+                // layers together. A finished full scene supersedes this one.
+                if (first && ok && id == generation) {
+                    readyGlass.set(() -> {
+                        if (host.ptr == 0 || generation != id || wallpaper != null
+                                || host.panels.overlayVisible()) return;
+                        wallpaper = bg;
+                        wallpaperType = palette;
+                        iconRim = readyRim;
+                        glass = fg;
+                        material = style;
+                        host.loaded("home-glass", host.launchNs);
+                        invalidate();
+                    });
+                    host.ui.post(this::presentGlass);
+                }
                 Bitmap controls = Bitmap.createScaledBitmap(
                     bg, (int) layout[11], (int) layout[12], false);
                 if (controls == bg || !controls.isMutable())
@@ -523,14 +599,15 @@ final class Surface extends View {
                 }
                 Bitmap shelfTexture = shelf;
                 control.prepareToDraw();
-                bg.prepareToDraw();
-                if (ok)
-                    fg.prepareToDraw();
                 host.loaded("glass-ready", host.launchNs);
                 readyGlass.set(() -> {
                     if (host.ptr != 0 && generation == id) {
-                        folderGlass.clear();
-                        releasePages();
+                        boolean shown = first && wallpaper == bg;
+                        if (!shown) {
+                            folderGlass.clear();
+                            releasePages();
+                            host.loaded("home-glass", host.launchNs);
+                        }
                         baking = false;
                         host.loaded("background", host.launchNs);
                         wallpaper = bg;
@@ -543,7 +620,7 @@ final class Surface extends View {
                         iconRim = readyRim;
                         glass = ok ? fg : null;
                         material = style;
-                        invalidate();
+                        if (!shown) invalidate();
                         if (host.glass.preview != null)
                             host.glass.preview.invalidate();
                     }

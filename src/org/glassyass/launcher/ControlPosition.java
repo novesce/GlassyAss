@@ -13,10 +13,27 @@ final class ControlPosition {
     static native int direction(int side, float dx, float dy, int slop);
     private final Home h;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint outline = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static final int OPACITY = 65;
     private final int[] box = new int[9]; // EDGE_SIZE in control_edge.h
     private final Rect hit = new Rect();
     private int side;
-    ControlPosition(Home home) { h = home; }
+    ControlPosition(Home home) {
+        h = home;
+        outline.setStyle(Paint.Style.STROKE);
+        outline.setStrokeWidth(Math.max(1, h.density));
+    }
+
+    static boolean enabled(Home h) { return h.prefs.getBoolean("cc_enabled", true); }
+
+    static String hint(Home h) {
+        switch (h.prefs.getInt("cc_side", 1)) {
+            case 2: return "Swipe up on Home from just above the bottom right edge.";
+            case 3: return "Swipe right from the left edge of Home.";
+            case 4: return "Swipe left from the right edge of Home.";
+            default: return "Swipe down on the upper right of Home. Start below the battery. The status bar opens Android’s panel.";
+        }
+    }
 
     void update() {
         Surface s = h.surface;
@@ -24,26 +41,31 @@ final class ControlPosition {
     }
     Rect update(int left, int top, int w, int height, int overlayDepth) {
         side = h.prefs.getInt("cc_side", 1);
-        if (w <= 0 || height <= 0 || side < 1 || side > 4 || !h.prefs.getBoolean("cc_enabled", false)) {
+        if (w <= 0 || height <= 0 || side < 1 || side > 4 || !enabled(h)) {
             hit.setEmpty();
             side = 0;
             return hit;
         }
         int alpha = bounds(box, w, height, side, h.prefs.getInt("cc_width", -1),
             h.prefs.getInt("cc_length", -1), h.prefs.getInt("cc_offset", 20),
-            h.dp(7), h.prefs.getInt("cc_opacity", 31), overlayDepth);
+            h.dp(7), h.prefs.getInt("cc_opacity", OPACITY), overlayDepth);
         box[0] += left;
         box[1] += top;
         int x = left + box[7], y = top + box[8];
         hit.set(x, y, x + box[4], y + box[5]);
-        paint.setColor(h.prefs.getInt("cc_tint", 0xff000000));
-        paint.setAlpha(h.prefs.getBoolean("cc_hide", true) ? 0 : alpha);
+        int tint = h.prefs.getInt("cc_tint", Color.WHITE);
+        paint.setColor(tint);
+        paint.setAlpha(h.prefs.getBoolean("cc_hide", false) ? 0 : alpha);
+        outline.setColor(Color.luminance(tint) > .4f ? Color.BLACK : Color.WHITE);
+        outline.setAlpha(alpha / 2);
         return hit;
     }
     int hit(float x, float y) { return hit.contains((int)x, (int)y) ? side : 0; }
     void draw(Canvas c) {
-        if (side != 0 && paint.getAlpha() != 0)
+        if (side != 0 && paint.getAlpha() != 0) {
+            c.drawRoundRect(box[0], box[1], box[0] + box[2], box[1] + box[3], box[6], box[6], outline);
             c.drawRoundRect(box[0], box[1], box[0] + box[2], box[1] + box[3], box[6], box[6], paint);
+        }
     }
 
     static boolean dark(Home h) {
@@ -123,7 +145,7 @@ final class ControlPosition {
         colors.addView(label(h,"Color"),new LinearLayout.LayoutParams(0,-2,1));
         View swatch = new View(h);
         Runnable tint = () -> {
-            android.graphics.drawable.GradientDrawable shape = h.rounded(h.prefs.getInt("cc_tint", Color.BLACK), 16);
+            android.graphics.drawable.GradientDrawable shape = h.rounded(h.prefs.getInt("cc_tint", Color.WHITE), 16);
             shape.setStroke(Math.max(1,h.dp(1)),0x65888888);
             swatch.setBackground(shape);
         };
@@ -131,10 +153,10 @@ final class ControlPosition {
         colors.addView(swatch,h.dp(32),h.dp(32));
         colors.setOnClickListener(v -> pickColor(h, tint));
         block.addView(colors, -1, h.dp(58));
-        ControlSettings.option(h, block, "Hide Edge", "cc_hide", true, h.panels::updateControlEdge);
+        ControlSettings.option(h, block, "Hide Edge", "cc_hide", false, h.panels::updateControlEdge);
         slider(h, block, "Width", "cc_width", 8);
         slider(h, block, "Length", "cc_length", 65);
-        slider(h, block, "Opacity", "cc_opacity", 31);
+        slider(h, block, "Opacity", "cc_opacity", OPACITY);
         slider(h, block, "Position Vertical", "cc_offset", 20);
         heading(h, page, "Swipe inward from the selected edge on Home. Hide Edge keeps the gesture active.");
     }
@@ -168,7 +190,7 @@ final class ControlPosition {
         panel.setPadding(h.dp(20),h.dp(12),h.dp(20),h.dp(10));
         View preview = new View(h);
         panel.addView(preview,-1,h.dp(40));
-        int color = h.prefs.getInt("cc_tint",Color.BLACK);
+        int color = h.prefs.getInt("cc_tint",Color.WHITE);
         SeekBar[] rgb = {new SeekBar(h),new SeekBar(h),new SeekBar(h)};
         String[] names = {"Red","Green","Blue"};
         for (int i=0;i<3;i++) {

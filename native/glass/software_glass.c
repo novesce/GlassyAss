@@ -5,9 +5,17 @@
 #include "software_glass.h"
 #include "blend.h"
 #include "mobile.h"
+#ifdef COMPARE_GLASS
+#include <assert.h>
+#endif
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__aarch64__) && defined(__AARCH64EL__)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 typedef float color __attribute__((vector_size(16)));
 typedef uint8_t bytes4 __attribute__((vector_size(4)));
@@ -52,18 +60,59 @@ static inline float luma(color c) {
     return .2125999927520752f * c[0] + .7152000069618225f * c[1] + .0722000002861023f * c[2];
 }
 static inline float square(float x) { return x * x; }
-static inline color unpack(uint32_t p) {
+static inline color portable_unpack(uint32_t p) {
     bytes4 v;
     memcpy(&v, &p, sizeof v);
     return __builtin_convertvector(v, color) * (1.f / 255.f);
 }
-static inline uint32_t pack(color c) {
+static inline uint32_t portable_pack(color c) {
     // Vulkan stores the intermediate levels in UNORM8, including rounding
     // at each level. All filter weights are nonnegative and sum to one.
     bytes4 v = __builtin_convertvector(c * 255.f + .5f, bytes4);
     uint32_t p;
     memcpy(&p, &v, sizeof p);
     return p;
+}
+// GCC scalarizes the four-byte convertvector on ARM64. Widen once per
+// sample and use a single four-lane conversion. No overread on the last
+// texel of a page. ARMv7 keeps the portable path (NEON is optional there).
+static inline color expand_rgba(uint32_t p) {
+#if defined(__aarch64__) && defined(__AARCH64EL__)
+    uint16x8_t pairs = vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(p)));
+    return vcvtq_f32_u32(vmovl_u16(vget_low_u16(pairs))) * (1.f / 255.f);
+#elif defined(__SSE2__)
+    __m128i zero = _mm_setzero_si128();
+    __m128i pairs = _mm_unpacklo_epi8(_mm_cvtsi32_si128((int)p), zero);
+    return _mm_cvtepi32_ps(_mm_unpacklo_epi16(pairs, zero)) * (1.f / 255.f);
+#else
+    return portable_unpack(p);
+#endif
+}
+static inline uint32_t narrow_rgba(color c) {
+#if defined(__aarch64__) && defined(__AARCH64EL__)
+    uint16x4_t halves = vmovn_u32(vcvtq_u32_f32(c * 255.f + .5f));
+    return vget_lane_u32(vreinterpret_u32_u8(vmovn_u16(vcombine_u16(halves, halves))), 0);
+#elif defined(__SSE2__)
+    __m128i v = _mm_cvttps_epi32(c * 255.f + .5f);
+    __m128i halves = _mm_packs_epi32(v, v);
+    return (uint32_t)_mm_cvtsi128_si32(_mm_packus_epi16(halves, halves));
+#else
+    return portable_pack(c);
+#endif
+}
+static inline color unpack(uint32_t p) {
+#if defined(GLASS_BENCH_REFERENCE) || defined(COMPARE_GLASS)
+    return portable_unpack(p);
+#else
+    return expand_rgba(p);
+#endif
+}
+static inline uint32_t pack(color c) {
+#if defined(GLASS_BENCH_REFERENCE) || defined(COMPARE_GLASS)
+    return portable_pack(c);
+#else
+    return narrow_rgba(c);
+#endif
 }
 struct coord {
     int a, b;
@@ -119,6 +168,53 @@ static inline void taps(struct coord c[5], int x, int n, int src, float step, bo
         c[4] = coord(uv + 2 * step, src);
     }
 }
+#ifndef GLASS_BENCH_REFERENCE
+// A column of 16 outputs would independently unpack 832 RGBA values.
+// Cache the five horizontal interpolants per source row in L1. Keep the
+// vertical arithmetic, rounding and addition tree identical to bilinear().
+static inline color vertical(color stripe[][5], int k, struct coord y) {
+    return blend(stripe[y.a][k], stripe[y.b][k], y.frac);
+}
+static void reconstruct(const struct image *src, struct image *dst, float step,
+                        int x0, int end, int y0, int bottom) {
+    struct coord rows[TH][5];
+    int count = bottom - y0;
+    if (count <= 0) return;
+    for (int j = 0; j < count; j++)
+        taps(rows[j], y0 + j, dst->h, src->h, (1.f / src->h) * step, true);
+    int base = rows[0][0].a, span = rows[count - 1][4].b - base + 1;
+    for (int j = 0; j < count; j++)
+        for (int k = 0; k < 5; k++) {
+            rows[j][k].a -= base;
+            rows[j][k].b -= base;
+        }
+    // src is at most as tall as dst. Allow four extra rows on either
+    // side, the bilinear neighbour and one row for coordinate rounding.
+    color stripe[TH + 10][5];
+    for (int x = x0; x < end; x++) {
+        struct coord u[5];
+        taps(u, x, dst->w, src->w, (1.f / src->w) * step, true);
+        for (int r = 0; r < span; r++) {
+            const uint32_t *p = src->pixels + (base + r) * src->w;
+            for (int k = 0; k < 5; k++)
+                stripe[r][k] = blend(expand_rgba(p[u[k].a]), expand_rgba(p[u[k].b]), u[k].frac);
+        }
+        for (int j = 0; j < count; j++) {
+            const struct coord *v = rows[j];
+            color diag = (vertical(stripe, 3, v[3]) + vertical(stripe, 1, v[1])) +
+                         (vertical(stripe, 3, v[1]) + vertical(stripe, 1, v[3]));
+            color axial = (vertical(stripe, 3, v[2]) + vertical(stripe, 1, v[2])) +
+                          (vertical(stripe, 2, v[3]) + vertical(stripe, 2, v[1]));
+            color far = (vertical(stripe, 4, v[2]) + vertical(stripe, 0, v[2])) +
+                        (vertical(stripe, 2, v[4]) + vertical(stripe, 2, v[0]));
+            color sum = vertical(stripe, 2, v[2]) * .10546875f + diag * .07708740234375f;
+            sum += axial * .0902099609375f;
+            sum += far * .05633544921875f;
+            dst->pixels[(y0 + j) * dst->w + x] = narrow_rgba(sum);
+        }
+    }
+}
+#endif
 static void filter_tiles(void *ctx, int first, int last) {
     const struct blur_pass *pass = ctx;
     struct image *src = pass->src, *dst = pass->dst;
@@ -129,6 +225,16 @@ static void filter_tiles(void *ctx, int first, int last) {
             unsigned char *state = dst->tiles + by * dst->cols + bx;
             if (*state != NEEDED) continue;
             int x0 = bx * TW, end = min_i(x0 + TW, dst->w), bottom = min_i((by + 1) * TH, dst->h);
+#ifndef GLASS_BENCH_REFERENCE
+            bool cached = up && step >= 0 && step <= 2 && src->h <= dst->h;
+            if (cached) {
+                reconstruct(src, dst, step, x0, end, by * TH, bottom);
+#ifndef COMPARE_GLASS
+                *state = READY;
+                continue;
+#endif
+            }
+#endif
             struct coord columns[TW][5];
             for (int x = x0; x < end; x++)
                 taps(columns[x - x0], x, dst->w, src->w, (1.f / src->w) * step, up);
@@ -149,6 +255,9 @@ static void filter_tiles(void *ctx, int first, int last) {
                         sum += axial * .0902099609375f;
                         sum += far * .05633544921875f;
                     }
+#if defined(COMPARE_GLASS) && !defined(GLASS_BENCH_REFERENCE)
+                    if (cached) assert(dst->pixels[y * dst->w + x] == pack(sum));
+#endif
                     dst->pixels[y * dst->w + x] = pack(sum);
                 }
             }
@@ -518,7 +627,8 @@ static bool allocate(struct software_glass *g, int w, int h, bool once) {
         im->cols = (im->w + TW - 1) / TW;
         im->rows = (im->h + TH - 1) / TH;
         size += (size_t)im->cols * im->rows * (n ? 1 : sizeof(struct tile)) + 128;
-        if (n) size += (size_t)im->w * im->h * sizeof(uint32_t);
+        if (n && (!once || n >= LEVELS - 2))
+            size += (size_t)im->w * im->h * sizeof(uint32_t);
     }
     // area_new requests transparent huge pages. Whole 2 MiB mappings
     // can avoid two fragmented ends on Linux. Leave small reusable areas
@@ -538,9 +648,14 @@ static bool allocate(struct software_glass *g, int w, int h, bool once) {
     // A recycled area may contain unrelated data. Pane masks are ORed
     // into next, and lighting reads the previous mask before overwriting it.
     if (once) memset(g->tiles, 0, tile_bytes);
-    for (int n = 1; n < LEVELS; n++) {
+    // A one-shot bake reads only the immediately preceding level. The
+    // previous workers have joined before either plane is overwritten.
+    // Walk backwards so the two largest planes own the mappings. Preserve
+    // all tile masks and never alias levels of the incremental cache.
+    for (int n = LEVELS - 1; n > 0; n--) {
         struct image *im = g->level + n;
-        im->pixels = take(&g->memory, (size_t)im->w * im->h * sizeof(uint32_t));
+        im->pixels = once && n < LEVELS - 2 ? g->level[n + 2].pixels :
+                     take(&g->memory, (size_t)im->w * im->h * sizeof(uint32_t));
         im->tiles = take(&g->memory, (size_t)im->cols * im->rows);
     }
     return true;
@@ -550,6 +665,41 @@ static bool valid(const uint32_t *background, unsigned w, unsigned h, const stru
                   const struct glass_optics *o, const struct lens *lenses, unsigned count) {
     return background && m && m->strength && o && lenses && count && count <= MAX_PANES &&
            w && h && w <= 8192 && h <= 8192 && (size_t)w * h <= 33554432;
+}
+
+static void material(struct software_glass *g, const struct glass_material *m, const struct glass_optics *o) {
+    g->m = *m;
+    g->o = *o;
+    g->shadow_span = 16 * m->scale * o->shadow;
+    g->dispersion = o->dispersion >= 0 ? o->dispersion : m->look == 6 ? .34f : .1f;
+    g->specular = o->specular > .00001f && (m->look != 6 || o->specular > 1);
+}
+
+void glass_rim_samples(uint32_t *dst, uint32_t *uniform, int side, int pad, float radius, float width,
+                       const struct glass_material *m, const struct glass_optics *o, struct lens lens) {
+    // Every normalized convolution preserves a constant image. Reuse it
+    // at both scales and run the original shader only at the sampled rim.
+    struct software_glass g = {0};
+    material(&g, m, o);
+    g.level[0] = g.level[LEVELS - 1] = (struct image){.w = side, .h = side, .pixels = uniform};
+    struct pane p = resolve(&g, lens);
+    color base = unpack(uniform[0]);
+    int center = side / 2;
+    store_light(&g, dst, center * side + center, shade(&g, &p, center, center, base, base));
+    float half = side * .5f - pad;
+    for (int y = pad; y < side - pad; y++) {
+        float dy = half - fabsf(y + .5f - side * .5f);
+        for (int x = pad; x < side - pad; x++) {
+            float dx = half - fabsf(x + .5f - side * .5f);
+            if (dx >= width + .5f && dy >= width + .5f && (dx >= radius || dy >= radius)) {
+                x = side - x - 1;
+                continue;
+            }
+            float d = dx < radius && dy < radius ? radius - hypotf(radius - dx, radius - dy) : lo(dx, dy);
+            if (d > -.5f && d < width + .5f)
+                store_light(&g, dst, y * side + x, shade(&g, &p, x, y, base, base));
+        }
+    }
 }
 
 static void render_field(struct software_glass *g, uint32_t *dst, const uint32_t *background,
@@ -568,11 +718,7 @@ static void render_field(struct software_glass *g, uint32_t *dst, const uint32_t
     bg->pixels = (uint32_t *)background;
     g->generation = generation;
     g->count = count;
-    g->m = *m;
-    g->o = *o;
-    g->shadow_span = 16 * m->scale * o->shadow;
-    g->dispersion = o->dispersion >= 0 ? o->dispersion : m->look == 6 ? .34f : .1f;
-    g->specular = o->specular > .00001f && (m->look != 6 || o->specular > 1);
+    material(g, m, o);
     if (clear)
         for (int n = 1; n < LEVELS; n++) {
             struct image *im = g->level + n;

@@ -501,7 +501,7 @@ static void blur_columns(void *data, int first, int end) {
 bool panel_blur(uint32_t *pixels, int w, int h) {
     if (!pixels || w <= 0 || h <= 0 || w > 8192 || h > 8192 || (size_t)w * h > 4000000)
         return false;
-    struct area work = scratch_new((size_t)w * h * sizeof(uint32_t));
+    struct area work = scratch_dense((size_t)w * h * sizeof(uint32_t));
     uint32_t *tmp = (uint32_t *)work.base;
     if (!tmp)
         return false;
@@ -550,7 +550,8 @@ bool paint_icon_rim(uint32_t *dst, int edge, float density, const int *style) {
 
     int pad = (int)ceilf(5 * density), w = edge + 2 * pad;
     size_t pixels = (size_t)w * w;
-    uint32_t *card = malloc(pixels * sizeof *card * 2);
+    struct area work = scratch_new(pixels * sizeof(uint32_t) * 2);
+    uint32_t *card = (uint32_t *)work.base;
     if (!card)
         return false;
     uint32_t *lit = card + pixels;
@@ -561,11 +562,26 @@ bool paint_icon_rim(uint32_t *dst, int edge, float density, const int *style) {
     for (int i = 0; i < 19; i++)
         options[i] = style[i];
     options[3] = 50;
+    float width = fmaxf(1, density * (.5f + .01f * style[8]));
+#ifdef GLASS_BENCH_REFERENCE
     bool ok = paint_lens(card, lit, w, w, pad, r, .2f, density, options);
+#else
+    struct glass_material m;
+    struct glass_optics o;
+    pear_options(options, density, &m, &o);
+    struct lens l = pane((struct rect){pad, pad, edge, edge}, r * (.30f + 50 * .014f),
+                         density, .35f + options[5] * .014f);
+    glass_rim_samples(lit, card, w, pad, r, width, &m, &o, l);
+    bool ok = true;
+#ifdef COMPARE_GLASS
+    uint32_t *reference = malloc(pixels * sizeof *reference);
+    assert(reference && paint_lens(card, reference, w, w, pad, r, .2f, density, options));
+    assert(reference[(w / 2) * w + w / 2] == lit[(w / 2) * w + w / 2]);
+#endif
+#endif
     if (ok) {
         float base = lit[(w / 2) * w + w / 2] & 255;
         float theta = style[16] * .062831853f, kx = cosf(theta), ky = sinf(theta);
-        float width = fmaxf(1, density * (.5f + .01f * style[8]));
         float half = edge * .5f;
         for (int y = 0; y < edge; y++) {
             float v = y + .5f - half, dy = half - fabsf(v);
@@ -574,6 +590,9 @@ bool paint_icon_rim(uint32_t *dst, int edge, float density, const int *style) {
                 float d = dx < r && dy < r ? r - hypotf(r - dx, r - dy) : fminf(dx, dy);
                 unsigned alpha = 0;
                 if (d > -.5f && d < width + .5f) {
+#if defined(COMPARE_GLASS) && !defined(GLASS_BENCH_REFERENCE)
+                    assert(lit[(y + pad) * w + x + pad] == reference[(y + pad) * w + x + pad]);
+#endif
                     float light = (lit[(y + pad) * w + x + pad] & 255) - base;
                     float dot = (u * kx + v * ky) / fmaxf(1, hypotf(u, v));
                     float shine = cap(fabsf(dot)) * (dot > 0 ? 1.f : .55f);
@@ -585,6 +604,9 @@ bool paint_icon_rim(uint32_t *dst, int edge, float density, const int *style) {
             }
         }
     }
-    free(card);
+#if defined(COMPARE_GLASS) && !defined(GLASS_BENCH_REFERENCE)
+    free(reference);
+#endif
+    scratch_free(&work);
     return ok;
 }

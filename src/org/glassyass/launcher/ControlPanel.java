@@ -785,11 +785,13 @@ final class ControlPanel {
         private final Path mask = new Path();
         private final Canvas canvas = new Canvas();
         private final int tint;
+        private final String cacheKey;
 
         private final boolean launcher;
         TileArt(float density, boolean dark, boolean launcher) {
             this.launcher = launcher;
             tint = dark ? 0x66555555 : 0x33efefef;
+            cacheKey = "tile:" + density + ":" + tint + ":" + launcher + ":";
             rim.setStyle(Paint.Style.STROKE);
             rim.setStrokeWidth(density);
             rim.setAlpha(128);
@@ -803,9 +805,16 @@ final class ControlPanel {
             Bitmap result = shapes.get(key);
             if (result != null)
                 return result;
+            String shared = cacheKey + key;
+            result = LauncherRim.findTile(shared);
+            if (result != null) {
+                shapes.put(key, result);
+                return result;
+            }
             result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
             if (launcher && Home.rim(result, radius, rim.getStrokeWidth(), tint, true)) {
                 shapes.put(key, result);
+                LauncherRim.keepTile(shared, result);
                 return result;
             }
             canvas.setBitmap(result);
@@ -826,6 +835,7 @@ final class ControlPanel {
             canvas.drawPath(mask, cut);
             canvas.setBitmap(null);
             shapes.put(key, result);
+            if (!launcher) LauncherRim.keepTile(shared, result);
             return result;
         }
 

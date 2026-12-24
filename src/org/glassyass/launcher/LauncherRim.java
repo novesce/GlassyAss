@@ -11,6 +11,12 @@ final class LauncherRim {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
     };
     static void trim() { cache.evictAll(); }
+    // Share the existing byte budget across Home and Control Center. Only
+    // the neutral tile artwork belongs here, never a dialog or its contents.
+    static Bitmap findTile(String key) { return cache.get(key); }
+    static void keepTile(String key, Bitmap tile) {
+        if (tile.getAllocationByteCount() <= cache.maxSize()) cache.put(key, tile);
+    }
 
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final boolean moving;

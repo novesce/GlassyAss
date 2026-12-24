@@ -14,7 +14,7 @@ for confirmation. Choose your previous Home app in Android settings to switch ba
   previews or choose **Skip**. Replay it from **Settings → Beginner’s Guide**.
   Upgrading keeps your layout and goes straight to Home.
 
-- Swipe down or tap **Search** above the dock. The capsule shows dots while
+- Swipe down in the middle of Home or tap **Search** above the dock. The capsule shows dots while
   paging and returns to Search after about two seconds. A vertical swipe up
   from Home has no default action. Swipe right from the first page for
   widgets, or swipe left past the last page for App Library.
@@ -22,11 +22,11 @@ for confirmation. Choose your previous Home app in Android settings to switch ba
   alphabetical list. Tap the small preview icons to open a group.
   On supported devices the **Scan QR code** button opens the installed
   scanner. GlassyAss does not need camera access.
-- Tapping an app asks Android to scale its window from the icon. Home,
-  the dock, folders, App Library and search all use the bounds recorded
-  before the originating view closes. **App Animations** controls the
-  request. **Reduce motion** disables it. Android decides how to show
-  splash screens, returning tasks and system transitions.
+- Tapping an app expands its icon in the launcher window. Home, the dock,
+  folders, App Library and search use the bounds recorded before the view
+  closes. GlassyAss requests that Android skip the additional transition.
+  Turn off **App Animations** or enable **Reduce motion** to skip the zoom.
+  Android controls splash screens, returning tasks and system transitions.
 - Hold a blank area to enter edit mode. Tap **−** on an app to remove its
   Home shortcut or request an uninstall. Android confirms uninstall requests.
   System apps and launcher shortcuts offer Home removal only. Select **Done**
@@ -73,13 +73,14 @@ for confirmation. Choose your previous Home app in Android settings to switch ba
 ## Control Center
 
 Tap the **Control Center** icon for setup, or open **Home Settings →
-Control Center → Permissions**. On first use, choose **Done** to enable the
-Home edge. You can decline every special permission and still use it. The
+Control Center → Permissions**. The Home edge is enabled by default unless
+you turned it off. It works without granting special permissions. The
 settings page also offers a preview, background, screen recorder and shortcut
 editor. Drag a shortcut to swap it, tap minus to remove it, and save with
 the check mark. All 12 slots respect hidden apps and App Lock.
 
-Swipe inward from the top right of Home by default. **Position** changes
+Swipe down **below the battery** on the upper right of Home. The first row
+of icons works too. The status bar opens Android's shade. **Position** changes
 the edge, color, dimensions, opacity and vertical position. **Hide Edge**
 hides the indicator without disabling the gesture. Turn **Enable Feature**
 off to remove the handle on Home and over other apps.
@@ -175,12 +176,22 @@ the dimensions, version keys and checksums before using memory-mapped data.
 Writers replace whole files atomically. Missing or damaged cache entries
 fall back to the renderer. Personal wallpapers bypass the scene cache.
 Clearing Android's app cache rebuilds these files without resetting Home.
+When the memory and thermal budget allows, the optics worker requests
+Linux read-ahead for the previous scene during window setup. Home uses
+the result only after checking the actual insets, layout and glass settings.
+The dock can appear while the blur for secondary panels finishes.
 
 The C renderer writes opaque lighting directly to its destination. A worker
 can reuse up to 3 MiB of scratch mappings between optical passes. The launcher
 releases these on memory pressure and when it stops. The worker reuses
 the last page of a mapping and asks Linux to grow parked memory with
 `mremap` when needed. A failed resize falls back to a new mapping.
+Dense blur buffers can use bounded `MAP_POPULATE` on the first allocation.
+One-shot glass renders alternate between two planes. The reconstruction
+filter shares horizontal samples across 16 rows, with NEON on ARM64,
+SSE2 on x86-64 and a portable ARMv7 path. Icon rims sample the neutral
+card only along the outline and at the center.
+
 Control Center rims blur a quarter-size coverage mask and reflect it across
 both axes. Directional highlights are still evaluated separately. Refraction
 shares the displacement calculation across symmetric pixels and samples the
@@ -206,7 +217,8 @@ microsecond durations and hit counts. No app names or icons are logged.
 Query, metadata, front and icons measure time from scan start. Scene and Home
 markers measure from Activity creation. Panel markers measure from opening.
 The launch marker records the requested animation mode and icon rectangle.
-Mode 1 requests an Android scale-up, mode 2 requests no transition. Android
+Mode 1 uses icon zoom with a platform fallback. Mode 2 skips the transition.
+The `home-glass` marker records when Home gets the textures. Android
 and device manufacturers have final control of cross-task animations.
 Drawing a view precedes display presentation. Restore the log level with
 `adb shell setprop log.tag.GlassyLoad INFO`.
@@ -237,10 +249,16 @@ Optional CUDA comparisons
 ```sh
 tools/bench-icons.sh
 tools/bench-blur.sh
+tools/bench-filter.sh
 tools/bench-refraction.sh
 tools/port.sh
 python3 tools/tune-gcc.py
 ```
+
+The filter harness checks 4-, 8- and 16-row C implementations against
+independent CUDA samples across all diffusion and scale steps. It measures
+the candidates on the host CPU. The refraction harness sweeps 101 corner
+settings by 101 depth settings as well as edge and invalid rectangles.
 
 The port harness inventories Java methods in `build/port/methods.tsv`.
 Only reviewed, bounded scalar expressions in `tools/port/LauncherMath.java`

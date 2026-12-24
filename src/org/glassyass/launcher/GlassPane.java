@@ -108,6 +108,9 @@ final class GlassPane extends GradientDrawable
     }
     @Override
     public void onScrollChanged() {
+        // Panel headers are outside the scrolling content. A list movement
+        // must not enqueue a second lens at an intermediate slide offset.
+        if (panelScrim != 0) return;
         if (source != null)
             sampledX = Integer.MIN_VALUE;
         else if (sampledX != Integer.MIN_VALUE) {
@@ -161,13 +164,24 @@ final class GlassPane extends GradientDrawable
                 schedule(120);
             return;
         }
-        if (!owner.getGlobalVisibleRect(clip))
-            return;
-        owner.getLocationOnScreen(position);
         View origin = source == null ? h.panels : source;
-        origin.getLocationOnScreen(base);
-        int x = homeCell == null ? position[0] - base[0] : homeCell.left;
-        int y = homeCell == null ? position[1] - base[1] : homeCell.top;
+        int x, y;
+        if (panelScrim != 0) {
+            // The fixed header and its shaded wallpaper move as one. Use
+            // layout coordinates even while the panel is still off screen.
+            // Screen coordinates clamp the first sample to a wallpaper edge
+            // and swap in a different shade as soon as the animation ends.
+            owner.getDrawingRect(clip);
+            h.panels.offsetDescendantRectToMyCoords(owner, clip);
+            x = clip.left;
+            y = clip.top;
+        } else {
+            if (!owner.getGlobalVisibleRect(clip)) return;
+            owner.getLocationOnScreen(position);
+            origin.getLocationOnScreen(base);
+            x = homeCell == null ? position[0] - base[0] : homeCell.left;
+            y = homeCell == null ? position[1] - base[1] : homeCell.top;
+        }
         if (sampledX == x && sampledY == y && sw == w && sh == height && revision == screen.generation)
             return;
         int fullW = origin.getWidth(), fullH = origin.getHeight();
@@ -187,6 +201,9 @@ final class GlassPane extends GradientDrawable
         boolean panel = panelScrim != 0 && rim != null;
         Bitmap wallpaper = frost || (panel && h.prefs.getBoolean("blur", true))
             ? screen.softened : screen.wallpaper;
+        // The first Home frame can precede the blur for secondary panels.
+        // PanelHost retries when that texture is published.
+        if (source == null && wallpaper == null) return;
         int serial = ++request, gen = screen.generation;
         sampledX = x;
         sampledY = y;

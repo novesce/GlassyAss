@@ -7,9 +7,17 @@
 int main(void) {
     int r[EDGE_SIZE];
     cc_edge(r, 1080, 2200, CC_TOP, -1, -1, 20, 19);
-    assert(r[EDGE_X] == 720 && r[EDGE_Y] == 0 && r[EDGE_W] == 360 && r[EDGE_H] == 19);
-    assert(r[EDGE_HIT_H] == 113 && r[EDGE_HIT_W] == 360 && r[EDGE_RADIUS] == 21);
+    assert(r[EDGE_X] == 824 && r[EDGE_Y] == 11 && r[EDGE_W] == 152 && r[EDGE_H] == 8);
+    assert(r[EDGE_HIT_H] == 608 && r[EDGE_HIT_W] == 360 && r[EDGE_RADIUS] == 21);
     assert(r[EDGE_HIT_X] == 720 && r[EDGE_HIT_Y] == 0);
+    cc_limit_overlay(r, CC_TOP, 38);
+    assert(r[EDGE_HIT_H] == 38 && r[EDGE_HIT_Y] == 0);
+    cc_edge(r, 720, 1428, CC_TOP, -1, -1, 20, 13);
+    assert(r[EDGE_HIT_X] == 480 && r[EDGE_HIT_H] == 416);
+    cc_limit_overlay(r, CC_TOP, 1);
+    assert(r[EDGE_HIT_H] == r[EDGE_Y] + r[EDGE_H]);
+    cc_edge(r, 2200, 1080, CC_TOP, 100, 100, 20, 19);
+    assert(r[EDGE_HIT_H] == 360 && r[EDGE_Y] == 0 && r[EDGE_H] == 79 && r[EDGE_W] == 529);
     cc_edge(r, 2200, 1080, CC_BOTTOM, -1, -1, 20, 19);
     assert(r[EDGE_HIT_X] == 1840 && r[EDGE_HIT_Y] == 967);
     assert(r[EDGE_Y] - r[EDGE_HIT_Y] == 94);
@@ -31,8 +39,13 @@ int main(void) {
                 for (int i = 0; i < EDGE_SIZE; i++) original[i] = r[i];
                 cc_limit_overlay(r, side, 38);
                 assert(r[EDGE_HIT_W] <= original[EDGE_HIT_W] && r[EDGE_HIT_H] <= original[EDGE_HIT_H]);
-                assert(r[EDGE_HIT_W] <= 38 || r[EDGE_HIT_W] == r[EDGE_W]);
-                assert(r[EDGE_HIT_H] <= 38 || r[EDGE_HIT_H] == r[EDGE_H]);
+                if (side == CC_TOP || side == CC_BOTTOM) {
+                    assert(r[EDGE_HIT_W] == original[EDGE_HIT_W]);
+                    assert(r[EDGE_HIT_H] <= 38 || r[EDGE_HIT_H] == r[EDGE_H]);
+                } else {
+                    assert(r[EDGE_HIT_H] == original[EDGE_HIT_H]);
+                    assert(r[EDGE_HIT_W] <= 38 || r[EDGE_HIT_W] == r[EDGE_W]);
+                }
                 // The window stays inside the safe frame and contains the complete handle.
                 int x = r[EDGE_HIT_X], y = r[EDGE_HIT_Y];
                 assert(0 <= x && x <= r[EDGE_X] && x + r[EDGE_HIT_W] <= w);
