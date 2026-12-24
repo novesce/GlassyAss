@@ -4,7 +4,6 @@ package org.glassyass.launcher;
 import android.app.*;
 import android.content.Intent;
 import android.content.res.ColorStateList;
-import android.content.res.Configuration;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.os.Build;
@@ -46,8 +45,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         super(g.h, android.R.style.Theme_Material_NoActionBar);
         guard = g;
         h = g.h;
-        dark = (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) ==
-               Configuration.UI_MODE_NIGHT_YES;
+        dark = h.night;
         bg = dark ? 0xff0e0e0e : 0xfff2f2f7;
         card = dark ? 0xff202020 : Color.WHITE;
         ink = dark ? 0xfffbf9f9 : Color.BLACK;

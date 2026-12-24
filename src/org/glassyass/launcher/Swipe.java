@@ -38,6 +38,17 @@ final class Swipe {
         startSwipe(state, page, scroll, slop, event.getX(), event.getY(), settling);
         active = settling;
     }
+    private static native void switchPointer(ByteBuffer state, float x, float y);
+    void lift(MotionEvent event) {
+        if (tracker == null) return;
+        int i = event.getActionIndex();
+        if (event.getPointerId(i) == pointer) {
+            int other = i == 0 ? 1 : 0;
+            pointer = event.getPointerId(other);
+            switchPointer(state, event.getX(other), event.getY(other));
+        }
+        tracker.clear();
+    }
     int move(MotionEvent event, int width, int count, boolean rightOnly) {
         if (tracker == null)
             return pixels[0];

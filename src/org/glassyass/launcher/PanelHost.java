@@ -17,10 +17,11 @@ final class PanelHost extends FrameLayout {
     static final int LIBRARY = 1, SEARCH = 2, ZERO = 3;
     private final Home h;
     private final int slop;
-    // Event and action codes match panels.h. One call consumes all pending
-    // samples and returns the complete view transform when a frame is due.
+    // Event and action codes match panels.h. One call updates the active
+    // detectors and returns the complete transform when a frame is due.
     private static final int DOWN = 0, SWITCH = 1, MOVE = 2, UP = 3, DIRECT = 4, FRAME = 5, REST = 6, RESET = 7;
-    private static final int BLOCK = 1, RESUME = 2, CAPTURE = 3, DRAW = 4, SETTLE = 5;
+    private static final int BLOCK = 1, RESUME = 2, CAPTURE = 3, DRAW = 4, SETTLE = 5, CONTROL = 6;
+    static final int SEARCH_TINT = 0x99000000;
     private static final int KIND = 0, PROGRESS = 1, VISIBLE = 2, PANEL_X = 3, PANEL_Y = 4,
         HOME_X = 5, SCALE = 6, HOME_ALPHA = 7, OPEN = 8, DURATION = 9;
     private static native int stateBytes();
@@ -33,18 +34,15 @@ final class PanelHost extends FrameLayout {
     private final Paint dimmed = new Paint(Paint.FILTER_BITMAP_FLAG);
     private boolean obscured;
     private final Rect area = new Rect();
-    private final android.view.animation.Interpolator tintIn = new PathInterpolator(.76f, .26f, .76f, .26f);
-    private final android.view.animation.Interpolator tintOut = new PathInterpolator(.26f, .76f, .26f, .76f);
     private LinearLayout panel;
     private LibraryShelf shelf;
     private ZeroPage zero;
     boolean overlayVisible() {
         return panel != null;
     }
-    private EditText search;
+    private HomeSearch search;
     private int kind, pointer = -1, ime;
-    private float progress;
-    private boolean captured, closing, blur, restoreStatus;
+    private boolean captured, closing, blur, restoreStatus, searchShown;
     private ValueAnimator animation;
     private View editBar;
     private long editStart;
@@ -84,7 +82,7 @@ final class PanelHost extends FrameLayout {
                 area.set(0, 0, getWidth(), getHeight());
                 c.drawBitmap(soft, null, area, dimmed);
             } else {
-                c.drawColor(kind == SEARCH ? 0x80000000 : 0x66000000);
+                c.drawColor(0xbe000000);
             }
         }
     };
@@ -100,11 +98,8 @@ final class PanelHost extends FrameLayout {
     }
 
     void backgroundChanged() {
-        // Once the opaque panel backdrop covers Home, omit the full-size
-        // wallpaper beneath it. Re-record both lists if a bake finishes.
-        obscured = panel != null && blur && h.surface.softened != null && backdrop.getAlpha() == 1;
-        if (shelf != null)
-            shelf.backdrop(obscured && progress == 1, true);
+        if (panel != null)
+            updateBackdrop(true);
         backdrop.invalidate();
         invalidate();
     }
@@ -115,7 +110,8 @@ final class PanelHost extends FrameLayout {
         Surface s = h.surface;
         // The grouped library scrolls under the navigation handle. Its
         // content has end padding so the last label still scrolls clear.
-        panel.setPadding(s.left, s.top, s.right, kind == LIBRARY ? ime : Math.max(s.bottom, ime));
+        int bottom = kind == LIBRARY ? ime : kind == SEARCH ? s.bottom : Math.max(s.bottom, ime);
+        panel.setPadding(s.left, s.top, s.right, bottom);
     }
     @Override
     public WindowInsets onApplyWindowInsets(WindowInsets in) {
@@ -131,7 +127,7 @@ final class PanelHost extends FrameLayout {
         kind = type;
         obscured = false;
         dimmed.setColorFilter(new PorterDuffColorFilter(
-            kind == SEARCH ? 0x80000000 : 0x66000000, PorterDuff.Mode.SRC_ATOP));
+            kind == SEARCH ? SEARCH_TINT : 0x66000000, PorterDuff.Mode.SRC_ATOP));
         blur = h.prefs.getBoolean("blur", true);
         panel = h.column();
         panel.setFocusableInTouchMode(true);
@@ -144,7 +140,7 @@ final class PanelHost extends FrameLayout {
         if (type == LIBRARY)
             shelf = h.populateLibrary(panel);
         else if (type == SEARCH)
-            search = HomeSearch.populate(h, panel);
+            search = new HomeSearch(h, panel);
         else {
             ScrollView scroll = new ScrollView(h);
             scroll.setFillViewport(true);
@@ -180,27 +176,31 @@ final class PanelHost extends FrameLayout {
     }
     private void display() {
         float value = frame.get(VISIBLE);
-        progress = frame.get(PROGRESS);
-        if (!h.reduced) {
-            panel.setTranslationX(frame.get(PANEL_X));
-            h.slots.setTranslationX(frame.get(HOME_X));
-            if (kind == SEARCH)
-                panel.setTranslationY(frame.get(PANEL_Y));
-        }
+        panel.setTranslationX(frame.get(PANEL_X));
+        h.slots.setTranslationX(frame.get(HOME_X));
+        if (kind == SEARCH)
+            panel.setTranslationY(frame.get(PANEL_Y));
         h.slots.setScaleX(frame.get(SCALE));
         h.slots.setScaleY(frame.get(SCALE));
+        panel.setAlpha(value);
+        updateBackdrop(false);
+    }
+    private void updateBackdrop(boolean changed) {
+        float value = frame.get(VISIBLE);
         if (h.slots.getAlpha() == 0 && value < 1)
             h.surface.invalidate();
-        h.slots.setAlpha(frame.get(HOME_ALPHA));
-        backdrop.setAlpha(closing ? 1 - tintOut.getInterpolation(1 - value) : tintIn.getInterpolation(value));
-        boolean covered = blur && h.surface.softened != null && backdrop.getAlpha() == 1;
+        // The full-screen scrim follows the playhead. With a wallpaper
+        // sample it covers Home by itself, so avoid fading the icons twice.
+        backdrop.setAlpha(value);
+        boolean sampled = blur && h.surface.softened != null;
+        boolean covered = sampled && value == 1;
+        h.slots.setAlpha(sampled && !covered ? 1 : frame.get(HOME_ALPHA));
         if (shelf != null)
-            shelf.backdrop(covered && value == 1, false);
+            shelf.backdrop(covered && frame.get(PROGRESS) == 1, changed);
         if (covered != obscured) {
             obscured = covered;
             invalidate();
         }
-        panel.setAlpha(value);
     }
     private void stop() {
         if (animation != null) {
@@ -223,11 +223,13 @@ final class PanelHost extends FrameLayout {
         display();
         // Re-sample at the resting position after the parent translation.
         GlassPane.reposition(panel);
-        if (search != null) {
-            EditText field = search;
+        if (search != null && !searchShown) {
+            searchShown = true;
+            EditText field = search.input;
             field.requestFocus();
             field.post(() -> {
-                if (field == search && !closing && !captured && field.isAttachedToWindow() && field.hasFocus())
+                if (search != null && field == search.input && !closing && !captured
+                    && field.isAttachedToWindow() && field.hasFocus())
                     h.getSystemService(InputMethodManager.class).showSoftInput(field, 0);
             });
         }
@@ -291,12 +293,14 @@ final class PanelHost extends FrameLayout {
             return true;
         if (shelf != null && (shelf.closeCategory() || shelf.backToGroups()))
             return true;
-        if (search != null && search.length() > 0) {
-            search.setText("");
-            search.clearFocus();
+        if (search != null && search.input.length() > 0) {
+            search.input.setText("");
+            search.input.clearFocus();
             hideKeyboard();
             return true;
         }
+        if (search != null)
+            search.input.clearFocus();
         direct(0);
         return true;
     }
@@ -319,13 +323,13 @@ final class PanelHost extends FrameLayout {
             panel = null;
             shelf = null;
             search = null;
+            searchShown = false;
             h.slots.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             h.surface.requestFocus();
             h.surface.invalidate();
             invalidate();
         }
         kind = 0;
-        progress = 0;
         closing = false;
         return changed;
     }
@@ -381,13 +385,19 @@ final class PanelHost extends FrameLayout {
     @Override
     public boolean dispatchTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
+        if (h.shortcuts != null) {
+            // Keep the existing pointer stream with Surface through release.
+            // A new tap belongs exclusively to the shortcut layer.
+            pointer = -1;
+            return super.dispatchTouchEvent(e);
+        }
         if (action == MotionEvent.ACTION_DOWN) {
             if (editBar != null)
                 removeCallbacks(exitEdit);
             // Ask children about scrollability only for a fresh dismissal.
             boolean veto = animation == null &&
                 ((shelf != null && shelf.isCategoryOpen()) || (zero != null && !zero.canDismissLeft())
-                 || (search != null && (search.length() > 0 || panel.getChildAt(0).canScrollVertically(1))));
+                 || (search != null && !search.canDismiss()));
             int side = panel == null && editBar == null ? edge.hit(e.getX(), e.getY()) : 0;
             int result = step(DOWN, e.getX(), e.getY(), 0, side, veto);
             pointer = result == BLOCK ? -1 : e.getPointerId(0);
@@ -408,7 +418,7 @@ final class PanelHost extends FrameLayout {
                 pointer = e.getPointerId(other);
             } else if (action == MotionEvent.ACTION_MOVE && i >= 0) {
                 int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), 0, false);
-                if (result == 6) {
+                if (result == CONTROL) {
                     pointer = -1;
                     cancelChildren(e);
                     h.controls();

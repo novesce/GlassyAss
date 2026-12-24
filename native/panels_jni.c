@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "home.h"
 #include "control_edge.h"
+#include <jni.h>
 
 // The frame is the first ten native-order floats in the view-owned buffer.
 struct shared_panel {
@@ -9,7 +10,6 @@ struct shared_panel {
     struct panel_host host;
 };
 _Static_assert(sizeof(jfloat) == 4, "Android float layout");
-#include <jni.h>
 
 #define HOST(f) Java_org_glassyass_launcher_PanelHost_##f
 #define SWIPE(f) Java_org_glassyass_launcher_Swipe_##f
@@ -34,15 +34,6 @@ JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass cls, jobject buffer, 
     if (!shared)
         return PANEL_BLOCK;
     struct panel_host *p = &shared->host;
-    if (event == PANEL_DOWN)
-        shared->side = !p->kind && !veto ? target : 0;
-    else if (event == PANEL_MOVE && shared->side) {
-        int direction = cc_direction(shared->side, x - p->x0, y - p->y0, slop);
-        if (direction != 0) shared->side = 0;
-        if (direction > 0)
-            return 6; // Control Center owns this stream, before Search or pager capture.
-    } else if (event != PANEL_MOVE)
-        shared->side = 0;
     struct home *h = (struct home *)(intptr_t)ptr;
     struct panel_surface s = {.edges = -1};
     if ((event == PANEL_DOWN || event == PANEL_MOVE || event == PANEL_UP || event == PANEL_DIRECT)
@@ -54,6 +45,25 @@ JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass cls, jobject buffer, 
         if (slop > 0 && ((event == PANEL_MOVE && !p->captured) || (event == PANEL_DIRECT && !p->kind)))
             h->touch_slop = slop;
     }
+    if (event == PANEL_DOWN) {
+        shared->side = !p->kind && !veto && s.edges >= 0 ? target : 0;
+    } else if (event == PANEL_MOVE && !p->captured && !p->kind && s.edges >= 0) {
+        // Only the held dot strip repeats. The Search pill still permits
+        // a pull down, and a pager that has captured keeps its stream.
+        if (h->indicator_down && h->indicator.repeat_ns)
+            return PANEL_BLOCK;
+        if (shared->side) {
+            int direction = cc_direction(shared->side, x - p->x0, y - p->y0, slop);
+            if (direction)
+                shared->side = 0;
+            if (direction > 0)
+                return PANEL_CONTROL;
+            // Panel slop is inclusive. Wait on the edge until it decides,
+            // otherwise it can steal a panel already mounted at exact slop.
+            veto = direction == 0;
+        }
+    } else if (event != PANEL_SWITCH)
+        shared->side = 0;
     struct panel_input in = {.event = event, .x = x, .y = y, .ms = ms, .slop = slop,
                              .target = target, .veto = veto};
     // RESET draws the outgoing view once at zero before Java removes it.
@@ -109,4 +119,12 @@ JNIEXPORT void JNICALL SWIPE(endSwipe)(JNIEnv *env, jclass cls, jobject buffer, 
     }
     jint values[] = {r.target, r.ms};
     (*env)->SetIntArrayRegion(env, out, 0, 2, values);
+}
+
+JNIEXPORT void JNICALL SWIPE(switchPointer)(JNIEnv *env, jclass cls, jobject buffer, jfloat x, jfloat y) {
+    struct swipe *s = state(env, buffer, sizeof *s);
+    if (!s) return;
+    s->last = s->x0 = x;
+    s->y0 = y;
+    s->residue = 0;
 }

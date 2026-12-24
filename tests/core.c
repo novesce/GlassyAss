@@ -352,17 +352,77 @@ static void interruptions(struct home s) {
     input(&s, MOVE, 760, 1300, 1810000000);
     input(&s, MOVE, 260, 1300, 1820000000);
     input(&s, UP, 260, 1300, 1830000000);
-    assert(s.duration == 270 && s.raw == 2660);
+    assert(s.duration == 270 && s.raw == 2616);
     int n = render(&s, c, 1850000000);
     for (int i = 0; i < n; i++)
         assert(c[i].kind != PAGE_START);
     int raw = s.raw;
-    assert(raw > 2160 + 100);
+    assert(raw > 2116 + 100);
     input(&s, DOWN, 400, 1300, 1850000000);
     input(&s, MOVE, 410, 1300, 1860000000);
-    assert(s.raw == raw - 10 && s.page == page_pixel(raw - 10, 1080, 3) / 1080.f);
+    int bounced = 2116 + page_pixel(raw - 10 - 2116, 1080, 1);
+    assert(s.raw == raw - 10 && s.page == bounced / 1058.f);
     input(&s, CANCEL, 0, 0, 1870000000);
     assert(s.duration == 270 && s.goal == 2);
+}
+static void page_motion(struct home phone) {
+    struct command c[MAX_COMMANDS];
+    // 23px margins, a 24px gap. The swipe threshold uses the measured
+    // child, whereas fling timing uses the viewport and remaining pixels.
+    assert(phone.g.pager.width == 1034 && phone.g.pager.stride == 1058);
+    assert(page_effect(4, 1).scale == 1 && page_effect(4, -1).alpha == 1);
+    assert(page_effect(5, 1.1f).alpha == 0);
+    for (int distance = 413; distance <= 414; ++distance) {
+        struct home s = phone;
+        input(&s, DOWN, 900, 800, 0);
+        input(&s, MOVE, 800, 800, 10000000);
+        input(&s, MOVE, 900 - distance, 800, 20000000);
+        input(&s, UP, 900 - distance, 800, 30000000);
+        assert(s.goal == (distance == 414) && s.duration == 750);
+    }
+    input(&phone, DOWN, 1000, 800, 0);
+    input(&phone, MOVE, 900, 800, 10000000);
+    input(&phone, MOVE, 382, 800, 20000000);
+    phone.velocity = -5000;
+    input(&phone, UP, 382, 800, 30000000);
+    assert(phone.duration == 432 && phone.goal == 1);
+    render(&phone, c, 246000000);
+    assert(phone.raw == 1041); // quintic midpoint, 518 + round(540 * 31/32)
+    // A left cutout shifts the child center 20px to the right. The
+    // nearest-page boundary is 529px even with the shorter 1018px stride.
+    struct display cutout = {.left = 40, .top = 111, .bottom = 42};
+    struct grid inset = grid_profile(1080, 2340, 2.8125f, cutout, true, 100);
+    assert(inset.pager.stride == 1018);
+    for (int offset = 529; offset <= 530; ++offset) {
+        struct home s = {0};
+        home_resize(&s, inset, 100, false);
+        input(&s, DOWN, 1000, 800, 0);
+        input(&s, MOVE, 900, 800, 10000000);
+        input(&s, MOVE, 900 - offset, 800, 20000000);
+        input(&s, CANCEL, 0, 0, 30000000);
+        assert(s.goal == (offset > 529) && home_edges(&s) == (offset <= 529));
+    }
+    struct home tablet = {0};
+    struct display display = {.tablet = true, .folded_out = true, .large_tablet = true};
+    struct grid g = grid_profile(1800, 2000, 2, display, false, 100);
+    home_resize(&tablet, g, 100, false);
+    assert(g.pager.stride == 1816);
+    input(&tablet, PAGE, 1, 0, 0);
+    render(&tablet, c, 375000000);
+    assert(tablet.raw == 1589); // cubic midpoint
+    tablet.duration = 0;
+    tablet.page = .5f;
+    for (int effect = 1; effect <= 5; ++effect) {
+        tablet.effect = effect;
+        int n = render(&tablet, c, 400000000);
+        int starts = 0;
+        for (int j = 0; j < n; ++j)
+            if (c[j].kind == PAGE_START) {
+                ++starts;
+                assert(c[j].alpha == (effect == 5 ? .25f : effect == 4 ? .375f : .5f));
+            }
+        assert(starts == 2);
+    }
 }
 static void actions(void) {
     panels();
@@ -372,6 +432,7 @@ static void actions(void) {
     home_resize(&s, g, 54, false);
     assert(s.pages == 3);
     interruptions(s);
+    page_motion(s);
     assert(!page_capture(45, 0, 45) && page_capture(46, 0, 45));
     assert(!page_capture(110, 110, 45) && page_capture(200, 200, 45));
     assert(!page_capture(300, 600, 45));
@@ -386,14 +447,27 @@ static void actions(void) {
     assert(page_release(1, 3, 1000, 1500, -500, 500, -5000, 2, 32, false).ms == 400);
     assert(page_release(1, 3, 1000, 1500, -500, 500, -5000, 2, 32, true).ms == 250);
     assert(page_release(0, 3, 1000, -160, 160, 160, 0, 2, 32, false).ms == 270);
-    for (int offset = 540; offset <= 648; offset += 108) {
+    for (int offset = 529; offset <= 530; offset++) {
         struct home cancel = s;
         input(&cancel, DOWN, 1010, 1300, 1);
         input(&cancel, MOVE, 900, 1300, 100000001);
         input(&cancel, MOVE, 900 - offset, 1300, 200000001);
         input(&cancel, CANCEL, 0, 0, 240000001);
-        assert(cancel.duration == 750 && cancel.goal == (offset > 540));
+        assert(cancel.duration == 750 && cancel.goal == (offset > 529));
     }
+    struct home second = s;
+    input(&second, DOWN, 164, 810, 1);
+    input(&second, POINTER_CHANGE, 420, 810, 10000001);
+    assert(input(&second, UP, 420, 810, 20000001) == NONE);
+    input(&second, DOWN, 850, 810, 30000001);
+    input(&second, MOVE, 660, 810, 40000001);
+    input(&second, MOVE, 600, 810, 50000001);
+    int before = second.raw;
+    assert(before > 0);
+    input(&second, POINTER_CHANGE, 220, 810, 60000001);
+    assert(second.raw == before && second.velocity == 0);
+    input(&second, MOVE, 212, 810, 70000001);
+    assert(second.raw == before + 8);
     struct home preview = s;
     input(&preview, DOWN, 164, 810, 1);
     assert(input(&preview, LONG_PRESS, 164, 810, 300000001) == EDIT);
@@ -404,10 +478,11 @@ static void actions(void) {
     assert(input(&preview, UP, 164, 810, 350000001) == CONTEXT);
     input(&preview, DOWN, 164, 810, 400000001);
     input(&preview, LONG_PRESS, 164, 810, 700000001);
-    input(&preview, MOVE, 177, 810, 1700000002);
+    assert(input(&preview, MOVE, 177, 810, 1700000002) == PICKUP);
     assert(input(&preview, CANCEL, 177, 810, 1800000002) == NONE);
     assert(home_edges(&preview) == 1);
     struct home edge = s;
+    edge.effect = 3;
     input(&edge, DOWN, 164, 810, 0);
     input(&edge, LONG_PRESS, 164, 810, 600000000);
     input(&edge, MOVE, 1060, 810, 700000000);
@@ -416,8 +491,10 @@ static void actions(void) {
     assert(edge.goal == 0);
     render(&edge, c, 1200000000);
     assert(edge.goal == 1);
-    render(&edge, c, 1575000000);
-    assert(fabsf(edge.page - 1046 / 1080.f) < .001f);
+    int moving = render(&edge, c, 1575000000);
+    assert(edge.raw == 1025 && edge.page == 1025 / 1058.f);
+    assert(c[0].kind == PAGE_START && c[0].flags == 3);
+    assert(c[moving - 1].kind == ICON && c[moving - 1].flags == 1);
     for (int effect = 1; effect <= 5; effect++) {
         struct home check = s;
         check.effect = effect;
@@ -429,10 +506,15 @@ static void actions(void) {
             if (c[j].kind == PAGE_START) {
                 starts++;
                 assert(c[j].flags == effect);
-                if (effect == 2)
-                    assert(fabsf(c[j].h) == 10);
+                float offset = c[j].slot ? 529 : -529;
+                if (effect == 2) {
+                    assert(c[j].x == offset + 23 && c[j].y == 167);
+                    assert(c[j].h == (c[j].slot ? -10 : 10));
+                } else {
+                    assert(c[j].x == offset + 540 && c[j].y == 1232.5f);
+                }
                 if (effect == 3)
-                    assert(fabsf(c[j].h) == 20);
+                    assert(c[j].h == (c[j].slot ? -20 : 20));
                 if (effect == 4)
                     assert(c[j].w == .75f && c[j].alpha == .75f);
                 if (effect == 5)
@@ -571,7 +653,36 @@ static void measure(void) {
     free(fg);
     free(second);
 }
+static void grid_adjustments(void) {
+    struct grid base = grid_make(1080, 2340, 2.75f, 110, 70, 4, true, 100);
+    assert(base.rows > 4);
+    for (int pct = 0; pct <= 100; pct += 25) {
+        struct grid g = base;
+        grid_rows(&g, 4, pct);
+        assert(g.rows == 4 && g.capacity == 16 && g.first == 8);
+        assert(g.top >= base.top && (pct == 0 || g.top > base.top));
+        assert(g.dock.y == base.dock.y && g.search.y == base.search.y);
+        assert(g.clock.y == g.top && g.month.y == g.top);
+        assert(g.pager.top + g.pager.height == base.pager.top + base.pager.height);
+        struct home s = {0};
+        struct command c[MAX_COMMANDS];
+        home_resize(&s, g, 54, false);
+        int n = render(&s, c, 1), visible = 0;
+        for (int i = 0; i < n; ++i) {
+            if (c[i].kind != ICON) continue;
+            int id = c[i].slot;
+            assert(hit(&s, c[i].x + c[i].w / 2, c[i].y + c[i].h / 2) == id);
+            if (id >= g.dock_count) {
+                assert(c[i].y >= g.top && c[i].y + c[i].h <= g.bottom);
+                ++visible;
+            }
+        }
+        assert(visible == g.first);
+    }
+}
+
 int main(void) {
+    grid_adjustments();
     icon_bounds();
     layouts();
     placement();

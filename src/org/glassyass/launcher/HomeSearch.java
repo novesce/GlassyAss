@@ -52,7 +52,7 @@ final class HomeSearch {
     private final ScrollView scroll;
     private final LinearLayout content, suggestions;
     private final FrameLayout bar;
-    private final EditText input;
+    final EditText input;
     private final TextView hit;
     private final View action;
     private ImageView scanner;
@@ -63,15 +63,15 @@ final class HomeSearch {
     private Home.Tile firstIcon;
     private long lastSubmit = -500;
 
-    static EditText populate(Home h, LinearLayout box) {
-        return new HomeSearch(h, box).input;
+    boolean canDismiss() {
+        return inputEmpty() && !scroll.canScrollVertically(1);
     }
 
     private int dp(float value) {
         return h.dp(value);
     }
 
-    private HomeSearch(Home home, LinearLayout box) {
+    HomeSearch(Home home, LinearLayout box) {
         h = home;
         Surface s = h.surface;
         int[] grid = new int[7];
@@ -88,8 +88,12 @@ final class HomeSearch {
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         content = h.column();
         scroll.addView(content, -1, -2);
-        box.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        scroll.setPadding(0, grid[3], 0, dp(18));
+        // A fixed list viewport keeps the upward dismissal gate independent
+        // of the IME. Only the bottom field rides above the keyboard.
+        FrameLayout viewport = new FrameLayout(h);
+        box.addView(viewport, -1, -1);
+        viewport.addView(scroll, -1, -1);
+        scroll.setPadding(0, grid[3], 0, dp(70));
         // ScrollView handles its own touch stream, so detect taps only in
         // the unoccupied area. Child taps and swipes keep their normal route.
         GestureDetector blank = new GestureDetector(h, new GestureDetector.SimpleOnGestureListener() {
@@ -97,8 +101,7 @@ final class HomeSearch {
                 float y = event.getY() + scroll.getScrollY();
                 if (!inputEmpty() || (y >= content.getTop() && y < content.getBottom()))
                     return false;
-                h.close();
-                return true;
+                return h.panels.back();
             }
         });
         scroll.setOnTouchListener((v, e) -> {
@@ -107,13 +110,14 @@ final class HomeSearch {
         });
 
         bar = new FrameLayout(h);
-        LinearLayout.LayoutParams field = new LinearLayout.LayoutParams(-1, dp(44));
+        FrameLayout.LayoutParams field = new FrameLayout.LayoutParams(-1, dp(44));
         field.bottomMargin = grid[5];
-        field.gravity = Gravity.CENTER_HORIZONTAL;
-        box.addView(bar, field);
+        field.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        viewport.addView(bar, field);
+        bar.setClickable(true);
         boolean glass = h.prefs.getBoolean("blur", true);
         GradientDrawable background = glass
-            ? GlassPane.abovePanel(h, bar, 0x80868686, dp(24), .3f, 0x80000000)
+            ? GlassPane.abovePanel(h, bar, 0x80868686, dp(24), .3f, PanelHost.SEARCH_TINT)
             : h.rounded(0xfff1f1f1, 24);
         if (glass)
             background.setStroke(Math.max(1, dp(.5f)), 0x50ffffff);
@@ -193,10 +197,13 @@ final class HomeSearch {
         bar.addView(action, new FrameLayout.LayoutParams(dp(44), -1, Gravity.END));
         attachScanner(tint);
         // Insets may arrive before the first layout, or without changing the
-        // list bounds. PanelHost already handles vertical placement.
+        // list bounds. Android 11+ also delivers the intermediate frames.
         updateMargins(box, s.getRootWindowInsets());
+        if (Build.VERSION.SDK_INT >= 30 && !h.reduced)
+            followKeyboard(box);
         bar.setOnApplyWindowInsetsListener((v, insets) -> {
-            updateMargins(box, insets);
+            if (!imeAnimating)
+                updateMargins(box, insets);
             return insets;
         });
         box.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -227,6 +234,30 @@ final class HomeSearch {
         refresh();
     }
 
+    private boolean imeAnimating;
+
+    private void followKeyboard(LinearLayout box) {
+        bar.setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
+                WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            @Override public void onPrepare(WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0)
+                    imeAnimating = true;
+            }
+            @Override public WindowInsets onProgress(WindowInsets insets, java.util.List<WindowInsetsAnimation> running) {
+                if (imeAnimating)
+                    updateMargins(box, insets);
+                return insets;
+            }
+            @Override public void onEnd(WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                    imeAnimating = false;
+                    updateMargins(box, bar.getRootWindowInsets());
+                    GlassPane.reposition(bar);
+                }
+            }
+        });
+    }
+
     private void updateMargins(LinearLayout box, WindowInsets insets) {
         int bottom = 0;
         if (insets != null)
@@ -237,7 +268,9 @@ final class HomeSearch {
         int listInset = spacing[0], margin = spacing[1];
         if (scroll.getPaddingLeft() != listInset)
             scroll.setPadding(listInset, scroll.getPaddingTop(), listInset, scroll.getPaddingBottom());
-        LinearLayout.LayoutParams field = (LinearLayout.LayoutParams) bar.getLayoutParams();
+        if (Build.VERSION.SDK_INT >= 30)
+            bar.setTranslationY(-Math.max(0, bottom - h.surface.bottom));
+        FrameLayout.LayoutParams field = (FrameLayout.LayoutParams) bar.getLayoutParams();
         if (field.leftMargin != margin || field.rightMargin != margin) {
             field.leftMargin = field.rightMargin = margin;
             bar.setLayoutParams(field);
@@ -313,7 +346,8 @@ final class HomeSearch {
             if ((revealFirst || (changed && getScrollY() == 0)) && target != null
                     && content.getChildCount() > 1 && getHeight() > 0) {
                 View row = content.getChildAt(1);
-                scrollTo(0, focusOffset(getHeight(), content.getTop() + row.getTop(), row.getHeight()));
+                int available = getHeight() - dp(52) + (int)bar.getTranslationY();
+                scrollTo(0, focusOffset(available, content.getTop() + row.getTop(), row.getHeight()));
                 revealFirst = false;
             }
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "launcher_glass.h"
+#include "box.h"
 #include "glass/mobile.h"
 #include <math.h>
 #include <stdlib.h>
@@ -11,8 +12,6 @@ struct field {
     int stride, dst_stride, x, y, w, h;
     float radius, band, distance;
 };
-
-static int bound(int v, int n) { return v < 0 ? 0 : v >= n ? n - 1 : v; }
 
 // Linear interpolation in premultiplied RGBA. No color conversion for a
 // stationary interior pixel. The two partial sums fit in 16 bits per lane.
@@ -121,24 +120,6 @@ static void refract_edges(void *ctx, int first, int end) {
     }
 }
 
-// Three separable running means approximate the Android blur. Clamp each
-// tap at the surface edge. Each output takes two reads per pass.
-static void box(const uint32_t *src, uint32_t *dst, int n, int step, int r) {
-    unsigned sum[4] = {0}, width = 2 * r + 1;
-    for (int j = -r; j <= r; ++j) {
-        uint32_t v = src[step * bound(j, n)];
-        for (int k = 0; k < 4; k++)
-            sum[k] += (v >> (8 * k)) & 255;
-    }
-    for (int i = 0; i < n; ++i) {
-        uint32_t v = 0, left = src[step * bound(i - r, n)], right = src[step * bound(i + r + 1, n)];
-        for (int k = 0; k < 4; ++k) {
-            v |= (sum[k] + r) / width << (8 * k);
-            sum[k] += ((right >> (8 * k)) & 255) - ((left >> (8 * k)) & 255);
-        }
-        dst[i * step] = v;
-    }
-}
 static bool panel(const struct grid *g, const uint32_t *src, uint32_t *out, struct rect rect,
                   float radius, float depth, float blur, const struct rect *previous) {
     int w = g->width, h = g->height, x = lroundf(rect.x), y = lroundf(rect.y);
@@ -176,12 +157,7 @@ static bool panel(const struct grid *g, const uint32_t *src, uint32_t *out, stru
     field.dst_stride = cols;
     raster_compute(refract, &field, rows, cols * 4);
     uint32_t *tmp = buffer + (size_t)cols * rows;
-    for (int pass = 0; pass < 3; ++pass) {
-        for (int j = 0; j < rows; j++)
-            box(buffer + j * cols, tmp + j * cols, cols, 1, radiusPx);
-        for (int i = 0; i < cols; i++)
-            box(tmp + i, buffer + i, rows, cols, radiusPx);
-    }
+    box_rgba(buffer, tmp, cols, rows, radiusPx);
     for (int j = 0; j < rows; j++)
         memcpy(out + (y + j) * w + x, buffer + j * cols, (size_t)cols * sizeof *out);
     scratch_free(&work);
@@ -248,13 +224,24 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
         a += base;
     }
     uint32_t fill = color(red, green, b, a);
-    uint32_t *mask = NULL;
+    uint8_t *mask = NULL;
     int blur = (int)fminf(48, roundf(6 * density)), pad = 3 * blur;
     int cols = w + 2 * pad, rows = h + 2 * pad;
+    struct area work = {0};
     if (control && blur > 0) {
-        mask = calloc((size_t)cols * rows * 2, sizeof *mask);
+        size_t area = (size_t)cols * rows;
+        work = scratch_new(area * 2);
+        mask = (uint8_t *)work.base;
         if (!mask)
             return false;
+        // A recycled mapping may contain old pixels. Only the input's
+        // border needs clearing. Both kernels overwrite their whole output.
+        memset(mask, 0, (size_t)pad * cols);
+        memset(mask + (h + pad) * cols, 0, (size_t)pad * cols);
+        for (int j = pad; j < h + pad; ++j) {
+            memset(mask + j * cols, 0, pad);
+            memset(mask + j * cols + pad + w, 0, pad);
+        }
     }
     for (int j = 0; j < h; j++) {
         float y = j + .5f - my, dy = my - fabsf(y);
@@ -262,11 +249,22 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
             float x = i + .5f - mx, dx = mx - fabsf(x);
             float d = dx < r && dy < r ? r - sqrtf((r - dx) * (r - dx) + (r - dy) * (r - dy))
                                        : fminf(dx, dy);
+            // Distance to the outline increases up to the midpoint and
+            // mirrors exactly. Fill the solid span with packed stores.
+            if (d >= width + .5f && i < w - i) {
+                int end = w - i;
+                if (mask)
+                    memset(mask + (j + pad) * cols + i + pad, 255, end - i);
+                for (int k = i; k < end; ++k)
+                    dst[j * w + k] = fill;
+                i = end - 1;
+                continue;
+            }
             float cover = saturate(d + .5f);
             if (mask)
                 mask[(j + pad) * cols + i + pad] = byte(cover);
-            if (d >= width + .5f || cover == 0) {
-                dst[j * w + i] = cover ? fill : 0;
+            if (!cover) {
+                dst[j * w + i] = 0;
                 continue;
             }
             float edge = icon ? highlight((i + .5f - width * .5f) * unit - mx,
@@ -280,19 +278,13 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
         }
     }
     if (mask) {
-        uint32_t *tmp = mask + (size_t)cols * rows;
-        for (int pass = 0; pass < 3; ++pass) {
-            for (int j = 0; j < rows; j++)
-                box(mask + j * cols, tmp + j * cols, cols, 1, blur);
-            for (int i = 0; i < cols; i++)
-                box(tmp + i, mask + i, rows, cols, blur);
-        }
+        box_mask(mask, mask + (size_t)cols * rows, cols, rows, blur);
         for (int j = 0; j < h; j++)
             for (int i = 0; i < w; i++) {
                 unsigned coverage = mask[(j + pad) * cols + i + pad];
                 dst[j * w + i] = mix(dst[j * w + i], 0, (coverage + 1) / 2);
             }
-        free(mask);
+        scratch_free(&work);
     }
     return true;
 }

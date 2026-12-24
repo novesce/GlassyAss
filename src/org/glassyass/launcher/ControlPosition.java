@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.glassyass.launcher;
 
-import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.view.*;
@@ -46,8 +45,7 @@ final class ControlPosition {
     }
 
     static boolean dark(Home h) {
-        return (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
+        return h.night;
     }
     static LinearLayout group(Home h, LinearLayout parent) {
         LinearLayout block = h.column();

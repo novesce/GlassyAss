@@ -33,7 +33,8 @@ static void routing(void) {
     assert(panel_step(&p, s, touch(PANEL_MOVE, 150, 200, 1000010)) == PANEL_BLOCK);
     s.edges = 3;
     assert(panel_step(&p, s, start) == PANEL_PASS);
-    assert(p.count == 1 && p.pending[0].ms == 1000010 && p.pending[0].x == 0);
+    assert(p.detectors[PANEL_LIBRARY].time == 0);
+    assert(p.detectors[PANEL_SEARCH].time == 1000000 && !p.detectors[PANEL_SEARCH].velocity);
     assert(panel_step(&p, s, touch(PANEL_MOVE, 77, 223, 1001010)) == PANEL_CAPTURE);
     assert(p.kind == PANEL_LIBRARY && p.span == 1000 && m.slop == 23);
     panel_step(&p, s, touch(PANEL_SWITCH, 800, 300, 0));
@@ -55,17 +56,52 @@ static void history(void) {
     for (int i = 1; i <= 21; ++i) {
         int y = i % 2 ? i : -i;
         assert(panel_step(&p, s, touch(PANEL_MOVE, 5, y, 1000000 + i * 10)) == PANEL_PASS);
-        if (i > 5)
-            panel_move(&reference, 5, y, 1000000 + i * 10);
+        panel_move(&reference, 5, y, 1000000 + i * 10);
     }
-    assert(p.count == PANEL_HISTORY);
+    assert(p.detectors[PANEL_SEARCH].velocity == reference.velocity);
     assert(panel_step(&p, s, touch(PANEL_MOVE, 12, 80, 1000220)) == PANEL_CAPTURE);
     assert(p.visible == panel_move(&reference, 12, 80, 1000220));
     assert(p.kind == PANEL_SEARCH && m.velocity == reference.velocity);
+    assert(p.detectors[PANEL_LIBRARY].time == 1000220);
+    assert(p.detectors[PANEL_ZERO].time == 1000210);
     struct panel_frame f = panel_transform(p.kind, p.span, p.visible, false);
     assert(f.panel_y == -234 * (1 - p.visible) && f.scale == 1 - .05f * p.visible);
     f = panel_transform(p.kind, p.span, p.visible, true);
     assert(f.scale == 1 && !f.home_x && !f.panel_y && f.home_alpha == 1 - p.visible);
+}
+
+static void home_gestures(void) {
+    struct panel_motion m = {0};
+    struct panel_surface s = surface(&m);
+    struct panel_host p = {0};
+    struct panel_input down = touch(PANEL_DOWN, 500, 500, 0);
+    s.edges = 0;
+    assert(panel_step(&p, s, down) == PANEL_PASS);
+    assert(panel_step(&p, s, touch(PANEL_MOVE, 310, 475, 100000)) == PANEL_PASS);
+    s.edges = -1; // A live page turn cannot turn into Search.
+    assert(panel_step(&p, s, touch(PANEL_MOVE, 310, 800, 100010)) == PANEL_BLOCK);
+    s.edges = 0;
+    assert(panel_step(&p, s, down) == PANEL_PASS);
+    struct panel_input edge = touch(PANEL_MOVE, 500, 523, 100200);
+    edge.veto = true;
+    assert(panel_step(&p, s, edge) == PANEL_PASS);
+    assert(panel_step(&p, s, touch(PANEL_MOVE, 500, 547.3f, 100210)) == PANEL_CAPTURE);
+    assert(p.kind == PANEL_SEARCH && p.progress != p.visible && m.velocity > 1);
+    assert(panel_step(&p, s, touch(PANEL_UP, 500, 510, 100230)) == PANEL_SETTLE);
+    assert(p.animation.open && p.visible == (int)(936 * p.progress) / 936.f);
+    panel_step(&p, s, touch(PANEL_RESET, 0, 0, 0));
+    s.edges = 2;
+    panel_step(&p, s, down);
+    assert(panel_step(&p, s, touch(PANEL_MOVE, 520, 499, 100250)) == PANEL_PASS);
+    assert(panel_step(&p, s, touch(PANEL_MOVE, 470, 499, 100260)) == PANEL_CAPTURE);
+    assert(p.kind == PANEL_LIBRARY);
+    panel_step(&p, s, touch(PANEL_MOVE, -490, 499, 100270));
+    panel_step(&p, s, touch(PANEL_UP, 0, 0, 0));
+    // Projection reached the end, but the release clock still runs.
+    assert(p.progress == 1 && p.animation.open && p.animation.duration == 100);
+    s.width = 1300;
+    assert(panel_step(&p, s, down) == PANEL_RESUME);
+    assert(m.span == 1000 && m.position == 1 && !m.velocity);
 }
 
 static void interruption(void) {
@@ -160,6 +196,7 @@ static void swipes(void) {
 int main(void) {
     routing();
     history();
+    home_gestures();
     interruption();
     zero_page();
     swipes();

@@ -86,6 +86,7 @@ final class WidgetSlots extends FrameLayout {
     @Override
     protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
+        home.surface.drawSpotlight(canvas);
         if (home.panels.editing()) {
             for (int i = 0; i < children.length; i++) {
                 FrameLayout frame = children[i];

@@ -49,8 +49,7 @@ final class ControlSettings {
 
     private ControlSettings(Home home) {
         h = home;
-        dark = (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-            == Configuration.UI_MODE_NIGHT_YES;
+        dark = h.night;
         ink = dark ? 0xfffbf9f9 : Color.BLACK;
         background = dark ? Color.BLACK : 0xfff2f2f7;
         fill = dark ? 0xff282828 : Color.WHITE;
@@ -238,7 +237,7 @@ final class ControlSettings {
         TextView preview = text(words.preview, 14, blue);
         preview.setPadding(dp(8), 0, dp(8), 0);
         tap(preview, h::previewControls);
-        LinearLayout content = scroll(null, h::settings, preview);
+        LinearLayout content = scroll(null, () -> new SettingsHub(h).restore(), preview);
         TextView title = text(words.title, 28, ink);
         heading(title);
         title.setPadding(0, 0, 0, dp(32));

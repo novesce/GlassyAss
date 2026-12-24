@@ -27,7 +27,7 @@ final class EditBar extends FrameLayout {
         super(home);
         h = home;
         Configuration config = getResources().getConfiguration();
-        dark = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        dark = h.night;
         boolean tablet = config.smallestScreenWidthDp >= 500 || config.screenWidthDp >= 600;
         boolean spread = config.orientation == Configuration.ORIENTATION_LANDSCAPE
             || (config.smallestScreenWidthDp >= 600

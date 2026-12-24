@@ -56,6 +56,7 @@ enum { MAX_SPARE = 3 * 1024 * 1024 };
 static pthread_once_t scratch_once = PTHREAD_ONCE_INIT;
 static pthread_key_t scratch_key;
 static bool scratch_ready;
+static size_t page_size;
 static void discard(void *value) {
     struct optics *o = value;
     finish(&o->job);
@@ -63,6 +64,8 @@ static void discard(void *value) {
     free(value);
 }
 static void scratch_init(void) {
+    long page = sysconf(_SC_PAGESIZE);
+    page_size = page > 0 ? (size_t)page : 1;
     scratch_ready = !pthread_key_create(&scratch_key, discard);
 }
 static struct optics *optics(bool create) {
@@ -85,6 +88,23 @@ struct area scratch_new(size_t bytes) {
     if (bytes <= MAX_SPARE) {
         struct optics *o = optics(false);
         struct area *a = o ? &o->cached : NULL;
+        // Reuse the last partial page too, including on 16 KiB Android.
+        bytes = (bytes + page_size - 1) / page_size * page_size;
+#ifdef MREMAP_MAYMOVE
+        // Only grow parked (unreferenced) memory. Linux can transfer the
+        // populated pages without copying or faulting them in again. On
+        // failure the old spare is intact and ordinary mmap still works.
+        if (a && a->base && a->len < bytes) {
+            void *p = mremap(a->base, a->len, bytes, MREMAP_MAYMOVE);
+            if (p != MAP_FAILED) {
+#ifdef MADV_HUGEPAGE
+                if (a->len < (2u << 20) && bytes >= (2u << 20))
+                    madvise(p, bytes, MADV_HUGEPAGE);
+#endif
+                *a = (struct area){p, bytes, 0};
+            }
+        }
+#endif
         if (a && a->len >= bytes) {
             struct area result = *a;
             *a = (struct area){0};

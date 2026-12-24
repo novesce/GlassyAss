@@ -20,9 +20,10 @@ enum {
     APPEND = -11,
     WIDGET_MENU = -12,
     EXIT_EDIT = -13,
+    PICKUP = -14,
     REORDER = -15
 };
-enum { DOWN, MOVE, UP, CANCEL, LONG_PRESS, HOME, PAGE, LOCATE, START_EDIT, END_EDIT };
+enum { DOWN, MOVE, UP, CANCEL, LONG_PRESS, HOME, PAGE, LOCATE, START_EDIT, END_EDIT, POINTER_CHANGE };
 struct rect {
     float x, y, w, h;
 };
@@ -30,20 +31,29 @@ struct command {
     float kind, slot, x, y, w, h, alpha, flags;
 };
 enum { LEFT_WIDGET = 1, RIGHT_WIDGET = 2, BOTH_WIDGETS = 3 };
+// Workspace scroll distances use the child bounds plus the inter-page gap.
+// Fling duration and edge damping still use the full viewport width.
+struct page_layout {
+    int left, top, width, height, stride;
+    bool fade, tablet;
+};
 struct grid {
     float width, height, top, bottom, scale, cell_w, cell_h, side, icon, label, dock_icon;
     int cols, rows, first, capacity, dock_count;
     bool vertical;
     struct rect dock, search, clock, month;
     unsigned widgets;
+    struct page_layout pager;
 };
 struct home {
     struct grid g;
     int effect;
+    int locating; // slot + 1 while waiting for the target page
+    int64_t focus_ns;
     int count, pages, goal, press, over, mode, edge, src, dst;
     float page, x0, y0, x, y, base, grabx, graby;
     int64_t step, on_edge, hover;
-    bool reduced, tablet, moved, reorder;
+    bool reduced, moved, reorder;
     int slop, velocity, raw, origin, duration;
     bool editing, haptic, dot_animation, indicator_down;
     int dot_delay, touch_slop;
@@ -79,9 +89,10 @@ int page_pixel(int raw, int width, int pages);
 bool page_capture(float dx, float dy, int slop);
 struct display {
     int top, bottom, left, right, columns, pill_width;
-    bool tablet, folded_out, rtl, fixed_labels, hide_labels;
+    bool tablet, folded_out, rtl, fixed_labels, hide_labels, large_tablet;
 };
 void grid_widgets(struct grid *g, unsigned mask);
+void grid_rows(struct grid *g, int rows, int offset);
 struct grid grid_profile(int w, int h, float density, struct display screen, bool widgets, int percent);
 struct grid grid_make(float w, float h, float scale, float top, float bottom, int columns, bool widgets,
                       int percent);

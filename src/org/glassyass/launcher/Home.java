@@ -120,12 +120,33 @@ public final class Home extends Activity {
     long ptr;
     float density;
     int columns, palette, percent;
+    boolean night, fromFunctions;
+    void refreshMode() {
+        boolean next = SettingsHub.isDark(this);
+        if (night == next) return;
+        night = next;
+        surface.layoutScene(true);
+    }
     volatile int revision;
     Artwork art;
     GlassOptions glass;
     boolean themed;
     boolean widgets, labels, reduced;
     Dialog popup;
+    ShortcutMenu shortcuts;
+    void dismissShortcuts() {
+        if (shortcuts != null) shortcuts.dismiss(false);
+    }
+    private void peek(int slot) {
+        if (panels.editing() || slot < 0 || slot >= items.size() || popup != null) return;
+        int[] anchor = new int[6];
+        launchPlan(surface.bytes, surface.commandCount, slot, surface.getWidth(), surface.getHeight(),
+                   false, true, anchor);
+        if (anchor[2] <= anchor[0] || anchor[3] <= anchor[1]) return;
+        dismissShortcuts();
+        shortcuts = new ShortcutMenu(this, items.get(slot), anchor);
+        shortcuts.open();
+    }
     final ControlBackground controlBackground = new ControlBackground();
     final ControlActions controlActions = new ControlActions();
     private long resumeUntil;
@@ -183,6 +204,7 @@ public final class Home extends Activity {
     final BroadcastReceiver clock = new BroadcastReceiver() {
         public void onReceive(Context c, Intent i) {
             surface.syncTime();
+            refreshMode();
         }
     };
     int dp(float v) {
@@ -202,6 +224,7 @@ public final class Home extends Activity {
         super.onCreate(state);
         density = getResources().getDisplayMetrics().density;
         prefs = getSharedPreferences("home", MODE_PRIVATE);
+        night = SettingsHub.isDark(this);
         columns = prefs.getInt("columns", 0);
         percent = prefs.getInt("size", 100);
         art = new Artwork(this);
@@ -283,6 +306,7 @@ public final class Home extends Activity {
     protected void onResume() {
         super.onResume();
         panels.updateControlEdge();
+        refreshMode();
         SettingsHub.applyNavigation(this);
         boolean oldMotion = reduced;
         reduced = prefs.getBoolean("reduced", false)
@@ -297,6 +321,7 @@ public final class Home extends Activity {
     @Override
     protected void onPause() {
         slots.clearAnimation();
+        dismissShortcuts();
         surface.cancel();
         super.onPause();
     }
@@ -306,12 +331,16 @@ public final class Home extends Activity {
         guard.cancelPending();
         if (popup != null && popup.isShowing())
             popup.dismiss();
-        else if (!panels.reset())
+        else if (shortcuts != null)
+            shortcuts.dismiss(true);
+        else if (!panels.back())
             surface.event(5, 0, 0, 0);
     }
     @Override
     public void onBackPressed() {
-        if (!panels.back())
+        if (shortcuts != null)
+            shortcuts.dismiss(true);
+        else if (!panels.back())
             surface.event(5, 0, 0, 0);
     }
     @Override
@@ -672,6 +701,7 @@ public final class Home extends Activity {
                         .remove("order")
                         .putBoolean("arrange", false)
                         .putInt("columns", 0)
+                        .remove("gridRows").remove("gridOffset")
                         .putInt("size", 100)
                         .putBoolean("widgets", true)
                         .remove("widgetMask")
@@ -877,6 +907,7 @@ public final class Home extends Activity {
                 edit(true);
                 break;
             case -7:
+                if (shortcuts != null) break;
                 if (a >= 0 && a < items.size())
                     menu(items.get(a));
                 break;
@@ -922,6 +953,10 @@ public final class Home extends Activity {
                 break;
             case -10:
                 surface.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                peek(a);
+                break;
+            case -14:
+                if (shortcuts != null) shortcuts.dismiss(true);
                 break;
         }
     }
@@ -959,6 +994,7 @@ public final class Home extends Activity {
         return b;
     }
     void close() {
+        dismissShortcuts();
         if (popup != null)
             popup.dismiss();
         panels.reset();

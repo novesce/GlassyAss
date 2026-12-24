@@ -33,9 +33,9 @@ JNIEXPORT void JNICALL API(destroy)(JNIEnv *env, jclass cl, jlong ptr) {
 // Copy the display inputs once per resize. The worker uses the same immutable
 // snapshot as the touch map, even if rotation happens during a glass bake.
 static bool profile(JNIEnv *env, jintArray layout, float density, struct grid *grid, jint *v) {
-    if (!layout || (*env)->GetArrayLength(env, layout) != 28 || density <= 0)
+    if (!layout || (*env)->GetArrayLength(env, layout) != 30 || density <= 0)
         return false;
-    (*env)->GetIntArrayRegion(env, layout, 0, 21, v);
+    (*env)->GetIntArrayRegion(env, layout, 0, 30, v);
     if (v[0] <= v[4] + v[5] || v[1] <= v[2] + v[3])
         return false;
     struct display display = {.top = v[2],
@@ -44,18 +44,48 @@ static bool profile(JNIEnv *env, jintArray layout, float density, struct grid *g
                               .right = v[5],
                               .columns = v[6],
                               .pill_width = v[7],
-                              .tablet = v[8],
+                              .tablet = v[8] != 0,
+                              .large_tablet = v[8] == 2,
                               .folded_out = v[9],
                               .rtl = v[10],
                               .fixed_labels = v[11] == 1,
                               .hide_labels = v[11] < 0};
     *grid = grid_profile(v[0], v[1], density, display, false, v[12]);
     grid_widgets(grid, v[13]);
+    grid_rows(grid, v[28], v[29]);
     return true;
 }
+// Preview from a separate Home scene, with no writes to the live pager.
+// The output is a single compact batch of normalized rectangles.
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_SettingsPreview_grid(
+        JNIEnv *env, jclass cls, jintArray layout, jfloat density, jfloatArray tiles) {
+    jint v[30];
+    struct grid g;
+    if (!tiles || !profile(env, layout, density, &g, v)) return 0;
+    struct home s = {0};
+    struct command scene[MAX_COMMANDS];
+    float rects[MAX_COMMANDS * 5];
+    home_resize(&s, g, g.first + g.dock_count, true);
+    int n = render(&s, scene, 0);
+    int k = 0;
+    for (int i = 0; i < n; ++i) {
+        const struct command *c = &scene[i];
+        if (c->kind != ICON && c->kind != MONTH && c->kind != CLOCK && c->kind != SEARCH)
+            continue;
+        rects[k++] = c->x / g.width;
+        rects[k++] = c->y / g.height;
+        rects[k++] = (c->x + c->w) / g.width;
+        rects[k++] = (c->y + c->h) / g.height;
+        rects[k++] = (c->kind == SEARCH ? .5f * c->h : .23f * c->w) / g.width;
+    }
+    if (k > (*env)->GetArrayLength(env, tiles)) return 0;
+    (*env)->SetFloatArrayRegion(env, tiles, 0, k, rects);
+    return (g.cols << 24) | (g.rows << 16) | k;
+}
+
 JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray layout, jfloat density,
                                  jint n, jboolean reduced, jbyteArray folderFlags) {
-    jint v[21];
+    jint v[30];
     struct grid g;
     if (!ptr || !profile(env, layout, density, &g, v))
         return;
@@ -65,7 +95,6 @@ JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray la
     STATE->editing = editing;
     STATE->effect = v[19];
     STATE->slop = v[20];
-    STATE->tablet = v[8] && !v[9];
     if (n > 0 && folderFlags && (*env)->GetArrayLength(env, folderFlags) == n) {
         unsigned char *flags = malloc(n);
         if (flags)
@@ -122,6 +151,15 @@ JNIEXPORT jint JNICALL API(badgeAt)(JNIEnv *env, jclass cl, jlong ptr, jobject b
                                    jfloat x, jfloat y) {
     return badge_at(STATE, commands(env, buf), count, x, y);
 }
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_ShortcutMenu_place(
+        JNIEnv *env, jclass cls, jintArray bounds, jfloat density) {
+    jint a[10];
+    if (!bounds || (*env)->GetArrayLength(env, bounds) < 10 || !(density > 0 && density <= 32))
+        return;
+    (*env)->GetIntArrayRegion(env, bounds, 0, 10, a);
+    shortcut_rect(a, density);
+    (*env)->SetIntArrayRegion(env, bounds, 0, 6, a);
+}
 JNIEXPORT jint JNICALL API(scene)(JNIEnv *env, jclass cl, jlong ptr, jobject buf) {
     if (!ptr || STATE->pages == 0)
         return 0;
@@ -130,14 +168,30 @@ JNIEXPORT jint JNICALL API(scene)(JNIEnv *env, jclass cl, jlong ptr, jobject buf
         return 0;
     int64_t now = tick();
     int count = render(STATE, frames, now);
-    frames[MAX_COMMANDS - 1].flags = wait_ms(STATE, now);
+    // Carry locate animation with the scene. It starts once the target
+    // page has finished moving, without a second JNI call or Java timer.
+    struct command *meta = &frames[MAX_COMMANDS - 1];
+    meta->slot = NONE;
+    if (STATE->locating && !STATE->duration) {
+        if (!STATE->focus_ns) STATE->focus_ns = now;
+        int64_t ms = (now - STATE->focus_ns) / 1000000;
+        if (ms >= 800)
+            STATE->locating = 0;
+        else {
+            struct spotlight p = locate_pose((int)ms, STATE->reduced);
+            meta->slot = STATE->locating - 1;
+            meta->x = p.scale;
+            meta->y = p.dim;
+        }
+    }
+    meta->flags = wait_ms(STATE, now);
     frames[MAX_COMMANDS - 1].alpha = STATE->haptic;
     STATE->haptic = false;
-    return animating(STATE) ? -count : count;
+    return (STATE->locating || animating(STATE)) ? -count : count;
 }
 JNIEXPORT jboolean JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject glass, jfloat d,
                                      jintArray layout, jint palette, jintArray options) {
-    jint v[21];
+    jint v[30];
     struct grid g;
     if (!profile(env, layout, d, &g, v))
         return JNI_FALSE;

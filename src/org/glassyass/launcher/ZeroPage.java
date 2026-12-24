@@ -263,8 +263,7 @@ final class ZeroPage {
 
     private FrameLayout widget(View content, int span, boolean isClock) {
         FrameLayout frame = new FrameLayout(h);
-        int fill = (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES
+        int fill = h.night
             ? 0x40868587
             : 0x33efefef;
         GradientDrawable glass =

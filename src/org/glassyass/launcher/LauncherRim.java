@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.glassyass.launcher;
 
-import android.content.res.Configuration;
 import android.graphics.*;
 import android.util.LruCache;
 
@@ -23,8 +22,7 @@ final class LauncherRim {
     LauncherRim(boolean moving) { this.moving = moving; }
 
     static int wallpaper(Home h) {
-        int mode = h.getResources().getConfiguration().uiMode;
-        return (mode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        return h.night
             ? 0x40555555 : 0x33efefef;
     }
 

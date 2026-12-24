@@ -797,9 +797,7 @@ final class FolderPages extends HorizontalScrollView {
         dots.removeAllViews();
         dots.setClipChildren(false);
         selectedDot = -1;
-        boolean night = (getResources().getConfiguration().uiMode
-            & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        boolean night = h.night;
         for (int i = start; i < start + dotCount; i++) {
             int target = i;
             FrameLayout hit = new FrameLayout(h);
@@ -886,6 +884,8 @@ final class FolderPages extends HorizontalScrollView {
             if (!running)
                 display(current * width);
             pager.begin(event, current, shown(), running);
+        } else if (action == MotionEvent.ACTION_POINTER_UP) {
+            pager.lift(event);
         } else if (action == MotionEvent.ACTION_MOVE) {
             if (!pager.active && (event.getY() < 0 || event.getY() >= getHeight()
                     || event.getX() < -width / 2f || event.getX() >= 1.5f * width))

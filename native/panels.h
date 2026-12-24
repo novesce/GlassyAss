@@ -23,7 +23,6 @@ struct panel_release panel_end(const struct panel_motion *);
 
 // One host per view. The workspace supplies its live motion and dimensions
 // on touch, but the mounted panel keeps its original span until removal.
-enum { PANEL_HISTORY = 16 };
 struct panel_sample {
     float x, y;
     int64_t ms;
@@ -36,8 +35,10 @@ struct panel_animation {
     int duration;
 };
 struct panel_host {
-    struct panel_sample pending[PANEL_HISTORY], last;
-    int next, count, edges, slop, kind;
+    // Each eligible controller sees the stream until one takes ownership.
+    struct panel_motion detectors[PANEL_ZERO + 1];
+    struct panel_sample last;
+    int edges, slop, kind;
     float x0, y0, span, progress, visible;
     bool captured, from_panel;
     struct panel_animation animation;
@@ -49,7 +50,8 @@ struct panel_surface {
 // Input and response codes shared with PanelHost.
 enum panel_event { PANEL_DOWN, PANEL_SWITCH, PANEL_MOVE, PANEL_UP, PANEL_DIRECT,
                    PANEL_FRAME, PANEL_REST, PANEL_RESET };
-enum panel_action { PANEL_PASS, PANEL_BLOCK, PANEL_RESUME, PANEL_CAPTURE, PANEL_DRAW, PANEL_SETTLE };
+enum panel_action { PANEL_PASS, PANEL_BLOCK, PANEL_RESUME, PANEL_CAPTURE, PANEL_DRAW, PANEL_SETTLE,
+                    PANEL_CONTROL };
 struct panel_input {
     enum panel_event event;
     float x, y;

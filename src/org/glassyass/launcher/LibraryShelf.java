@@ -41,8 +41,7 @@ final class LibraryShelf extends ScrollView {
     LibraryShelf(Home home, ArrayList<Item> all) {
         super(home);
         h = home;
-        night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-            == Configuration.UI_MODE_NIGHT_YES;
+        night = h.night;
         keyboard = h.getSystemService(InputMethodManager.class);
         slop = ViewConfiguration.get(h).getScaledTouchSlop();
         setVerticalScrollBarEnabled(false);

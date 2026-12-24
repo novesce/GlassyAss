@@ -57,8 +57,7 @@ final class ControlPanel {
     ControlPanel(Home home) {
         h = home;
         audio = h.getSystemService(AudioManager.class);
-        boolean dark = (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-            == Configuration.UI_MODE_NIGHT_YES;
+        boolean dark = h.night;
         art = ControlBackground.blurred(h) && h.glass.controls() ? new TileArt(h.density, dark, h.glass.launcher()) : null;
     }
 

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.glassyass.launcher;
 import android.app.Dialog;
+import android.app.role.RoleManager;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.app.TimePickerDialog;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -22,15 +26,15 @@ final class SettingsHub {
     private boolean dark, functionsSelected;
     private int ink, fill, background, muted, rule;
     LinearLayout stack, block;
-    private int position, toolsPosition;
+    private int position, toolsPosition, functionColumn;
     private FrameLayout toolbar;
-    private static final int SYSTEM = 0, LIGHT = 1, DARK = 2, AUTO = 3;
+    private static final int INITIAL = -1, SYSTEM = 0, LIGHT = 1, DARK = 2, AUTO = 3;
 
     SettingsHub(Home home) {
         h = home;
     }
-    private boolean isDark() {
-        int mode = h.prefs.getInt("settingsMode", SYSTEM);
+    static boolean isDark(Home h) {
+        int mode = h.prefs.getInt("settingsMode", INITIAL);
         if (mode == LIGHT || mode == DARK)
             return mode == DARK;
         if (mode == AUTO) {
@@ -44,12 +48,12 @@ final class SettingsHub {
             == Configuration.UI_MODE_NIGHT_YES;
     }
     private void colors() {
-        dark = isDark();
+        dark = isDark(h);
         ink = dark ? 0xfffbf9f9 : Color.BLACK;
         background = dark ? 0xff0e0e0e : 0xfff2f2f7;
         fill = dark ? 0xff202020 : Color.WHITE;
-        muted = dark ? 0xffb1b1b6 : 0xff6d6d72;
-        rule = dark ? 0x66545458 : 0x453c3c43;
+        muted = 0xff8b8b8b;
+        rule = dark ? 0x0dffffff : 0x5c3c3c43;
     }
     int dp(float n) {
         return h.dp(n);
@@ -93,16 +97,31 @@ final class SettingsHub {
             TextView title = text(name, 16, true);
             title.setSingleLine();
             title.setEllipsize(TextUtils.TruncateAt.END);
-            title.setPadding(dp(54), 0, dp(54), 0);
+            title.setPadding(dp(72), 0, dp(72), 0);
             title.setGravity(Gravity.CENTER);
             nav.addView(title, -1, -1);
-            TextView back = text("‹", 34, false);
-            back.setGravity(Gravity.CENTER);
-            back.setTextColor(0xff007aff);
+            View back = new View(h) {
+                final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(Canvas canvas) {
+                    canvas.translate(getWidth() / 2f, getHeight() / 2f);
+                    canvas.scale(getLayoutDirection() == LAYOUT_DIRECTION_RTL ? -h.density : h.density, h.density);
+                    pen.setStrokeWidth(2.5f);
+                    pen.setStrokeCap(Paint.Cap.ROUND);
+                    pen.setColor(ink);
+                    canvas.drawLine(3, -7, -4, 0, pen);
+                    canvas.drawLine(-4, 0, 3, 7, pen);
+                }
+            };
+            back.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), h.rounded(fill, 20), null));
+            back.setElevation(dp(4));
+            back.setFocusable(true);
             back.setContentDescription("Back");
             back.setOnClickListener(v -> backAction.run());
-            nav.addView(back, dp(52), -1);
-            content.addView(nav, -1, dp(44));
+            FrameLayout.LayoutParams leading = new FrameLayout.LayoutParams(dp(40), dp(40),
+                Gravity.CENTER_VERTICAL | Gravity.START);
+            leading.setMarginStart(dp(16));
+            nav.addView(back, leading);
+            content.addView(nav, -1, dp(52));
             dialog.setOnKeyListener((d, key, e) -> {
                 if (key != KeyEvent.KEYCODE_BACK)
                     return false;
@@ -180,16 +199,7 @@ final class SettingsHub {
         pages.addView(functions, -1, -2);
         settings.setVisibility(functionsSelected ? View.GONE : View.VISIBLE);
         functions.setVisibility(functionsSelected ? View.VISIBLE : View.GONE);
-        stack = functions;
-        TextView title = text("Functions", 28, true);
-        stack.addView(title);
-        section("Launcher Functions");
-        item("Control Center", "ic_settings_icon", () -> ControlSettings.show(h));
-        item("Wallpaper", "ic_appearance", h::appearance);
-        if (h.art.local)
-            item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true));
-        item("Calculator", "ic_green_grid", () -> Calculator.show(h));
-        item("App Lock", "ic_hidden_apps_settings", h.guard::panel);
+        functions(functions);
         stack = settings;
 
         View main = tab("Settings", true), tools = tab("Functions", false);
@@ -222,6 +232,7 @@ final class SettingsHub {
             boolean home = v == main;
             int restore = home ? position : toolsPosition;
             functionsSelected = !home;
+            h.fromFunctions = functionsSelected;
             compact.setText(home ? "Settings" : "Functions");
             main.setSelected(home);
             tools.setSelected(!home);
@@ -252,6 +263,86 @@ final class SettingsHub {
         };
         main.setOnClickListener(select);
         tools.setOnClickListener(select);
+    }
+
+    private void functions(LinearLayout page) {
+        page.addView(text("Functions", 28, true));
+        TextView heading = text("LAUNCHER FUNCTIONS", 14, true);
+        heading.setTextColor(muted);
+        heading.setPadding(0, dp(32), 0, dp(8));
+        page.addView(heading);
+        HorizontalScrollView strip = new HorizontalScrollView(h);
+        strip.setHorizontalScrollBarEnabled(false);
+        LinearLayout columns = new LinearLayout(h);
+        strip.addView(columns);
+        page.addView(strip, -1, -2);
+        strip.setOnScrollChangeListener((v, x, y, oldX, oldY) -> functionColumn = x);
+        if (functionsSelected)
+            strip.post(() -> strip.scrollTo(functionColumn, 0));
+        int width = Math.max(dp(224), Math.min(dp(640),
+            h.surface.getWidth() - h.surface.left - h.surface.right - dp(32)) - dp(42));
+        LinearLayout first = h.column(), second = h.column();
+        columns.addView(first, width, -2);
+        columns.addView(second, width, -2);
+        function(first, "Control Center", "Control everything easily in one place",
+            "ic_control_center", () -> ControlSettings.show(h));
+        function(first, "Theme", "Style your screen", "ic_theme_pack", h.glass::panel);
+        function(first, "Wallpaper", "Make screens uniquely yours", "ic_appearance", h::appearance);
+        function(h.art.local ? second : first, "Calculator", "Easy to use for daily math tasks",
+            "calculator_icon", () -> Calculator.show(h));
+        if (h.art.local)
+            function(first, "Change App Icon", "Choose icons for your apps",
+                "ic_change_app_icon_settings", () -> choose(true));
+        function(second, "App Lock", "Use your device lock to protect apps", "ic_app_lock", h.guard::panel);
+    }
+
+    private void function(LinearLayout column, String title, String detail, String icon, Runnable open) {
+        LinearLayout row = new LinearLayout(h);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(0, 0, dp(16), 0);
+        View art = null;
+        // Built-ins share the launcher's package. Match their component
+        // against the same C-generated icon table used to populate Home.
+        String[] shortcuts = Artwork.Roles.shortcuts;
+        String component = null;
+        for (int i = 0; i < shortcuts.length; i += 3) {
+            if (icon.equals(shortcuts[i + 2])) {
+                component = shortcuts[i];
+                break;
+            }
+        }
+        for (Home.Item app : h.apps) {
+            boolean builtIn = app.component.getPackageName().equals(h.getPackageName())
+                && app.component.getClassName().equals(component);
+            if ((builtIn || icon.equals(app.style)) && h.visible(app)) {
+                Home.Tile tile = h.new Tile();
+                tile.item = app;
+                art = tile;
+                break;
+            }
+        }
+        row.addView(art != null ? art : image(icon, title, 56), dp(56), dp(56));
+        LinearLayout labels = h.column();
+        labels.setPaddingRelative(dp(8), 0, 0, 0);
+        TextView name = text(title, 18, true);
+        TextView des = text(detail, 13, false);
+        des.setTextColor(muted);
+        for (TextView label : new TextView[]{name, des}) {
+            label.setSingleLine();
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            labels.addView(label, -1, -2);
+        }
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), null,
+            h.rounded(Color.WHITE, 14)));
+        row.setOnClickListener(v -> open.run());
+        column.addView(row, -1, dp(72));
+        View line = new View(h);
+        line.setBackgroundColor(rule);
+        LinearLayout.LayoutParams inset = new LinearLayout.LayoutParams(-1, dp(1));
+        inset.setMarginStart(dp(64));
+        inset.setMarginEnd(dp(16));
+        column.addView(line, inset);
     }
 
     private View tab(String label, boolean settings) {
@@ -309,7 +400,7 @@ final class SettingsHub {
         if (title != null) {
             TextView t = text(title, 14, false);
             t.setTextColor(muted);
-            t.setPadding(dp(16), dp(24), 0, dp(8));
+            t.setPadding(dp(16), dp(stack.getChildCount() == 0 ? 8 : 24), 0, dp(8));
             stack.addView(t);
         }
         block = h.column();
@@ -321,7 +412,7 @@ final class SettingsHub {
         if (block.getChildCount() == 0)
             return;
         View line = new View(h);
-        line.setBackgroundColor(rule);
+        line.setBackgroundColor(icon ? 0x3c3c435c : rule);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1);
         lp.setMarginStart(dp(icon ? 70 : 16));
         block.addView(line, lp);
@@ -372,7 +463,22 @@ final class SettingsHub {
             row.addView(new Space(h), dp(hero ? 12 : 20), 1);
         }
         LinearLayout labels = h.column();
-        labels.addView(text(title, hero ? 18 : 16, hero));
+        TextView name = text(title, hero ? 18 : 16, hero);
+        if ("ic_homescreen_style".equals(icon) && "Homescreen Style".equals(title)
+                && !h.prefs.getBoolean("styleSeen", false)) {
+            LinearLayout line = new LinearLayout(h);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.addView(name);
+            TextView badge = text("New", 10, false);
+            badge.setTextColor(Color.WHITE);
+            badge.setPadding(dp(7), dp(4), dp(7), dp(4));
+            badge.setBackground(h.rounded(0xffff2121, 12));
+            line.addView(new Space(h), dp(4), 1);
+            line.addView(badge);
+            labels.addView(line);
+        } else {
+            labels.addView(name);
+        }
         if (hero) {
             TextView desc = text("Explore your OS interface", 12, false);
             desc.setTextColor(muted);
@@ -394,31 +500,82 @@ final class SettingsHub {
         s.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
         s.setTextColor(ink);
         s.setPadding(dp(16), 0, dp(16), 0);
+        s.setSwitchPadding(dp(8));
+        s.setSplitTrack(false);
         int[][] states = {{android.R.attr.state_checked}, {}};
-        s.setTrackTintList(
-            new ColorStateList(states, new int[] {0xff34c759, dark ? 0xff46464a : 0xffd5d5db}));
-        s.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        GradientDrawable track = h.rounded(Color.WHITE, 16);
+        track.setSize(dp(60), dp(26));
+        track.setColor(new ColorStateList(states, new int[] {
+            dark ? 0xff30d158 : 0xff34c759, dark ? 0x33ffffff : 0x1a000000}));
+        GradientDrawable thumb = h.rounded(Color.WHITE, 14);
+        thumb.setSize(dp(35), dp(22));
+        s.setTrackTintList(null);
+        s.setThumbTintList(null);
+        s.setTrackDrawable(track);
+        s.setThumbDrawable(new InsetDrawable(thumb, dp(2)));
+        s.setSwitchMinWidth(dp(60));
         return s;
     }
-    void show() {
-        open("Settings", true);
-        TextView title = text("Settings", 28, true);
-        stack.addView(title);
+    private boolean isDefaultHome() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            RoleManager roles = h.getSystemService(RoleManager.class);
+            if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME))
+                return roles.isRoleHeld(RoleManager.ROLE_HOME);
+        }
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        ResolveInfo info = h.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+        return info != null && info.activityInfo != null
+            && h.getPackageName().equals(info.activityInfo.packageName);
+    }
+
+    private void defaultPrompt() {
         stack.addView(new Space(h), -1, dp(16));
         section(null);
         item("Go To Launcher", "icon_logo_rounded", h::close);
+        stack.addView(new Space(h), -1, dp(24));
+        section(null);
+        TextView title = text("Set GlassyAss As Default", 16, true);
+        title.setPadding(dp(16), dp(16), dp(16), 0);
+        block.addView(title);
+        TextView description = text("Set GlassyAss as your default Home app to use all launcher features.", 14, false);
+        description.setTextColor(dark ? 0xffc6c6c6 : 0xff5e5e5e);
+        description.setPadding(dp(16), 0, dp(16), dp(8));
+        block.addView(description);
+        divider(false);
+        TextView action = text("Set As Default", 16, false);
+        action.setGravity(Gravity.CENTER);
+        action.setPadding(dp(8), dp(8), dp(8), dp(8));
+        action.setTextColor(Color.WHITE);
+        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
+            h.rounded(0xff007aff, 40), null));
+        action.setOnClickListener(v -> h.chooseDefault());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(dp(16), dp(16), dp(16), dp(16));
+        block.addView(action, lp);
+    }
+
+    void restore() {
+        functionsSelected = h.fromFunctions;
+        show();
+    }
+    void show() {
+        h.fromFunctions = functionsSelected;
+        open("Settings", true);
+        TextView title = text("Settings", 28, true);
+        stack.addView(title);
+        if (!isDefaultHome())
+            defaultPrompt();
         section("General");
         item("Select Default Launcher", "ic_set_default", h::chooseDefault);
         item("General", "ic_settings_icon", this::general);
+        if (h.art.local)
+            item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true));
         item("Homescreen Style", "ic_homescreen_style", this::style);
         item("Screen Grid", "ic_green_grid", this::grid);
         item("Page Transition", "ic_page_transition", this::transitions);
         item("Hidden Apps", "ic_hidden_apps_settings", h.catalog::privatePanel);
         item("App Library", "ic_app_library_settings", h.catalog::manage);
-        if (h.art.local)
-            item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true));
         item("Change App Name", "ic_change_app_name_settings", () -> choose(false));
-        item("App Animations", "ic_app_animation_settings", this::animations);
         item("Appearance", "ic_appearance", this::appearance);
         section("App Functions Settings");
         item("Search", "search", this::search);
@@ -426,12 +583,18 @@ final class SettingsHub {
         item("App Lock", "ic_hidden_apps_settings", h.guard::panel);
         item("Liquid Ass", "ic_appearance", h.glass::panel);
         section("Launcher");
+        item("App Animations", "ic_app_animation_settings", this::animations);
         item("Force Reload", "ic_force_reload_settings", () -> {
             h.close();
             h.scan();
         });
         item("Restore Home Layout", "ic_homescreen_style", h::restoreLayout);
-        TextView foot = text("GlassyAss", 14, false);
+        String version = "GlassyAss";
+        try {
+            android.content.pm.PackageInfo app = h.getPackageManager().getPackageInfo(h.getPackageName(), 0);
+            version += "  ·  App version " + app.versionName + "-" + app.versionCode;
+        } catch (PackageManager.NameNotFoundException ignored) {}
+        TextView foot = text(version, 14, false);
         foot.setGravity(Gravity.CENTER);
         foot.setTextColor(muted);
         foot.setPadding(0, dp(24), 0, 0);
@@ -495,7 +658,6 @@ final class SettingsHub {
         });
         option("Auto Arrange Home Screen", "arrange", h.prefs.getBoolean("arrange", false));
         option("Blur effect", "blur", h.prefs.getBoolean("blur", true));
-        option("Add new apps to Home", "add", h.prefs.getBoolean("add", true));
         section("Change App Size");
         Switch hide = option("Hide app name", "labels", !h.labels);
         Switch flexible = option("Flexible Text Size", "flexible", h.prefs.getBoolean("flexible", true));
@@ -590,9 +752,79 @@ final class SettingsHub {
                 h.surface.layoutScene(true);
             }
         });
+        section("GlassyAss");
+        option("Add new apps to Home", "add", h.prefs.getBoolean("add", true));
     }
+    private void note(String message) {
+        TextView detail = text(message, 14, false);
+        detail.setTextColor(muted);
+        detail.setPadding(dp(12), dp(8), dp(12), 0);
+        stack.addView(detail, -1, -2);
+    }
+
+    // Both pickers use two 112:200 cards with the whole column tappable.
+    private void picker(boolean style, boolean first, java.util.function.Consumer<Boolean> select) {
+        section(null);
+        LinearLayout choices = new LinearLayout(h);
+        block.addView(choices, -1, -2);
+        for (int i = 0; i < 2; i++) {
+            boolean left = i == 0;
+            LinearLayout column = h.column();
+            column.setGravity(Gravity.CENTER_HORIZONTAL);
+            column.setPaddingRelative(dp(left ? 32 : 20), dp(16), dp(left ? 20 : 32), dp(18));
+            SettingsPreview scene = new SettingsPreview(h, style ? dark : !left, false);
+            scene.card(style, left);
+            column.addView(scene, -1, -2);
+            String name = style ? (left ? "OS 26" : "OS 18") : (left ? "Light" : "Dark");
+            TextView label = text(name, 14, true);
+            label.setPadding(0, dp(8), 0, dp(8));
+            column.addView(label);
+            View tick = new View(h) {
+                final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(Canvas canvas) {
+                    canvas.scale(h.density, h.density);
+                    paint.setStrokeWidth(1.6f);
+                    paint.setStrokeCap(Paint.Cap.ROUND);
+                    paint.setStyle(isSelected() ? Paint.Style.FILL : Paint.Style.STROKE);
+                    paint.setColor(isSelected() ? 0xff007aff : muted);
+                    canvas.drawCircle(12, 12, 11, paint);
+                    if (isSelected()) {
+                        paint.setColor(Color.WHITE);
+                        paint.setStrokeWidth(2);
+                        canvas.drawLine(7, 12, 11, 16, paint);
+                        canvas.drawLine(11, 16, 17, 8, paint);
+                    }
+                }
+            };
+            column.addView(tick, dp(24), dp(24));
+            column.setSelected(first == left);
+            column.setFocusable(true);
+            column.setOnClickListener(v -> {
+                choices.getChildAt(0).setSelected(left);
+                choices.getChildAt(1).setSelected(!left);
+                select.accept(left);
+            });
+            choices.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+    }
+
     private void style() {
         open("Homescreen Style", false);
+        h.prefs.edit().putBoolean("styleSeen", true).apply();
+        String modern = "Apply the modern OS 26 interface";
+        String classic = "Experience the OS 18 visual style";
+        TextView description = text(h.glass.enabled ? modern : classic, 14, false);
+        picker(true, h.glass.enabled, enabled -> {
+            description.setText(enabled ? modern : classic);
+            // Keep the user's recipe, fine tuning and optional icon pack intact.
+            if (h.glass.enabled != enabled) {
+                h.glass.enabled = enabled;
+                h.glass.save(false);
+            }
+        });
+        description.setTextColor(muted);
+        description.setPadding(dp(12), dp(8), dp(12), 0);
+        stack.addView(description);
         section("Home Screen");
         Switch widgets = option("Home widgets", "widgets", h.widgets);
         widgets.setOnCheckedChangeListener((v, enabled) -> {
@@ -619,8 +851,8 @@ final class SettingsHub {
     }
     private void search() {
         open("Search Settings", false);
-        section(null);
-        option("App Suggestion", "suggest", h.prefs.getBoolean("suggest", true));
+        section("General");
+        option("App Suggestions", "suggest", h.prefs.getBoolean("suggest", true));
         boolean history = h.prefs.getBoolean("recents", true);
         Switch recents = option("Search history", "recents", history);
         if (history && !"[]".equals(h.prefs.getString("history", "[]"))) {
@@ -637,14 +869,12 @@ final class SettingsHub {
                     clear.setVisibility(View.GONE);
             });
         }
-        TextView note = text("Only apps opened from search are remembered here. Search text stays private.", 14, false);
-        note.setTextColor(muted);
-        note.setPadding(dp(16), dp(8), dp(16), 0);
-        stack.addView(note);
+        note("Only apps opened from search are remembered here. Search text stays private.");
     }
 
     private void setMode(int mode) {
         h.prefs.edit().putInt("settingsMode", mode).apply();
+        h.refreshMode();
         appearance();
     }
 
@@ -652,7 +882,19 @@ final class SettingsHub {
         String key = light ? "settingsLight" : "settingsDark";
         int minutes = h.prefs.getInt(key, light ? 420 : 1080);
         String time = String.format(Locale.getDefault(), "%02d:%02d", minutes / 60, minutes % 60);
-        item((light ? "Light Mode From    " : "Dark Mode From    ") + time, null, () -> {
+        divider(false);
+        LinearLayout row = new LinearLayout(h);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(dp(16), dp(13), dp(12), dp(13));
+        row.addView(text(light ? "Light Mode From" : "Dark Mode From", 14, false),
+            new LinearLayout.LayoutParams(0, -2, 1));
+        TextView badge = text(time, 14, false);
+        badge.setTextColor(dark ? 0xffc6c6c6 : 0xff5e5e5e);
+        badge.setBackground(h.rounded(dark ? 0xff4b4b4b : 0xfff3f3f3, 8));
+        badge.setPadding(dp(9), dp(6), dp(9), dp(6));
+        row.addView(badge);
+        block.addView(row, -1, -2);
+        row.setOnClickListener(button -> {
             TimePickerDialog picker = new TimePickerDialog(h, (v, hour, minute) -> {
                 int next = hour * 60 + minute;
                 if (next == h.prefs.getInt(light ? "settingsDark" : "settingsLight", light ? 1080 : 420)) {
@@ -660,109 +902,169 @@ final class SettingsHub {
                     return;
                 }
                 h.prefs.edit().putInt(key, next).apply();
+                h.refreshMode();
                 appearance();
             }, minutes / 60, minutes % 60, true);
             picker.show();
         });
     }
 
-    private void appearance() {
-        open("Appearance", false);
-        int mode = h.prefs.getInt("settingsMode", SYSTEM);
-        section(null);
-        LinearLayout choices = new LinearLayout(h);
-        choices.setPadding(0, dp(16), 0, dp(18));
-        block.addView(choices, -1, -2);
-        int width = Math.min(dp(132), (int) (Math.max(dp(200), h.surface.getWidth()
-            - h.surface.left - h.surface.right - dp(32)) * .35f));
-        for (int choice : new int[] {LIGHT, DARK}) {
-            boolean night = choice == DARK;
-            LinearLayout column = h.column();
-            column.setGravity(Gravity.CENTER_HORIZONTAL);
-            column.addView(new SettingsPreview(h, night, false), width, width * 200 / 112);
-            TextView label = text(night ? "Dark" : "Light", 16, false);
-            label.setPadding(0, dp(8), 0, dp(8));
-            column.addView(label);
-            RadioButton radio = new RadioButton(h);
-            radio.setChecked(dark == night);
-            radio.setClickable(false);
-            radio.setFocusable(false);
-            radio.setButtonTintList(ColorStateList.valueOf(radio.isChecked() ? 0xff007aff : muted));
-            column.addView(radio, dp(32), dp(28));
-            column.setSelected(radio.isChecked());
-            column.setOnClickListener(v -> setMode(choice));
-            choices.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
-        }
+    private void modeOption(String name, int choice, int mode) {
         stack.addView(new Space(h), -1, dp(24));
         section(null);
-        option("Auto", "settingsMode", mode == AUTO).setOnCheckedChangeListener(
-            (v, enabled) -> setMode(enabled ? AUTO : dark ? DARK : LIGHT));
+        Switch toggle = option(name, "settingsMode", mode == choice);
+        toggle.setMinHeight(dp(48));
+        toggle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14);
+        toggle.setOnCheckedChangeListener((v, enabled) -> setMode(enabled ? choice : dark ? DARK : LIGHT));
+    }
+
+    private void appearance() {
+        open("Appearance", false);
+        int mode = h.prefs.getInt("settingsMode", INITIAL);
+        picker(false, !dark, light -> setMode(light ? LIGHT : DARK));
+        modeOption("Auto", AUTO, mode);
+        note("Your interface will automatically change according to the time of day.");
         if (mode == AUTO) {
             stack.addView(new Space(h), -1, dp(24));
             section(null);
             schedule(true);
             schedule(false);
+            note("Schedule automatic interface changes.");
         }
-        stack.addView(new Space(h), -1, dp(24));
-        section(null);
-        option("System", "settingsMode", mode == SYSTEM).setOnCheckedChangeListener(
-            (v, enabled) -> setMode(enabled ? SYSTEM : dark ? DARK : LIGHT));
+        modeOption("System", SYSTEM, mode);
+        note("Your interface will be adjusted according to system settings.");
         section("Home Screen");
         item("Wallpaper", null, h::appearance);
     }
 
     private void grid() {
+        if (h.surface.screenProfile == null) return;
         open("Screen Grid", false);
-        int[] selection = {h.columns};
+        int[] selected = {h.columns, h.prefs.getInt("gridRows", 0), h.prefs.getInt("gridOffset", 0)};
         SettingsPreview preview = new SettingsPreview(h, dark, false);
-        int height = Math.max(dp(230), Math.min(dp(480), h.surface.getHeight()
-            - h.surface.top - h.surface.bottom - dp(228)));
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(height * 112 / 200, height);
+        int w = h.surface.getWidth(), ht = h.surface.getHeight();
+        float scale = Math.min((w - dp(52)) / (float)w, Math.min(dp(458), Math.max(dp(176),
+            ht - h.surface.top - h.surface.bottom - dp(292))) / (float)ht);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(
+            Math.max(1, Math.round(w*scale)), Math.max(1, Math.round(ht*scale)));
         size.gravity = Gravity.CENTER_HORIZONTAL;
-        size.topMargin = dp(40);
-        size.bottomMargin = dp(38);
+        size.topMargin = dp(16);
+        size.bottomMargin = dp(16);
         stack.addView(preview, size);
 
+        LinearLayout rows = gridTabs();
+        HorizontalScrollView scroll = new HorizontalScrollView(h);
+        scroll.setFillViewport(true);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(rows, -2, dp(48));
+        stack.addView(scroll, -1, dp(48));
+
+        LinearLayout positionBar = new LinearLayout(h);
+        positionBar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView position = text("Vertical position", 14, false);
+        positionBar.addView(position);
+        SeekBar offset = new SeekBar(h);
+        offset.setContentDescription("Vertical position");
+        offset.setMax(100);
+        offset.setProgress(selected[2]);
+        positionBar.addView(offset, new LinearLayout.LayoutParams(0, dp(48), 1));
+        stack.addView(positionBar, -1, dp(58));
+        TextView columns = text("Columns", 14, false);
+        stack.addView(columns);
+        LinearLayout cols = gridTabs();
+        stack.addView(cols, -1, dp(48));
+
+        int initial = preview.layoutGrid(selected[0], selected[1], selected[2]);
+        Runnable adjust = () -> preview.layoutGrid(selected[0], selected[1], selected[2]);
+        Runnable populate = () -> {
+            rows.removeAllViews();
+            int shape = preview.layoutGrid(selected[0], 0, 0);
+            int max = shape & 255;
+            int current = selected[1] >= 3 ? Math.min(selected[1], max) : max;
+            for (int r = Math.min(3, max); r <= max; ++r) {
+                int rowCount = r;
+                gridTab(rows, (shape >>> 8) + " × " + r, current == r, () -> {
+                    selected[1] = rowCount == max ? 0 : rowCount;
+                    adjust.run();
+                });
+            }
+            adjust.run();
+        };
+        for (int count : new int[]{0,4,5,6}) {
+            gridTab(cols, count == 0 ? "Auto" : String.valueOf(count), count == selected[0], () -> {
+                selected[0] = count;
+                selected[1] = 0;
+                populate.run();
+            });
+        }
+        populate.run();
+        offset.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar v, int value, boolean user) {
+                selected[2] = value;
+                adjust.run();
+            }
+            public void onStartTrackingTouch(SeekBar v) {}
+            public void onStopTrackingTouch(SeekBar v) {}
+        });
+        TextView done = text("Done", 14, true);
+        done.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
+            h.rounded(0xff007aff, 20), null));
+        done.setTextColor(Color.WHITE);
+        done.setPadding(dp(12), 0, dp(12), 0);
+        done.setGravity(Gravity.CENTER);
+        Runnable save = () -> {
+            h.columns = selected[0];
+            h.prefs.edit().putInt("columns", selected[0]).putInt("gridRows", selected[1])
+                .putInt("gridOffset", selected[2]).apply();
+            h.surface.layoutScene(true);
+            show();
+        };
+        done.setOnClickListener(v -> {
+            int next = preview.layoutGrid(selected[0], selected[1], selected[2]);
+            if ((next >>> 8) * (next & 255) < (initial >>> 8) * (initial & 255)) {
+                new android.app.AlertDialog.Builder(h, dark ? android.R.style.Theme_Material_Dialog_Alert
+                    : android.R.style.Theme_Material_Light_Dialog_Alert)
+                    .setTitle("Change Home Screen grid?")
+                    .setMessage("Icons that no longer fit will move to the following pages.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Confirm", (d, which) -> save.run()).show();
+            } else save.run();
+        });
+        FrameLayout.LayoutParams trailing = new FrameLayout.LayoutParams(-2, dp(40),
+            Gravity.END | Gravity.CENTER_VERTICAL);
+        trailing.setMarginEnd(dp(14));
+        toolbar.addView(done, trailing);
+    }
+    private LinearLayout gridTabs() {
         LinearLayout tabs = new LinearLayout(h);
         tabs.setBackground(h.rounded(dark ? 0xff303034 : 0x1f767680, 24));
         tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
-        stack.addView(tabs, -1, dp(48));
-        int[] columns = {0, 4, 5, 6};
-        Runnable update = () -> {
-            preview.columns(selection[0]);
-            for (int i = 0; i < tabs.getChildCount(); i++)
-                tabs.getChildAt(i).setSelected(columns[i] == selection[0]);
-        };
-        for (int count : columns) {
-            TextView tab = text(count == 0 ? "Auto" : String.valueOf(count), 16, false);
-            tab.setGravity(Gravity.CENTER);
-            StateListDrawable bg = new StateListDrawable();
-            bg.addState(new int[] {android.R.attr.state_selected}, h.rounded(dark ? 0xff58585c : Color.WHITE, 20));
-            bg.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
-            tab.setBackground(bg);
-            tab.setOnClickListener(v -> {
-                selection[0] = count;
-                update.run();
-            });
-            tabs.addView(tab, new LinearLayout.LayoutParams(0, -1, 1));
-        }
-        update.run();
-        TextView done = text("Done", 16, true);
-        done.setTextColor(0xff007aff);
-        done.setGravity(Gravity.CENTER);
-        done.setOnClickListener(v -> {
-            if (h.columns != selection[0]) {
-                h.columns = selection[0];
-                h.prefs.edit().putInt("columns", h.columns).apply();
-                h.surface.layoutScene(true);
-            }
-            show();
-        });
-        toolbar.addView(done, new FrameLayout.LayoutParams(dp(58), -1, Gravity.END));
+        return tabs;
     }
+    private void gridTab(LinearLayout parent, String name, boolean selected, Runnable choose) {
+        TextView tab = text(name, 15, false);
+        tab.setGravity(Gravity.CENTER);
+        tab.setMinWidth(dp(60));
+        tab.setSelected(selected);
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[] {android.R.attr.state_selected}, h.rounded(dark ? 0xff58585c : Color.WHITE, 20));
+        bg.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
+        tab.setBackground(bg);
+        tab.setOnClickListener(v -> {
+            if (v.isSelected()) return;
+            for (int j = 0; j < parent.getChildCount(); j++)
+                parent.getChildAt(j).setSelected(parent.getChildAt(j) == v);
+            choose.run();
+        });
+        parent.addView(tab, new LinearLayout.LayoutParams(-2, -1, 1));
+    }
+
     private void animations() {
         open("App Animations", false);
+        stack.addView(new Space(h), -1, dp(8));
         section(null);
+        block.setBackground(h.rounded(fill, 10));
+        block.setPadding(0, dp(8), 0, dp(8));
         option("Resume Animation", "unlock_animation", h.prefs.getBoolean("unlock_animation", false));
         option("Open/Close Apps Animation", "remote_animation", h.prefs.getBoolean("remote_animation", true));
         section("Motion");
@@ -779,7 +1081,16 @@ final class SettingsHub {
         size.gravity = Gravity.CENTER_HORIZONTAL;
         size.topMargin = dp(16);
         size.bottomMargin = dp(24);
-        stack.addView(preview, size);
+        // Keep the preview visible as the effect list scrolls. Short landscape
+        // windows need the whole page to scroll so the list remains reachable.
+        if (h.surface.getHeight() - h.surface.top - h.surface.bottom >= dp(440)) {
+            LinearLayout content = (LinearLayout) toolbar.getParent();
+            size.topMargin = dp(24);
+            size.bottomMargin = dp(16);
+            content.addView(preview, content.indexOfChild(toolbar) + 1, size);
+        } else {
+            stack.addView(preview, size);
+        }
         section(null);
         String[] effects = {"Default", "Rotation", "Flip", "Zoom In", "Alpha"};
         TextView[] rows = new TextView[effects.length];

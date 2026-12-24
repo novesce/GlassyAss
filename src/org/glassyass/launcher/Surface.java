@@ -15,6 +15,7 @@ final class Surface extends View {
     final Home host;
     final float d;
     int top, bottom, left, right, dockCount = 4, gridColumns = 4;
+    int[] screenProfile;
     final ByteBuffer bytes = ByteBuffer.allocateDirect(192 * 32).order(ByteOrder.nativeOrder());
     final FloatBuffer list = bytes.asFloatBuffer();
     final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -303,6 +304,7 @@ final class Surface extends View {
         int w = getWidth(), h = getHeight(), t = top, b = bottom;
         if (w <= left + right || h <= t + b || host.ptr == 0)
             return;
+        host.dismissShortcuts();
         removeCallbacks(hold);
         pointer = -1;
         releaseTracker();
@@ -314,8 +316,7 @@ final class Surface extends View {
         final int[] style = host.glass.snapshot();
         final int widgets = host.slots.mask();
         android.content.res.Configuration config = getResources().getConfiguration();
-        boolean night = (config.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        boolean night = host.night;
         boolean tablet = config.smallestScreenWidthDp >= 500 || config.screenWidthDp >= 600;
         boolean unfolded = config.smallestScreenWidthDp >= 600
             && host.getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle");
@@ -328,13 +329,15 @@ final class Surface extends View {
         searchWidth = searchType.measureText("Search") + searchIcon + searchGap;
         int pillWidth = (int) Math.ceil(searchWidth) + host.dp(6) * 2;
         // Input fields followed by five outputs from the C layout engine.
-        int[] profile = {w, h, t, b, left, right, cols, pillWidth, tablet ? 1 : 0, unfolded ? 1 : 0,
+        int[] profile = {w, h, t, b, left, right, cols, pillWidth,
+            config.smallestScreenWidthDp >= 720 ? 2 : tablet ? 1 : 0, unfolded ? 1 : 0,
             getLayoutDirection() == LAYOUT_DIRECTION_RTL ? 1 : 0,
             !host.labels                                  ? -1
                 : host.prefs.getBoolean("flexible", true) ? 0
                                                           : 1,
             percent, widgets, 0, 0, 0, 0, 0, host.prefs.getInt("transition", 1), pagingSlop, 0, 0, 0,
-            0, 0, 0, 0};
+            0, 0, 0, 0, host.prefs.getInt("gridRows", 0), host.prefs.getInt("gridOffset", 0)};
+        screenProfile = profile;
         byte[] folders = new byte[host.items.size()];
         for (int i = 0; i < folders.length; i++)
             if (host.items.get(i).folder())
@@ -524,18 +527,24 @@ final class Surface extends View {
             }
         });
     }
-    private Home.Item located;
-    private final Runnable clearLocation = () -> {
-        located = null;
-        invalidate();
-    };
+    private final Path spotlight = new Path();
+    private int locateSlot = -1;
+    private int shade;
+
     void locate(int slot) {
-        if (slot < 0 || slot >= host.items.size())
-            return;
-        located = host.items.get(slot);
-        removeCallbacks(clearLocation);
-        event(7, slot, 0, 0);
-        postDelayed(clearLocation, 1800);
+        if (slot >= 0 && slot < host.items.size())
+            event(7, slot, 0, 0);
+    }
+
+    // WidgetSlots draws the scrim after Android widgets, just like the
+    // rest of the workspace. The aperture stays at the original icon size.
+    void drawSpotlight(Canvas canvas) {
+        if (shade != 0) {
+            canvas.save();
+            canvas.clipOutPath(spotlight);
+            canvas.drawColor(shade);
+            canvas.restore();
+        }
     }
     void event(int type, float x, float y, long time) {
         event(type,x,y,time,0);
@@ -571,7 +580,7 @@ final class Surface extends View {
             releaseTracker();
             velocity = VelocityTracker.obtain();
             velocity.addMovement(e);
-            located = null;
+            locateSlot = -1;
             pointer = e.getPointerId(0);
             downX = e.getX();
             downY = e.getY();
@@ -586,9 +595,29 @@ final class Surface extends View {
                     || (downX >= left + margin && downX < getWidth() - right - margin && downY >= top + margin
                         && downY < getHeight() - bottom - margin)))
                 postDelayed(hold, pair[0] > 0 ? pair[0] : ViewConfiguration.getLongPressTimeout());
-        } else if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN)
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            host.dismissShortcuts();
             cancel();
-        else if (pointer >= 0) {
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            removeCallbacks(hold);
+            if (removeTarget != -1 || host.shortcuts != null || host.panels.editing()) {
+                host.dismissShortcuts();
+                cancel();
+            } else if (pointer >= 0) {
+                int i = e.findPointerIndex(pointer);
+                if (i >= 0) event(10, e.getX(i), e.getY(i), e.getEventTime());
+            }
+        } else if (action == MotionEvent.ACTION_POINTER_UP && pointer >= 0) {
+            int up = e.getActionIndex();
+            if (pointer == e.getPointerId(up)) {
+                int other = up == 0 ? 1 : 0;
+                pointer = e.getPointerId(other);
+                downX = e.getX(other);
+                downY = e.getY(other);
+                event(10, downX, downY, e.getEventTime());
+            }
+            if (velocity != null) velocity.clear();
+        } else if (pointer >= 0) {
             int i = e.findPointerIndex(pointer);
             if (i < 0) {
                 cancel();
@@ -893,12 +922,6 @@ final class Surface extends View {
         if (slot < 0 || slot >= host.items.size())
             return;
         Home.Item it = host.items.get(slot);
-        if (located == it) {
-            float pad = Math.min(w * .05f, d * 3);
-            line.setColor(0xf0ffffff);
-            line.setStrokeWidth(Math.max(1, pad * .62f));
-            c.drawRoundRect(x - pad, y - pad, x + w + pad, y + w + pad, w * .28f, w * .28f, line);
-        }
         if (drag || alpha < 1) {
             float inset = w * (drag ? -.06f : .035f);
             x += inset;
@@ -1005,6 +1028,10 @@ final class Surface extends View {
         if (count > 0 && list.get(192 * 8 - 2) > 0)
             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         commandCount = count;
+        final int meta = 191 * 8;
+        locateSlot = count == 0 ? -1 : (int)list.get(meta + 1);
+        if (shade != 0 || locateSlot >= 0) host.slots.invalidate();
+        shade = 0;
         if (Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated() && retained == null)
             retained = new Pages();
         long editTime = host.panels.editElapsed();
@@ -1017,7 +1044,7 @@ final class Surface extends View {
                   a = list.get(j + 6), flags = list.get(j + 7);
             if (kind == 10) {
                 int run = (int) flags;
-                if (retained != null && c.isHardwareAccelerated() && located == null && i + run < count) {
+                if (retained != null && c.isHardwareAccelerated() && locateSlot < 0 && i + run < count) {
                     clockVisible |= retained.draw(c, slot, a, i + 1, run);
                     i += run;
                 }
@@ -1044,17 +1071,28 @@ final class Surface extends View {
             }
             if (kind == 9) {
                 c.restoreToCount(layer);
+                layer = 0;
                 host.slots.transform(0, 0, 0, 1, 0, 1);
                 continue;
             }
-            if (x + w + (kind == 1 ? w * .5f : 0) < 0 || x - (kind == 1 ? w * .5f : 0) > getWidth())
+            if (layer == 0 && (x + w + (kind == 1 ? w * .5f : 0) < 0 || x - (kind == 1 ? w * .5f : 0) > getWidth()))
                 continue;
             boolean moving = editTime >= 0 && ((kind == 1 && flags == 0) || kind == 3 || kind == 4);
             if (moving)
                 EditMotion.begin(c, slot, x, y, w, h, kind != 1, editTime);
             switch (kind) {
                 case 1:
-                    drawApp(c, slot, x, y, w, a, flags != 0);
+                    if (slot == locateSlot) {
+                        spotlight.rewind();
+                        spotlight.addRoundRect(x, y, x + w, y + h, .24f*w, .24f*h, Path.Direction.CW);
+                        shade = ((int)(list.get(meta + 3) * 255)) << 24;
+                        float zoom = list.get(meta + 2);
+                        c.save();
+                        c.scale(zoom, zoom, x + w*.5f, y + h*.5f);
+                        drawApp(c, slot, x, y, w, a, false);
+                        c.restore();
+                    } else
+                        drawApp(c, slot, x, y, w, a, flags != 0);
                     if (host.panels.editing() && flags == 0 && slot >= 0 && slot < host.items.size()
                         && !host.items.get(slot).folder())
                         removeBadge(c, x, y, w, editTime);

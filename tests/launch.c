@@ -65,7 +65,36 @@ static void views(void) {
     assert(launch_plan(NULL, 0, 2, 100, 200, 0, 0, false, true).mode == LAUNCH_DEFAULT);
 }
 
+static void spotlight(void) {
+    const int t[] = {-1, 0, 50, 100, 175, 250, 325, 400, 550, 700, 750, 800};
+    const float zoom[] = {1, 1, 1, 1, 1.25f, 1.5f, 1.25f, 1, 1.5f, 1, 1, 1};
+    const float dim[] = {0, 0, .25f, .5f, .5f, .5f, .5f, .5f, .5f, .5f, .25f, 0};
+    for (unsigned i = 0; i < sizeof t / sizeof *t; ++i) {
+        struct spotlight a = locate_pose(t[i], false), b = locate_pose(t[i], true);
+        assert(fabsf(a.scale - zoom[i]) < 1e-5f && fabsf(a.dim - dim[i]) < 1e-5f);
+        assert(b.scale == 1 && b.dim == a.dim);
+    }
+}
+
+static void menu_edges(void) {
+    int left[10] = {12, 36, 72, 96, 10, 30, 390, 750, 184, 224};
+    shortcut_rect(left, 1);
+    assert(left[0] == 12 && left[1] == 98 && left[4] == 28 && left[5] == 0);
+    int right[10] = {320, 660, 380, 720, 10, 30, 390, 750, 184, 224};
+    shortcut_rect(right, 1);
+    assert(right[0] == 196 && right[1] == 434 && right[4] == 160 && right[5] == 224);
+    int landscape[10] = {640, 230, 700, 290, 30, 10, 760, 320, 184, 224};
+    shortcut_rect(landscape, 1);
+    assert(landscape[0] == 446 && landscape[1] == 66);
+    int small[10] = {10, 20, 64, 74, 8, 14, 158, 180, 560, 688};
+    shortcut_rect(small, 3);
+    assert(small[0] == 8 && small[1] == 14 && small[2] == 150 && small[3] == 166);
+    assert(small[4] >= 0 && small[4] <= small[2] && small[5] <= small[3]);
+}
+
 int main(void) {
+    spotlight();
+    menu_edges();
     workspace();
     clipped();
     views();

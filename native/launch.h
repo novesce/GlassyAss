@@ -13,3 +13,10 @@ struct launch_plan launch_plan(const struct command *scene, int count, int slot,
                                int width, int height, int screen_x, int screen_y,
                                bool reduced, bool animate);
 int badge_at(const struct home *s, const struct command *scene, int count, float x, float y);
+
+struct spotlight { float scale, dim; };
+struct spotlight locate_pose(int elapsed, bool reduced);
+
+// Input: icon bounds, available bounds, menu width/height, pixel density.
+// Output: left, top, width, height, X and Y of the local reveal origin.
+void shortcut_rect(int rect[10], float density);

@@ -64,3 +64,48 @@ int badge_at(const struct home *s, const struct command *scene, int count, float
     }
     return NONE;
 }
+
+static float cosine_ease(float progress) {
+    return .5f - .5f * cosf(progress * 3.14159265358979323846f);
+}
+
+struct spotlight locate_pose(int ms, bool reduced) {
+    // Root overlay, two complete reversing pulses, then release the overlay.
+    if (ms < 0 || ms >= 800)
+        return (struct spotlight){1, 0};
+    float dim = ms < 100 ? cosine_ease(ms * .01f) :
+                ms >= 700 ? cosine_ease((800 - ms) * .01f) : 1;
+    float scale = 1;
+    if (!reduced && ms > 100 && ms < 700) {
+        int phase = (ms - 100) % 300;
+        scale += .5f * cosine_ease((phase <= 150 ? phase : 300 - phase) / 150.f);
+    }
+    return (struct spotlight){scale, .5f * dim};
+}
+
+static int clamp(int value, int lo, int hi) {
+    return value < lo ? lo : value > hi ? hi : value;
+}
+
+void shortcut_rect(int a[10], float density) {
+    int l = a[4], t = a[5], r = a[6], b = a[7];
+    int w = clamp(a[8], 1, r-l), h = clamp(a[9], 1, b-t);
+    int gap = (int)lroundf(2 * density), pad = (int)lroundf(10 * density);
+    bool start = a[2] - w <= l;
+    int x = start ? a[0] : a[2] - w;
+    int above = a[1] - t - gap, below = b - a[3] - gap;
+    bool up = above >= h || above > below;
+    int y = up ? a[1] - gap - h : a[3] + gap;
+    if (r - l > b - t && (a[0]-l >= w + pad || r-a[2] >= w + pad)) {
+        start = a[0]-l < w + pad;
+        x = start ? a[2] + pad : a[0] - pad - w;
+        up = a[1] + h > b;
+        y = up ? a[3] - h : a[1];
+    }
+    a[0] = clamp(x, l, r - w);
+    a[1] = clamp(y, t, b - h);
+    a[2] = w;
+    a[3] = h;
+    a[4] = clamp(start ? (int)lroundf(28*density) : w - (int)lroundf(24*density), 0, w);
+    a[5] = up ? h : 0;
+}

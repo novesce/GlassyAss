@@ -30,15 +30,20 @@ for confirmation. Choose your previous Home app in Android settings to switch ba
   Use **Edit → Add Widget** to restore a clock or calendar. Removing a
   third-party widget releases its Android binding. To use it again, select
   it in the widget picker. The **Edit** menu also offers themes and wallpaper.
-- Long-press and release an icon to open its menu. Drop it on the center of
+- Hold an icon for 300 ms to see its shortcut menu. Release to choose a
+  command, or keep moving past 16 dp to start dragging. Drop it on the center of
   another Home icon to make a folder. Drop near the edge of the destination
   cell to swap, or pause there for 650 ms to preview an insertion. Hold near
   the screen edge to change pages. Inside a folder, swipe sideways for more
   apps or drag an icon to reorder. Tap the folder title to rename it, or
   hold the title for membership options. In edit mode, open a folder and
   tap the minus badge on a member to review its removal options.
-- **Settings** has wallpaper, icon size, columns, app names, widget slots,
-  automatic placement, local search suggestions and five page effects.
+- **Settings → Screen Grid** previews row count, columns and vertical position
+  using the same layout and hit geometry as Home. Reducing capacity moves
+  excess icons to later pages after confirmation. **Appearance** supports
+  light, dark, system and scheduled changes. Other settings include wallpaper,
+  icon size, app names, widget slots, automatic placement, search suggestions
+  and five page effects.
   Restoring the layout replaces the manual order after confirmation. The
   launcher settings tile and Android's Settings app are separate.
 - **Themes** or **Settings → Liquid Ass** opens the dock preview, glass
@@ -132,7 +137,9 @@ icon size when names are visible, so ascenders and descenders stay clear
 of the next row. The private theme follows the icon width for captions.
 The standard theme uses the wider column when space permits. Typing in
 search switches to a list with room for longer names. The target beside a
-result reveals the icon or its folder on the correct Home page.
+result reveals the icon or its folder on the correct Home page. Once the
+page settles, two pulses identify the result. Reduce motion keeps the dimmed
+backdrop and skips the pulses.
 
 Icons are loaded once on the worker. Adaptive layers are painted before
 Android masks them. The C fitter examines the alpha channel and checks
@@ -157,7 +164,13 @@ Clearing Android's app cache rebuilds these files without resetting Home.
 
 The C renderer writes opaque lighting directly to its destination. A worker
 can reuse up to 3 MiB of scratch mappings between optical passes. The launcher
-releases these on memory pressure and when it stops. App Library cards share
+releases these on memory pressure and when it stops. The worker reuses
+the last page of a mapping and asks Linux to grow parked memory with
+`mremap` when needed. A failed resize falls back to a new mapping.
+Control Center rims blur one byte per pixel. The C filters process vertical
+stripes of 256 columns using aligned running sums. GCC can vectorize these
+loops on ARM64 and x86-64 without requiring an optional CPU extension.
+App Library cards share
 one wallpaper texture and a C-generated refraction mesh. They sample the
 central ray at the current scroll position, using the same material during
 a fling and at rest. This approximates the full renderer's dispersion and
@@ -178,6 +191,22 @@ Run `./test.sh` first. Use `build/test-blur --bench` for scalar versus packed
 blur timing and `tools/bench-glass.sh` to compare CPU time, Linux minor page
 faults and output hashes for cached and fused glass. The desktop-only CUDA
 checks require GCC, nvcc and a compatible GPU. They use synthetic inputs.
+
+For the Control Center benchmark, compare checksums and median thread CPU
+time over 19 renders per size on the same idle core. Use a CPU number from
+`taskset -pc $$`. A host with musl-gcc can also run the standalone test
+suites against static musl. The Android library links the device's Bionic.
+
+```sh
+mkdir -p build
+gcc -std=c11 -O3 -flto=auto -fipa-pta -fno-math-errno -ffp-contract=off \
+    -fno-semantic-interposition -D_GNU_SOURCE -I native native/launcher_glass.c \
+    native/mobile.c tools/bench-controls.c -pthread -lm -o build/bench-controls
+taskset -c 0 build/bench-controls
+./test.sh --musl
+```
+
+Optional CUDA comparisons
 
 ```sh
 tools/bench-icons.sh
