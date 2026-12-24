@@ -9,7 +9,8 @@ import xml.etree.ElementTree as ET
 base = Path(sys.argv[1])
 out = Path(sys.argv[2]) / 'drawable'
 out.mkdir(parents=True, exist_ok=True)
-for icon in ('ic_set_default', 'ic_page_transition', 'ic_hidden_apps_settings',
+for icon in ('ic_settings_nav', 'ic_function_nav',
+             'ic_set_default', 'ic_page_transition', 'ic_hidden_apps_settings',
              'ic_app_library_settings', 'ic_change_app_name_settings', 'ic_appearance',
              'ic_force_reload_settings', 'ic_homescreen_style', 'ic_app_animation_settings',
              'ic_change_app_icon_settings', 'ic_language_settings',

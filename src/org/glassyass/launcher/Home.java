@@ -44,7 +44,8 @@ public final class Home extends Activity {
     static native boolean iconRim(Bitmap output, float density, int[] tuning);
     static native boolean rim(Bitmap output, float radius, float density, int color, boolean control);
     static native boolean lens(
-        Bitmap base, Bitmap glass, int pad, float radius, float depth, float density, int[] tuning);
+        Bitmap base, Bitmap glass, int pad, float radius, float depth, float density, int[] tuning,
+        float backdropBlur);
     static native boolean sceneHint(String dir, int[] key, int[] dimensions);
     static native boolean sceneCache(String dir, int[] key, Bitmap bg, Bitmap glass, boolean store);
     static native boolean bake(
@@ -301,6 +302,7 @@ public final class Home extends Activity {
         unlock.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(presence, unlock);
         loaded("created", launchNs);
+        Updates.schedule(this);
     }
     @Override
     protected void onStart() {
@@ -362,6 +364,7 @@ public final class Home extends Activity {
         panels.updateControlEdge();
         refreshMode();
         SettingsHub.applyNavigation(this);
+        Updates.announce(this);
         boolean oldMotion = reduced;
         reduced = prefs.getBoolean("reduced", false)
             || Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1)

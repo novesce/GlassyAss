@@ -5,6 +5,7 @@
 #include "launch.h"
 #include "widgets.h"
 #include "launcher_glass.h"
+#include "box.h"
 #include <android/bitmap.h>
 #include <jni.h>
 #include <math.h>
@@ -255,7 +256,8 @@ JNIEXPORT jboolean JNICALL API(blurPanel)(JNIEnv *env, jclass cl, jobject base) 
     return ok;
 }
 JNIEXPORT jboolean JNICALL API(lens)(JNIEnv *env, jclass cl, jobject base, jobject out, jint pad,
-                                     jfloat radius, jfloat depth, jfloat density, jintArray options) {
+                                     jfloat radius, jfloat depth, jfloat density, jintArray options,
+                                     jfloat backdrop_blur) {
     AndroidBitmapInfo a, b;
     if (!options || (*env)->GetArrayLength(env, options) != 19 || AndroidBitmap_getInfo(env, base, &a) ||
         AndroidBitmap_getInfo(env, out, &b) || a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
@@ -269,6 +271,13 @@ JNIEXPORT jboolean JNICALL API(lens)(JNIEnv *env, jclass cl, jobject base, jobje
         return JNI_FALSE;
     bool ok = false;
     if (!AndroidBitmap_lockPixels(env, out, (void **)&dst)) {
+        // The navigation backdrop is a disposable viewport capture. Soften
+        // text before refraction using the output as scratch. Never filter
+        // the finished highlights or mutate shared wallpaper bitmaps.
+        if (backdrop_blur > 0 && settings[2] > 0 && src != dst && a.width && a.height) {
+            int r = (int)fminf(48, roundf(backdrop_blur * .57735f));
+            if (r > 0) box_rgba(src, dst, a.width, a.height, r);
+        }
         ok = paint_lens(src, dst, a.width, a.height, pad, radius, depth, density, settings);
         AndroidBitmap_unlockPixels(env, out);
     }

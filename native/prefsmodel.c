@@ -50,11 +50,18 @@ static int dp(int units, float density) { return (int)roundf(units * density); }
 struct prefs_layout prefs_layout(int width, int height, int horizontal_insets, int vertical_insets,
                                  float d, int pitch, int smallest_dp, int width_dp) {
     int w = width - horizontal_insets, h = height - vertical_insets;
+    // Two labelled, non-shifting items. Material splits the available
+    // pixels equally up to the active item cap, then distributes at most
+    // one spare pixel per item. The glass outline surrounds both items.
+    int border = 2 * dp(4, d);
+    int room = larger(0, w - border);
+    int items = 2 * smaller(room / 2, dp(168, d));
     int space = smaller(dp(458, d), larger(dp(176, d), h - dp(292, d)));
     float scale = width > 0 && height > 0
         ? fminf((width - dp(52, d)) / (float)width, space / (float)height) : 0;
     return (struct prefs_layout){
         .margin = larger(dp(16, d), (w - dp(640, d)) / 2),
+        .nav_width = larger(1, smaller(w, border + items + smaller(2, room - items))),
         .function_width = larger(dp(224, d), smaller(dp(640, d), w - dp(32, d)) - dp(42, d)),
         .preview_width = larger(1, (int)roundf(width * scale)),
         .preview_height = larger(1, (int)roundf(height * scale)),

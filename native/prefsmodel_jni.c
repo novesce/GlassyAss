@@ -37,7 +37,7 @@ JNIEXPORT void JNICALL HUB(measurePage)(JNIEnv *env, jclass cls, jintArray out, 
     (void)cls;
     struct prefs_layout p = prefs_layout(w, h, horizontal, vertical, density, pitch, smallest_dp, width_dp);
     jint data[] = {p.margin, p.function_width, p.preview_width, p.preview_height, p.pitch,
-                   p.short_edge, p.compact, p.pin_transition};
+                   p.short_edge, p.compact, p.pin_transition, p.nav_width};
     write_ints(env, out, data, sizeof data / sizeof *data);
 }
 

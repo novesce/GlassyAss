@@ -68,6 +68,7 @@ static void layouts(void) {
                 assert(p.function_width == fmax(rounded(224 * d),
                     fmin(rounded(640 * d), w - 23 - rounded(32 * d)) - rounded(42 * d)));
                 assert(p.short_edge == (w < h ? w : h));
+                assert(p.nav_width == fmin(w - 23, 2 * (rounded(168 * d) + rounded(4 * d) + 1)));
                 assert(p.compact == (w <= h));
                 assert(p.pin_transition == (h - 87 >= rounded(440 * d)));
                 assert(p.pitch == rounded(86 * d));
@@ -80,6 +81,7 @@ static void layouts(void) {
     assert(!p.compact && !p.pin_transition);
     p = prefs_layout(0, 0, 0, 0, 1, 0, 0, 0);
     assert(p.preview_width == 1 && p.preview_height == 1);
+    assert(p.nav_width == 1);
 }
 
 static void grids(void) {

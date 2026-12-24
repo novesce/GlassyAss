@@ -3,6 +3,8 @@
 *.idsig
 *.jks
 *.keystore
+*.pass
+*.p12
 *.class
 *.dex
 *.so

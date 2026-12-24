@@ -32,6 +32,7 @@ final class GlassPane extends GradientDrawable
     private volatile int request;
     private float round;
     private boolean queued, recording, blurContainer;
+    private boolean navigation, inFlight, pending;
     private int panelScrim;
     private void cancelSample() {
         request++;
@@ -61,6 +62,11 @@ final class GlassPane extends GradientDrawable
     }
     static GradientDrawable overContent(Home h, View view, View behind, int color, float r) {
         return new GlassPane(h, view, behind, color, r, .2f);
+    }
+    static GlassPane navigation(Home h, View view, View behind, int color, float r) {
+        GlassPane pane = new GlassPane(h, view, behind, color, r, .2f);
+        pane.navigation = true;
+        return pane;
     }
     private GlassPane(Home h, View v, View source, int color, float r, float depth) {
         this.h = h;
@@ -96,6 +102,7 @@ final class GlassPane extends GradientDrawable
             v.getViewTreeObserver().removeOnScrollChangedListener(this);
         v.removeCallbacks(this);
         queued = false;
+        pending = false;
         cancelSample();
     }
     static void reposition(View v) {
@@ -124,9 +131,23 @@ final class GlassPane extends GradientDrawable
         schedule(64);
     }
     private void schedule(int delay) {
+        if (navigation && inFlight) {
+            pending = true;
+            return;
+        }
         if (!queued && owner.isAttachedToWindow()) {
             queued = true;
-            owner.postDelayed(this, delay);
+            if (navigation) owner.postOnAnimation(this);
+            else owner.postDelayed(this, delay);
+        }
+    }
+    // Only one live sample at a time. Publish it before taking the newest
+    // viewport so a continuous fling cannot starve the glass renderer.
+    private void finished() {
+        inFlight = false;
+        if (pending) {
+            pending = false;
+            schedule(0);
         }
     }
     @Override
@@ -236,11 +257,12 @@ final class GlassPane extends GradientDrawable
             }
         }
         Bitmap sampled = content;
+        inFlight = navigation;
         try {
             h.optics.execute(() -> {
-                if (serial != request || gen != screen.generation)
-                    return;
                 try {
+                    if (serial != request || gen != screen.generation)
+                        return;
                     Bitmap bg = sampled;
                     if (bg == null) {
                         if (wallpaper == null)
@@ -262,9 +284,12 @@ final class GlassPane extends GradientDrawable
                     Bitmap done = frost ? bg : Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
                     if (serial != request || gen != screen.generation)
                         return;
-                    if (!frost && !Home.lens(bg, done, pad, k * radius, depth, density, style))
+                    float backing = navigation && style[0] != GlassOptions.LAUNCHER ? 15 * k : 0;
+                    if (!frost && !Home.lens(bg, done, pad, k * radius, depth, density, style, backing))
                         return;
-                    if (source != null && style[0] != GlassOptions.LAUNCHER)
+                    // The navigation lens already diffuses the backdrop in
+                    // native code. Preserve its refraction and specular edge.
+                    if (source != null && !navigation && style[0] != GlassOptions.LAUNCHER)
                         Home.blurPanel(done);
                     if (serial != request || gen != screen.generation)
                         return;
@@ -276,9 +301,12 @@ final class GlassPane extends GradientDrawable
                         apply(done, pad, ww, hh, style[13]);
                     });
                 } catch (OutOfMemoryError ignored) { /* Rounded tint remains usable. */
+                } finally {
+                    if (navigation) h.ui.post(this::finished);
                 }
             });
-        } catch (RejectedExecutionException ignored) { /* Home was destroyed. */
+        } catch (RejectedExecutionException ignored) {
+            inFlight = false;
         }
     }
 

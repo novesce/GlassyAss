@@ -37,7 +37,15 @@ if [[ -n "${GLASSYASS_ICON_APK:-}" && -n "${GLASSYASS_SETTINGS_ART:-}" ]]; then
   "$tools/aapt2" compile --dir "$art" -o "$art/icons.zip"
   extra+=("$art/icons.zip")
 fi
-"$tools/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest AndroidManifest.xml --java "$out/gen" "$out/res.zip" "${extra[@]}"
+# Archives have no .git directory. CI passes the full-history count of each
+# revision, so a descendant always has a higher code and reruns are stable.
+code=${GLASSYASS_VERSION_CODE:-10000}
+if [[ -z ${GLASSYASS_VERSION_CODE:-} && -e .git ]]; then
+  code=$((10000 + $(git rev-list --count HEAD)))
+fi
+[[ $code =~ ^[1-9][0-9]{4,9}$ && $code -le 2100000000 ]] || { echo "Invalid Android version code" >&2; exit 1; }
+"$tools/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest AndroidManifest.xml \
+  --replace-version --version-code "$code" --java "$out/gen" "$out/res.zip" "${extra[@]}"
 find "$out/classes" -type f -name '*.class' -delete
 find "$out/jni" -name 'org_glassyass_launcher_*.h' -delete
 javac -h "$out/jni" -encoding UTF-8 -source 11 -target 11 -Xlint:-options -classpath "$jar" -d "$out/classes" $(find src "$out/gen" -name '*.java' | LC_ALL=C sort)
@@ -54,7 +62,7 @@ for abi in "${abis[@]}"; do
     cpu=(-march=armv8-a -ffixed-x18 -mno-outline-atomics)
   elif [[ $abi == armeabi-v7a ]]; then
     target=arm-linux-androideabi
-    prefix=arm-none-eabi-
+    prefix=${GLASSYASS_ARMV7_PREFIX:-arm-none-eabi-}
     cpu=(-march=armv7-a -mthumb -mabi=aapcs-linux -mfloat-abi=softfp -mfpu=vfpv3-d16 -fno-short-enums)
   else
     target=x86_64-linux-android
@@ -64,28 +72,42 @@ for abi in "${abis[@]}"; do
   cc="${prefix}gcc"
   lib="$sysroot/usr/lib/$target/$api"
   crt="$lib"
+  stubs="$lib"
+  if [[ ${GLASSYASS_STRIP_STUB_DEBUG:-0} == 1 ]]; then
+    # Azure's cross BFD lacks zstd. Strip only debug data from private
+    # copies of the NDK link stubs. Never edit the SDK or ship these stubs.
+    stubs="$out/stubs/$abi"
+    mkdir -p "$stubs"
+    for stub in libjnigraphics.so libm.so libc.so; do
+      "$sysroot/../bin/llvm-objcopy" --strip-debug "$lib/$stub" "$stubs/$stub"
+    done
+  fi
   mkdir -p "$out/lib/$abi"
   so="$out/lib/$abi/libglassyass.so"
   command -v "$cc" >/dev/null || { echo "Missing $cc. See README.md."; exit 1; }
   echo "$abi Android API $api using $cc $("$cc" -dumpfullversion)"
   if [[ $abi == armeabi-v7a ]]; then
-    # The bare-metal linker ignores -z relro. Use GNU ld's 32-bit Linux
-    # emulation through the ARM GCC driver so its LTO plugin stays active.
+    # Azure Linux ships a Linux ARM linker. Local bare-metal toolchains
+    # need the 32-bit emulation from AArch64 ld to honor -z relro.
     crt="$out/armv7"
     mkdir -p "$crt"
-    ln -sfnT "$(command -v aarch64-linux-gnu-ld)" "$crt/ld"
-    # Only integer division and numeric conversions come from the matching
-    # static libgcc. Its short-enum default cannot cross these interfaces.
-    runtime=("$("$cc" "${cpu[@]}" -print-libgcc-file-name)")
-    linker=(-B"$crt/" -Wl,-m,armelf_linux_eabi,--fix-cortex-a8,--exclude-libs,libgcc.a,--no-enum-size-warning)
+    if [[ $prefix == arm-none-eabi- ]]; then
+      ln -sfnT "$(command -v aarch64-linux-gnu-ld)" "$crt/ld"
+      linker+=(-B"$crt/")
+    fi
+    # Azure's ARM libgcc is hard-float only. CI supplies GCC's softfp
+    # multilib instead. Only arithmetic helpers are linked from it.
+    runtime=("${GLASSYASS_ARMV7_LIBGCC:-$("$cc" "${cpu[@]}" -print-libgcc-file-name)}")
+    [[ -s ${runtime[0]} ]]
+    linker+=(-Wl,-m,armelf_linux_eabi,--fix-cortex-a8,--exclude-libs,libgcc.a,--no-enum-size-warning)
     # r29 tags both CRT objects as NEON. Check that their code is entirely
     # scalar before letting GCC's objects specify the actual FP requirements.
     for obj in crtbegin_so.o crtend_so.o; do
-      arm-none-eabi-objdump -d --no-show-raw-insn "$lib/$obj" |
+      "${prefix}objdump" -d --no-show-raw-insn "$lib/$obj" |
         awk '/^[[:space:]]*[[:xdigit:]]+:/ && $2 !~ /^(push|pop|popeq|mov|ldr|add|cmp|b|bx|\.word)$/ {
           print "Unexpected ARM CRT instruction:", $0 > "/dev/stderr"; exit 1
         }'
-      arm-none-eabi-objcopy -R .ARM.attributes "$lib/$obj" "$crt/$obj"
+      "${prefix}objcopy" -R .ARM.attributes "$lib/$obj" "$crt/$obj"
     done
   fi
   "$cc" "${cpu[@]}" -std=c11 "${optimize[@]}" -fPIC -shared "${linker[@]}" \
@@ -97,7 +119,7 @@ for abi in "${abis[@]}"; do
     -Werror=implicit-function-declaration "$crt/crtbegin_so.o" "${sources[@]}" "${runtime[@]}" \
     -Wl,-soname,libglassyass.so,--gc-sections,-z,relro,-z,now,-z,noexecstack,-z,text,--no-undefined,--hash-style=both \
     -Wl,-z,max-page-size=16384,-z,common-page-size=16384 \
-    "$lib/libjnigraphics.so" "$lib/libm.so" "$lib/libc.so" "$crt/crtend_so.o" -o "$so"
+    "$stubs/libjnigraphics.so" "$stubs/libm.so" "$stubs/libc.so" "$crt/crtend_so.o" -o "$so"
   "${prefix}strip" --strip-unneeded "$so"
 done
 python3 tests/check_native.py "$out/lib" "$out/jni"

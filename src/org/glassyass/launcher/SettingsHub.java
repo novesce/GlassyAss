@@ -3,6 +3,7 @@ package org.glassyass.launcher;
 import android.app.Dialog;
 import android.app.role.RoleManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.app.TimePickerDialog;
@@ -35,8 +36,8 @@ final class SettingsHub {
         TRACK_ON = 10, TRACK_OFF = 11, DETAIL = 12, BADGE = 13, PREVIEW = 14, TABS = 15,
         TAB = 16, MANUAL_MODE = 17;
     private static final int MARGIN = 0, FUNCTION_WIDTH = 1, GRID_WIDTH = 2, GRID_HEIGHT = 3,
-        PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7;
-    private final int[] theme = new int[18], layout = new int[8];
+        PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7, NAV_WIDTH = 8;
+    private final int[] theme = new int[18], layout = new int[9];
     private static native boolean resolveMode(int mode, boolean systemDark, int now, int light,
         int night, int[] theme);
     private static native int scheduleTime(int hour, int minute, int other);
@@ -180,24 +181,29 @@ final class SettingsHub {
     private void navigation(LinearLayout content, ScrollView scroll) {
         FrameLayout frame = new FrameLayout(h);
         content.addView(frame, -1, -1);
-        frame.addView(scroll, -1, -1);
+        // Capture the whole viewport, including the list's scroll transform
+        // and toolbar fades. The lens itself must never be in its own input.
+        FrameLayout backdrop = new FrameLayout(h);
+        backdrop.setBackgroundColor(background);
+        frame.addView(backdrop, -1, -1);
+        backdrop.addView(scroll, -1, -1);
         View shade = new View(h);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[] {background, theme[FADE]}));
-        frame.addView(shade, -1, dp(44));
+        backdrop.addView(shade, -1, dp(44));
         TextView compact = text(functionsSelected ? "Functions" : "Settings", 14, true);
         compact.setGravity(Gravity.CENTER);
         compact.setAlpha(0);
         compact.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        frame.addView(compact, -1, dp(44));
+        backdrop.addView(compact, -1, dp(44));
         View fade = new View(h);
         fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[] {theme[FADE], background}));
-        frame.addView(fade, new FrameLayout.LayoutParams(-1, dp(56), Gravity.BOTTOM));
+        backdrop.addView(fade, new FrameLayout.LayoutParams(-1, dp(56), Gravity.BOTTOM));
 
         LinearLayout nav = new LinearLayout(h);
         int pad = dp(4), height = dp(56) + 2 * pad;
-        FrameLayout.LayoutParams dock = new FrameLayout.LayoutParams(dp(219) + 2 * pad, height,
+        FrameLayout.LayoutParams dock = new FrameLayout.LayoutParams(layout[NAV_WIDTH], height,
             Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         dock.bottomMargin = dp(16);
         nav.setPadding(pad, pad, pad, pad);
@@ -205,7 +211,7 @@ final class SettingsHub {
         nav.setClickable(true);
         int tint = theme[TINT];
         boolean glass = h.glass.enabled && h.prefs.getBoolean("blur", true) && h.glass.controls();
-        GradientDrawable pane = glass ? GlassPane.overContent(h, nav, scroll, tint, height / 2f)
+        GradientDrawable pane = glass ? GlassPane.navigation(h, nav, backdrop, tint, height / 2f)
                                       : h.rounded(theme[PANE], 32);
         pane.setStroke(Math.max(1, dp(.5f)), theme[STROKE]);
         nav.setBackground(pane);
@@ -270,6 +276,9 @@ final class SettingsHub {
                                 sign = -sign;
                             entering.setTranslationX(sign * scroll.getWidth());
                             entering.animate().translationX(0).setDuration(300)
+                                .setUpdateListener(a -> {
+                                    if (pane instanceof GlassPane) ((GlassPane) pane).onScrollChanged();
+                                })
                                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
                         }
                         if (pane instanceof GlassPane)
@@ -363,7 +372,14 @@ final class SettingsHub {
     }
 
     private View tab(String label, boolean settings) {
-        LinearLayout button = h.column();
+        TextView caption = text(label, 12, false);
+        LinearLayout button = new LinearLayout(h) {
+            @Override public void setSelected(boolean selected) {
+                super.setSelected(selected);
+                caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, selected ? 14 : 12);
+            }
+        };
+        button.setOrientation(LinearLayout.VERTICAL);
         button.setGravity(Gravity.CENTER);
         button.setFocusable(true);
         button.setContentDescription(label);
@@ -372,7 +388,18 @@ final class SettingsHub {
             h.rounded(theme[SELECTED], 28));
         pill.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
         button.setBackground(pill);
-        View icon = new View(h) {
+        ColorStateList colors = new ColorStateList(new int[][] {{android.R.attr.state_selected}, {}},
+            new int[] {0xff007aff, ink});
+        int local = h.getResources().getIdentifier(settings ? "local_ic_settings_nav" : "local_ic_function_nav",
+            "drawable", h.getPackageName());
+        View icon;
+        if (local != 0) {
+            ImageView image = new ImageView(h);
+            image.setImageResource(local);
+            image.setImageTintList(colors);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            icon = image;
+        } else icon = new View(h) {
             final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             final Path layers = new Path();
             @Override protected void onDraw(Canvas c) {
@@ -406,11 +433,15 @@ final class SettingsHub {
             }
         };
         button.addView(icon, dp(24), dp(24));
-        TextView text = text(label, 12, false);
-        text.setTextColor(new ColorStateList(new int[][] {{android.R.attr.state_selected}, {}},
-            new int[] {0xff007aff, ink}));
-        text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        button.addView(text);
+        caption.setGravity(Gravity.CENTER);
+        caption.setIncludeFontPadding(false);
+        caption.setSingleLine();
+        caption.setTextColor(colors);
+        caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        // Keep a common baseline area so selection never displaces the icons.
+        LinearLayout.LayoutParams labelBox = new LinearLayout.LayoutParams(-1, dp(18));
+        labelBox.topMargin = dp(1);
+        button.addView(caption, labelBox);
         return button;
     }
     private void section(String title) {
@@ -601,6 +632,8 @@ final class SettingsHub {
         item("App Lock", "ic_hidden_apps_settings", h.guard::panel);
         item("Liquid Ass", "ic_appearance", h.glass::panel);
         section("Launcher");
+        item(Updates.state(h).getInt("ready", 0) > 0 ? "Launcher updates · Ready" : "Launcher updates",
+            "ic_force_reload_settings", this::updates);
         item("App Animations", "ic_app_animation_settings", this::animations);
         item("Force Reload", "ic_force_reload_settings", () -> {
             h.close();
@@ -617,6 +650,42 @@ final class SettingsHub {
         foot.setTextColor(muted);
         foot.setPadding(0, dp(24), 0, 0);
         stack.addView(foot);
+    }
+    private void updates() {
+        open("Launcher updates", false);
+        if (!Updates.official(h)) {
+            note("Local build. Update with an APK signed by the same key to keep your layout. "
+                + "GitHub releases use a separate key.");
+            return;
+        }
+        section("GitHub releases");
+        Switch auto = option("Automatic updates", Updates.AUTO, h.prefs.getBoolean(Updates.AUTO, true));
+        auto.setOnCheckedChangeListener((v, on) -> {
+            h.prefs.edit().putBoolean(Updates.AUTO, on).apply();
+            Updates.schedule(h);
+        });
+        note("Checks hourly when idle on an unmetered network with enough battery. "
+            + "Android may ask you to approve installation.");
+        section(null);
+        item("Check now", null, () -> Updates.checkNow(h));
+        SharedPreferences state = Updates.state(h);
+        item("Install update", null, () -> Updates.installNow(h));
+        View install = block.getChildAt(block.getChildCount() - 1);
+        TextView status = note("");
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            final SharedPreferences.OnSharedPreferenceChangeListener changed = (p, key) -> {
+                status.setText(p.getString("status", "Check now to download the latest build."));
+                install.setVisibility(p.getInt("ready", 0) > 0 ? View.VISIBLE : View.GONE);
+            };
+            public void onViewAttachedToWindow(View v) {
+                state.registerOnSharedPreferenceChangeListener(changed);
+                changed.onSharedPreferenceChanged(state, null);
+            }
+            public void onViewDetachedFromWindow(View v) {
+                state.unregisterOnSharedPreferenceChangeListener(changed);
+            }
+        });
     }
     private void choose(boolean icons) {
         open(icons ? "Change App Icon" : "Change App Name", false);
@@ -771,11 +840,12 @@ final class SettingsHub {
         section("GlassyAss");
         option("Add new apps to Home", "add", h.prefs.getBoolean("add", true));
     }
-    private void note(String message) {
+    private TextView note(String message) {
         TextView detail = text(message, 14, false);
         detail.setTextColor(muted);
         detail.setPadding(dp(12), dp(8), dp(12), 0);
         stack.addView(detail, -1, -2);
+        return detail;
     }
 
     // Both pickers use two 112:200 cards with the whole column tappable.

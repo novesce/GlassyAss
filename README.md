@@ -1,6 +1,6 @@
 # GlassyAss
 
-[![Android on CachyOS](https://github.com/novesce/GlassyAss/actions/workflows/android.yml/badge.svg)](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
+[![Android on Azure Linux](https://github.com/novesce/GlassyAss/actions/workflows/android.yml/badge.svg)](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
 
 An Android home screen with a C11 layout, gesture and glass engine. It targets
 Android 8 or newer on ARMv7, ARM64 and x86-64. The launcher package is
@@ -282,21 +282,47 @@ dependency. Desktop timings do not measure phone latency or battery life.
 
 Download the [latest standard APK](https://github.com/novesce/GlassyAss/releases/latest/download/GlassyAss.apk)
 or find a specific build and SHA-256 checksum in [Releases](https://github.com/novesce/GlassyAss/releases).
-[Android on CachyOS](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
+[Android on Azure Linux](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
 tests and builds each pushed commit in an offline container. Each passing
 revision gets its own release, including commits pushed together. Reruns
 preserve the published files.
 
-The [CachyOS container](https://github.com/CachyOS/docker) uses the
-[Zen 4 repositories](https://wiki.cachyos.org/features/optimized_repos/)
-on compatible runners. The check includes AMD SSE4a because an Intel
-runner can support x86-64-v4 and still lack instructions used by Zen 4
-packages. Other hosts use CachyOS v4 or portable CachyOS. In every case
-GCC tunes host tests for Zen 4. The APK targets Android CPUs independently.
+The compiler image tracks the newest stable numeric [Azure Linux core
+tag](https://mcr.microsoft.com/v2/azurelinux/core/tags/list). Microsoft
+does not publish a literal `:latest` tag for this image. Each run pulls
+the rolling image, installs the production GCC packages and records their
+versions. The two ARM cross compilers come from Azure Linux builddeps.
+Their compiler identification can say Red Hat Cross. The host GCC is
+used for x86-64. Host test tuning never changes the minimum phone CPU.
 
-CI generates a temporary debug key per build. Android requires matching
-signatures for in-place upgrades. Build locally with a consistent key if you
-plan to update the app while keeping your layout.
+### GlassyAss 1.0 Beta updates
+
+Install the **standard APK from Releases** for automatic updates.
+Every passing main revision gets a signed APK, its SHA-256 checksum and
+an `update.json` manifest. Only the main tip becomes Latest. The build
+number is 10000 plus the revision's full Git history count, so each new
+descendant can upgrade its ancestors. An isolated signing job uses the
+main-only `android-release` GitHub environment. The public certificate
+SHA-256 fingerprint is
+`f03e71488ba5bf47dce383cc83566446106a219356e06b1e87af3c93344bbc26`.
+
+**Settings → Launcher updates** lets you turn automatic updates off, check
+immediately or install a downloaded update. Android schedules hourly checks
+when idle on an unmetered network with enough battery. Checks can be delayed
+and skip intermediate builds. GlassyAss contacts GitHub for the latest
+manifest and downloads a newer APK from its commit-specific release. It
+checks the file size, checksum, application ID, increasing version and
+release certificate before asking Android to install it.
+
+Allow installation from GlassyAss in Android settings when prompted, then
+tap **Install update** again. Android 12 and later can allow unattended
+self-updates. If approval is needed, confirm in the system installer.
+The launcher does not enable this permission for you.
+
+Branch previews, debug builds, local icon builds and pre-beta test APKs
+have separate signatures. They cannot upgrade to the public beta in place.
+Keep using the same local key for private updates. Uninstalling the launcher
+erases its saved layout. Never upload private artwork or signing credentials.
 
 ## Build and tests
 
@@ -305,9 +331,12 @@ platform 36, Android Build Tools 35.0.1 or compatible and Android NDK r29.
 Install GCC and GNU binutils for x86-64, AArch64 and ARMv7. On CachyOS the
 packages are `gcc`, `binutils`, `aarch64-linux-gnu-gcc`,
 `aarch64-linux-gnu-binutils`, `arm-none-eabi-gcc` and `arm-none-eabi-binutils`.
-GCC 16 builds the launcher with link-time optimization. ARMv7 uses Thumb,
-softfp and VFPv3-D16. The AArch64 GNU linker also supplies the 32-bit
-`armelf_linux_eabi` emulation. The build checks both ARMv7 startup objects
+GCC 15 and 16 build the launcher with link-time optimization. ARMv7 uses Thumb,
+softfp and VFPv3-D16. Local bare-metal builds use the AArch64 GNU
+linker's 32-bit `armelf_linux_eabi` emulation. Azure Linux uses ARM GNU ld
+and a checksum-pinned softfp GCC arithmetic archive because the distribution
+ships hard-float libgcc. Its cross linker needs the NDK link stubs without
+zstd debug sections, so the build strips debug data from temporary copies. The build checks both ARMv7 startup objects
 for scalar instructions before removing their NEON tags.
 The NDK supplies Android headers, API 26 system library stubs and startup
 objects. Its prebuilt startup objects retain Google's compiler metadata.

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-name: Android on CachyOS
+name: Android on Azure Linux
 
 on:
   push:
@@ -64,43 +64,15 @@ jobs:
             done
           done
 
-      - name: Build the CachyOS toolchain for the runner CPU
+      - name: Build with the latest stable Azure Linux
         run: |
           set -euo pipefail
-          # x86-64-v4 alone is insufficient. The Zen 4 packages can use
-          # AMD SSE4a instructions (e.g. INSERTQ) even on the compiler path.
-          host=portable
-          image=cachyos
-          grep -m1 'model name' /proc/cpuinfo
-          if /lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v4 (supported'; then
-            image=cachyos-v4
-            host=v4
-            if grep -qw sse4a /proc/cpuinfo && grep -Eqw 'avx512_?vbmi2' /proc/cpuinfo; then
-              host=znver4
-            fi
-          fi
-          if [[ $host != znver4 ]]; then
-            echo "::warning::Runner lacks Zen 4 instructions. Using $image with Zen 4 tuning in GCC host tests."
-          fi
-          echo "CachyOS host profile $host" >> "$GITHUB_STEP_SUMMARY"
-          docker build --pull --build-arg "IMAGE=$image" --build-arg "HOST=$host" --tag glassyass-ci - <<'DOCKERFILE'
-          ARG IMAGE=cachyos
-          FROM docker.io/cachyos/${IMAGE}:latest
-          ARG HOST
-          RUN if [ "$HOST" = znver4 ]; then \
-                sed -i '/^\[cachyos.*-v4\]$/s/-v4\]/-znver4]/' /etc/pacman.conf && \
-                test "$(grep -c -- '-znver4\]' /etc/pacman.conf)" = 3 || exit 1; \
-              fi
-          RUN pacman -Syu --noconfirm base-devel gcc aarch64-linux-gnu-gcc aarch64-linux-gnu-binutils \
-                arm-none-eabi-gcc arm-none-eabi-binutils jdk17-openjdk python tar && \
-              pacman -Sl | grep -E '^[^ ]+ (aarch64-linux-gnu-|arm-none-eabi-)?gcc ' && \
-              pacman -Q gcc aarch64-linux-gnu-gcc arm-none-eabi-gcc arm-none-eabi-binutils
-          ENV GLASSYASS_HOST_TUNE=znver4
-          ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk
-          ENV PATH="$JAVA_HOME/bin:$PATH" LANG=C.UTF-8
-          RUN gcc --version && aarch64-linux-gnu-gcc --version && arm-none-eabi-gcc --version && \
-              aarch64-linux-gnu-ld -V | grep -w armelf_linux_eabi && javac -version && python3 --version
-          DOCKERFILE
+          # Microsoft publishes rolling major tags, but no literal :latest.
+          major=$(curl -fsSL --retry 4 https://mcr.microsoft.com/v2/azurelinux/core/tags/list |
+            jq -er '[.tags[] | select(test("^[1-9][0-9]*$")) | tonumber] | max')
+          [[ $major =~ ^[1-9][0-9]*$ ]]
+          docker build --pull --build-arg "AZURE_MAJOR=$major" --tag glassyass-ci - <.github/ci/azure.Dockerfile
+          echo "Azure Linux core:$major" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Test and build each revision offline
         id: compile
@@ -120,6 +92,7 @@ jobs:
               --user "$(id -u):$(id -g)" --workdir /tmp --env HOME=/tmp/home \
               --mount "type=bind,src=$ANDROID_HOME,dst=/sdk,readonly" \
               --mount "type=bind,src=$out,dst=/export" \
+              --env "GLASSYASS_VERSION_CODE=$((10000 + $(git rev-list --count "$sha")))" \
               --env ANDROID_HOME=/sdk --env ANDROID_SDK_ROOT=/sdk \
               --env "ANDROID_JAR=/sdk/platforms/$PLATFORM/android.jar" \
               --env "ANDROID_BUILD_TOOLS=/sdk/build-tools/$BUILD_TOOLS" \
@@ -132,6 +105,11 @@ jobs:
                 status=0
                 bash test.sh || status=1
                 bash test.sh --sanitize || status=1
+                if [[ -f tests/UpdateFeedTest.java ]]; then
+                  mkdir -p build/feed-test
+                  javac -d build/feed-test src/org/glassyass/launcher/UpdateFeed.java tests/UpdateFeedTest.java &&
+                    java -ea -cp build/feed-test org.glassyass.launcher.UpdateFeedTest || status=1
+                fi
                 bash build.sh || status=1
                 (( status == 0 )) || exit 1
                 install -m 0644 build/GlassyAss.apk /export/GlassyAss.apk
@@ -160,19 +138,86 @@ jobs:
             ${{ runner.temp }}/public-apks/*/GlassyAss.apk
             ${{ runner.temp }}/public-apks/*/GlassyAss.apk.sha256
 
+  sign:
+    name: Sign main APKs
+    needs: [plan, apk]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.plan.result == 'success' }}
+    environment: android-release
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      # No checkout or project code in this job. Only main may use this
+      # environment. The key is passed to the signing step alone.
+      - name: Fetch passing APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh run download "$GITHUB_RUN_ID" --pattern 'GlassyAss-*' --dir artifacts
+      - name: Sign, verify and build the update feed
+        env:
+          STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PLAN: ${{ needs.plan.outputs.matrix }}
+          BUILD_RESULT: ${{ needs.apk.result }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keys=$(mktemp -d "$RUNNER_TEMP/sign.XXXXXXXX")
+          trap 'rm -rf -- "$keys"' EXIT
+          printf %s "$STORE" | base64 --decode > "$keys/key.p12"
+          printf %s "$PASSWORD" > "$keys/pass"
+          unset STORE PASSWORD
+          pin=f03e71488ba5bf47dce383cc83566446106a219356e06b1e87af3c93344bbc26
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | sort -V | tail -1)
+          mapfile -t revisions < <(jq -r '.include[].revisions | split(" ")[]' <<< "$PLAN")
+          for sha in "${revisions[@]}"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            dir=$(find artifacts -type d -name "$sha" -print -quit)
+            if [[ -z "$dir" && "$BUILD_RESULT" != success ]]; then continue; fi
+            test -n "$dir"
+            (cd "$dir" && sha256sum GlassyAss.apk | cmp - GlassyAss.apk.sha256)
+            apk="$dir/GlassyAss.apk"
+            badging=$("$tools/aapt2" dump badging "$apk")
+            version=$(sed -n "1s/^package: name='org.glassyass.launcher' versionCode='\\([0-9]*\\)'.*/\\1/p" <<< "$badging")
+            [[ "$version" =~ ^[1-9][0-9]{4,9}$ && $version -le 2100000000 ]]
+            dest="$RUNNER_TEMP/signed/$sha"
+            mkdir -p "$dest"
+            "$tools/apksigner" sign --ks "$keys/key.p12" --ks-key-alias glassyass \
+              --ks-pass file:"$keys/pass" --v4-signing-enabled false \
+              --out "$dest/GlassyAss.apk" "$apk"
+            (
+              cd "$dest"
+              "$tools/zipalign" -c -P 16 4 GlassyAss.apk
+              "$tools/apksigner" verify --print-certs GlassyAss.apk | grep -Fx "Signer #1 certificate SHA-256 digest: $pin"
+              sha256sum GlassyAss.apk > GlassyAss.apk.sha256
+              jq -n --arg commit "$sha" --argjson versionCode "$version" \
+                --arg sha256 "$(cut -d' ' -f1 GlassyAss.apk.sha256)" --argjson size "$(stat -c%s GlassyAss.apk)" \
+                '{commit:$commit, versionCode:$versionCode, sha256:$sha256, size:$size}' > update.json
+            )
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-apks
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ runner.temp }}/signed/
+
   release:
     name: Publish verified APKs
-    needs: [plan, apk]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    needs: [plan, apk, sign]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+          (github.ref != 'refs/heads/main' || needs.sign.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
       contents: write
     concurrency:
-      group: publish-${{ github.sha }}
+      group: publish-${{ github.ref }}-${{ github.sha }}
       cancel-in-progress: false
     steps:
-      # No checkout, APK execution, or build scripts in the write-enabled job.
       - name: Publish one release per successful revision
         env:
           GH_TOKEN: ${{ github.token }}
@@ -181,14 +226,11 @@ jobs:
           BUILD_RESULT: ${{ needs.apk.result }}
         run: |
           set -euo pipefail
-          if [[ "$BUILD_RESULT" != success ]]; then
-            count=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts" --jq .total_count)
-            if [[ "$count" == 0 ]]; then
-              echo "::warning::No passing APKs to publish"
-              exit 0
-            fi
+          if [[ $GITHUB_REF == refs/heads/main ]]; then
+            gh run download "$GITHUB_RUN_ID" --name signed-apks --dir artifacts
+          else
+            gh run download "$GITHUB_RUN_ID" --pattern 'GlassyAss-*' --dir artifacts
           fi
-          gh run download "$GITHUB_RUN_ID" --pattern 'GlassyAss-*' --dir artifacts
           mapfile -t revisions < <(jq -r '.include[].revisions | split(" ")[]' <<< "$PLAN")
           (( ${#revisions[@]} > 0 ))
           for sha in "${revisions[@]}"; do
@@ -199,28 +241,34 @@ jobs:
               continue
             fi
             test -n "$dir"
-            (cd "$dir" && test -s GlassyAss.apk && sha256sum GlassyAss.apk | cmp - GlassyAss.apk.sha256)
-            tag="commit-$sha"
-            # A rerun must never replace a published APK with a different signature.
+            (cd "$dir" && sha256sum GlassyAss.apk | cmp - GlassyAss.apk.sha256)
+            files=("$dir/GlassyAss.apk" "$dir/GlassyAss.apk.sha256")
+            latest=false
+            flags=()
+            if [[ $GITHUB_REF == refs/heads/main ]]; then
+              tag="commit-$sha"
+              version=$(jq -er '.versionCode' "$dir/update.json")
+              [[ $(jq -r .commit "$dir/update.json") == "$sha" ]]
+              [[ $(jq -r .sha256 "$dir/update.json") == "$(cut -d' ' -f1 "$dir/GlassyAss.apk.sha256")" ]]
+              files+=("$dir/update.json")
+              title="GlassyAss 1.0 Beta · build $version"
+              note="Signed for in-place updates from earlier official beta builds. See Settings → Launcher updates. Local builds and pre-beta test APKs use different keys. Uninstalling them erases launcher data."
+              if [[ "$sha" == "$GITHUB_SHA" && "$sha" == "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" ]]; then
+                latest=true
+              fi
+            else
+              tag="preview-$sha"
+              title="GlassyAss preview · ${sha:0:12}"
+              note="Temporary signature for testing. Automatic updates are unavailable."
+              flags+=(--prerelease)
+            fi
             if gh release view "$tag" --json assets --jq '.assets[].name' >assets.txt 2>/dev/null; then
-              grep -Fx GlassyAss.apk assets.txt
-              grep -Fx GlassyAss.apk.sha256 assets.txt
+              for file in "${files[@]}"; do grep -Fx "${file##*/}" assets.txt; done
               continue
             fi
-            latest=false
-            if [[ "$GITHUB_REF" == refs/heads/main && "$sha" == "$GITHUB_SHA" ]]; then
-              tip=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
-              [[ "$sha" != "$tip" ]] || latest=true
-            fi
             url="$GITHUB_SERVER_URL/$GH_REPO"
-            # A push can also contain revisions from before ARMv7 support.
-            abis="arm64-v8a and x86_64"
-            if unzip -Z1 "$dir/GlassyAss.apk" | grep -Fx 'lib/armeabi-v7a/libglassyass.so'; then
-              abis="arm64-v8a, armeabi-v7a and x86_64"
-            fi
-            gh release create "$tag" --target "$sha" --latest="$latest" \
-              --title "GlassyAss · ${sha:0:12}" \
-              --notes "Standard APK with GCC-built native libraries for $abis. [Source]($url/commit/$sha) · [CachyOS build]($url/actions/runs/$GITHUB_RUN_ID). This test build uses a temporary signature. In-place upgrades across CI builds are unavailable." \
-              "$dir/GlassyAss.apk" "$dir/GlassyAss.apk.sha256"
+            gh release create "$tag" --target "$sha" --latest="$latest" "${flags[@]}" \
+              --title "$title" --notes "$note [Source]($url/commit/$sha) · [Azure Linux build]($url/actions/runs/$GITHUB_RUN_ID)." \
+              "${files[@]}"
             echo "[Download ${sha:0:12}]($url/releases/download/$tag/GlassyAss.apk)" >> "$GITHUB_STEP_SUMMARY"
           done
