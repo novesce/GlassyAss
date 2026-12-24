@@ -2,9 +2,14 @@
 
 [![Android on Azure Linux](https://github.com/novesce/GlassyAss/actions/workflows/android.yml/badge.svg)](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
 
-An Android home screen with a C11 layout, gesture and glass engine. It targets
-Android 8 or newer on ARMv7, ARM64 and x86-64. The launcher package is
-`org.glassyass.launcher`. Open it as an app to try it. To make it Home, open
+An Android home screen with a C11 layout, gesture and glass engine.
+
+GlassyAss was inspired by **Super Launcher OS** and its approach to bringing
+an iOS-like experience to Android. Our goal is to explore that experience
+through open-source software, native C11 engineering, and efficient rendering.
+
+GlassyAss supports Android 8 or newer on ARMv7, ARM64 and x86-64. The package
+is `org.glassyass.launcher`. Open it as an app to try it. To make it Home, open
 the launcher settings tile and choose **Select Default Launcher**. Select
 **GlassyAss** and confirm in Android. If the device opens its own chooser,
 use **Settings → Apps → Default apps → Home app**. Press Home from another
