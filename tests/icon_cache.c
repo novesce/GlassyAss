@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "icon_cache.h"
+#include <assert.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+// Run from the project root. Exercise only a disposable directory in build/.
+static char directory[] = "build/icon-cache-test.XXXXXX";
+static int dir;
+static const struct icon_key a = {0, 8}, b = {42, 9}, newer = {42, 10};
+
+static struct icon_cache *start(unsigned edge) {
+    struct icon_cache *c = icon_cache_open(directory, edge, 123);
+    assert(c && icon_cache_edge(c) == edge);
+    return c;
+}
+
+static struct stat file_info(void) {
+    struct stat s;
+    assert(!fstatat(dir, ICON_CACHE_FILE, &s, AT_SYMLINK_NOFOLLOW));
+    assert(S_ISREG(s.st_mode) && !(s.st_mode & 077) && s.st_size <= ICON_CACHE_LIMIT);
+    return s;
+}
+
+static void reuse(void) {
+    uint8_t src[3][17], out[3][15];
+    for (unsigned i = 0; i < sizeof src; i++)
+        ((uint8_t *)src)[i] = i;
+    struct icon_cache *c = start(3);
+    assert(!icon_cache_get(c, a, out, 15));
+    assert(!icon_cache_put(c, a, NULL, 17));
+    assert(!icon_cache_put(c, a, src, 11));
+    assert(!icon_cache_get(c, a, out, SIZE_MAX));
+    assert(icon_cache_put(c, a, src, 17));
+    assert(icon_cache_put(c, b, src, 17));
+    assert(icon_cache_get(c, a, out, 15));
+    assert(faccessat(dir, ICON_CACHE_FILE, F_OK, 0) < 0);
+    assert(icon_cache_close(c));
+    struct stat first = file_info();
+    c = start(3);
+    memset(out, 0x55, sizeof out);
+    assert(icon_cache_get(c, a, out, 15));
+    for (int i = 0; i < 3; i++) {
+        assert(!memcmp(src[i], out[i], 12));
+        assert(out[i][12] == 0x55 && out[i][14] == 0x55);
+    }
+    assert(icon_cache_put(c, a, src, 17)); // identical pixels
+    assert(icon_cache_close(c));
+    assert(file_info().st_ino == first.st_ino);
+
+    struct icon_cache *reader = start(3);
+    c = start(3);
+    assert(!icon_cache_get(c, newer, out, 15));
+    src[1][0] = 203;
+    assert(icon_cache_put(c, newer, src, 17));
+    assert(!icon_cache_get(c, b, out, 15));
+    assert(icon_cache_get(c, newer, out, 15) && out[1][0] == 203);
+    assert(icon_cache_close(c));
+    assert(file_info().st_ino != first.st_ino && file_info().st_size == first.st_size);
+    assert(icon_cache_get(reader, b, out, 15) && out[1][0] == 17);
+    assert(icon_cache_close(reader));
+    c = start(3);
+    assert(icon_cache_get(c, a, out, 15) && out[1][0] == 17);
+    assert(icon_cache_get(c, newer, out, 15) && out[1][0] == 203);
+    assert(icon_cache_close(c));
+
+    c = start(2);
+    assert(!icon_cache_get(c, a, out, 15) && icon_cache_close(c));
+    c = icon_cache_open(directory, 3, 124);
+    assert(c && !icon_cache_get(c, a, out, 15) && icon_cache_close(c));
+}
+
+static void flip(off_t at) {
+    int fd = openat(dir, ICON_CACHE_FILE, O_RDWR);
+    uint8_t v;
+    assert(fd >= 0 && pread(fd, &v, 1, at) == 1);
+    v ^= 0x80;
+    assert(pwrite(fd, &v, 1, at) == 1);
+    close(fd);
+}
+
+static void corruption(void) {
+    uint8_t pixels[36] = {9};
+    flip(file_info().st_size - 1);
+    struct icon_cache *c = start(3);
+    assert(!icon_cache_get(c, newer, pixels, 12) && pixels[0] == 9);
+    assert(icon_cache_get(c, a, pixels, 12)); // isolate a damaged bitmap
+    assert(icon_cache_put(c, newer, pixels, 12) && icon_cache_close(c));
+    c = start(3);
+    assert(icon_cache_get(c, newer, pixels, 12) && icon_cache_close(c));
+
+    flip(33); // directory
+    c = start(3);
+    assert(!icon_cache_get(c, a, pixels, 12));
+    assert(icon_cache_put(c, a, pixels, 12) && icon_cache_close(c));
+    flip(0); // format
+    c = start(3);
+    assert(!icon_cache_get(c, a, pixels, 12) && icon_cache_close(c));
+    int fd = openat(dir, ICON_CACHE_FILE, O_WRONLY);
+    assert(fd >= 0 && !ftruncate(fd, 7));
+    c = start(3);
+    assert(!icon_cache_get(c, a, pixels, 12) && icon_cache_close(c));
+    assert(!ftruncate(fd, ICON_CACHE_LIMIT + 1));
+    close(fd);
+    c = start(3);
+    assert(!icon_cache_get(c, a, pixels, 12));
+    assert(icon_cache_put(c, a, pixels, 12) && icon_cache_close(c));
+}
+
+static void interrupted(void) {
+    uint8_t pixels[36] = {5};
+    struct stat before = file_info();
+    assert(!mkdirat(dir, ICON_CACHE_FILE ".tmp", 0700));
+    struct icon_cache *c = start(3);
+    assert(icon_cache_put(c, b, pixels, 12));
+    assert(!icon_cache_close(c)); // cannot create temporary file
+    assert(file_info().st_ino == before.st_ino);
+    assert(!unlinkat(dir, ICON_CACHE_FILE ".tmp", AT_REMOVEDIR));
+    int fd = openat(dir, ICON_CACHE_FILE ".tmp", O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(fd >= 0 && write(fd, "partial", 7) == 7);
+    close(fd);
+    c = start(3);
+    assert(icon_cache_get(c, a, pixels, 12));
+    assert(icon_cache_put(c, b, pixels, 12) && icon_cache_close(c));
+    assert(faccessat(dir, ICON_CACHE_FILE ".tmp", F_OK, 0) < 0);
+    assert(!renameat(dir, ICON_CACHE_FILE, dir, "saved"));
+    assert(!symlinkat("saved", dir, ICON_CACHE_FILE));
+    c = start(3);
+    assert(!icon_cache_get(c, a, pixels, 12));
+    assert(icon_cache_put(c, b, pixels, 12) && icon_cache_close(c));
+    assert(!unlinkat(dir, "saved", 0));
+}
+
+static void shortcuts(void) {
+    struct icon_cache *c = start(1);
+    uint32_t out = 0, app = 77;
+    struct icon_key activity = icon_cache_key(UINT64_MAX, 4, false);
+    struct icon_key shortcut = icon_cache_key(UINT64_MAX, 4, true);
+    assert(activity.activity != shortcut.activity);
+    assert(icon_cache_put(c, activity, &app, 4));
+    for (uint32_t i = 0; i < 8; i++)
+        assert(icon_cache_put(c, icon_cache_key(UINT64_MAX - i, 4, true), &i, 4));
+    assert(icon_cache_close(c));
+    struct stat first = file_info();
+    c = start(1);
+    assert(icon_cache_get(c, activity, &out, 4) && out == app);
+    for (uint32_t i = 0; i < 8; i++)
+        assert(icon_cache_get(c, icon_cache_key(UINT64_MAX - i, 4, true), &out, 4) && out == i);
+    struct icon_key restyled = icon_cache_key(UINT64_MAX, 5, true);
+    assert(!icon_cache_get(c, restyled, &out, 4));
+    uint32_t changed = 123;
+    assert(icon_cache_put(c, restyled, &changed, 4));
+    assert(icon_cache_close(c) && file_info().st_size == first.st_size);
+    c = start(1);
+    assert(!icon_cache_get(c, shortcut, &out, 4));
+    assert(icon_cache_get(c, restyled, &out, 4) && out == changed);
+    assert(icon_cache_get(c, activity, &out, 4) && out == app);
+    assert(icon_cache_close(c));
+    c = icon_cache_open(directory, 1, 124);
+    assert(c && !icon_cache_get(c, restyled, &out, 4) && icon_cache_close(c));
+    c = start(2);
+    assert(!icon_cache_get(c, restyled, &out, 4) && icon_cache_close(c));
+}
+
+static void bounded(void) {
+    struct icon_cache *c = start(1);
+    for (unsigned i = 0; i < ICON_CACHE_ENTRIES; i++)
+        assert(icon_cache_put(c, (struct icon_key){i, 1}, &i, 4));
+    unsigned out = 0;
+    assert(!icon_cache_put(c, (struct icon_key){ICON_CACHE_ENTRIES, 1}, &out, 4));
+    assert(icon_cache_close(c));
+    c = start(1);
+    for (unsigned i = 0; i < ICON_CACHE_ENTRIES; i += 2)
+        assert(icon_cache_get(c, (struct icon_key){i, 1}, &out, 4) && out == i);
+    for (unsigned i = 1; i < ICON_CACHE_ENTRIES; i += 2)
+        assert(icon_cache_put(c, (struct icon_key){i + ICON_CACHE_ENTRIES, 2}, &i, 4));
+    assert(icon_cache_close(c));
+    c = start(1);
+    for (unsigned i = 0; i < ICON_CACHE_ENTRIES; i++) {
+        struct icon_key k = i % 2 ? (struct icon_key){i + ICON_CACHE_ENTRIES, 2}
+                                  : (struct icon_key){i, 1};
+        assert(icon_cache_get(c, k, &out, 4) && out == i);
+    }
+    assert(icon_cache_close(c));
+    file_info();
+}
+
+int main(void) {
+    assert(mkdtemp(directory));
+    dir = open(directory, O_RDONLY | O_DIRECTORY);
+    assert(dir >= 0);
+    assert(!icon_cache_open(directory, 0, 0) && !icon_cache_open(directory, 513, 0));
+    assert(icon_cache_close(NULL));
+    reuse();
+    corruption();
+    interrupted();
+    shortcuts();
+    bounded();
+    assert(!unlinkat(dir, ICON_CACHE_FILE, 0));
+    close(dir);
+    assert(!rmdir(directory));
+    return 0;
+}

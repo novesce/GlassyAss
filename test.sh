@@ -17,7 +17,13 @@ clang "${flags[@]}" native/{art,launcher_glass,mobile,glass/software_glass}.c te
 build/test-glass
 clang "${flags[@]}" native/{workspace,calculator}.c tests/calculator.c -lm -o build/test-calculator
 build/test-calculator
-for suite in search folder widgets; do
+clang "${flags[@]}" native/{art,launcher_glass,mobile,glass/software_glass}.c tests/blur.c -pthread -lm -o build/test-blur
+build/test-blur
+clang "${flags[@]}" native/mobile.c tests/scratch.c -pthread -o build/test-scratch
+build/test-scratch
+clang "${flags[@]}" native/{scene_cache,icon_cache}.c tests/scene_cache.c -o build/test-scene-cache
+build/test-scene-cache
+for suite in search folder widgets icon_cache; do
     clang "${flags[@]}" "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
     "build/test-$suite"
 done

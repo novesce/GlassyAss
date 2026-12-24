@@ -364,9 +364,31 @@ static inline color shade(const struct software_glass *g, const struct pane *p, 
     return blend(under, lit, opacity * t * t * (3 - 2 * t));
 }
 
+// The foreground changes independently of the glass. Preserve sub-byte
+// precision until source-over, just as the final imageStore does.
+static inline unsigned channel(unsigned front, float light, float k) {
+    float value = (front * (1.f / 255.f) + light * k) * 255.f;
+    return (unsigned)nearbyintf(lo(value, 255.f));
+}
+
+static inline void store_light(struct software_glass *g, uint32_t *dst, int i, color lit) {
+    if (dst) {
+        // Match bake_span's clamp and ties-to-even rounding, not the
+        // intermediate pyramid's half-up UNORM conversion.
+        unsigned r = channel(0, sat(lit[0]), 1.f);
+        unsigned green = channel(0, sat(lit[1]), 1.f);
+        unsigned b = channel(0, sat(lit[2]), 1.f);
+        dst[i] = 0xff000000u | (b << 16) | (green << 8) | r;
+    } else {
+        for (int c = 0; c < 3; c++)
+            g->light[c][i] = sat(lit[c]);
+    }
+}
+
 // Inside large panes the normal has no effect. Magnification can still
 // sample the original texture, but all seven dispersion taps coincide.
-static void interior(struct software_glass *g, const struct pane *p, int x0, int y0, int end, int bottom) {
+static void interior(struct software_glass *g, uint32_t *dst, const struct pane *p, int x0, int y0,
+                     int end, int bottom) {
     const struct image *bg = g->level, *soft = bg + LEVELS - 1;
     float s = p->softness, alpha = sat(p->lens.opacity) * g->m.strength, mag = g->o.magnify;
     float dx = 1.f / bg->w, dy = 1.f / bg->h;
@@ -386,8 +408,7 @@ static void interior(struct software_glass *g, const struct pane *p, int x0, int
             color field = blend(base, blur, s);
             if (mag > .00001f) field = blend(field, fill(bilinear(bg, u[x - x0], v), blur, s), 1);
             color lit = blend(base, tint(g, field, s), alpha);
-            for (int c = 0; c < 3; c++)
-                g->light[c][i] = sat(lit[c]);
+            store_light(g, dst, i, lit);
         }
     }
 }
@@ -396,6 +417,7 @@ static void interior(struct software_glass *g, const struct pane *p, int x0, int
 // shadows. Apply the panes in the same order as the shader's bit scan.
 struct lighting {
     struct software_glass *g;
+    uint32_t *dst;
     uint32_t changed;
     // A sliding pane without magnification samples stationary artwork.
     // Only rows close to its old or new horizontal edges need repainting.
@@ -410,6 +432,22 @@ static void light_tiles(void *ctx, int first, int last) {
     for (int by = first; by < last; by++)
         for (int bx = 0; bx < bg->cols; bx++) {
             struct tile *t = &g->tiles[by * bg->cols + bx];
+            // One-shot output also owns the uncovered pixels. Coalesce
+            // adjacent empty tiles, including the partial right edge.
+            if (job->dst && !t->next) {
+                int left = bx * TW;
+                while (bx + 1 < bg->cols && !t[1].next) {
+                    ++bx;
+                    ++t;
+                }
+                int right = min_i((bx + 1) * TW, bg->w);
+                int bottom = min_i((by + 1) * TH, bg->h);
+                for (int y = by * TH; y < bottom; ++y) {
+                    int i = y * bg->w + left;
+                    memcpy(job->dst + i, bg->pixels + i, (right - left) * sizeof(uint32_t));
+                }
+                continue;
+            }
             uint32_t old = t->mask;
             t->mask = t->next;
             t->next = 0;
@@ -429,7 +467,7 @@ static void light_tiles(void *ctx, int first, int last) {
                 if (x0 >= p->lens.cx - hx && end <= p->lens.cx + hx && by * TH >= p->lens.cy - hy &&
                     bottom <= p->lens.cy + hy) {
                     t->revision = g->revision;
-                    interior(g, p, x0, by * TH, end, bottom);
+                    interior(g, job->dst, p, x0, by * TH, end, bottom);
                     continue;
                 }
             }
@@ -440,8 +478,7 @@ static void light_tiles(void *ctx, int first, int last) {
                     color base = unpack(bg->pixels[i]), under = base;
                     for (unsigned bits = t->mask; bits; bits &= bits - 1)
                         under = shade(g, g->panes + __builtin_ctz(bits), x, y, base, under);
-                    for (int c = 0; c < 3; c++)
-                        g->light[c][i] = sat(under[c]);
+                    store_light(g, job->dst, i, under);
                 }
         }
 }
@@ -471,10 +508,8 @@ void glass_free(struct software_glass *g) {
     if (g) area_free(&g->memory);
     free(g);
 }
-static struct software_glass *allocate(int w, int h) {
-    struct software_glass *g = calloc(1, sizeof *g);
-    if (!g) return NULL;
-    size_t size = 3 * ((size_t)w * h * sizeof(float) + 64);
+static bool allocate(struct software_glass *g, int w, int h, bool once) {
+    size_t size = once ? 0 : 3 * ((size_t)w * h * sizeof(float) + 64);
     for (int n = 0; n < LEVELS; n++) {
         int div = 1 << min_i(n, LEVELS - 1 - n);
         struct image *im = g->level + n;
@@ -485,35 +520,41 @@ static struct software_glass *allocate(int w, int h) {
         size += (size_t)im->cols * im->rows * (n ? 1 : sizeof(struct tile)) + 128;
         if (n) size += (size_t)im->w * im->h * sizeof(uint32_t);
     }
-    g->memory = area_new(size, false);
-    if (!g->memory.base) {
-        free(g);
-        return NULL;
+    // area_new requests transparent huge pages. Whole 2 MiB mappings
+    // can avoid two fragmented ends on Linux. Leave small reusable areas
+    // alone and cap virtual padding at 1/16 of the requested bytes.
+    if (once && size > (4u << 20)) {
+        const size_t block = 2u << 20;
+        size_t rounded = (size + block - 1) & ~(block - 1);
+        if (rounded - size <= size / 16) size = rounded;
     }
-    for (int c = 0; c < 3; c++)
-        g->light[c] = take(&g->memory, (size_t)w * h * sizeof(float));
-    g->tiles = take(&g->memory, (size_t)g->level->cols * g->level->rows * sizeof(struct tile));
+    g->memory = once ? scratch_new(size) : area_new(size, false);
+    if (!g->memory.base) return false;
+    if (!once)
+        for (int c = 0; c < 3; c++)
+            g->light[c] = take(&g->memory, (size_t)w * h * sizeof(float));
+    size_t tile_bytes = (size_t)g->level->cols * g->level->rows * sizeof(struct tile);
+    g->tiles = take(&g->memory, tile_bytes);
+    // A recycled area may contain unrelated data. Pane masks are ORed
+    // into next, and lighting reads the previous mask before overwriting it.
+    if (once) memset(g->tiles, 0, tile_bytes);
     for (int n = 1; n < LEVELS; n++) {
         struct image *im = g->level + n;
         im->pixels = take(&g->memory, (size_t)im->w * im->h * sizeof(uint32_t));
         im->tiles = take(&g->memory, (size_t)im->cols * im->rows);
     }
-    return g;
+    return true;
 }
 
-struct software_glass *glass_prepare(struct software_glass **cache, const uint32_t *background, unsigned w,
-                                     unsigned h, uint64_t generation, const struct glass_material *m,
-                                     const struct glass_optics *o, const struct lens *lenses,
-                                     unsigned count) {
-    if (!count || !lenses || !background || count > MAX_PANES || !m->strength || !w || !h || w > 8192 ||
-        h > 8192 || (size_t)w * h > 33554432)
-        return NULL;
-    struct software_glass *g = *cache;
-    if (!g || g->level->w != (int)w || g->level->h != (int)h) {
-        glass_free(g);
-        *cache = g = allocate(w, h);
-        if (!g) return NULL;
-    }
+static bool valid(const uint32_t *background, unsigned w, unsigned h, const struct glass_material *m,
+                  const struct glass_optics *o, const struct lens *lenses, unsigned count) {
+    return background && m && m->strength && o && lenses && count && count <= MAX_PANES &&
+           w && h && w <= 8192 && h <= 8192 && (size_t)w * h <= 33554432;
+}
+
+static void render_field(struct software_glass *g, uint32_t *dst, const uint32_t *background,
+                         uint64_t generation, const struct glass_material *m, const struct glass_optics *o,
+                         const struct lens *lenses, unsigned count) {
     struct image *bg = g->level;
     bool clear = bg->pixels != background || generation != g->generation || m->spread != g->m.spread;
     bool reset = clear || memcmp(m, &g->m, sizeof *m) || memcmp(o, &g->o, sizeof *o);
@@ -521,7 +562,7 @@ struct software_glass *glass_prepare(struct software_glass **cache, const uint32
     if (!reset) {
         for (unsigned i = 0; i < count; i++)
             if (i >= g->count || memcmp(&g->panes[i].lens, lenses + i, sizeof *lenses)) changed |= 1u << i;
-        if (!changed && count == g->count) return g;
+        if (!changed && count == g->count) return;
     }
     g->revision++;
     bg->pixels = (uint32_t *)background;
@@ -537,7 +578,7 @@ struct software_glass *glass_prepare(struct software_glass **cache, const uint32
             struct image *im = g->level + n;
             memset(im->tiles, EMPTY, (size_t)im->cols * im->rows);
         }
-    struct lighting job = {.g = g, .changed = changed};
+    struct lighting job = {.g = g, .dst = dst, .changed = changed};
     for (unsigned i = 0; i < count; i++) {
         struct lens l = lenses[i];
         struct pane *p = &g->panes[i];
@@ -570,8 +611,37 @@ struct software_glass *glass_prepare(struct software_glass **cache, const uint32
         struct blur_pass job = {im - 1, im, m->spread, n > 3};
         raster_compute(filter_tiles, &job, im->rows, (size_t)im->w * TH * 4);
     }
-    raster_compute(light_tiles, &job, bg->rows, (size_t)w * TH * 4);
+    raster_compute(light_tiles, &job, bg->rows, (size_t)bg->w * TH * 4);
+}
+
+struct software_glass *glass_prepare(struct software_glass **cache, const uint32_t *background, unsigned w,
+                                     unsigned h, uint64_t generation, const struct glass_material *m,
+                                     const struct glass_optics *o, const struct lens *lenses,
+                                     unsigned count) {
+    if (!valid(background, w, h, m, o, lenses, count)) return NULL;
+    struct software_glass *g = *cache;
+    if (!g || g->level->w != (int)w || g->level->h != (int)h) {
+        glass_free(g);
+        *cache = g = calloc(1, sizeof *g);
+        if (!g || !allocate(g, w, h, false)) {
+            free(g);
+            *cache = NULL;
+            return NULL;
+        }
+    }
+    render_field(g, NULL, background, generation, m, o, lenses, count);
     return g;
+}
+
+bool glass_bake(uint32_t *dst, const uint32_t *background, unsigned w, unsigned h,
+                const struct glass_material *m, const struct glass_optics *o,
+                const struct lens *lenses, unsigned count) {
+    if (!dst || dst == background || !valid(background, w, h, m, o, lenses, count)) return false;
+    struct software_glass g = {0};
+    if (!allocate(&g, w, h, true)) return false;
+    render_field(&g, dst, background, 1, m, o, lenses, count);
+    scratch_free(&g.memory);
+    return true;
 }
 
 // Keep the common full-width case contiguous and the output unaliased
@@ -588,12 +658,6 @@ static inline void flatten_span(uint32_t *restrict dst, const uint32_t *overlay,
         bl = bl > 255 ? 255 : bl;
         dst[i] = 0xff000000u | (bgr ? r << 16 | g << 8 | bl : bl << 16 | g << 8 | r);
     }
-}
-// The foreground changes independently of the glass. Preserve sub-byte
-// precision until source-over, just as the final imageStore does.
-static inline unsigned channel(unsigned front, float light, float k) {
-    float value = (front * (1.f / 255.f) + light * k) * 255.f;
-    return (unsigned)nearbyintf(lo(value, 255.f));
 }
 static void lit_span(uint32_t *restrict dst, const uint32_t *overlay, const struct software_glass *glass,
                      size_t offset, size_t n, bool bgr) {

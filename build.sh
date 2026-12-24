@@ -20,7 +20,7 @@ for abi in arm64-v8a x86_64; do
   "$llvm/${arch}-linux-android26-clang" -std=c11 -O3 -flto=thin -D_GNU_SOURCE -fvisibility=hidden \
     -fstack-protector-strong -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter \
     -Werror=implicit-function-declaration -fPIC -shared native/{home,panels,indicator,icon,workspace,mobile,art,launcher_glass,bridge,glass/software_glass}.c \
-    native/{widgets,calculator,calculator_jni,folder,folder_jni,search,search_jni}.c \
+    native/{widgets,calculator,calculator_jni,folder,folder_jni,search,search_jni,icon_cache,icon_cache_jni,scene_cache,scene_cache_jni}.c \
     -Wl,-soname,libglassyass.so,--gc-sections,-z,relro,-z,now,-z,max-page-size=16384,--no-undefined \
     -ljnigraphics -lm -o "$out/lib/$abi/libglassyass.so"
   "$llvm/llvm-strip" --strip-unneeded "$out/lib/$abi/libglassyass.so"

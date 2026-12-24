@@ -108,6 +108,50 @@ mask. Transparent marks retain their proportions on a backing plate.
 When several apps serve one role, only one gets its default replacement.
 Users can still override a specific app in the icon picker.
 
+## Startup and rendering
+
+The package scanner runs alongside window setup. It prepares the alphabetic
+index off the UI thread and publishes the dock and first page before decoding
+uncached offscreen icons in small batches. Labels, shortcut actions and live
+clock hands stay independent of cached pixels.
+
+The Android cache directory holds up to 40 MiB of decoded icons and one pair
+of built-in wallpaper and glass layers (under 11 MiB). The C readers validate
+the dimensions, version keys and checksums before using memory-mapped data.
+Writers replace whole files atomically. Missing or damaged cache entries
+fall back to the renderer. Personal wallpapers bypass the scene cache.
+Clearing Android's app cache rebuilds these files without resetting Home.
+
+The C renderer writes opaque lighting directly to its destination. A worker
+can reuse up to 3 MiB of scratch mappings between optical passes. The launcher
+releases these on memory pressure and when it stops. The library shares one
+moving texture across visible cards. After scrolling settles, a bounded
+in-memory cache reuses finished wallpaper samples at matching positions.
+
+For timing diagnostics, enable `adb shell setprop log.tag.GlassyLoad DEBUG`
+before launching a fresh process. Use `adb logcat -s GlassyLoad:D` to inspect
+microsecond durations and hit counts. No app names or icons are logged.
+Query, metadata, front and icons measure time from scan start. Scene and Home
+markers measure from Activity creation. Panel markers measure from opening.
+Drawing a view precedes display presentation. Restore the log level with
+`adb shell setprop log.tag.GlassyLoad INFO`.
+
+### Optional Linux benchmarks
+
+Run `./test.sh` first. Use `build/test-blur --bench` for scalar versus packed
+blur timing and `tools/bench-glass.sh` to compare CPU time, Linux minor page
+faults and output hashes for cached and fused glass. The desktop-only CUDA
+checks require Clang, nvcc and a compatible GPU. They use synthetic inputs.
+
+```sh
+tools/bench-icons.sh
+tools/bench-blur.sh
+tools/bench-refraction.sh
+```
+
+CUDA checks the C math during development. The Android APK has no CUDA
+dependency. Desktop timings do not measure phone latency or battery life.
+
 ## Getting an APK
 
 Download the [latest standard APK](https://github.com/novesce/GlassyAss/releases/latest/download/GlassyAss.apk)

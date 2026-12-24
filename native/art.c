@@ -233,6 +233,18 @@ static void pear_options(const int *p, float d, struct glass_material *material,
     *o = optics;
 }
 
+struct library_mix library_mix(const int *p, uint32_t fill) {
+    // An alpha-200 wallpaper followed by the card fill. Factor the two
+    // source-over operations into one texture with constant coverage.
+    unsigned a = (fill >> 24) * (unsigned)p[13] / 45;
+    if (a > 245) a = 245;
+    unsigned total = a * 255 + (255 - a) * 200;
+    unsigned ratio = (255 * 255 * a + total / 2) / total;
+    struct glass_material m = glass_material(p[0], p[2], p[1], 1);
+    int blur = p[2] <= 0 ? 0 : (int)lroundf(255 * m.softness * m.strength);
+    return (struct library_mix){blur, (fill & 0xffffff) | ratio << 24, (int)((total + 127) / 255)};
+}
+
 // Cosine-spaced samples keep most vertices in the curved band at the
 // perimeter. All cards in a shelf share the same screen-space geometry.
 float library_mesh(int side, float radius, float density, const int *p, int divisions,
@@ -325,19 +337,38 @@ static bool compose_glass(const struct grid *g, const uint32_t *bg, uint32_t *ds
         panes[0] = pane(g->dock, radius * roundness, d, bevel);
         panes[0].depth = fminf(d * 15, fminf(g->dock.w, g->dock.h) * depth) * bevel;
     }
+    // Refraction samples neighboring source pixels. For an in-place call,
+    // finish the lighting field before writing any pixels back to the source.
+    if (!dst) return false;
+#ifdef GLASS_BENCH_REFERENCE
+    bool direct = false;
+#else
+    bool direct = dst != bg;
+#endif
+    if (direct) {
+        if (!glass_bake(dst, bg, w, h, &m, &optics, panes, count))
+            return false;
+#ifndef COMPARE_GLASS
+        return true;
+#endif
+    }
     struct software_glass *cache = NULL;
     struct software_glass *field = glass_prepare(&cache, bg, w, h, 1, &m, &optics, panes, count);
     if (!field) {
         glass_free(cache);
         return false;
     }
-    struct composite job = {field, dst, bg, w};
-    raster_compute(composite_rows, &job, h, w * 4);
+    if (!direct) {
+        struct composite job = {field, dst, bg, w};
+        raster_compute(composite_rows, &job, h, w * 4);
+    }
 #ifdef COMPARE_GLASS
     size_t pixels = (size_t)w * h;
-    // Host regression test against Pear's transparent-foreground composite.
+    // Check both cached paths independently against the completed bake.
     uint32_t *overlay = calloc(pixels, sizeof *overlay), *reference = malloc(pixels * sizeof *reference);
     assert(overlay && reference);
+    glass_span(field, reference, NULL, bg, 0, pixels, false);
+    assert(memcmp(reference, dst, pixels * sizeof *reference) == 0);
     glass_span(field, reference, overlay, bg, 0, pixels, false);
     assert(memcmp(reference, dst, pixels * sizeof *reference) == 0);
     free(reference);
@@ -360,37 +391,118 @@ bool paint_lens(const uint32_t *bg, uint32_t *dst, int w, int h, int pad, float 
 
 // Triangular radius 30 with replicated edge pixels. The second difference
 // of the triangle is [1, -2, 1], so each next output costs three samples.
-static void blur_line(const uint32_t *src, uint32_t *dst, int length, int stride) {
-    for (int k = 0; k < 3; k++) {
-        int shift = k * 8, sum = 0, change = 0;
-        for (int j = -30; j <= 30; j++) {
-            int v = (src[(j < 0 ? 0 : j >= length ? length - 1 : j) * stride] >> shift) & 255;
-            sum += (31 - abs(j)) * v;
-            change += j < 0 ? -v : v;
+// Pack three independent weighted sums into one unsigned word. The largest
+// lane is 255 * 31^2 < 2^18. A negative first difference can borrow across
+// lanes, but adding it back to the sum cancels the borrow modulo 2^64.
+static inline uint64_t blur_rgb(uint32_t p) {
+    return (p & 255u) | ((uint64_t)(p & 0xff00u) << 12) | ((uint64_t)(p & 0xff0000u) << 24);
+}
+
+static inline uint32_t blur_pixel(uint64_t sum) {
+    uint32_t r = sum & 0x3ffffu, g = (sum >> 20) & 0x3ffffu, b = sum >> 40;
+    // 139665 * 961 = 2^27 + 337. For a quotient at most 255,
+    // the excess is less than one remainder step, so truncation is exact.
+    return 0xff000000u | (uint32_t)(r * 139665ULL >> 27) |
+           (uint32_t)(g * 139665ULL >> 27) << 8 | (uint32_t)(b * 139665ULL >> 27) << 16;
+}
+
+struct blur_job {
+    uint32_t *pixels, *tmp;
+    int w, h;
+};
+
+static void blur_rows(void *data, int first, int end) {
+    const struct blur_job *job = data;
+    int w = job->w;
+    for (int y = first; y < end; ++y) {
+        const uint32_t *src = job->pixels + y * w;
+        uint32_t *dst = job->tmp + y * w;
+        // The left half, including the center, is the repeated first pixel.
+        // Logical index x stores sample x - 31, with 63 live entries.
+        uint64_t ring[64];
+        uint64_t base = blur_rgb(src[0]), sum = 496 * base, delta = -30ULL * base;
+        for (int i = 0; i <= 31; ++i)
+            ring[i] = base;
+        for (int i = 1; i <= 30; ++i) {
+            uint64_t v = blur_rgb(src[i < w ? i : w - 1]);
+            ring[i + 31] = v;
+            sum += (31 - i) * v;
+            delta += v;
         }
-        change -= (src[0] >> shift) & 255;
-        for (int x = 0; x < length; x++) {
-            uint32_t pixel = k ? dst[x * stride] : 0xff000000u;
-            dst[x * stride] = pixel | (uint32_t)(sum / 961) << shift;
-            int left = x < 31 ? 0 : x - 31, right = x + 31 < length ? x + 31 : length - 1;
-            int a = (src[left * stride] >> shift) & 255, b = (src[x * stride] >> shift) & 255,
-                c = (src[right * stride] >> shift) & 255;
-            change += a - 2 * b + c;
-            sum += change;
+        for (int x = 0; x < w; ++x) {
+            dst[x] = blur_pixel(sum);
+            uint64_t v = blur_rgb(src[x + 31 < w ? x + 31 : w - 1]);
+            ring[(x + 62) & 63] = v;
+            delta += v + ring[x & 63] - 2 * ring[(x + 31) & 63];
+            sum += delta;
         }
     }
 }
+
+static void blur_columns(void *data, int first, int end) {
+    const struct blur_job *job = data;
+    int w = job->w, h = job->h;
+    // Walk each row in short contiguous spans. Keep the accumulators in L1
+    // and give the vectorizer independent columns instead of a recurrence.
+    enum { SPAN = 128 };
+    uint32_t sum[3][SPAN], delta[3][SPAN];
+    for (int left = first; left < end; left += SPAN) {
+        int n = end - left < SPAN ? end - left : SPAN;
+        const uint32_t *src = job->tmp + left;
+        for (int x = 0; x < n; ++x) {
+            for (int k = 0; k < 3; ++k) {
+                uint32_t base = (src[x] >> (8 * k)) & 255u;
+                sum[k][x] = 496 * base;
+                delta[k][x] = -30u * base;
+            }
+        }
+        for (int i = 1; i <= 30; ++i) {
+            const uint32_t *row = src + (i < h ? i : h - 1) * w;
+            for (int x = 0; x < n; ++x) {
+                for (int k = 0; k < 3; ++k) {
+                    uint32_t v = (row[x] >> (8 * k)) & 255u;
+                    sum[k][x] += (31 - i) * v;
+                    delta[k][x] += v;
+                }
+            }
+        }
+        for (int y = 0; y < h; ++y) {
+            const uint32_t *a = src + (y < 31 ? 0 : y - 31) * w;
+            const uint32_t *b = src + y * w;
+            const uint32_t *c = src + (y + 31 < h ? y + 31 : h - 1) * w;
+            uint32_t *restrict dst = job->pixels + left + y * w;
+            for (int x = 0; x < n; ++x) {
+                uint32_t p = 0xff000000u;
+                for (int k = 0; k < 3; ++k) {
+                    int shift = 8 * k;
+                    p |= (sum[k][x] / 961u) << shift;
+                    delta[k][x] += ((a[x] >> shift) & 255u) + ((c[x] >> shift) & 255u)
+                                   - 2 * ((b[x] >> shift) & 255u);
+                    sum[k][x] += delta[k][x];
+                }
+                dst[x] = p;
+            }
+        }
+    }
+}
+
 bool panel_blur(uint32_t *pixels, int w, int h) {
     if (!pixels || w <= 0 || h <= 0 || w > 8192 || h > 8192 || (size_t)w * h > 4000000)
         return false;
-    uint32_t *tmp = malloc((size_t)w * h * 4);
+    struct area work = scratch_new((size_t)w * h * sizeof(uint32_t));
+    uint32_t *tmp = (uint32_t *)work.base;
     if (!tmp)
         return false;
-    for (int y = 0; y < h; y++)
-        blur_line(pixels + y * w, tmp + y * w, w, 1);
-    for (int x = 0; x < w; x++)
-        blur_line(tmp + x, pixels + x, h, w);
-    free(tmp);
+    struct blur_job job = {pixels, tmp, w, h};
+    // Skip worker creation for small panels. Each pass joins before the next reads its output.
+    bool parallel = w * h >= 96000;
+    if (parallel)
+        start_tiles();
+    raster_compute(blur_rows, &job, h, (size_t)w * sizeof *tmp);
+    raster_compute(blur_columns, &job, w, (size_t)h * sizeof *tmp);
+    if (parallel)
+        stop_tiles();
+    scratch_free(&work);
     return true;
 }
 

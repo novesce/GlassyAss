@@ -8,6 +8,12 @@ enum { LAUNCHER_GLASS = 7 };
 bool launcher_glass(const struct grid *g, const uint32_t *src, uint32_t *out, float radius,
                     float depth, float blur);
 
+// Precompose the card tint and the two wallpaper scales. Output values
+// are the blur weight, straight ARGB tint and final coverage, all in bytes
+// except the packed tint. Called once per material change.
+struct library_mix { int blur; uint32_t tint; int alpha; };
+struct library_mix library_mix(const int *options, uint32_t fill);
+
 // Returns the softened wallpaper fraction or a negative value on failure.
 float library_mesh(int side, float radius, float density, const int *options, int divisions,
                    float *xy, float *uv, int16_t *triangles);

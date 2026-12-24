@@ -6,7 +6,9 @@ import android.content.*;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.GradientDrawable;
+import android.icu.text.AlphabeticIndex;
 import android.net.Uri;
+import android.os.LocaleList;
 import android.os.UserManager;
 import android.text.*;
 import android.view.*;
@@ -86,7 +88,7 @@ final class Catalog {
                 h.scan();
             },
             name -> {
-                h.prefs.edit().putInt(key, idFor(name)).apply();
+                h.prefs.edit().putString(key, name).apply();
                 h.close();
                 h.scan();
             });
@@ -263,6 +265,34 @@ final class Catalog {
         if (count == 0)
             rows.addView(h.title("No hidden apps", 16));
     }
+    // Run on the scan worker before publishing the items. Keep the section on
+    // every item so hiding the first app in a section never loses its heading.
+    static void sort(Home h, ArrayList<Item> result) {
+        if (result.isEmpty())
+            return;
+        LocaleList locales = h.getResources().getConfiguration().getLocales();
+        Locale primary = locales.isEmpty() ? Locale.ENGLISH : locales.get(0);
+        AlphabeticIndex<String> builder = new AlphabeticIndex<>(primary);
+        for (int i = 1; i < locales.size(); i++)
+            builder.addLabels(locales.get(i));
+        AlphabeticIndex.ImmutableIndex<String> buckets = builder.addLabels(Locale.ENGLISH).buildImmutableIndex();
+        String other = primary.getLanguage().equals("ja") ? "他" : "∙";
+        for (Item item : result) {
+            String name = item.name.trim();
+            if (name.isEmpty() || !Character.isLetter(name.codePointAt(0))) {
+                item.section = "#";
+                continue;
+            }
+            String label = buckets.getBucket(buckets.getBucketIndex(name)).getLabel();
+            item.section = label.trim().isEmpty() ? other : label;
+        }
+        // Keep non-letter titles last and resolve equal labels consistently.
+        Collator collator = Collator.getInstance(primary);
+        result.sort(Comparator.comparing((Item it) -> "#".equals(it.section))
+                .thenComparing(it -> it.name, collator)
+                .thenComparing(it -> it.component));
+    }
+
     private final ArrayList<Item> discovery = new ArrayList<>();
     // Retain category identity when labels change or Android changes locale.
     // A separate namespace keeps pre-upgrade string values readable.
@@ -297,12 +327,16 @@ final class Catalog {
         for (String name : legacy)
             addCustom(editor, name);
         editor.remove("groups");
-        for (Map.Entry<String, ?> e : values.entrySet())
-            if (e.getKey().startsWith("category.") && e.getValue() instanceof String) {
+        for (Map.Entry<String, ?> e : values.entrySet()) {
+            // Older rename actions stored a category ID, losing the entered name.
+            if (e.getKey().startsWith("name.") && e.getValue() instanceof Integer)
+                editor.remove(e.getKey());
+            else if (e.getKey().startsWith("category.") && e.getValue() instanceof String) {
                 String name = (String)e.getValue();
                 int id = labels.containsValue(name) ? idFor(name) : addCustom(editor, name);
                 editor.putInt(e.getKey(), id);
             }
+        }
         editor.apply();
     }
     private int addCustom(SharedPreferences.Editor editor, String name) {
@@ -438,7 +472,7 @@ final class Catalog {
         names.addAll(labels.values());
         for (String name : names)
             h.row(box, name + (category(app).equals(name) ? "    ✓" : ""), () -> {
-                h.prefs.edit().putString(key, name).apply();
+                h.prefs.edit().putInt(key, idFor(name)).apply();
                 h.library(false, null);
             });
     }
@@ -516,15 +550,7 @@ final class Catalog {
             new SearchIndex().find("", results);
             return results;
         }
-        ArrayList<Item> list = visibleApps();
-        // Keep non-letter titles in the final # section. Resolve equal labels
-        // by component so that previews and the list agree after a rescan.
-        Collator collator = Collator.getInstance();
-        list.sort(Comparator
-                .comparing((Item it) -> it.name.isEmpty() || !Character.isLetter(it.name.codePointAt(0)))
-                .thenComparing(it -> it.name, collator)
-                .thenComparing(it -> it.component));
-        return list;
+        return visibleApps();
     }
     void searchOptions() {
         LinearLayout rows = page("Search settings", null, null);

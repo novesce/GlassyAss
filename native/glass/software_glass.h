@@ -3,6 +3,11 @@
 #include "glass.h"
 
 struct software_glass;
+// Bake opaque RGBA directly. Source and destination must be disjoint.
+// No lighting cache survives this call.
+bool glass_bake(uint32_t *dst, const uint32_t *background, unsigned width, unsigned height,
+                const struct glass_material *, const struct glass_optics *, const struct lens *,
+                unsigned count);
 void glass_rays(const struct glass_material *, const struct glass_optics *, struct lens,
                 const float *xy, float *uv, int count);
 // The caller advances generation whenever it repaints the backdrop, even

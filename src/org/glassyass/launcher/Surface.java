@@ -8,6 +8,7 @@ import android.view.*;
 import java.io.File;
 import java.nio.*;
 import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
 
 // One Android rendering surface. C owns geometry, hit testing, motion and optics.
 final class Surface extends View {
@@ -163,9 +164,41 @@ final class Surface extends View {
     int offset, monthDays, today;
     float hour, minute, second;
     Bitmap wallpaper, glass, softened, controlBlur, libraryBackdrop;
+    int libraryAlpha;
     private Bitmap iconRim;
     int wallpaperType = -2;
+    // Only finished wallpaper samples. Never retain snapshots of app content.
+    final android.util.LruCache<String, Bitmap> samples =
+        new android.util.LruCache<String, Bitmap>((int)Math.min(3 << 20, Runtime.getRuntime().maxMemory() / 64)) {
+            @Override protected int sizeOf(String key, Bitmap image) { return image.getAllocationByteCount(); }
+        };
     volatile int generation;
+    private boolean baking;
+    private final AtomicReference<Runnable> readyGlass = new AtomicReference<>();
+    private void presentGlass() {
+        Runnable ready = readyGlass.getAndSet(null);
+        if (ready != null)
+            ready.run();
+    }
+
+    // Used once on cold start, before any pixels are exposed to the UI.
+    // Personal wallpapers and app content never enter this disk cache.
+    private int[] sceneKey(int palette, int[] profile, int[] style) {
+        long apk = new File(host.getApplicationInfo().sourceDir).lastModified();
+        if (apk == 0)
+            return null;
+        int[] key = Arrays.copyOf(profile, profile.length + style.length + 7);
+        System.arraycopy(style, 0, key, profile.length, style.length);
+        int at = profile.length + style.length;
+        key[at++] = 1; // renderer revision
+        key[at++] = palette;
+        key[at++] = Float.floatToIntBits(d);
+        key[at++] = host.art.local ? 1 : 0;
+        key[at++] = (int) apk;
+        key[at++] = (int) (apk >>> 32);
+        key[at] = Build.FINGERPRINT.hashCode();
+        return key;
+    }
     int pointer = -1;
     float downX, downY;
     private VelocityTracker velocity;
@@ -300,6 +333,8 @@ final class Surface extends View {
         final int[] style = host.glass.snapshot();
         final int widgets = host.slots.mask();
         android.content.res.Configuration config = getResources().getConfiguration();
+        boolean night = (config.uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+            == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         boolean tablet = config.smallestScreenWidthDp >= 500 || config.screenWidthDp >= 600;
         boolean unfolded = config.smallestScreenWidthDp >= 600
             && host.getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle");
@@ -363,8 +398,10 @@ final class Surface extends View {
             for (int i = 0; i < 2; i++) widgetTitles[i] = fitCaption(host.slots.label(i), widgetWidth);
         }
         invalidate();
-        if (!refresh && wallpaper != null)
+        if (!refresh && (wallpaper != null || baking))
             return;
+        baking = true;
+        samples.evictAll();
         int id = ++generation;
         float k = (float) Math.min(1, Math.sqrt(1250000.0 / w / h));
         int width = Math.max(1, Math.round(w * k)), height = Math.max(1, Math.round(h * k));
@@ -372,6 +409,9 @@ final class Surface extends View {
                 && wallpaper.getWidth() == width && wallpaper.getHeight() == height
             ? wallpaper
             : null;
+        // Only cold starts read or populate the disk cache. Interactive
+        // adjustments and layout changes always stay in memory.
+        final boolean cold = wallpaper == null && palette >= 0 && style[0] > 0 && style[1] > 0;
         host.optics.execute(() -> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             if (id != generation)
@@ -380,8 +420,19 @@ final class Surface extends View {
                 Bitmap bg =
                     reuse != null ? reuse : Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 Bitmap fg = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                // Opaque calendar and clock faces have their own surfaces.
+                int[] opticalProfile = profile.clone();
+                opticalProfile[13] = 0;
+                if (style[0] == GlassOptions.LAUNCHER && style[2] > 0)
+                    style[2] = Math.max(1, Math.round(25 * k));
+                // Keep the directory locks for icons and glass independent.
+                File base = cold ? host.getCacheDir() : null;
+                File dir = base != null ? new File(base, "scene") : null;
+                int[] key = dir != null && (dir.isDirectory() || dir.mkdir())
+                    ? sceneKey(palette, opticalProfile, style) : null;
+                boolean cached = key != null && Home.sceneCache(dir.getPath(), key, bg, fg, false);
                 int theme = palette;
-                if (reuse == null && (theme < 0 || theme >= Artwork.STARTER)) {
+                if (!cached && reuse == null && (theme < 0 || theme >= Artwork.STARTER)) {
                     boolean personal = theme < 0;
                     Bitmap photo = personal
                         ? BitmapFactory.decodeFile(new File(host.getFilesDir(), "wallpaper").getPath())
@@ -405,12 +456,10 @@ final class Surface extends View {
                 }
                 if (id != generation)
                     return;
-                // Opaque calendar and clock faces have their own surfaces.
-                int[] opticalProfile = profile.clone();
-                opticalProfile[13] = 0;
-                if (style[0] == GlassOptions.LAUNCHER && style[2] > 0)
-                    style[2] = Math.max(1, Math.round(25 * k));
-                boolean ok = Home.bake(bg, fg, d, opticalProfile, reuse == null ? theme : -1, style);
+                boolean ok = cached || Home.bake(bg, fg, d, opticalProfile, reuse == null ? theme : -1, style);
+                if (id == generation && ok && !cached && key != null && (palette < Artwork.STARTER || theme < 0))
+                    Home.sceneCache(dir.getPath(), key, bg, fg, true);
+                host.loaded(cached ? "scene-hit" : "scene-rendered", host.launchNs);
                 if (id != generation)
                     return;
                 Bitmap rim = null;
@@ -436,8 +485,8 @@ final class Surface extends View {
                 // Blend the two fixed scales once. The library then draws
                 // each moving pane with one texture and no path mask.
                 Bitmap shelf = bg;
-                if (ok && style[0] != GlassOptions.LAUNCHER && style[2] > 0) {
-                    float softness = LibraryGlass.softness(style);
+                int[] mix = LibraryGlass.material(style, LibraryGlass.fill(night));
+                if (ok && style[0] != GlassOptions.LAUNCHER) {
                     float factor = Math.min(1f, (float) Math.sqrt(480000.0 / width / height));
                     try {
                         Bitmap layer = Bitmap.createBitmap(Math.max(1, Math.round(width * factor)),
@@ -446,8 +495,11 @@ final class Surface extends View {
                         Paint sample = new Paint(Paint.FILTER_BITMAP_FLAG);
                         Rect dest = new Rect(0, 0, layer.getWidth(), layer.getHeight());
                         canvas.drawBitmap(bg, null, dest, sample);
-                        sample.setAlpha(Math.round(softness * 255));
-                        canvas.drawBitmap(control, null, dest, sample);
+                        if (mix[0] > 0) {
+                            sample.setAlpha(mix[0]);
+                            canvas.drawBitmap(control, null, dest, sample);
+                        }
+                        canvas.drawColor(mix[1]);
                         layer.prepareToDraw();
                         shelf = layer;
                     } catch (OutOfMemoryError ignored) {
@@ -460,13 +512,18 @@ final class Surface extends View {
                 bg.prepareToDraw();
                 if (ok)
                     fg.prepareToDraw();
-                host.ui.post(() -> {
+                host.loaded("glass-ready", host.launchNs);
+                readyGlass.set(() -> {
                     if (host.ptr != 0 && generation == id) {
                         folderGlass.clear();
                         releasePages();
+                        baking = false;
+                        host.loaded("background", host.launchNs);
                         wallpaper = bg;
+                        libraryAlpha = mix[2];
                         libraryBackdrop = shelfTexture;
                         softened = control;
+                        host.panels.backgroundChanged();
                         controlBlur = control;
                         wallpaperType = palette;
                         iconRim = readyRim;
@@ -477,7 +534,12 @@ final class Surface extends View {
                             host.glass.preview.invalidate();
                     }
                 });
+                host.ui.post(this::presentGlass);
             } catch (OutOfMemoryError e) {
+                host.ui.post(() -> {
+                    if (generation == id)
+                        baking = false;
+                });
                 android.util.Log.w("GlassyAss", "Using simple glass on this device");
             }
         });
@@ -922,8 +984,13 @@ final class Surface extends View {
             c.drawText(weekday, 128 + weekdayOrigin.x, 58 + weekdayOrigin.y, weekType);
             c.drawText(days[today], 130 + dateOrigin.x, 151 + dateOrigin.y, dateType);
             c.restore();
-        } else
+        } else if (it.image != null)
             c.drawBitmap(it.image, null, bounds, paint);
+        else {
+            paint.setColor(0x30ffffff);
+            paint.setAlpha(Math.round(48 * alpha));
+            c.drawRoundRect(bounds, w * .235f, w * .235f, paint);
+        }
         if (iconRim != null) {
             bounds.set(x, y, x + w, y + w);
             paint.setColor(Color.WHITE);
@@ -931,8 +998,22 @@ final class Surface extends View {
             c.drawBitmap(iconRim, null, bounds, paint);
         }
     }
+    private boolean hasDrawnHome;
     @Override
     protected void onDraw(Canvas c) {
+        // Workers can finish while the first hardware canvas is being
+        // created. Consume their snapshots before issuing any scene commands.
+        if (host.apps.isEmpty() && !host.panels.overlayVisible())
+            host.presentCatalog();
+        if (wallpaper == null)
+            presentGlass();
+        if (host.traceLoad && !hasDrawnHome && !host.items.isEmpty()) {
+            hasDrawnHome = true;
+            host.loaded("home-draw", host.launchNs);
+            if (Build.VERSION.SDK_INT >= 29 && isHardwareAccelerated())
+                getViewTreeObserver().registerFrameCommitCallback(
+                    () -> host.loaded("home-commit", host.launchNs));
+        }
         if (!host.panels.overlayVisible()) {
             if (wallpaper != null) {
                 bounds.set(0, 0, getWidth(), getHeight());
@@ -1070,7 +1151,7 @@ final class Surface extends View {
                 c.restore();
         }
         host.slots.finish();
-        updateClock(clockVisible && isShown() && hasWindowFocus());
+        updateClock(clockVisible && host.slots.getAlpha() > 0 && isShown() && hasWindowFocus());
     }
     @Override
     public void onWindowFocusChanged(boolean yes) {

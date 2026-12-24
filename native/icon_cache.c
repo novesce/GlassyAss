@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "icon_cache.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/uio.h>
+#include <unistd.h>
+
+#define TEMP_FILE ICON_CACHE_FILE ".tmp"
+#define MAGIC UINT64_C(0x474149434f4e0001)
+#define SLOTS (2 * ICON_CACHE_ENTRIES)
+
+// Native-endian, disposable format. Fixed-size packed RGBA planes follow the
+// header and directory. No serialized pointers, file offsets or app names.
+struct header {
+    uint64_t magic, context;
+    uint32_t edge, count;
+    uint64_t check;
+};
+struct record {
+    struct icon_key key;
+    uint64_t check;
+};
+_Static_assert(sizeof(struct header) == 32 && sizeof(struct record) == 24, "cache layout");
+
+struct icon_cache {
+    int dir;
+    unsigned edge, count, capacity, victim;
+    uint64_t context;
+    size_t bytes, mapped;
+    const uint8_t *file;
+    uint8_t *changes;
+    bool dirty;
+    uint16_t table[SLOTS]; // index + 1, zero ends a probe
+    struct record entries[ICON_CACHE_ENTRIES];
+    const uint8_t *pixels[ICON_CACHE_ENTRIES];
+    bool used[ICON_CACHE_ENTRIES];
+};
+
+// Non-cryptographic integrity check. Four independent streams keep large
+// bitmap reads sequential. memcpy permits unaligned rows on either ABI.
+static uint64_t mix(uint64_t x) {
+    x ^= x >> 30;
+    x *= UINT64_C(0xbf58476d1ce4e5b9);
+    x ^= x >> 27;
+    x *= UINT64_C(0x94d049bb133111eb);
+    return x ^ (x >> 31);
+}
+
+static inline uint64_t lane(uint64_t state, uint64_t value) {
+    uint64_t product = (state ^ value) * UINT64_C(0x9e3779b185ebca87);
+    return (product << 29) | (product >> 35);
+}
+
+uint64_t icon_cache_hash(const void *data, size_t size, uint64_t seed) {
+    const uint8_t *p = data;
+    uint64_t a = seed ^ size, b = ~seed, c = size, d = ~c;
+    while (size >= 32) {
+        uint64_t v[4];
+        memcpy(v, p, 32);
+        a = lane(a, v[0]);
+        b = lane(b, v[1]);
+        c = lane(c, v[2]);
+        d = lane(d, v[3]);
+        size -= 32;
+        p += 32;
+    }
+    a = mix(mix(a) + b) ^ mix(mix(c) + d);
+    while (size--)
+        a = lane(a, *p++);
+    return mix(a);
+}
+
+static unsigned probe(const struct icon_cache *c, uint64_t activity) {
+    unsigned slot = mix(activity) & (SLOTS - 1);
+    while (c->table[slot] && c->entries[c->table[slot] - 1].key.activity != activity)
+        slot = (slot + 1) & (SLOTS - 1);
+    return slot;
+}
+
+static uint64_t directory_check(const struct header *h, const void *entries) {
+    uint64_t seed = icon_cache_hash(h, offsetof(struct header, check), MAGIC);
+    return icon_cache_hash(entries, h->count * sizeof(struct record), seed);
+}
+
+static bool load(struct icon_cache *c, int fd) {
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < (off_t)sizeof(struct header) ||
+        st.st_size > ICON_CACHE_LIMIT)
+        return false;
+    c->mapped = (size_t)st.st_size;
+    void *map = mmap(NULL, c->mapped, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (map == MAP_FAILED)
+        return false;
+    c->file = map;
+    struct header h;
+    memcpy(&h, map, sizeof h);
+    if (h.magic != MAGIC || h.context != c->context || h.edge != c->edge ||
+        !h.count || h.count > c->capacity ||
+        c->mapped != sizeof h + h.count * (sizeof(struct record) + c->bytes))
+        return false;
+    const uint8_t *entries = c->file + sizeof h;
+    if (directory_check(&h, entries) != h.check)
+        return false;
+    memcpy(c->entries, entries, h.count * sizeof(struct record));
+    const uint8_t *data = entries + h.count * sizeof(struct record);
+    for (unsigned i = 0; i < h.count; i++) {
+        unsigned slot = probe(c, c->entries[i].key.activity);
+        if (c->table[slot])
+            return false;
+        c->table[slot] = i + 1;
+        c->pixels[i] = data + i * c->bytes;
+    }
+    c->count = h.count;
+#ifdef MADV_WILLNEED
+    // Hint only after validating the complete index. Start at the page
+    // containing the first icon (including on 16 KiB Android devices).
+    // No prefaulting or waits for completion on the scan worker.
+    long page = sysconf(_SC_PAGESIZE);
+    if (page > 0) {
+        size_t start = (size_t)(data - c->file);
+        start -= start % (size_t)page;
+        size_t length = c->mapped - start;
+        const size_t limit = 4u * 1024u * 1024u;
+        (void)madvise((uint8_t *)map + start, length < limit ? length : limit, MADV_WILLNEED);
+    }
+#endif
+    return true;
+}
+
+struct icon_cache *icon_cache_open(const char *directory, unsigned edge, uint64_t context) {
+    if (!directory || !edge || edge > 512)
+        return NULL;
+    int dir = open(directory, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (dir < 0)
+        return NULL;
+    struct icon_cache *c = calloc(1, sizeof *c);
+    if (!c) {
+        close(dir);
+        return NULL;
+    }
+    c->dir = dir;
+    c->edge = edge;
+    c->context = context;
+    c->bytes = (size_t)edge * edge * 4;
+    c->capacity = (ICON_CACHE_LIMIT - sizeof(struct header)) / (sizeof(struct record) + c->bytes);
+    if (c->capacity > ICON_CACHE_ENTRIES)
+        c->capacity = ICON_CACHE_ENTRIES;
+    int fd = openat(dir, ICON_CACHE_FILE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd >= 0) {
+        if (!load(c, fd) && c->file) {
+            munmap((void *)c->file, c->mapped);
+            c->file = NULL;
+            memset(c->table, 0, sizeof c->table);
+        }
+        close(fd);
+    }
+    return c;
+}
+
+unsigned icon_cache_edge(const struct icon_cache *c) {
+    return c ? c->edge : 0;
+}
+
+static void copy_rows(uint8_t *out, size_t dst, const uint8_t *in, size_t src, unsigned edge) {
+    size_t row = edge * 4u;
+    if (dst == row && src == row) {
+        memcpy(out, in, row * edge);
+        return;
+    }
+    for (unsigned y = 0; y < edge; y++)
+        memcpy(out + y * dst, in + y * src, row);
+}
+
+static bool valid(const struct icon_cache *c, const void *data, size_t stride) {
+    return c && data && stride >= c->edge * 4u && stride <= SIZE_MAX / c->edge;
+}
+
+bool icon_cache_get(struct icon_cache *c, struct icon_key key, void *rgba, size_t stride) {
+    if (!valid(c, rgba, stride))
+        return false;
+    unsigned pos = c->table[probe(c, key.activity)];
+    if (!pos)
+        return false;
+    unsigned i = pos - 1;
+    if (c->entries[i].key.revision != key.revision)
+        return false;
+    if (!c->used[i] && icon_cache_hash(c->pixels[i], c->bytes, key.revision) != c->entries[i].check)
+        return false;
+    c->used[i] = true;
+    copy_rows(rgba, stride, c->pixels[i], c->edge * 4u, c->edge);
+    return true;
+}
+
+// Reinsert the tail of a probe cluster after evicting an untouched activity.
+static void remove_slot(struct icon_cache *c, uint64_t activity) {
+    unsigned slot = probe(c, activity);
+    c->table[slot] = 0;
+    while (c->table[slot = (slot + 1) & (SLOTS - 1)]) {
+        unsigned pos = c->table[slot];
+        c->table[slot] = 0;
+        c->table[probe(c, c->entries[pos - 1].key.activity)] = pos;
+    }
+}
+
+bool icon_cache_put(struct icon_cache *c, struct icon_key key, const void *rgba, size_t stride) {
+    if (!valid(c, rgba, stride))
+        return false;
+    unsigned slot = probe(c, key.activity);
+    unsigned pos = c->table[slot];
+    if (!pos && c->count == c->capacity) {
+        while (c->victim < c->count && c->used[c->victim])
+            c->victim++;
+        if (c->victim == c->count)
+            return false;
+    }
+    if (!c->changes) {
+        // One lazy reservation. Only changed planes consume physical pages.
+        void *p = mmap(NULL, c->capacity * c->bytes, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED)
+            return false;
+        c->changes = p;
+    }
+    unsigned i;
+    if (pos)
+        i = pos - 1;
+    else if (c->count < c->capacity)
+        i = c->count++;
+    else {
+        i = c->victim++;
+        remove_slot(c, c->entries[i].key.activity);
+        slot = probe(c, key.activity);
+    }
+    uint8_t *dest = c->changes + i * c->bytes;
+    copy_rows(dest, c->edge * 4u, rgba, stride, c->edge);
+    uint64_t check = icon_cache_hash(dest, c->bytes, key.revision);
+    c->used[i] = true;
+    if (pos && c->entries[i].key.revision == key.revision && c->entries[i].check == check &&
+        !memcmp(dest, c->pixels[i], c->bytes))
+        return true;
+    c->dirty = true;
+    c->table[slot] = i + 1;
+    c->entries[i] = (struct record){key, check};
+    c->pixels[i] = dest;
+    return true;
+}
+
+static bool write_batch(int fd, struct iovec *v, int count) {
+    while (count) {
+        ssize_t n = writev(fd, v, count);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return false;
+        while (count && (size_t)n >= v->iov_len) {
+            n -= (ssize_t)v->iov_len;
+            count--;
+            v++;
+        }
+        if (n) {
+            v->iov_base = (uint8_t *)v->iov_base + n;
+            v->iov_len -= n;
+        }
+    }
+    return true;
+}
+
+static bool save(struct icon_cache *c) {
+    // A killed writer can leave at most one temporary file. Readers retain
+    // the previous inode through rename, never a file truncated in place.
+    if (flock(c->dir, LOCK_EX | LOCK_NB))
+        return false;
+    unlinkat(c->dir, TEMP_FILE, 0);
+    int fd = openat(c->dir, TEMP_FILE, O_CREAT | O_EXCL | O_CLOEXEC | O_WRONLY | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return false;
+    struct header h = {MAGIC, c->context, c->edge, c->count, 0};
+    h.check = directory_check(&h, c->entries);
+    struct iovec batch[128] = {{&h, sizeof h}, {c->entries, c->count * sizeof(struct record)}};
+    int n = 2;
+    bool ok = true;
+    for (unsigned i = 0; i < c->count && ok; i++) {
+        batch[n++] = (struct iovec){(void *)c->pixels[i], c->bytes};
+        if (n == 128 || i + 1 == c->count) {
+            ok = write_batch(fd, batch, n);
+            n = 0;
+        }
+    }
+    if (ok)
+        ok = fdatasync(fd) == 0;
+    if (close(fd))
+        ok = false;
+    if (ok)
+        ok = renameat(c->dir, TEMP_FILE, c->dir, ICON_CACHE_FILE) == 0;
+    if (!ok)
+        unlinkat(c->dir, TEMP_FILE, 0);
+    return ok;
+}
+
+bool icon_cache_close(struct icon_cache *c) {
+    if (!c)
+        return true;
+    bool ok = !c->dirty || save(c);
+    if (c->file)
+        munmap((void *)c->file, c->mapped);
+    if (c->changes)
+        munmap(c->changes, c->capacity * c->bytes);
+    close(c->dir);
+    free(c);
+    return ok;
+}

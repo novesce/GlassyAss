@@ -27,6 +27,8 @@ final class PanelHost extends FrameLayout {
     private long lastMove;
     private boolean fromPanel;
     private final Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final Paint dimmed = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private boolean obscured;
     private final Rect area = new Rect();
     private final android.view.animation.Interpolator tintIn = new PathInterpolator(.76f, .26f, .76f, .26f);
     private final android.view.animation.Interpolator tintOut = new PathInterpolator(.26f, .76f, .26f, .76f);
@@ -61,7 +63,7 @@ final class PanelHost extends FrameLayout {
     @Override
     protected void onDraw(Canvas c) {
         super.onDraw(c);
-        if (panel == null)
+        if (panel == null || obscured)
             return;
         area.set(0, 0, getWidth(), getHeight());
         Bitmap background = h.surface.wallpaper;
@@ -74,11 +76,22 @@ final class PanelHost extends FrameLayout {
         @Override
         protected void onDraw(Canvas c) {
             Bitmap soft = h.surface.softened;
-            if (soft != null && blur)
-                c.drawBitmap(soft, null, area, filter);
-            c.drawColor(kind == SEARCH ? 0x80000000 : 0x66000000);
+            if (soft != null && blur) {
+                area.set(0, 0, getWidth(), getHeight());
+                c.drawBitmap(soft, null, area, dimmed);
+            } else {
+                c.drawColor(kind == SEARCH ? 0x80000000 : 0x66000000);
+            }
         }
     };
+
+    void backgroundChanged() {
+        // Once the opaque panel backdrop covers Home, omit the full-size
+        // wallpaper beneath it. Re-record both lists if a bake finishes.
+        obscured = panel != null && blur && h.surface.softened != null && backdrop.getAlpha() == 1;
+        backdrop.invalidate();
+        invalidate();
+    }
 
     private void pad() {
         if (panel == null)
@@ -98,7 +111,11 @@ final class PanelHost extends FrameLayout {
     private void mount(int type) {
         if (panel != null)
             return;
+        long start = android.os.SystemClock.elapsedRealtimeNanos();
         kind = type;
+        obscured = false;
+        dimmed.setColorFilter(new PorterDuffColorFilter(
+            kind == SEARCH ? 0x80000000 : 0x66000000, PorterDuff.Mode.SRC_ATOP));
         blur = h.prefs.getBoolean("blur", true);
         span = motion[1];
         panel = h.column();
@@ -127,6 +144,16 @@ final class PanelHost extends FrameLayout {
         addView(panel, -1, -1);
         h.surface.invalidate();
         panel.requestFocus();
+        if (h.traceLoad) {
+            h.loaded("panel-mount", start);
+            panel.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                @Override public boolean onPreDraw() {
+                    getViewTreeObserver().removeOnPreDrawListener(this);
+                    h.loaded("panel-predraw", start);
+                    return true;
+                }
+            });
+        }
         requestApplyInsets();
         invalidate();
     }
@@ -144,8 +171,15 @@ final class PanelHost extends FrameLayout {
         }
         h.slots.setScaleX(scale);
         h.slots.setScaleY(scale);
+        if (h.slots.getAlpha() == 0 && value < 1)
+            h.surface.invalidate();
         h.slots.setAlpha(1 - value);
         backdrop.setAlpha(closing ? 1 - tintOut.getInterpolation(1 - value) : tintIn.getInterpolation(value));
+        boolean covered = blur && h.surface.softened != null && backdrop.getAlpha() == 1;
+        if (covered != obscured) {
+            obscured = covered;
+            invalidate();
+        }
         panel.setAlpha(value);
     }
     private void stop() {

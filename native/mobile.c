@@ -29,6 +29,64 @@ void area_free(struct area *a) {
         munmap(a->base, a->len);
     *a = (struct area){0};
 }
+// Reuse one bounded mapping across adjacent glass passes on the optics
+// worker. Return it to Linux on memory pressure, while hidden or at thread
+// exit. Live allocations never alias, including nested renders.
+enum { MAX_SPARE = 3 * 1024 * 1024 };
+static pthread_once_t scratch_once = PTHREAD_ONCE_INIT;
+static pthread_key_t scratch_key;
+static bool scratch_ready;
+static void discard(void *value) {
+    area_free(value);
+    free(value);
+}
+static void scratch_init(void) {
+    scratch_ready = !pthread_key_create(&scratch_key, discard);
+}
+static struct area *spare(void) {
+    pthread_once(&scratch_once, scratch_init);
+    return scratch_ready ? pthread_getspecific(scratch_key) : NULL;
+}
+struct area scratch_new(size_t bytes) {
+    if (!bytes)
+        return (struct area){0};
+    if (bytes <= MAX_SPARE) {
+        struct area *a = spare();
+        if (a && a->len >= bytes) {
+            struct area result = *a;
+            *a = (struct area){0};
+            return result;
+        }
+    }
+    return area_new(bytes, false);
+}
+void scratch_free(struct area *a) {
+    if (!a->base || a->len > MAX_SPARE) {
+        area_free(a);
+        return;
+    }
+    struct area *park = spare();
+    if (!park && scratch_ready) {
+        park = calloc(1, sizeof *park);
+        if (park && pthread_setspecific(scratch_key, park)) {
+            free(park);
+            park = NULL;
+        }
+    }
+    if (park && a->len > park->len) {
+        area_free(park);
+        *park = *a;
+        park->used = 0;
+        *a = (struct area){0};
+    } else
+        area_free(a);
+}
+void scratch_trim(void) {
+    struct area *park = spare();
+    if (park)
+        area_free(park);
+}
+
 // A worker exists only for a wallpaper bake. Both halves finish before the
 // next pyramid level can sample the previous one. No spinning or affinity.
 struct worker {

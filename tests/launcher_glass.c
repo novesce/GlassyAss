@@ -65,6 +65,26 @@ static void rims(void) {
     p[1] = 0;
     assert(!paint_icon_rim(img, n, 2.8125f, p));
 }
+static void material(void) {
+    int p[19] = {2, 72, 65};
+    for (int fill = 0; fill <= 100; fill++) {
+        p[13] = fill;
+        struct library_mix m = library_mix(p, 0xab333333);
+        assert(m.alpha >= 200 && m.alpha <= 255 && m.blur > 0 && m.blur <= 255);
+        assert((m.tint & 0xffffff) == 0x333333);
+        for (int sample = 0; sample <= 255; sample += 17) {
+            float a = fminf(245, 171 * fill / 45) / 255.f;
+            float f = (m.tint >> 24) / 255.f;
+            float old = 51 * a + (1 - a) * (200 * sample + 55 * 127) / 255.f;
+            float mixed = (51 * f + sample * (1 - f)) * (m.alpha / 255.f)
+                        + 127 * (255 - m.alpha) / 255.f;
+            assert(fabsf(old - mixed) <= 1.f);
+        }
+    }
+    p[2] = -1;
+    assert(!library_mix(p, 0x6dfafafa).blur);
+}
+
 static void scrolling(void) {
     enum { divisions = 16, stride = divisions + 1, count = stride * stride, faces = 6 * divisions * divisions };
     float xy[count*2], uv[count*2];
@@ -102,6 +122,7 @@ static void scrolling(void) {
 }
 
 int main(void) {
+    material();
     scrolling();
     optics();
     rims();

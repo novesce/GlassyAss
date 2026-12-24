@@ -11,6 +11,8 @@ final class LauncherRim {
     private static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(3 << 20) {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
     };
+    static void trim() { cache.evictAll(); }
+
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final boolean moving;
     private Bitmap image;

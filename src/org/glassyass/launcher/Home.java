@@ -33,6 +33,7 @@ public final class Home extends Activity {
     static native int googleRank(String name);
     static native boolean iconCrop(Bitmap bitmap, int[] crop);
     static native long create();
+    private static native void trimOptics();
     static native void destroy(long ptr);
     static native void size(
         long ptr, int[] profile, float density, int count, boolean reduced, byte[] folders);
@@ -52,16 +53,17 @@ public final class Home extends Activity {
     static native boolean rim(Bitmap output, float radius, float density, int color, boolean control);
     static native boolean lens(
         Bitmap base, Bitmap glass, int pad, float radius, float depth, float density, int[] tuning);
+    static native boolean sceneCache(String dir, int[] key, Bitmap bg, Bitmap glass, boolean store);
     static native boolean bake(
         Bitmap base, Bitmap glass, float density, int[] profile, int palette, int[] tuning);
 
     static final class Item {
         final String key, original, style;
-        String name, filter;
+        String name, filter, section;
         long installed;
         int category = ApplicationInfo.CATEGORY_UNDEFINED;
         final ComponentName component;
-        final Bitmap image;
+        Bitmap image;
         boolean game, live;
         final ArrayList<Item> members;
         String label;
@@ -87,7 +89,25 @@ public final class Home extends Activity {
     // private set also excludes entries from discovery and search.
     final HashSet<String> concealed = new HashSet<>();
     final Catalog catalog = new Catalog(this);
+    // Opt in with adb shell setprop log.tag.GlassyLoad DEBUG. No app identifiers.
+    final boolean traceLoad = android.util.Log.isLoggable("GlassyLoad", android.util.Log.DEBUG);
+    final long launchNs = SystemClock.elapsedRealtimeNanos();
+    void loaded(String stage, long startNs) {
+        if (traceLoad)
+            android.util.Log.d("GlassyLoad", stage + " " + (SystemClock.elapsedRealtimeNanos() - startNs) / 1000 + " us");
+    }
     final Handler ui = new Handler(Looper.getMainLooper());
+    // The first traversal can be busy creating a GPU context while the
+    // worker finishes. Pick up completed work before recording that frame,
+    // without waiting for a package query or for another main-loop turn.
+    private volatile Runnable firstCatalog;
+    void presentCatalog() {
+        Runnable ready = firstCatalog;
+        if (ready != null) {
+            firstCatalog = null;
+            ready.run();
+        }
+    }
     final Runnable refresh = () -> scan();
     SharedPreferences prefs;
     Surface surface;
@@ -96,7 +116,9 @@ public final class Home extends Activity {
     Guard guard;
     long ptr;
     float density;
-    int columns, palette, percent, revision;
+    int columns, palette, percent;
+    volatile int revision;
+    private String[] defaultHandlers;
     Artwork art;
     GlassOptions glass;
     boolean themed;
@@ -162,8 +184,14 @@ public final class Home extends Activity {
     int dp(float v) {
         return Math.round(v * density);
     }
+    private static final java.util.regex.Pattern MARKS = java.util.regex.Pattern.compile("\\p{M}");
     static String fold(String s) {
-        return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+        for (int i = 0; i < s.length(); i++)
+            if (s.charAt(i) >= 128) {
+                s = MARKS.matcher(Normalizer.normalize(s, Normalizer.Form.NFD)).replaceAll("");
+                break;
+            }
+        return s.toLowerCase(Locale.ROOT);
     }
     @Override
     public void onCreate(Bundle state) {
@@ -192,6 +220,8 @@ public final class Home extends Activity {
         ptr = create();
         if (ptr == 0)
             throw new OutOfMemoryError("Cannot create home screen");
+        // Start package I/O while Android constructs the window and widget host.
+        scan();
         surface = new Surface(this);
         slots = new WidgetSlots(this, state);
         guard = new Guard(this);
@@ -214,7 +244,7 @@ public final class Home extends Activity {
         IntentFilter unlock = new IntentFilter(Intent.ACTION_USER_PRESENT);
         unlock.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(presence, unlock);
-        scan();
+        loaded("created", launchNs);
     }
     @Override
     protected void onStart() {
@@ -224,14 +254,21 @@ public final class Home extends Activity {
     @Override
     protected void onStop() {
         slots.stop();
-        surface.releasePages();
+        releaseWorkingSet();
         super.onStop();
     }
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (surface != null)
-            surface.releasePages();
+            releaseWorkingSet();
+    }
+    private void releaseWorkingSet() {
+        surface.releasePages();
+        surface.samples.evictAll();
+        LauncherRim.trim();
+        if (!optics.isShutdown())
+            optics.execute(Home::trimOptics);
     }
     @Override
     protected void onSaveInstanceState(Bundle out) {
@@ -242,11 +279,15 @@ public final class Home extends Activity {
     protected void onResume() {
         super.onResume();
         SettingsHub.applyNavigation(this);
+        boolean oldMotion = reduced;
         reduced = prefs.getBoolean("reduced", false)
             || Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1)
                 == 0;
         surface.syncTime();
-        surface.layoutScene(false);
+        // Insets, size, settings and inventory changes own relayout. A
+        // normal return from an app must preserve already rendered folders.
+        if (oldMotion != reduced || surface.wallpaper == null)
+            surface.layoutScene(false);
     }
     @Override
     protected void onPause() {
@@ -298,9 +339,14 @@ public final class Home extends Activity {
             return 3;
         return 4;
     }
-    private void shortcut(ArrayList<Item> list, String id, String name, String key, int edge) {
+    private void shortcut(IconCache cache, ArrayList<Item> list, String id, String name, String key, int edge) {
         ComponentName cn = new ComponentName(getPackageName(), id);
-        list.add(new Item(cn, name, art.render(key, getDrawable(R.drawable.launcher), edge), null));
+        Bitmap icon = cache.get(id, key);
+        if (icon == null) {
+            icon = art.render(key, getDrawable(R.drawable.launcher), edge);
+            cache.put(id, key, icon);
+        }
+        list.add(new Item(cn, name, icon, null));
     }
     static int rank(Item it) {
         switch (it.component.getClassName()) {
@@ -352,11 +398,10 @@ public final class Home extends Activity {
     }
     // When a device has several activities for one role, give the stock
     // replacement to just one. Keep the other apps recognizable in search.
-    private Map<String, ResolveInfo> themedActivities(List<ResolveInfo> visible) {
+    private Map<String, ResolveInfo> themedActivities(List<ResolveInfo> visible, String[] handlers) {
         Map<String, ResolveInfo> chosen = new HashMap<>();
         Map<String, Integer> scores = new HashMap<>();
-        String sms = resolved(new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")));
-        String dial = resolved(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:")));
+        String sms = handlers[1], dial = handlers[0];
         for (ResolveInfo ri : visible) {
             ActivityInfo activity = ri.activityInfo;
             if (activity == null || !activity.exported)
@@ -377,111 +422,255 @@ public final class Home extends Activity {
         }
         return chosen;
     }
+    // Only the icons worker accesses ResolveInfo. It publishes immutable
+    // bitmaps to the UI in batches, tagged with the inventory generation.
+    private static final class Pending {
+        final Item item;
+        final ResolveInfo info;
+        final String style;
+        final long stamp;
+        Pending(Item it, ResolveInfo ri, String type, long update) {
+            item = it;
+            info = ri;
+            style = type;
+            stamp = update;
+        }
+    }
+    private String[] handlers() {
+        return new String[] {resolved(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))),
+            resolved(new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))),
+            resolved(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org"))),
+            "com.android.vending", resolved(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")))};
+    }
     void scan() {
         int version = ++revision;
         boolean usePack = themed;
         icons.execute(() -> {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            if (version != revision || Thread.currentThread().isInterrupted())
+                return;
+            // Keep the first screen at ordinary priority. Offscreen work
+            // stays in Android's background scheduling group.
+            android.os.Process.setThreadPriority(version == 1 ? android.os.Process.THREAD_PRIORITY_DEFAULT
+                                                             : android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            long scanning = SystemClock.elapsedRealtimeNanos();
             PackageManager pm = getPackageManager();
             Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
             List<ResolveInfo> visible = pm.queryIntentActivities(q, 0);
-            Map<String, ResolveInfo> defaults = usePack ? themedActivities(visible) : Collections.emptyMap();
+            String[] roles = handlers();
+            Map<String, ResolveInfo> defaults = usePack ? themedActivities(visible, roles) : Collections.emptyMap();
+            loaded("query", scanning);
             int budget = Math.min(32 * 1024 * 1024, (int) (Runtime.getRuntime().maxMemory() / 9));
             int edge =
                 Math.min(dp(76), Math.max(48, (int) Math.sqrt(budget / 4f / Math.max(1, visible.size()))));
-            ArrayList<Item> result = new ArrayList<>();
-            Map<String, Long> installed = new HashMap<>();
-            Set<ComponentName> found = new HashSet<>();
-            for (ResolveInfo ri : visible) {
-                if (Thread.interrupted())
-                    return;
-                ActivityInfo info = ri.activityInfo;
-                if (info == null || !info.exported || info.packageName.equals(getPackageName()))
-                    continue;
-                ComponentName key = new ComponentName(info.packageName, info.name);
-                if (!found.add(key))
-                    continue;
-                try {
-                    String label = ri.loadLabel(pm).toString().trim();
-                    String type = Artwork.style(info.packageName);
-                    if (defaults.get(type) != ri)
-                        type = "";
-                    if (type.equals("photos_icon"))
-                        label = "Photos";
-                    if (usePack)
-                        type = prefs.getString("icon." + key.flattenToString(), type);
-                    Item entry = new Item(key, label, art.application(pm, ri, type, edge), null);
-                    entry.live = type.equals(entry.style);
-                    entry.installed = installed.computeIfAbsent(info.packageName, pkg -> {
-                        try {
-                            return pm.getPackageInfo(pkg, 0).firstInstallTime;
-                        } catch (PackageManager.NameNotFoundException | SecurityException ignored) {
-                            return 0L;
-                        }
-                    });
-                    entry.category = info.applicationInfo.category;
-                    entry.game = info.applicationInfo.category == ApplicationInfo.CATEGORY_GAME;
-                    result.add(entry);
-                } catch (RuntimeException ignored) {
-                    result.add(new Item(
-                        key, info.packageName, art.render("", pm.getDefaultActivityIcon(), edge), null));
-                }
+            try (IconCache cache = new IconCache(this, edge, usePack)) {
+                collect(version, usePack, scanning, pm, visible, roles, defaults, edge, cache);
+            } finally {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             }
-            shortcut(result, "HomeSettings", "Settings Launcher", "launcher_settings_icon", edge);
-            if (result.stream().noneMatch(it -> it.style.equals("weather_icon")))
-                shortcut(result, "Forecast", "Weather", "weather_icon", edge);
-            if (result.stream().noneMatch(it -> it.style.equals("calculator_icon")))
-                shortcut(result, "Calculator", "Calculator", "calculator_icon", edge);
-            shortcut(result, "Themes", "Themes", "ic_theme_pack", edge);
-            shortcut(result, "Security", "App Lock", "ic_app_lock", edge);
-            shortcut(result, "GamePicks", "Game Picks", "ic_game_hub", edge);
-            shortcut(result, "Controls", "Control Center", "ic_control_center", edge);
-            shortcut(result, "Library", "App Picks", "ic_app_hub", edge);
-            for (Item item : result) {
-                item.name = prefs.getString("name." + item.key, item.original);
+        });
+    }
+    private void collect(int version, boolean usePack, long scanning, PackageManager pm, List<ResolveInfo> visible,
+        String[] roles, Map<String, ResolveInfo> defaults, int edge, IconCache cache) {
+        ArrayList<Item> result = new ArrayList<>();
+        LinkedHashMap<String, Pending> pending = new LinkedHashMap<>();
+        Map<String, PackageInfo> packages = new HashMap<>();
+        Set<ComponentName> found = new HashSet<>();
+        Map<String, ?> settings = prefs.getAll();
+        int hits = 0;
+        for (ResolveInfo ri : visible) {
+            if (version != revision || Thread.currentThread().isInterrupted())
+                return;
+            ActivityInfo info = ri.activityInfo;
+            if (info == null || !info.exported || info.packageName.equals(getPackageName()))
+                continue;
+            ComponentName key = new ComponentName(info.packageName, info.name);
+            if (!found.add(key))
+                continue;
+            String label;
+            try {
+                label = ri.loadLabel(pm).toString().trim();
+            } catch (RuntimeException ignored) {
+                label = info.packageName;
+            }
+            String type = Artwork.style(info.packageName);
+            if (defaults.get(type) != ri)
+                type = "";
+            if (type.equals("photos_icon"))
+                label = "Photos";
+            if (usePack)
+                type = prefs.getString("icon." + key.flattenToString(), type);
+            PackageInfo pkg = packages.computeIfAbsent(info.packageName, name -> {
+                try {
+                    return pm.getPackageInfo(name, 0);
+                } catch (PackageManager.NameNotFoundException | SecurityException ignored) {
+                    return null;
+                }
+            });
+            long stamp = pkg == null ? 0 : pkg.lastUpdateTime;
+            Item entry = new Item(key, label, cache.get(ri, type, stamp), null);
+            entry.live = type.equals(entry.style);
+            entry.installed = pkg == null ? 0 : pkg.firstInstallTime;
+            entry.category = info.applicationInfo.category;
+            entry.game = entry.category == ApplicationInfo.CATEGORY_GAME;
+            if (entry.image == null)
+                pending.put(entry.key, new Pending(entry, ri, type, stamp));
+            else
+                hits++;
+            result.add(entry);
+        }
+        shortcut(cache, result, "HomeSettings", "Settings Launcher", "launcher_settings_icon", edge);
+        if (result.stream().noneMatch(it -> it.style.equals("weather_icon")))
+            shortcut(cache, result, "Forecast", "Weather", "weather_icon", edge);
+        if (result.stream().noneMatch(it -> it.style.equals("calculator_icon")))
+            shortcut(cache, result, "Calculator", "Calculator", "calculator_icon", edge);
+        shortcut(cache, result, "Themes", "Themes", "ic_theme_pack", edge);
+        shortcut(cache, result, "Security", "App Lock", "ic_app_lock", edge);
+        shortcut(cache, result, "GamePicks", "Game Picks", "ic_game_hub", edge);
+        shortcut(cache, result, "Controls", "Control Center", "ic_control_center", edge);
+        shortcut(cache, result, "Library", "App Picks", "ic_app_hub", edge);
+        for (Item item : result) {
+            Object custom = settings.get("name." + item.key);
+            if (custom instanceof String) {
+                item.name = (String) custom;
                 item.filter = fold(item.name);
             }
-            ArrayList<Item> discovered = new ArrayList<>(result);
-            Collator c = Collator.getInstance();
-            result.sort((a, b) -> c.compare(a.name, b.name));
+        }
+        if (traceLoad)
+            loaded("metadata hits=" + hits + " misses=" + pending.size(), scanning);
+        ArrayList<Item> discovered = new ArrayList<>(result);
+        Catalog.sort(this, result);
+        // A hot launch doesn't render any new icons. On a cold launch,
+        // finish only the dock and first page before publishing the inventory.
+        if (!pending.isEmpty()) {
+            for (String key : frontKeys(result)) {
+                if (version != revision || Thread.currentThread().isInterrupted())
+                    return;
+                Pending job = pending.remove(key);
+                if (job != null) {
+                    job.item.image = decode(job, pm, edge, cache);
+                    job.item.image.prepareToDraw();
+                }
+            }
+        }
+        loaded("front", scanning);
+        Runnable publish = () -> bind(version, result, discovered, roles);
+        if (version == 1) {
+            firstCatalog = publish;
+            ui.post(this::presentCatalog);
+        } else
+            ui.post(publish);
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        // Offscreen bitmaps arrive without rebuilding the model or resetting a swipe.
+        ArrayList<Pending> rest = new ArrayList<>(pending.values());
+        for (int i = 0; i < rest.size(); i += 12) {
+            final int first = i;
+            Bitmap[] batch = new Bitmap[Math.min(12, rest.size() - i)];
+            for (int n = 0; n < batch.length; n++) {
+                if (version != revision || Thread.currentThread().isInterrupted())
+                    return;
+                batch[n] = decode(rest.get(i + n), pm, edge, cache);
+            }
             ui.post(() -> {
                 if (ptr == 0 || revision != version)
                     return;
-                if (popup != null && !apps.isEmpty())
-                    popup.dismiss();
-                if (!prefs.getBoolean("add", true) && prefs.contains("order")) {
-                    Set<String> known = prefs.getStringSet("known", Collections.emptySet());
-                    for (Item it : result)
-                        if (!known.contains(it.key))
-                            hidden.add(it.key);
-                }
-                HashSet<String> known = new HashSet<>();
-                for (Item it : result) known.add(it.key);
-                prefs.edit().putStringSet("known", known).apply();
-                if (!panels.editing())
-                    panels.reset();
-                apps.clear();
-                apps.addAll(result);
-                catalog.scanned(discovered);
-                arrange();
-                // Warm the user's actual Home icons in order, never a full
-                // alphabetical library. Snapshot references before leaving UI.
-                ArrayList<Bitmap> front = new ArrayList<>(24);
-                for (Item app : items) {
-                    if (front.size() >= 24)
-                        break;
-                    if (app.folder()) {
-                        for (int i = 0; i < Math.min(4, app.members.size()) && front.size() < 24; i++)
-                            front.add(app.members.get(i).image);
-                    } else
-                        front.add(app.image);
-                }
-                icons.execute(() -> {
-                    for (Bitmap icon : front)
-                        if (icon != null)
-                            icon.prepareToDraw();
-                });
+                for (int n = 0; n < batch.length; n++)
+                    rest.get(first + n).item.image = batch[n];
+                surface.releasePages();
+                surface.invalidate();
+                for (Tile tile : waiting)
+                    if (tile.item != null && tile.item.image != null)
+                        tile.invalidate();
+                waiting.removeIf(tile -> tile.item == null || tile.item.image != null);
             });
+        }
+        loaded("icons", scanning);
+    }
+    private Bitmap decode(Pending job, PackageManager pm, int edge, IconCache cache) {
+        try {
+            Bitmap b = art.application(pm, job.info, job.style, edge);
+            if (b != null) {
+                cache.put(job.info, job.style, job.stamp, b);
+                return b;
+            }
+        } catch (RuntimeException ignored) {
+            // A package may disappear during a scan. Do not cache the fallback.
+        }
+        return art.render("", pm.getDefaultActivityIcon(), edge);
+    }
+    private Set<String> frontKeys(List<Item> result) {
+        LinkedHashSet<String> front = new LinkedHashSet<>();
+        try {
+            JSONArray order = new JSONArray(prefs.getString("order", "[]"));
+            for (int i = 0; i < Math.min(28, order.length()); i++) {
+                JSONObject folder = order.optJSONObject(i);
+                JSONArray members = folder == null ? null : folder.optJSONArray("apps");
+                if (members == null)
+                    front.add(order.optString(i));
+                else
+                    for (int j = 0; j < Math.min(4, members.length()); j++)
+                        front.add(members.optString(j));
+            }
+        } catch (JSONException ignored) { }
+        if (front.isEmpty()) {
+            // Initial setup, before there is a saved placement.
+            for (Item item : result)
+                if (rank(item) < 50 || role(item.component.getPackageName()) < 4)
+                    front.add(item.key);
+            for (Item item : result) {
+                if (front.size() >= 24)
+                    break;
+                front.add(item.key);
+            }
+        }
+        return front;
+    }
+    private void bind(int version, ArrayList<Item> result, ArrayList<Item> discovered, String[] roles) {
+        if (ptr == 0 || revision != version)
+            return;
+        if (surface.getWidth() == 0) {
+            // Initial placement needs the measured dock, including on tablets.
+            surface.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                    int oldL, int oldT, int oldR, int oldB) {
+                    v.removeOnLayoutChangeListener(this);
+                    bind(version, result, discovered, roles);
+                }
+            });
+            return;
+        }
+        if (popup != null && !apps.isEmpty())
+            popup.dismiss();
+        Set<String> previous = prefs.getStringSet("known", Collections.emptySet());
+        if (!prefs.getBoolean("add", true) && prefs.contains("order"))
+            for (Item it : result)
+                if (!previous.contains(it.key))
+                    hidden.add(it.key);
+        HashSet<String> known = new HashSet<>();
+        for (Item it : result) known.add(it.key);
+        if (!previous.equals(known))
+            prefs.edit().putStringSet("known", known).apply();
+        if (version != 1 && !panels.editing())
+            panels.reset();
+        apps.clear();
+        apps.addAll(result);
+        defaultHandlers = roles;
+        catalog.scanned(discovered);
+        arrange();
+        loaded("arranged", launchNs);
+        ArrayList<Bitmap> front = new ArrayList<>(24);
+        for (Item app : items) {
+            if (front.size() >= 24)
+                break;
+            if (app.folder()) {
+                for (int i = 0; i < Math.min(4, app.members.size()) && front.size() < 24; i++)
+                    front.add(app.members.get(i).image);
+            } else
+                front.add(app.image);
+        }
+        icons.execute(() -> {
+            for (Bitmap icon : front)
+                if (icon != null)
+                    icon.prepareToDraw();
         });
     }
     void arrange() {
@@ -532,13 +721,10 @@ public final class Home extends Activity {
         int columns = surface.gridColumns, dock = surface.dockCount;
         int mail = dock == 5 ? 1 : dock >= 6 ? 4 : -1;
         int camera = dock >= 5 ? dock == 5 ? 4 : 5 : -1;
-        String[] handlers = {resolved(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:"))),
-            resolved(new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))),
-            resolved(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org"))),
-            "com.android.vending"};
+        String[] handlers = defaultHandlers == null ? handlers() : defaultHandlers.clone();
         String mailApp = "";
         if (mail >= 0) {
-            mailApp = resolved(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")));
+            mailApp = handlers[4];
             String preferred = mailApp;
             if (rest.stream().noneMatch(it -> preferred.equals(it.component.getPackageName()))) {
                 for (Item app : rest)
@@ -952,6 +1138,7 @@ public final class Home extends Activity {
         e.setBackground(rounded(0x20000000, 16));
         return e;
     }
+    private final Set<Tile> waiting = Collections.newSetFromMap(new WeakHashMap<>());
     final class Tile extends View {
         Item item;
         Tile() {
@@ -961,6 +1148,8 @@ public final class Home extends Activity {
         protected void onDraw(Canvas c) {
             if (item == null)
                 return;
+            if (item.image == null)
+                waiting.add(this);
             surface.drawTile(c, item, 0, 0, getWidth(), 1);
             if (themed && item.live && isShown() && hasWindowFocus()) {
                 int period = item.style.equals("ic_clock_adaptive") ? 1000

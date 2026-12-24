@@ -3,23 +3,129 @@
 #include <math.h>
 #include <stddef.h>
 
-// One pass over the unbadged source, before it gets a plate or a shadow.
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
+#endif
+
+// Inspect the unbadged source before it gets a plate or a shadow.
 // Canvas uses premultiplied RGBA. Only the last byte is needed for fitting.
 static unsigned alpha(const uint8_t *data, int stride, int x, int y) {
     return data[(size_t)y * stride + 4 * x + 3];
 }
 
-static int span(const uint8_t *p, int stride, int size, bool vertical, int *origin) {
-    for (int i = 2; i <= 3; ++i) {
-        int cross = size / i;
-        int lo = size, hi = -1;
-        for (int j = 0; j < size; ++j) {
-            if (alpha(p, stride, vertical ? cross : j, vertical ? j : cross) < 120)
-                continue;
-            if (lo == size)
-                lo = j;
-            hi = j;
+// Only called for 16 complete RGBA pixels in one row. Neither Android
+// bitmap row strides nor subimage pointers need to be vector aligned.
+#if defined(__aarch64__) || defined(__SSE2__)
+static inline bool transparent16(const uint8_t *p) {
+#if defined(__aarch64__)
+    return vmaxvq_u8(vld4q_u8(p).val[3]) == 0;
+#else
+    __m128i a = _mm_or_si128(_mm_loadu_si128((const __m128i_u *)p),
+                             _mm_loadu_si128((const __m128i_u *)(p + 16)));
+    __m128i b = _mm_or_si128(_mm_loadu_si128((const __m128i_u *)(p + 32)),
+                             _mm_loadu_si128((const __m128i_u *)(p + 48)));
+    __m128i zero = _mm_cmpeq_epi8(_mm_or_si128(a, b), _mm_setzero_si128());
+    return (_mm_movemask_epi8(zero) & 0x8888) == 0x8888;
+#endif
+}
+#endif
+
+// Short margins are common on padded icons. On SSE2 the set bits
+// are 3, 7, 11 and 15, so the first/last set bit gives the pixel index.
+#if defined(__SSE2__)
+static inline unsigned alpha4(const uint8_t *p) {
+    __m128i v = _mm_loadu_si128((const __m128i_u *)p);
+    return ~_mm_movemask_epi8(_mm_cmpeq_epi8(v, _mm_setzero_si128())) & 0x8888u;
+}
+#endif
+
+static inline int first_alpha(const uint8_t *row, int limit) {
+    int x = 0;
+#if defined(__aarch64__) || defined(__SSE2__)
+    while (x + 16 <= limit && transparent16(row + 4 * x))
+        x += 16;
+#endif
+#if defined(__SSE2__)
+    while (x + 4 <= limit) {
+        unsigned m = alpha4(row + 4 * x);
+        if (m)
+            return x + __builtin_ctz(m) / 4;
+        x += 4;
+    }
+#elif defined(__aarch64__)
+    while (x + 8 <= limit && !vmaxv_u8(vld4_u8(row + 4 * x).val[3]))
+        x += 8;
+#endif
+    while (x < limit && !row[4 * x + 3])
+        ++x;
+    return x;
+}
+
+static inline int past_alpha(const uint8_t *row, int limit, int width) {
+    int x = width;
+#if defined(__aarch64__) || defined(__SSE2__)
+    while (x - limit >= 16 && transparent16(row + 4 * (x - 16)))
+        x -= 16;
+#endif
+#if defined(__SSE2__)
+    while (x - limit >= 4) {
+        unsigned m = alpha4(row + 4 * (x - 4));
+        if (m)
+            return x - 4 + (32 - __builtin_clz(m)) / 4;
+        x -= 4;
+    }
+#elif defined(__aarch64__)
+    while (x - limit >= 8 && !vmaxv_u8(vld4_u8(row + 4 * (x - 8)).val[3]))
+        x -= 8;
+#endif
+    while (x > limit && !row[4 * x - 1])
+        --x;
+    return x;
+}
+
+// Once the first and last occupied rows are known, only pixels outside
+// the current horizontal bounds can expand the box. Stop at full width.
+static struct icon_fit alpha_bounds(const uint8_t *p, int stride, int width, int height) {
+    int top = 0, bottom = height, left = width, right = 0;
+    for (; top < height; ++top) {
+        const uint8_t *row = p + (size_t)top * stride;
+        left = first_alpha(row, width);
+        if (left != width) {
+            right = past_alpha(row, left + 1, width);
+            break;
         }
+    }
+    if (top == height)
+        return (struct icon_fit){0};
+    for (; bottom > top + 1; --bottom) {
+        const uint8_t *row = p + (size_t)(bottom - 1) * stride;
+        int x = first_alpha(row, width);
+        if (x != width) {
+            if (x < left)
+                left = x;
+            right = past_alpha(row, x >= right ? x + 1 : right, width);
+            break;
+        }
+    }
+    for (int y = top + 1; y < bottom - 1 && (left || right < width); ++y) {
+        const uint8_t *row = p + (size_t)y * stride;
+        left = first_alpha(row, left);
+        right = past_alpha(row, right, width);
+    }
+    return (struct icon_fit){left, top, right, bottom, false};
+}
+
+static int span(const uint8_t *p, int stride, int size, bool vertical, int *origin) {
+    size_t step = vertical ? (size_t)stride : 4;
+    for (int i = 2; i <= 3; ++i) {
+        const uint8_t *line = p + (size_t)(size / i) * (vertical ? 4 : stride) + 3;
+        int lo = 0, hi = size - 1;
+        while (lo < hi && line[lo * step] < 120)
+            ++lo;
+        while (hi > lo && line[hi * step] < 120)
+            --hi;
         if (lo < hi) {
             *origin = lo;
             return hi - lo + 1;
@@ -50,31 +156,11 @@ static bool covers(const uint8_t *p, int stride, int left, int top, int side, fl
     return true;
 }
 
-struct icon_fit icon_fit(const uint8_t *p, int stride, int size) {
-    struct icon_fit box = {0};
-    if (!p || size <= 0 || size > 4096 || stride < 4 * size)
-        return box;
-    int x0 = size, x1 = -1, y0 = size, y1 = -1;
-    for (int y = 0; y < size; y++) {
-        for (int x = 0; x < size; x++) {
-            if (!alpha(p, stride, x, y))
-                continue;
-            if (x < x0)
-                x0 = x;
-            if (x > x1)
-                x1 = x;
-            if (y < y0)
-                y0 = y;
-            y1 = y;
-        }
-    }
-    if (x1 < x0)
-        return box;
-    box = (struct icon_fit){x0, y0, x1 + 1, y1 + 1, false};
-    int left = 0, top = 0;
-    int w = span(p, stride, size, false, &left), h = span(p, stride, size, true, &top);
+static struct icon_fit fit_shape(const uint8_t *p, int stride, struct icon_fit box,
+                                 int left, int top, int w, int h) {
     int side = w < h ? w : h;
-    int outer = x1 - x0 > y1 - y0 ? x1 - x0 + 1 : y1 - y0 + 1;
+    int width = box.right - box.left, height = box.bottom - box.top;
+    int outer = width > height ? width : height;
     if (side < 4 || side < .76f * outer)
         return box;
     left += (w - side) / 2;
@@ -96,4 +182,15 @@ struct icon_fit icon_fit(const uint8_t *p, int stride, int size) {
         side = crop;
     }
     return (struct icon_fit){left, top, left + side, top + side, true};
+}
+
+struct icon_fit icon_fit(const uint8_t *p, int stride, int size) {
+    if (!p || size <= 0 || size > 4096 || stride < 4 * size)
+        return (struct icon_fit){0};
+    struct icon_fit box = alpha_bounds(p, stride, size, size);
+    if (!box.right)
+        return box;
+    int left = 0, top = 0;
+    int w = span(p, stride, size, false, &left), h = span(p, stride, size, true, &top);
+    return fit_shape(p, stride, box, left, top, w, h);
 }

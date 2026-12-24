@@ -8,8 +8,6 @@ import android.graphics.*;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
-import android.icu.text.AlphabeticIndex;
-import android.os.LocaleList;
 import android.text.*;
 import android.util.TypedValue;
 import android.view.*;
@@ -55,29 +53,29 @@ final class LibraryShelf extends ScrollView {
         icon = grid[4];
         mini = grid[5];
         lenses = new LibraryGlass(h, this, side);
-        stack = h.column();
+        stack = lenses;
         stack.setGravity(Gravity.CENTER_HORIZONTAL);
         addView(stack, new FrameLayout.LayoutParams(span, -2, Gravity.CENTER_HORIZONTAL));
         Map<String, ArrayList<Item>> groups = new LinkedHashMap<>();
-        ArrayList<Item> recent = new ArrayList<>();
+        ArrayList<Item> recent = new ArrayList<>(8);
         for (Item item : all) {
             if (!h.visible(item))
                 continue;
             if (!item.component.getPackageName().equals(h.getPackageName()))
-                recent.add(item);
-            groups.computeIfAbsent(h.catalog.category(item), s -> new ArrayList<>()).add(item);
+                addRecent(recent, item);
+            String category = h.catalog.category(item);
+            ArrayList<Item> group = groups.computeIfAbsent(category, s -> new ArrayList<>());
+            if (category.equals("Mini Apps") && item.component.getClassName().equals("Library"))
+                group.add(0, item);
+            else
+                group.add(item);
         }
         if (h.prefs.getBoolean("suggest", true)) {
             ArrayList<Item> top = h.catalog.available(true);
             group("Suggestions", top.subList(0, Math.min(4, top.size())));
         }
-        recent.sort((a, b) -> Long.compare(b.installed, a.installed));
-        group("Recently Added", recent.subList(0, Math.min(8, recent.size())));
-        ArrayList<Item> miniApps = groups.remove("Mini Apps");
-        if (miniApps != null) {
-            miniApps.sort(Comparator.comparingInt(it -> it.component.getClassName().equals("Library") ? 0 : 1));
-            group("Mini Apps", miniApps);
-        }
+        group("Recently Added", recent);
+        group("Mini Apps", groups.remove("Mini Apps"));
         for (String name : h.catalog.groups())
             group(name, groups.get(name));
         if (!h.concealed.isEmpty())
@@ -86,6 +84,19 @@ final class LibraryShelf extends ScrollView {
             h.catalog.manage();
             return true;
         });
+    }
+
+    // Keep only the eight newest visible apps, preserving scan order on ties.
+    private static void addRecent(ArrayList<Item> recent, Item item) {
+        if (recent.size() == 8) {
+            if (item.installed <= recent.get(7).installed)
+                return;
+            recent.remove(7);
+        }
+        int pos = recent.size();
+        while (pos > 0 && recent.get(pos - 1).installed < item.installed)
+            --pos;
+        recent.add(pos, item);
     }
 
     private static TextView label(Home home, String name, int size) {
@@ -127,8 +138,7 @@ final class LibraryShelf extends ScrollView {
         slot.setMarginStart(n++ % cols == 0 ? 0 : gap);
         row.addView(unit, slot);
         FrameLayout card = new FrameLayout(h);
-        int color = night ? 0xab333333 : 0x6dfafafa;
-        lenses.add(card, color);
+        lenses.add(card, LibraryGlass.fill(night));
         unit.addView(card, side, side);
         int pad = h.dp(12) / 2, edge = side / 2;
         if (hidden) {
@@ -753,7 +763,9 @@ final class LibraryShelf extends ScrollView {
 
         private void release(boolean commit) {
             boolean grouped = scroll == LibraryShelf.this;
-            boolean enter = grouped && commit && shift > 0 && body.getAlpha() > 0;
+            // Returning to the top from lower rows is still a scroll. A new
+            // pull starting at the top can deliberately reveal the index.
+            boolean enter = grouped && !scrolled && commit && shift > 0 && body.getAlpha() > 0;
             scroll = null;
             edge = 0;
             consumed = true;
@@ -824,7 +836,7 @@ final class LibraryShelf extends ScrollView {
                 }
                 float offset = (y - anchor) * .5f;
                 translate(edge > 0 ? Math.max(0, offset) : Math.min(0, offset));
-                if (scroll == LibraryShelf.this && edge > 0)
+                if (scroll == LibraryShelf.this && !scrolled && edge > 0)
                     preview(Home.pull(shift / h.dp(100)));
                 return true;
             }
@@ -877,12 +889,6 @@ final class LibraryShelf extends ScrollView {
             this.grid = grid;
             this.screenTop = screenTop;
             headings = new String[apps.size()];
-            LocaleList locales = getResources().getConfiguration().getLocales();
-            Locale primary = locales.isEmpty() ? Locale.ENGLISH : locales.get(0);
-            AlphabeticIndex<String> builder = new AlphabeticIndex<>(primary);
-            for (int i = 1; i < locales.size(); i++)
-                builder.addLabels(locales.get(i));
-            AlphabeticIndex.ImmutableIndex<String> buckets = builder.addLabels(Locale.ENGLISH).buildImmutableIndex();
             paint.setTypeface(h.art.font);
             paint.setTextSize(h.density * 10.75f);
             paint.setTextAlign(Paint.Align.CENTER);
@@ -892,13 +898,9 @@ final class LibraryShelf extends ScrollView {
             gutter = h.dp(6);
             String previous = null;
             for (int i = 0; i < apps.size(); i++) {
-                String name = apps.get(i).name.trim();
-                String section = "#";
-                if (!name.isEmpty() && Character.isLetter(name.codePointAt(0))) {
-                    section = buckets.getBucket(buckets.getBucketIndex(name)).getLabel();
-                    if (section.trim().isEmpty())
-                        section = primary.getLanguage().equals("ja") ? "他" : "∙";
-                }
+                String section = apps.get(i).section;
+                if (section == null)
+                    section = "#";
                 if (section.equals(previous))
                     continue;
                 previous = headings[i] = section;

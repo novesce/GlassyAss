@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "glass/mobile.h"
-#include "glass/glass.h"
 #include "home.h"
 #include "widgets.h"
 #include "launcher_glass.h"
@@ -12,6 +11,9 @@
 
 #define API(f) Java_org_glassyass_launcher_Home_##f
 #define STATE ((struct home *)(intptr_t)ptr)
+JNIEXPORT void JNICALL API(trimOptics)(JNIEnv *env, jclass cl) {
+    scratch_trim();
+}
 JNIEXPORT jlong JNICALL API(create)(JNIEnv *env, jclass cl) {
     // Fault in the live touch state before the first gesture. This is one
     // kernel page, independent of the installed app count.
@@ -320,14 +322,18 @@ JNIEXPORT jboolean JNICALL API(iconRim)(JNIEnv *env, jclass cl, jobject output, 
     return ok;
 }
 
-JNIEXPORT jfloat JNICALL Java_org_glassyass_launcher_LibraryGlass_softness(
-    JNIEnv *env, jclass cl, jintArray settings) {
+JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_LibraryGlass_material(
+    JNIEnv *env, jclass cl, jintArray settings, jint fill) {
     if (!settings || (*env)->GetArrayLength(env, settings) != 19)
-        return 0;
-    jint p[3];
-    (*env)->GetIntArrayRegion(env, settings, 0, 3, p);
-    struct glass_material m = glass_material(p[0], p[2], p[1], 1);
-    return p[2] < 0 ? 0 : m.softness * m.strength;
+        return NULL;
+    jint p[19];
+    (*env)->GetIntArrayRegion(env, settings, 0, 19, p);
+    struct library_mix m = library_mix(p, (uint32_t)fill);
+    jint values[] = {m.blur, (jint)m.tint, m.alpha};
+    jintArray result = (*env)->NewIntArray(env, 3);
+    if (result)
+        (*env)->SetIntArrayRegion(env, result, 0, 3, values);
+    return result;
 }
 
 JNIEXPORT jfloat JNICALL Java_org_glassyass_launcher_LibraryGlass_mesh(

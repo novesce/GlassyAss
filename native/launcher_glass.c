@@ -8,7 +8,7 @@
 struct field {
     const uint32_t *src;
     uint32_t *out;
-    int stride, x, y, w, h;
+    int stride, dst_stride, x, y, w, h;
     float radius, band, distance;
 };
 
@@ -78,11 +78,45 @@ static void refract(void *ctx, int first, int end) {
     const struct field *p = ctx;
     for (int j = first; j < end; ++j) {
         float y = j + .5f - p->h * .5f;
-        uint32_t *to = p->out + j * p->w;
+        uint32_t *to = p->out + j * p->dst_stride;
         const uint32_t *from = p->src + (p->y + j) * p->stride + p->x;
         for (int i = 0; i < p->w; ++i) {
             float x = i + .5f - p->w * .5f, dx, dy;
             to[i] = offset(p, x, y, &dx, &dy) ? sample(p, i - dx, j - dy) : from[i];
+        }
+    }
+}
+
+// The output already contains the source. On each half-row, distance
+// inside the rounded outline only increases toward the center. Once the
+// profile flattens the rest of that half-row can be left alone.
+static void refract_edges(void *ctx, int first, int end) {
+    const struct field *p = ctx;
+    int pairs = (p->h + 1) / 2;
+    for (int k = first; k < end; ++k) {
+        // Split the expensive outer rows evenly when raster_compute tiles.
+        int j = k;
+        if (first != 0 || end != pairs)
+            j = k < pairs / 2 ? 2 * k + 1 : 2 * (k - pairs / 2);
+        int bottom = p->h - 1 - j;
+        uint32_t *top_row = p->out + j * p->dst_stride;
+        uint32_t *bottom_row = p->out + bottom * p->dst_stride;
+        float y = j + .5f - p->h * .5f;
+        for (int i = 0; i < (p->w + 1) / 2; ++i) {
+            float x = i + .5f - p->w * .5f, dx, dy;
+            if (!offset(p, x, y, &dx, &dy))
+                break;
+            // Reflect the displacement only. Rounding a reflected sample
+            // coordinate instead would change the 8-bit bilinear weights.
+            int right = p->w - 1 - i;
+            top_row[i] = sample(p, i - dx, j - dy);
+            if (right != i)
+                top_row[right] = sample(p, right + dx, j - dy);
+            if (bottom != j) {
+                bottom_row[i] = sample(p, i - dx, bottom + dy);
+                if (right != i)
+                    bottom_row[right] = sample(p, right + dx, bottom + dy);
+            }
         }
     }
 }
@@ -106,7 +140,7 @@ static void box(const uint32_t *src, uint32_t *dst, int n, int step, int r) {
     }
 }
 static bool panel(const struct grid *g, const uint32_t *src, uint32_t *out, struct rect rect,
-                  float radius, float depth, float blur) {
+                  float radius, float depth, float blur, const struct rect *previous) {
     int w = g->width, h = g->height, x = lroundf(rect.x), y = lroundf(rect.y);
     int cols = lroundf(rect.x + rect.w) - x, rows = lroundf(rect.y + rect.h) - y;
     if (x < 0 || y < 0 || cols < 1 || rows < 1 || x > w - cols || y > h - rows)
@@ -114,24 +148,43 @@ static bool panel(const struct grid *g, const uint32_t *src, uint32_t *out, stru
     int side = cols < rows ? cols : rows;
     size_t bytes = (size_t)cols * rows * sizeof *out;
     int radiusPx = blur > 0 ? (int)fminf(48, floorf(blur * .57735f + .5f)) : 0;
-    uint32_t *buffer = malloc(bytes * (radiusPx ? 2 : 1));
+    struct field field = {src, out + y * w + x, w, w, x, y, cols, rows, fminf(radius, side * .5f),
+                          fmaxf(.001f, side * depth), side * (depth <= .1f ? .1f : .5f)};
+    if (!radiusPx) {
+        // The later panel replaces the earlier one, even in its stationary
+        // center. Restore just their intersection before skipping that center.
+        if (previous) {
+            int left = lroundf(previous->x), top = lroundf(previous->y);
+            int right = lroundf(previous->x + previous->w), bottom = lroundf(previous->y + previous->h);
+            if (left < x)
+                left = x;
+            if (right > x + cols)
+                right = x + cols;
+            if (left < right)
+                for (int j = top > y ? top : y; j < bottom && j < y + rows; ++j)
+                    memcpy(out + j * w + left, src + j * w + left, (size_t)(right - left) * sizeof *out);
+        }
+        raster_compute(refract_edges, &field, (rows + 1) / 2, cols * 8);
+        return true;
+    }
+
+    struct area work = scratch_new(bytes * 2);
+    uint32_t *buffer = (uint32_t *)work.base;
     if (!buffer)
         return false;
-    struct field field = {src, buffer, w, x, y, cols, rows, fminf(radius, side * .5f),
-                          fmaxf(.001f, side * depth), side * (depth <= .1f ? .1f : .5f)};
+    field.out = buffer;
+    field.dst_stride = cols;
     raster_compute(refract, &field, rows, cols * 4);
-    if (radiusPx) {
-        uint32_t *tmp = buffer + (size_t)cols * rows;
-        for (int pass = 0; pass < 3; ++pass) {
-            for (int j = 0; j < rows; j++)
-                box(buffer + j * cols, tmp + j * cols, cols, 1, radiusPx);
-            for (int i = 0; i < cols; i++)
-                box(tmp + i, buffer + i, rows, cols, radiusPx);
-        }
+    uint32_t *tmp = buffer + (size_t)cols * rows;
+    for (int pass = 0; pass < 3; ++pass) {
+        for (int j = 0; j < rows; j++)
+            box(buffer + j * cols, tmp + j * cols, cols, 1, radiusPx);
+        for (int i = 0; i < cols; i++)
+            box(tmp + i, buffer + i, rows, cols, radiusPx);
     }
     for (int j = 0; j < rows; j++)
         memcpy(out + (y + j) * w + x, buffer + j * cols, (size_t)cols * sizeof *out);
-    free(buffer);
+    scratch_free(&work);
     return true;
 }
 bool launcher_glass(const struct grid *g, const uint32_t *src, uint32_t *out, float radius,
@@ -141,9 +194,9 @@ bool launcher_glass(const struct grid *g, const uint32_t *src, uint32_t *out, fl
         return false;
     memcpy(out, src, (size_t)g->width * (size_t)g->height * sizeof *out);
     if (radius >= 0)
-        return panel(g, src, out, g->dock, radius, depth, blur);
-    return panel(g, src, out, g->dock, .35f * fminf(g->dock.w, g->dock.h), .2f, blur)
-        && panel(g, src, out, g->search, g->search.h * .5f, .2f, blur);
+        return panel(g, src, out, g->dock, radius, depth, blur, NULL);
+    return panel(g, src, out, g->dock, .35f * fminf(g->dock.w, g->dock.h), .2f, blur, NULL)
+        && panel(g, src, out, g->search, g->search.h * .5f, .2f, blur, &g->dock);
 }
 
 static float saturate(float x) { return fminf(1, fmaxf(0, x)); }

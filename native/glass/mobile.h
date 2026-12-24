@@ -9,6 +9,10 @@ struct area {
 };
 struct area area_new(size_t bytes, bool prefault);
 void area_free(struct area *a);
+// Dirty storage for short-lived optics. Initialize every byte before reading.
+struct area scratch_new(size_t bytes);
+void scratch_free(struct area *a);
+void scratch_trim(void);
 void *take(struct area *a, size_t bytes);
 typedef void raster_fn(void *, int, int);
 void raster_compute(raster_fn *f, void *ctx, int rows, size_t bytes);
