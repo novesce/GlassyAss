@@ -22,27 +22,6 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Home_sceneHint(
     return ok;
 }
 
-JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_sharedRows(
-    JNIEnv *env, jclass cls, jobject bg, jobject glass) {
-    (void)cls;
-    AndroidBitmapInfo a, b;
-    if (!bg || !glass || (*env)->IsSameObject(env, bg, glass) ||
-        AndroidBitmap_getInfo(env, bg, &a) || AndroidBitmap_getInfo(env, glass, &b) ||
-        a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || b.format != a.format)
-        return 0;
-    struct scene_plane x = {NULL, a.width, a.height, a.stride, (size_t)a.stride * a.height};
-    struct scene_plane y = {NULL, b.width, b.height, b.stride, (size_t)b.stride * b.height};
-    unsigned rows = 0;
-    if (!AndroidBitmap_lockPixels(env, bg, &x.pixels)) {
-        if (!AndroidBitmap_lockPixels(env, glass, &y.pixels)) {
-            rows = scene_shared_rows(x, y);
-            AndroidBitmap_unlockPixels(env, glass);
-        }
-        AndroidBitmap_unlockPixels(env, bg);
-    }
-    return (jint)rows;
-}
-
 JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Home_sceneCache(
     JNIEnv *env, jclass cls, jstring directory, jintArray key, jobject bg, jobject glass, jboolean store) {
     (void)cls;

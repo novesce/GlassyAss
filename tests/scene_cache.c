@@ -116,17 +116,20 @@ static void shared_planes(int dir) {
     for (int row = 0; row < H; row++) {
         uint8_t *last = data + bytes + (row + 1)*PITCH - 1;
         *last = 1;
-        int skip = scene_shared_rows(bg, fg);
+        int skip = scene_shared_rows(bg, fg, H);
         assert(!skip || (skip+2 <= row && skip >= H/2));
         assert(row < H/2 + 18 || (skip && row - skip < 18));
         *last = 0;
     }
     fg.capacity--;
-    assert(!scene_shared_rows(bg, fg));
+    assert(!scene_shared_rows(bg, fg, H));
     fg.capacity++;
     memset(data + bytes + 604*PITCH, 55, bytes - 604*PITCH);
-    unsigned rows = scene_shared_rows(bg, fg);
+    unsigned rows = scene_shared_rows(bg, fg, H);
     assert(rows == 590);
+    assert(scene_shared_rows(bg, fg, 584) == 574);
+    assert(!scene_shared_rows(bg, fg, 0));
+    assert(!scene_shared_rows(bg, fg, 120));
     struct scene_plane tail = {data+bytes+rows*PITCH, W, H-rows, PITCH, bytes-rows*PITCH};
     assert(scene_cache(path, key, 3, bg, tail, true));
     int32_t saved[3], size[3];
@@ -142,7 +145,7 @@ static void shared_planes(int dir) {
         assert(data[i] == 0);
         assert(data[bytes+i] == (i < rows*PITCH ? 99 : i < 604*PITCH ? 0 : 55));
     }
-    assert(!scene_shared_rows(bg, tail));
+    assert(!scene_shared_rows(bg, tail, H));
     tail.capacity--;
     assert(!scene_cache(path, key, 3, bg, tail, false));
     free(data);

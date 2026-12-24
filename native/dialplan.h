@@ -16,6 +16,17 @@ struct dial_layout {
 struct dial_layout dial_layout(int width, int height, float density, int pitch, int icon, int label,
                                bool themed);
 
+// Keep the whole padded source rectangle for each pane in a single
+// texture. Splitting a filtered draw at a half-pixel edge changes coverage.
+// Use the same inset as pane_plan, rounded outward for downscaled bakes.
+enum { PANE_INSET_DP = 5 };
+static inline unsigned dial_glass_top(const struct grid *g, unsigned height) {
+    float y = g->search.y < g->dock.y ? g->search.y : g->dock.y;
+    y -= PANE_INSET_DP * g->scale;
+    if (!(y > 0 && y <= g->height)) return 0;
+    return (unsigned)(y * (height / g->height));
+}
+
 struct dial_view {
     int width, height, glass_width, glass_height;
     float density, baseline, folder_unit, search_width, search_baseline;

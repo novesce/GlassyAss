@@ -50,7 +50,9 @@ public final class Home extends Activity {
         float backdropBlur);
     static native boolean sceneHint(String dir, int[] key, int[] dimensions);
     static native boolean sceneCache(String dir, int[] key, Bitmap bg, Bitmap glass, boolean store);
-    static native boolean bake(
+    // A negative value signals failure. Otherwise the result is the
+    // number of initial rows that can be shared with the wallpaper.
+    static native int bake(
         Bitmap base, Bitmap glass, float density, int[] profile, int palette, int[] tuning);
 
     static final class Item {

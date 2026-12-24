@@ -3,6 +3,7 @@
 #include "power.h"
 #include "home.h"
 #include "dialplan.h"
+#include "scene_cache.h"
 #include "launch.h"
 #include "widgets.h"
 #include "launcher_glass.h"
@@ -278,14 +279,14 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
     STATE->haptic = false;
     return (STATE->locating || animating(STATE)) ? -count : count;
 }
-JNIEXPORT jboolean JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject glass, jfloat d,
+JNIEXPORT jint JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject glass, jfloat d,
                                      jintArray layout, jint palette, jintArray options) {
     jint v[PROFILE_WORDS];
     struct grid g;
     if (!profile(env, layout, d, &g, v))
-        return JNI_FALSE;
+        return -1;
     if (!options || (*env)->GetArrayLength(env, options) != 19)
-        return JNI_FALSE;
+        return -1;
     jint settings[19];
     (*env)->GetIntArrayRegion(env, options, 0, 19, settings);
     AndroidBitmapInfo a, b;
@@ -294,26 +295,27 @@ JNIEXPORT jboolean JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobje
         // second bitmap, tile scheduler and full-screen glass pass.
         if (AndroidBitmap_getInfo(env, base, &a) || a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
             !a.width || !a.height || a.width > 8192 || a.height > 8192 || a.stride != a.width * 4)
-            return JNI_FALSE;
+            return -1;
         if (palette >= 0) {
             uint32_t *pixels;
-            if (AndroidBitmap_lockPixels(env, base, (void **)&pixels)) return JNI_FALSE;
+            if (AndroidBitmap_lockPixels(env, base, (void **)&pixels)) return -1;
             paint_art(pixels, a.width, a.height, palette);
             AndroidBitmap_unlockPixels(env, base);
         }
-        return JNI_TRUE;
+        return 0;
     }
     if (AndroidBitmap_getInfo(env, base, &a) || AndroidBitmap_getInfo(env, glass, &b) ||
         a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || a.format != b.format || a.width != b.width ||
         a.height != b.height || a.stride != a.width * 4 || a.stride != b.stride)
-        return JNI_FALSE;
+        return -1;
     uint32_t *src, *out;
     if (AndroidBitmap_lockPixels(env, base, (void **)&src))
-        return JNI_FALSE;
+        return -1;
     if (AndroidBitmap_lockPixels(env, glass, (void **)&out)) {
         AndroidBitmap_unlockPixels(env, base);
-        return JNI_FALSE;
+        return -1;
     }
+    unsigned crop_top = dial_glass_top(&g, a.height);
     float sx = a.width / g.width, sy = a.height / g.height;
     g.width = a.width;
     g.height = a.height;
@@ -326,9 +328,14 @@ JNIEXPORT jboolean JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobje
         boxes[i]->h *= sy;
     }
     bool ok = paint_scene(&g, src, out, palette, settings);
+    // Both buffers are still locked here. Return the proven prefix in
+    // the same call so the worker never has to lock or scan them again.
+    struct scene_plane bg = {src, a.width, a.height, a.stride, (size_t)a.stride * a.height};
+    struct scene_plane fg = {out, b.width, b.height, b.stride, (size_t)b.stride * b.height};
+    jint rows = ok ? (jint)scene_shared_rows(bg, fg, crop_top) : -1;
     AndroidBitmap_unlockPixels(env, glass);
     AndroidBitmap_unlockPixels(env, base);
-    return ok;
+    return rows;
 }
 JNIEXPORT jboolean JNICALL API(blurBitmap)(JNIEnv *env, jclass cl, jobject base, jfloat density) {
     AndroidBitmapInfo a;

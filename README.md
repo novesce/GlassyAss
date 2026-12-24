@@ -246,8 +246,9 @@ for the GPLv3 artwork and the offline converter.
 The Android cache directory holds up to 40 MiB of decoded icons and one pair
 of built-in wallpaper and glass layers (under 11 MiB). When the upper half
 of both layers matches byte for byte, Home can share those rows in memory
-and on disk. The lower texture keeps two matching rows at the join for
-filtering. A cache hit allocates only the stored rows. The C readers validate
+and on disk. The lower texture keeps both padded pane rectangles intact
+and includes two matching rows at the join for filtering. A cache hit
+allocates only the stored rows. The C readers validate
 the dimensions, version keys and checksums before using memory-mapped data.
 Writers replace whole files atomically. Missing or damaged cache entries
 fall back to the renderer. Personal wallpapers bypass the scene cache.

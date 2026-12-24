@@ -21,27 +21,29 @@ struct scan {
 enum { VIEWPORTS = 4, SPEEDS = 5, BUDGETS = 2, SCANS = VIEWPORTS*SPEEDS*BUDGETS*FRAMES };
 #ifdef SHELF_C
 #include "scene_cache.h"
+#include "dialplan.h"
 #include "power.h"
 #include "cards.h"
 #include "launcher_glass.h"
 #include <assert.h>
 #include <string.h>
 
-unsigned shared(const uint32_t *original, const uint32_t *baked, unsigned w, unsigned h) {
+unsigned shared(const uint32_t *original, const uint32_t *baked, unsigned w, unsigned h, unsigned top) {
     size_t stride = 4u*w;
     struct scene_plane bg = {(void *)original, w, h, stride, stride*h};
     struct scene_plane fg = {(void *)baked, w, h, stride, stride*h};
-    return scene_shared_rows(bg, fg);
+    return scene_shared_rows(bg, fg, top);
 }
 
 // Exercise both production C23 bakers, including their blurred edges.
-void render_planes(uint32_t *bg, uint32_t *fg, int w, int h, int launcher) {
+unsigned render_planes(uint32_t *bg, uint32_t *fg, int w, int h, int launcher) {
     const int options[] = {launcher ? LAUNCHER_GLASS : 2, 72, 25, 50, 16, 28, 3, 2, 22,
                            0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
     struct grid g = {.width=w, .height=h, .scale=1.5f,
                      .dock={.03f*w, .85f*h, .94f*w, .11f*h},
                      .search={.4f*w, .76f*h, .2f*w, .05f*h}};
     assert(paint_scene(&g, bg, fg, 4, options));
+    return dial_glass_top(&g, h);
 }
 
 void scroll_cases(struct scan *out) {
@@ -150,8 +152,8 @@ void replay(const struct profile *p, const struct plan *gpu) {
 }
 #else
 #include <cuda_runtime.h>
-extern "C" unsigned shared(const uint32_t *, const uint32_t *, unsigned, unsigned);
-extern "C" void render_planes(uint32_t *, uint32_t *, int, int, int);
+extern "C" unsigned shared(const uint32_t *, const uint32_t *, unsigned, unsigned, unsigned);
+extern "C" unsigned render_planes(uint32_t *, uint32_t *, int, int, int);
 extern "C" void scroll_cases(scan *);
 extern "C" void prepare(profile *, int);
 extern "C" void replay(const profile *, const plan *);
@@ -244,15 +246,17 @@ static void test_planes() {
         const int starts[] = {0, h/2, 3*h/4-1, 3*h/4, 3*h/4+1, h-1, h};
         constexpr int synthetic = sizeof(starts) / sizeof(*starts);
         for (int j = 0; j < synthetic + 2; j++) {
+            int top = h;
             if (j < synthetic) {
                 for (int i = 0; i < n; ++i)
                     fg[i] = i < starts[j]*w ? bg[i] : bg[i] ^ 0xff008080u;
             } else {
-                render_planes(bg, fg, w, h, j - synthetic);
+                top = render_planes(bg, fg, w, h, j - synthetic);
                 check(cudaMemcpy(a, bg, 4*n, cudaMemcpyHostToDevice));
                 baked += n;
             }
-            int rows = shared(bg, fg, w, h);
+            int rows = shared(bg, fg, w, h, top);
+            if (rows > top) abort();
             if (rows && j < synthetic && rows+2 > starts[j]) abort();
             int k = rows*w;
             if (j >= synthetic) compact[j - synthetic] += k;

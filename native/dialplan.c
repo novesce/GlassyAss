@@ -128,7 +128,7 @@ static void pane_plan(const struct dial_view *v, const struct command *c, struct
     p->pane.border = fmaxf(1, pixel(d));
     p->pane.inner = fmaxf(0, p->pane.radius - p->pane.border * .5f);
     p->pane.small = h < 35 * d;
-    float inset = v->launcher ? 0 : fminf(5 * d, fminf(y, v->height - y - h));
+    float inset = v->launcher ? 0 : fminf(PANE_INSET_DP * d, fminf(y, v->height - y - h));
     float sx = (float)v->glass_width / v->width, sy = (float)v->glass_height / v->height;
     p->pane.target[0] = x - inset;
     p->pane.target[1] = y - inset;

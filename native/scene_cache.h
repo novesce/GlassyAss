@@ -16,7 +16,7 @@ struct scene_plane {
 
 // Rows above this offset can be sampled from the unchanged wallpaper.
 // Keep the complete texture when the proof fails or savings are small.
-unsigned scene_shared_rows(struct scene_plane bg, struct scene_plane glass);
+unsigned scene_shared_rows(struct scene_plane bg, struct scene_plane glass, unsigned crop_top);
 
 // Returns width, wallpaper height and glass height. Recheck the key before use.
 bool scene_hint(const char *directory, int32_t *key, size_t count, int32_t size[3]);

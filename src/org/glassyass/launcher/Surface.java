@@ -196,7 +196,7 @@ final class Surface extends View {
         int[] key = Arrays.copyOf(profile, 30 + style.length + 7);
         System.arraycopy(style, 0, key, 30, style.length);
         int at = 30 + style.length;
-        key[at++] = 1; // renderer revision
+        key[at++] = 2; // Keep complete padded pane crops in the glass texture.
         key[at++] = palette;
         key[at++] = Float.floatToIntBits(d);
         key[at++] = host.art.local ? 1 : 0;
@@ -220,13 +220,10 @@ final class Surface extends View {
             this.rim = rim;
         }
     }
-    // Called only by the optics worker, before publishing or uploading fg.
-    // Older, full-height entries are also safe to compact after reading.
     private static native void sceneIdle();
-    private static native int sharedRows(Bitmap bg, Bitmap fg);
-    private static Bitmap compactGlass(Bitmap bg, Bitmap fg) {
-        int top = sharedRows(bg, fg);
-        if (top == 0) return fg;
+    // Called only by the optics worker, before publishing or uploading fg.
+    private static Bitmap compactGlass(Bitmap fg, int top) {
+        if (top <= 0) return fg;
         try {
             Bitmap tail = Bitmap.createBitmap(fg, 0, top, fg.getWidth(), fg.getHeight() - top);
             if (tail != fg) fg.recycle();
@@ -256,7 +253,7 @@ final class Surface extends View {
             if (!Home.sceneCache(path, key, bg, fg, false)) return;
             bg.setHasAlpha(false);
             Bitmap rim = renderRim(rims ? Math.min(512, key[15]) : 0, style);
-            warmScene = new WarmScene(key, apk, bg, size[1] == size[2] ? compactGlass(bg, fg) : fg, rim);
+            warmScene = new WarmScene(key, apk, bg, fg, rim);
             host.loaded("scene-preloaded", host.launchNs);
         } catch (OutOfMemoryError ignored) {
             // Speculation is optional. Normal loading handles reduced memory.
@@ -597,7 +594,8 @@ final class Surface extends View {
                 }
                 if (id != generation)
                     return;
-                boolean ok = cached || Home.bake(bg, fg, d, opticalProfile, reuse == null ? theme : -1, style);
+                int shared = cached ? 0 : Home.bake(bg, fg, d, opticalProfile, reuse == null ? theme : -1, style);
+                boolean ok = shared >= 0;
                 host.loaded(cached ? "scene-hit" : "scene-rendered", host.launchNs);
                 if (id != generation)
                     return;
@@ -613,8 +611,7 @@ final class Surface extends View {
                     finishLite(bg, id, palette, style, frost);
                     return;
                 }
-                final Bitmap readyGlassPlane = ok && !preloaded && fg.getHeight() == height
-                    ? compactGlass(bg, fg) : fg;
+                final Bitmap readyGlassPlane = compactGlass(fg, shared);
                 if (id == generation && ok && !cached && key != null && (palette < Artwork.STARTER || theme < 0))
                     Home.sceneCache(dir.getPath(), key, bg, readyGlassPlane, true);
                 if (ok && !host.powerBudget.direct) readyGlassPlane.prepareToDraw();

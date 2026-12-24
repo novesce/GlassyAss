@@ -58,6 +58,11 @@ static void time_and_date(void) {
 }
 
 static void layout(void) {
+    struct grid phone = {.height=854, .scale=1.5f, .dock.y=652, .search.y=592};
+    assert(dial_glass_top(&phone, 854) == 584);
+    assert(dial_glass_top(&phone, 427) == 292);
+    phone.dock.y = 4; // vertical rail
+    assert(dial_glass_top(&phone, 854) == 0);
     struct dial_layout l = dial_layout(1, 1, 2.5f, 201, 120, 24, true);
     assert(l.spacing == .018f && l.weight == .018f && l.baseline == 9);
     assert(l.caption_width == 125 && l.widget_width == 322 && l.folder_unit == 201.f / 120);

@@ -105,7 +105,7 @@ bool scene_hint(const char *directory, int32_t *key, size_t count, int32_t size[
     return ok;
 }
 
-unsigned scene_shared_rows(struct scene_plane bg, struct scene_plane glass) {
+unsigned scene_shared_rows(struct scene_plane bg, struct scene_plane glass, unsigned crop_top) {
     if (!bg.pixels || !glass.pixels || !bg.width || !bg.height ||
         (uint64_t)bg.width * bg.height > SCENE_CACHE_PIXELS ||
         bg.width != glass.width || bg.height != glass.height ||
@@ -115,13 +115,14 @@ unsigned scene_shared_rows(struct scene_plane bg, struct scene_plane glass) {
     if (bg.capacity < bytes || glass.capacity < bytes) return 0;
 
     // Compare contiguous strips with libc's architecture-specific memcmp.
-    // No assumption about the theme, lens placement or shadow radius.
+    // Stop before the first source crop even if its padding is unchanged.
     // Bound the copy to at most half a plane and keep a filtering gutter.
     constexpr unsigned strip = 16;
     constexpr unsigned gutter = 2;
     const uint8_t *src = bg.pixels, *dst = glass.pixels;
+    unsigned limit = crop_top < bg.height ? crop_top : bg.height;
     unsigned y = 0;
-    while (bg.height - y >= strip &&
+    while (limit - y >= strip &&
            !memcmp(src + y * bg.stride, dst + y * bg.stride, strip * bg.stride))
         y += strip;
     if (y <= gutter || y - gutter < (bg.height + 1) / 2 ||
