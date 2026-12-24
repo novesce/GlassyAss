@@ -173,6 +173,7 @@ final class Surface extends View {
     Bitmap wallpaper, glass, softened, controlBlur, libraryBackdrop;
     int libraryAlpha;
     private Bitmap iconRim;
+    Bitmap tileRim() { return iconRim; }
     int wallpaperType = -2;
     volatile int generation;
     private boolean baking;

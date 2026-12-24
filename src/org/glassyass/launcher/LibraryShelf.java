@@ -100,6 +100,53 @@ final class LibraryShelf extends ScrollView {
         return tile;
     }
 
+    // Retain the hit targets, but record ready, static icons directly in
+    // the card. They never overlap, so all rims can share one texture run.
+    // Live clocks and pending artwork still use their own display lists.
+    private final Paint tilePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final RectF[] targets = {new RectF(), new RectF(), new RectF(), new RectF(),
+                                     new RectF(), new RectF(), new RectF()};
+
+    private final class IconCard extends FrameLayout {
+        private int count;
+
+        IconCard() { super(LibraryShelf.this.h); }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            count = 0;
+            super.dispatchDraw(canvas);
+            Bitmap rim = h.surface.tileRim();
+            if (rim != null)
+                for (int i = 0; i < count; i++)
+                    canvas.drawBitmap(rim, null, targets[i], tilePaint);
+        }
+
+        @Override protected boolean drawChild(Canvas canvas, View child, long time) {
+            if (!(child instanceof FrameLayout) || !child.getMatrix().isIdentity() || child.getAlpha() != 1)
+                return super.drawChild(canvas, child, time);
+            FrameLayout cell = (FrameLayout) child;
+            int size = cell.getChildCount();
+            if (count + size > targets.length)
+                return super.drawChild(canvas, child, time);
+            for (int i = 0; i < size; ++i) {
+                Home.Tile tile = (Home.Tile) cell.getChildAt(i);
+                if (tile.item.live || tile.item.whiteSurLive || tile.item.image == null
+                        || tile.getVisibility() != VISIBLE || tile.getAlpha() != 1 || !tile.getMatrix().isIdentity()
+                        || tile.getLeft() < 0 || tile.getTop() < 0 || tile.getRight() > cell.getWidth()
+                        || tile.getBottom() > cell.getHeight())
+                    return super.drawChild(canvas, child, time);
+            }
+            for (int i = 0; i < size; ++i) {
+                Home.Tile tile = (Home.Tile) cell.getChildAt(i);
+                RectF dst = targets[count++];
+                dst.set(cell.getLeft() + tile.getLeft(), cell.getTop() + tile.getTop(),
+                        cell.getLeft() + tile.getRight(), cell.getTop() + tile.getBottom());
+                canvas.drawBitmap(tile.item.image, null, dst, tilePaint);
+            }
+            return false;
+        }
+    }
+
     private void group(String name, List<Item> apps) {
         boolean hidden = apps.isEmpty(); // Only the concealed-app card has no members.
         if (n % cols == 0) {
@@ -110,7 +157,7 @@ final class LibraryShelf extends ScrollView {
         LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(side, -2);
         slot.setMarginStart(n++ % cols == 0 ? 0 : gap);
         row.addView(unit, slot);
-        FrameLayout card = new FrameLayout(h);
+        FrameLayout card = hidden ? new FrameLayout(h) : new IconCard();
         lenses.add(card, LibraryGlass.fill(night));
         unit.addView(card, side, side);
         int pad = h.dp(12) / 2, edge = side / 2;

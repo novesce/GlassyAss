@@ -28,6 +28,8 @@ build/test-power
 build/test-indicator
 "$cc" "${flags[@]}" native/{art,launcher_glass,mobile,glass/software_glass}.c tests/launcher_glass.c -pthread -lm -o build/test-glass
 build/test-glass
+"$cc" "${flags[@]}" native/{cards,art,launcher_glass,mobile,glass/software_glass}.c tests/cards.c -pthread -lm -o build/test-cards
+build/test-cards
 "$cc" "${flags[@]}" native/{workspace,calculator}.c tests/calculator.c -lm -o build/test-calculator
 build/test-calculator
 "$cc" "${flags[@]}" native/{workspace,roles,whitesur}.c tests/roles.c -lm -o build/test-roles
@@ -40,7 +42,7 @@ build/test-scratch
 build/test-scene-cache
 "$cc" "${flags[@]}" native/{dialplan,widgets}.c tests/dialplan.c -lm -o build/test-dialplan
 build/test-dialplan
-for suite in desk memoryplan sections prefsmodel control_edge control_settings control_layout control_edit cards find toggle panels search folder widgets icon_cache mini; do
+for suite in desk memoryplan sections prefsmodel control_edge control_settings control_layout control_edit find toggle panels search folder widgets icon_cache mini; do
     "$cc" "${flags[@]}" "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
     "build/test-$suite"
 done

@@ -484,7 +484,11 @@ pack** to use the local theme. There is no import of third-party code, user data
   wallpaper scaling and pixel rounding can produce visible differences.
 - App Library shares one refraction mesh and wallpaper texture across cards.
   C skips offscreen rows and prepares batches of up to 16 visible cards.
-  If the same cards remain visible, only the texture transform changes.
+  For partially visible cards, C checks the curved mesh against the viewport
+  and omits fully hidden bands. Visible triangles keep their original positions
+  and texture coordinates. Android reuses the packed geometry until a band
+  enters or leaves. Each card records static icons together and draws their
+  rims in one pass. Live tiles keep independent updates.
   Android 8 and 9 hardware canvases use a screen-aligned rounded texture.
   Each path keeps the same material while scrolling and at rest.
 - C handles app classification, initial dock and folder placement, icon

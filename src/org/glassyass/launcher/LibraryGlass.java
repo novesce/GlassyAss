@@ -23,9 +23,9 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     static native int slideLayers(int w, int h, int span, int pitch);
     private static native int meshBytes();
     private static native float mesh(ByteBuffer state, int side, float radius, float density,
-        int[] settings, short[] faces);
+        int[] settings);
     private static native long batch(ByteBuffer state, IntBuffer positions, int first,
-        int dx, int dy, int width, int height, float[] vertices, float[] coords);
+        int dx, int dy, int width, int height, float[] vertices, float[] coords, short[] faces);
     private final ByteBuffer state = ByteBuffer.allocateDirect(meshBytes());
     private final int[] origin = new int[2], location = new int[2];
     private final float[] vertices = new float[FLOATS * BATCH], coords = new float[vertices.length];
@@ -59,7 +59,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         launcher = h.glass.launcher();
         int[] style = h.glass.snapshot();
         blurred = style[2] > 0;
-        float mix = mesh(state, size, radius, h.density, style, faces);
+        float mix = mesh(state, size, radius, h.density, style);
         opacity = mix < 0 ? 0 : launcher ? 255 : 200;
         image.setAlpha(opacity);
         if (launcher)
@@ -182,7 +182,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
 
     // Retain the children while scrolling. Only this one display list
     // changes. Coordinates stay in stack space, so the moving shader matrix
-    // updates once and a new batch is needed only when a row enters/leaves.
+    // updates once and a new batch is needed only when a mesh band enters or leaves.
     @Override protected void onDraw(Canvas canvas) {
         if (source == null || clipBottom <= clipTop || scale <= 0)
             return;
@@ -201,17 +201,17 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         int first = 0;
         do {
             long result = batch(state, positions, first, dx, dy, w, h,
-                vertices, flat ? null : coords);
-            int count = (int) result;
+                vertices, flat ? null : coords, faces);
+            int floats = (int) result & 0xffff, indices = (int) (result >>> 16) & 0xffff;
             first = (int) (result >>> 32);
             if (flat) {
-                for (int i = 0; i < 2 * count; i += 2) {
+                for (int i = 0; i < floats; i += 2) {
                     float x = vertices[i], y = vertices[i + 1];
                     canvas.drawRoundRect(x, y, x + side, y + side, radius, radius, image);
                 }
-            } else if (count > 0) {
-                canvas.drawVertices(Canvas.VertexMode.TRIANGLES, count * FLOATS, vertices, 0, coords, 0,
-                    null, 0, faces, 0, count * INDICES, image);
+            } else if (indices > 0) {
+                canvas.drawVertices(Canvas.VertexMode.TRIANGLES, floats, vertices, 0, coords, 0,
+                    null, 0, faces, 0, indices, image);
             }
         } while (first != 0);
     }
