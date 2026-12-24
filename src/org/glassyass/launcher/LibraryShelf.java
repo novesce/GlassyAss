@@ -448,7 +448,7 @@ final class LibraryShelf extends ScrollView {
     // screen coordinates, independent of the field width and both scrollers.
     private void addHeaderShade(int fieldBottom) {
         int height = fieldBottom + h.dp(120) - h.dp(92);
-        blurHeader = h.prefs.getBoolean("blur", true);
+        blurHeader = h.blur() || h.frost();
         headerShade = new View(h) {
             final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
 
@@ -516,7 +516,12 @@ final class LibraryShelf extends ScrollView {
         int start = top + h.dp(100) - h.dp(48);
         // Padding preserves the first row origin but lets later rows scroll
         // underneath the fixed header instead of clipping at its lower edge.
-        setPadding(0, start + h.dp(16), 0, h.dp(26) + h.surface.bottom);
+        // Older ScrollViews can omit bottom padding from the scroll range
+        // with clipping off. Count it as part of the content on those devices.
+        int end = h.dp(26) + h.surface.bottom;
+        boolean legacy = android.os.Build.VERSION.SDK_INT < 30;
+        if (legacy) stack.setPadding(0, 0, 0, end);
+        setPadding(0, start + h.dp(16), 0, legacy ? 0 : end);
         overview.addView(this, -1, -1);
         overview.addView(body, -1, -1);
         body.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);

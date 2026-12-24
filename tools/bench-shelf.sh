@@ -8,7 +8,7 @@ trap 'find "$tmp" -depth -delete' EXIT
 export TMPDIR="$tmp" CUDA_CACHE_PATH="$tmp/cuda-cache"
 nvcc=${NVCC:-/opt/cuda/bin/nvcc}
 if [[ ! -x $nvcc ]] && [[ -z ${NVCC:-} ]]; then nvcc=nvcc; fi
-flags=(-O2 -fvect-cost-model=dynamic -fno-math-errno -ffp-contract=off -std=c11 -D_GNU_SOURCE -Inative -Wall -Wextra -Werror)
+flags=(-O2 -fvect-cost-model=dynamic -fno-math-errno -ffp-contract=off -std=c23 -D_GNU_SOURCE -Inative -Wall -Wextra -Werror)
 for src in native/{cards,art,launcher_glass,mobile,glass/software_glass}.c; do
     "${CC:-gcc}" "${flags[@]}" -c "$src" -o "$tmp/${src##*/}.o"
 done

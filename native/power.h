@@ -3,6 +3,33 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// Stable hardware inputs only. Free RAM, thermal throttling and temporary
+// cpuset restrictions must never switch the renderer during a gesture.
+enum render_mode { AUTOMATIC, FULL, FROST, AERO };
+static inline int automatic_mode(bool low_ram, uint64_t bytes, long cpus, int heap_mb, int api) {
+    constexpr uint64_t gib = UINT64_C(1) << 30;
+    if ((bytes && bytes <= 2 * gib) || (heap_mb > 0 && heap_mb <= 64))
+        return AERO;
+    if (low_ram || (cpus > 0 && cpus <= 2) ||
+        (api <= 28 && bytes && bytes <= 3 * gib))
+        return FROST;
+    return FULL;
+}
+
+// Cap only the offscreen wallpaper, never the UI resolution. Keep its
+// aspect ratio by downsampling both dimensions with the same divisor.
+static inline int wallpaper_shift(int width, int height, bool tiny) {
+    int shift = 0;
+    if (width <= 0 || height <= 0) return shift;
+    int limit = tiny ? 128 * 1024 : 384 * 1024;
+    while ((int64_t)width * height > limit) {
+        width = (width >> 1) + (width & 1);
+        height = (height >> 1) + (height & 1);
+        ++shift;
+    }
+    return shift;
+}
+
 enum resource_flag { LOW_MEMORY = 1, HOT = 2, OFFSCREEN = 4 };
 struct work_budget {
     unsigned spare, prefetch;

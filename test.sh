@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 cc=${CC:-gcc}
-flags=(-std=c11 -fno-math-errno -ffp-contract=off -D_GNU_SOURCE -I native -Wall -Wextra -Werror -O2 -fvect-cost-model=dynamic)
+flags=(-std=c23 -fno-math-errno -ffp-contract=off -D_GNU_SOURCE -I native -Wall -Wextra -Werror -O2 -fvect-cost-model=dynamic)
 if [[ ${1:-} == --musl ]]; then
     cc=musl-gcc
     flags+=(-static)

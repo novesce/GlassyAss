@@ -122,8 +122,17 @@ public final class Home extends Activity {
             ready.run();
         }
     }
-    private PowerBudget powerBudget;
-    private boolean active, scanPending;
+    PowerBudget powerBudget;
+    boolean active;
+    private boolean scanPending;
+    boolean lite() { return powerBudget.mode != PowerBudget.FULL; }
+    boolean frost() { return powerBudget.mode == PowerBudget.FROST; }
+    boolean aero() { return powerBudget.mode == PowerBudget.AERO; }
+    boolean blur() { return !lite() && prefs.getBoolean("blur", true); }
+    void refreshMotion() {
+        reduced = lite() || prefs.getBoolean("reduced", false)
+            || Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1) == 0;
+    }
     final Runnable refresh = () -> {
         if (active) scan();
         else scanPending = true;
@@ -276,6 +285,8 @@ public final class Home extends Activity {
             palette = 4;
         themed = art.local && prefs.getBoolean("icons", true);
         whiteSur = prefs.getBoolean("whiteSur", true);
+        powerBudget = new PowerBudget(this);
+        refreshMotion();
         glass = new GlassOptions(this);
         widgets = prefs.getBoolean("widgets", true);
         labels = prefs.getBoolean("labels", true);
@@ -291,7 +302,7 @@ public final class Home extends Activity {
         ptr = create();
         if (ptr == 0)
             throw new OutOfMemoryError("Cannot create home screen");
-        powerBudget = new PowerBudget(this);
+
         // Start package I/O while Android constructs the window and widget host.
         scan();
         surface = new Surface(this);
@@ -376,9 +387,7 @@ public final class Home extends Activity {
         SettingsHub.applyNavigation(this);
         Updates.announce(this);
         boolean oldMotion = reduced;
-        reduced = prefs.getBoolean("reduced", false)
-            || Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1)
-                == 0;
+        refreshMotion();
         surface.syncTime();
         // Insets, size, settings and inventory changes own relayout. A
         // normal return from an app must preserve already rendered folders.
@@ -552,6 +561,7 @@ public final class Home extends Activity {
             int budget = Math.min(32 * 1024 * 1024, (int) (Runtime.getRuntime().maxMemory() / 9));
             int edge =
                 Math.min(dp(76), Math.max(48, (int) Math.sqrt(budget / 4f / Math.max(1, visible.size()))));
+            if (lite() && powerBudget.tiny) edge = Math.min(80, edge);
             try (IconCache cache = new IconCache(this, edge, usePack, version)) {
                 collect(version, usePack, scanning, pm, visible, roles, edge, cache);
             } finally {
@@ -652,28 +662,60 @@ public final class Home extends Activity {
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
         // Offscreen bitmaps arrive without rebuilding the model or resetting a swipe.
         ArrayList<Pending> rest = new ArrayList<>(pending.values());
-        for (int i = 0; i < rest.size(); i += 12) {
-            final int first = i;
-            Bitmap[] batch = new Bitmap[Math.min(12, rest.size() - i)];
-            for (int n = 0; n < batch.length; n++) {
-                if (version != revision || Thread.currentThread().isInterrupted())
-                    return;
-                batch[n] = decode(rest.get(i + n), pm, edge, cache);
+        if (rest.isEmpty()) return;
+        IconFeed feed = new IconFeed(version, rest);
+        boolean batch = PowerBudget.batchWorker(true);
+        try {
+            for (int i = 0; i < rest.size(); ++i) {
+                if (version != revision || Thread.currentThread().isInterrupted()) return;
+                feed.images[i] = decode(rest.get(i), pm, edge, cache);
+                if ((i + 1) % 12 == 0 || i + 1 == rest.size()) feed.publish(i + 1);
             }
-            ui.post(() -> {
-                if (ptr == 0 || revision != version)
-                    return;
-                for (int n = 0; n < batch.length; n++)
-                    rest.get(first + n).item.image = batch[n];
-                surface.releasePages();
-                surface.invalidate();
-                for (Tile tile : waiting)
-                    if (tile.item != null && tile.item.image != null)
-                        tile.invalidate();
-                waiting.removeIf(tile -> tile.item == null || tile.item.image != null);
-            });
+        } finally {
+            if (batch) PowerBudget.batchWorker(false);
         }
         loaded("icons", scanning);
+    }
+
+    // One producer, one UI consumer. A burst of cache hits must not queue
+    // multiple invalidations and page rebuilds ahead of touch input.
+    private final class IconFeed implements Runnable {
+        final ArrayList<Pending> jobs;
+        final Bitmap[] images;
+        final int version;
+        final java.util.concurrent.atomic.AtomicBoolean posted = new java.util.concurrent.atomic.AtomicBoolean();
+        volatile int ready;
+        int applied;
+        IconFeed(int version, ArrayList<Pending> jobs) {
+            this.version = version;
+            this.jobs = jobs;
+            images = new Bitmap[jobs.size()];
+        }
+        void publish(int count) {
+            ready = count;
+            if (posted.compareAndSet(false, true))
+                ui.post(() -> {
+                    if (ptr == 0 || revision != version) return;
+                    if (active && surface.isAttachedToWindow()) surface.postOnAnimation(this);
+                    else run();
+                });
+        }
+        @Override public void run() {
+            posted.set(false);
+            if (ptr == 0 || revision != version) return;
+            int end = ready;
+            if (applied >= end) return;
+            for (; applied < end; ++applied)
+                jobs.get(applied).item.image = images[applied];
+            surface.releasePages();
+            surface.invalidate();
+            waiting.removeIf(tile -> {
+                if (tile.item == null) return true;
+                if (tile.item.image == null) return false;
+                tile.invalidate();
+                return true;
+            });
+        }
     }
     private Bitmap decode(Pending job, PackageManager pm, int edge, IconCache cache) {
         try {
@@ -1220,7 +1262,7 @@ public final class Home extends Activity {
         @Override
         public void run() {
             scheduledPeriod = 0;
-            if (item != null && item.live && isShown() && hasWindowFocus()) invalidate();
+            if (item != null && item.live && isShown() && hasWindowFocus()) postInvalidateOnAnimation();
         }
         @Override
         protected void onDetachedFromWindow() {
@@ -1241,6 +1283,7 @@ public final class Home extends Activity {
                 waiting.add(this);
             surface.drawTile(c, item, 0, 0, getWidth(), 1);
             int period = item.live && isShown() && hasWindowFocus() ? item.livePeriod : 0;
+            if (period > 0 && lite()) period = Math.max(period, 60000);
             if (period != scheduledPeriod) {
                 if (scheduledPeriod > 0) removeCallbacks(this);
                 scheduledPeriod = period;
@@ -1544,10 +1587,7 @@ public final class Home extends Activity {
             if (key.equals("labels"))
                 labels = value;
             if (key.equals("reduced"))
-                reduced = value
-                    || Settings.Global.getFloat(
-                           getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1)
-                        == 0;
+                refreshMotion();
             surface.layoutScene(key.equals("widgets") || key.equals("labels"));
         });
         box.addView(s);

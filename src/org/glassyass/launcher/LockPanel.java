@@ -871,7 +871,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         pill.bottomMargin = dp(16);
         stack.addView(tabs, pill);
         body.addView(stack, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (h.glass.enabled && h.glass.controls() && h.prefs.getBoolean("blur", true)) {
+        if (h.glass.enabled && h.glass.controls() && h.blur()) {
             int tint = dark ? 0x99212121 : 0x99ffffff;
             tabs.setBackground(GlassPane.overContent(h, tabs, content, tint, pill.height * .5f));
             content.setOnScrollChangeListener((v, x, y, oldX, oldY) -> tabs.invalidate());

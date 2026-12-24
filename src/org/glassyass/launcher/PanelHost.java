@@ -100,7 +100,7 @@ final class PanelHost extends FrameLayout {
         @Override public boolean hasOverlappingRendering() { return false; }
         @Override
         protected void onDraw(Canvas c) {
-            Bitmap soft = h.surface.softened;
+            Bitmap soft = h.aero() ? h.surface.wallpaper : h.surface.softened;
             if (soft != null && blur) {
                 area.set(0, 0, getWidth(), getHeight());
                 c.drawBitmap(soft, null, area, dimmed);
@@ -153,7 +153,7 @@ final class PanelHost extends FrameLayout {
         obscured = false;
         dimmed.setColorFilter(new PorterDuffColorFilter(
             kind == SEARCH ? SEARCH_TINT : 0x66000000, PorterDuff.Mode.SRC_ATOP));
-        blur = h.prefs.getBoolean("blur", true);
+        blur = h.blur() || h.lite();
         panel = h.column();
         panel.setFocusableInTouchMode(true);
         panel.setClickable(true);
@@ -216,7 +216,7 @@ final class PanelHost extends FrameLayout {
         // The full-screen scrim follows the playhead. With a wallpaper
         // sample it covers Home by itself, so avoid fading the icons twice.
         backdrop.setAlpha(value);
-        boolean sampled = blur && h.surface.softened != null;
+        boolean sampled = blur && (h.aero() ? h.surface.wallpaper : h.surface.softened) != null;
         boolean covered = sampled && value == 1;
         h.slots.setAlpha(sampled && !covered ? 1 : frame.get(HOME_ALPHA));
         if (shelf != null) {

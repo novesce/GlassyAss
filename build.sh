@@ -24,7 +24,7 @@ done
 # Keep the baseline ISA on each ABI and strict FP for glass and gesture math.
 sources=(native/*.c native/glass/*.c)
 optimize=(-O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-semantic-interposition -fno-math-errno -ffp-contract=off)
-echo "Optimizing ${#sources[@]} C11 translation units per ABI"
+echo "Optimizing ${#sources[@]} C23 translation units per ABI"
 # Prevent a previous application ID or extra DEX from leaking into a rebuild.
 find "$out/gen" -type f -name 'R.java' -delete
 find "$out/dex" -type f -name 'classes*.dex' -delete
@@ -110,7 +110,7 @@ for abi in "${abis[@]}"; do
       "${prefix}objcopy" -R .ARM.attributes "$lib/$obj" "$crt/$obj"
     done
   fi
-  "$cc" "${cpu[@]}" -std=c11 "${optimize[@]}" -fPIC -shared "${linker[@]}" \
+  "$cc" "${cpu[@]}" -std=c23 "${optimize[@]}" -fPIC -shared "${linker[@]}" \
     --sysroot="$sysroot" -nostdinc -nostdlib -isystem "$("$cc" -print-file-name=include)" \
     -isystem "$sysroot/usr/include/$target" -isystem "$sysroot/usr/include" \
     -D__ANDROID__=1 -D__ANDROID_API__="$api" -D__ANDROID_MIN_SDK_VERSION__="$api" \

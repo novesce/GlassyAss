@@ -52,7 +52,7 @@ final class GlassPane extends GradientDrawable
     static GlassPane folderPanel(Home h, View panel, int color, float radius, float depth) {
         GlassPane pane = new GlassPane(h, panel, null, color, radius, depth);
         pane.blurContainer = true;
-        pane.preparingFolder = h.prefs.getBoolean("blur", true);
+        pane.preparingFolder = h.blur();
         if (pane.rim != null)
             pane.rim = new LauncherRim(true);
         return pane;
@@ -87,8 +87,13 @@ final class GlassPane extends GradientDrawable
         radius = r;
         this.depth = depth;
         setColor(fill);
+        if (h.aero()) {
+            // Translucent white search fields use white labels even by day.
+            boolean light = Color.alpha(fill) >= 160 && Color.red(fill) > 195 && Color.green(fill) > 195;
+            LiteFinish.coat(this, light, h.density);
+        }
         setCornerRadius(radius);
-        if (v == h.surface)
+        if (h.lite() || v == h.surface)
             return;
         v.addOnAttachStateChangeListener(this);
         v.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, i) -> schedule(48));
@@ -141,6 +146,7 @@ final class GlassPane extends GradientDrawable
         schedule(64);
     }
     private void schedule(int delay) {
+        if (h.lite()) return;
         if (navigation && inFlight) {
             pending = true;
             return;
@@ -162,13 +168,16 @@ final class GlassPane extends GradientDrawable
     }
     private Bitmap backdrop(Surface screen) {
         if (folderBackdrop != null) return folderBackdrop;
-        boolean soft = depth == 0 || (panelScrim != 0 && rim != null && h.prefs.getBoolean("blur", true));
+        boolean soft = depth == 0 || (panelScrim != 0 && rim != null && h.blur());
         return soft ? screen.softened : screen.wallpaper;
     }
     @Override
     public void draw(Canvas c) {
-        if (recording)
+        if (recording) return;
+        if (h.lite()) {
+            super.draw(c);
             return;
+        }
         if (paint.getShader() != null && revision == h.surface.generation) {
             Rect b = getBounds();
             c.drawRoundRect(b.left, b.top, b.right, b.bottom, round, round, paint);
@@ -189,7 +198,7 @@ final class GlassPane extends GradientDrawable
             height = homeCell == null ? owner.getHeight() : homeCell.height();
         if (preparingFolder || w < 2 || height < 2 || h.ptr == 0 || !owner.isAttachedToWindow() || !owner.isShown())
             return;
-        if (!h.glass.enabled || (!h.glass.launcher() && h.glass.values[1] == 0) || (depth == 0 && !h.prefs.getBoolean("blur", true))) {
+        if (!h.glass.enabled || (!h.glass.launcher() && h.glass.values[1] == 0) || (depth == 0 && !h.blur())) {
             cancelSample();
             setColor(fill);
             revision = screen.generation;

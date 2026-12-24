@@ -10,15 +10,59 @@ import android.os.PowerManager;
 final class PowerBudget {
     private static native void configure(boolean lowRam, boolean hot, boolean hidden);
     private final PowerManager power;
-    private final boolean lowRam;
+    static final int AUTO = 0, FULL = 1, FROST = 2, AERO = 3;
+    private static final String PROFILE = "renderProfile";
+    private static native int detect(boolean low, int heap, int api);
+    static native int shift(int width, int height, boolean tiny);
+    static native boolean batchWorker(boolean enable);
+
+    private final boolean reportedLow;
+    private boolean lowRam;
+    final boolean tiny;
+    final int automatic;
+    int choice;
+    volatile int mode;
+
+    private void select(int selected) {
+        choice = selected >= AUTO && selected <= AERO ? selected : AUTO;
+        mode = choice == AUTO ? automatic : choice;
+        lowRam = reportedLow || mode != FULL;
+        configure(lowRam, hot, hidden);
+    }
+
+    void choose(Home h, int selected) {
+        if (selected == choice) return;
+        int before = mode;
+        stop();
+        select(selected);
+        h.prefs.edit().putInt(PROFILE, choice).apply();
+        if (h.active) start();
+        if (mode != before) {
+            h.panels.reset();
+            h.controlBackground.trim();
+            h.refreshMotion();
+            if (tiny && (mode == FULL || before == FULL)) {
+                h.surface.prepareMonth();
+                h.surface.syncTime();
+                h.scan();
+            }
+            h.surface.layoutScene(true);
+        }
+    }
     private boolean hot, hidden;
     private Runnable stopThermal;
     private int thermalSession;
 
     PowerBudget(Home home) {
         power = home.getSystemService(PowerManager.class);
-        lowRam = home.getSystemService(ActivityManager.class).isLowRamDevice();
-        configure(lowRam, false, false);
+        ActivityManager am = home.getSystemService(ActivityManager.class);
+        reportedLow = am.isLowRamDevice();
+        int profile = detect(reportedLow, am.getMemoryClass(), Build.VERSION.SDK_INT);
+        tiny = (profile & 4) != 0;
+        automatic = profile & 3;
+        select(home.prefs.getInt(PROFILE, AUTO));
+        if (home.traceLoad)
+            android.util.Log.d("GlassyLoad", "profile " + mode + " automatic " + automatic + " tiny " + tiny);
     }
 
     void start() {

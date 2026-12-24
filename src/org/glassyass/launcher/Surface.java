@@ -64,6 +64,9 @@ final class Surface extends View {
     final Paint weekType = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     final Paint dateType = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     int[] material;
+    private final android.graphics.drawable.GradientDrawable[] aeroPanes =
+        new android.graphics.drawable.GradientDrawable[2];
+    private final Paint frostPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final LauncherRim dockRim = new LauncherRim(), searchRim = new LauncherRim();
     private boolean ticking;
     boolean tabletMotion;
@@ -76,7 +79,7 @@ final class Surface extends View {
             return;
         ticking = visible;
         if (visible)
-            postDelayed(secondTick, 1000 - System.currentTimeMillis() % 1000);
+            postOnAnimationDelayed(secondTick, 1000 - System.currentTimeMillis() % 1000);
         else
             removeCallbacks(secondTick);
     }
@@ -266,6 +269,7 @@ final class Surface extends View {
     Surface(Home h) {
         super(h);
         host = h;
+        prepareMonth();
         ViewConfiguration config = ViewConfiguration.get(h);
         maxVelocity = config.getScaledMaximumFlingVelocity();
         pagingSlop = config.getScaledPagingTouchSlop();
@@ -308,8 +312,16 @@ final class Surface extends View {
         setContentDescription("Home. Activate to search apps.");
         syncTime();
     }
-    private final Bitmap monthImage = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888);
-    private final Canvas monthCanvas = new Canvas(monthImage);
+    private Bitmap monthImage;
+    private Canvas monthCanvas;
+    void prepareMonth() {
+        int size = host.lite() && host.powerBudget.tiny ? 256 : 512;
+        if (monthImage != null && monthImage.getWidth() == size) return;
+        monthImage = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        monthCanvas = new Canvas(monthImage);
+        monthCanvas.scale(size / 512f, size / 512f);
+        calendarStamp = -1;
+    }
     private final Rect glyphBounds = new Rect();
     private int calendarStamp = -1;
     void syncTime() {
@@ -364,10 +376,15 @@ final class Surface extends View {
             l = i.left;
             r = i.right;
         } else {
-            t = in.getStableInsetTop();
-            b = in.getStableInsetBottom();
-            l = in.getStableInsetLeft();
-            r = in.getStableInsetRight();
+            // Older decor views can consume stable insets before delivery
+            // to this child. The root retains the unconsumed system bars.
+            // Ignore transient IME height when computing the icon grid.
+            WindowInsets root = getRootWindowInsets();
+            if (root == null) root = in;
+            t = Math.max(in.getStableInsetTop(), root.getStableInsetTop());
+            b = Math.max(in.getStableInsetBottom(), root.getStableInsetBottom());
+            l = Math.max(in.getStableInsetLeft(), root.getStableInsetLeft());
+            r = Math.max(in.getStableInsetRight(), root.getStableInsetRight());
         }
         if (t != top || b != bottom || left != l || right != r) {
             left = l;
@@ -475,7 +492,9 @@ final class Surface extends View {
         baking = true;
         int id = ++generation;
         float k = layout[6];
-        int width = (int) layout[7], height = (int) layout[8];
+        final boolean lite = host.lite(), frost = host.frost();
+        int shift = lite ? PowerBudget.shift((int) layout[7], (int) layout[8], host.powerBudget.tiny) : 0;
+        int width = Math.max(1, (int) layout[7] >> shift), height = Math.max(1, (int) layout[8] >> shift);
         final Bitmap reuse = wallpaper != null && wallpaperType == palette && palette >= 0
                 && wallpaper.getWidth() == width && wallpaper.getHeight() == height
             ? wallpaper
@@ -506,7 +525,8 @@ final class Surface extends View {
                 boolean preloaded = cold && matches(warm, width, height, palette, opticalProfile, style, rimSize);
                 Bitmap bg = preloaded ? warm.bg : reuse != null ? reuse :
                     Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                Bitmap fg = preloaded ? warm.fg : Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                Bitmap fg = lite ? null : preloaded ? warm.fg :
+                    Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 // Keep the directory locks for icons and glass independent.
                 File base = cold && !preloaded ? host.getCacheDir() : null;
                 File dir = base != null ? new File(base, "scene") : null;
@@ -517,9 +537,19 @@ final class Surface extends View {
                 int theme = palette;
                 if (!cached && reuse == null && (theme < 0 || theme >= Artwork.STARTER)) {
                     boolean personal = theme < 0;
-                    Bitmap photo = personal
-                        ? BitmapFactory.decodeFile(new File(host.getFilesDir(), "wallpaper").getPath())
-                        : host.art.starter(theme, false);
+                    Bitmap photo;
+                    if (personal) {
+                        String path = new File(host.getFilesDir(), "wallpaper").getPath();
+                        BitmapFactory.Options sample = new BitmapFactory.Options();
+                        if (lite) {
+                            sample.inJustDecodeBounds = true;
+                            BitmapFactory.decodeFile(path, sample);
+                            sample.inJustDecodeBounds = false;
+                            sample.inSampleSize = 1 << PowerBudget.shift(sample.outWidth, sample.outHeight,
+                                host.powerBudget.tiny);
+                        }
+                        photo = BitmapFactory.decodeFile(path, sample);
+                    } else photo = host.art.starter(theme, false);
                     if (photo == null)
                         theme = 4;
                     else {
@@ -553,6 +583,10 @@ final class Surface extends View {
                 // blending during every Home frame, including partial swipes.
                 if (!preloaded && reuse == null && ok) bg.setHasAlpha(false);
                 bg.prepareToDraw();
+                if (lite) {
+                    finishLite(bg, id, palette, style, frost);
+                    return;
+                }
                 if (ok)
                     fg.prepareToDraw();
                 // Let the first Home frame use the final dock and wallpaper
@@ -622,6 +656,7 @@ final class Surface extends View {
                         baking = false;
                         host.loaded("background", host.launchNs);
                         wallpaper = bg;
+                        frostPaint.setShader(null);
                         libraryAlpha = mix[2];
                         libraryBackdrop = shelfTexture;
                         softened = readyControl;
@@ -805,10 +840,76 @@ final class Surface extends View {
     private static final int BORDER = 9, INNER = 10, SMALL = 11, SEARCH_ALPHA = 12, SEARCH_STROKE = 13,
         LENS_X = 14, LENS_Y = 15, LENS_R = 16, HANDLE_X0 = 17, HANDLE_Y0 = 18, HANDLE_X1 = 19,
         HANDLE_Y1 = 20, TEXT_X = 21, TEXT_Y = 22;
+    // A single tiny, immutable texture for every frosted surface. No mesh,
+    // backdrop capture, separate control blur or per-scroll sampling jobs.
+    private void finishLite(Bitmap bg, int id, int palette, int[] style, boolean frost) {
+        Bitmap soft = null;
+        if (frost && id == generation) {
+            try {
+                int w = Math.max(1, bg.getWidth() / 3), h = Math.max(1, bg.getHeight() / 3);
+                Bitmap scaled = Bitmap.createScaledBitmap(bg, w, h, true);
+                if (scaled == bg || !scaled.isMutable()) scaled = scaled.copy(Bitmap.Config.ARGB_8888, true);
+                if (scaled != null && Home.blurPanel(scaled)) {
+                    soft = scaled;
+                    soft.setHasAlpha(false);
+                    soft.prepareToDraw();
+                }
+            } catch (OutOfMemoryError ignored) {
+                // The unblurred wallpaper is still usable.
+            }
+        }
+        final Bitmap ready = soft;
+        readyGlass.set(() -> {
+            if (host.ptr == 0 || generation != id) return;
+            folderGlass.clear();
+            releasePages();
+            wallpaperType = palette;
+            wallpaper = bg;
+            libraryBackdrop = iconRim = glass = null;
+            softened = controlBlur = ready;
+            material = style;
+            baking = false;
+            frostPaint.setShader(null);
+            if (ready != null) {
+                BitmapShader shader = new BitmapShader(ready, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                Matrix matrix = new Matrix();
+                matrix.setScale((float)getWidth() / ready.getWidth(), (float)getHeight() / ready.getHeight());
+                shader.setLocalMatrix(matrix);
+                frostPaint.setShader(shader);
+            }
+            host.panels.backgroundChanged();
+            invalidate();
+            if (host.glass.preview != null) host.glass.preview.invalidate();
+        });
+        host.ui.post(this::presentGlass);
+    }
+
     private void pane(Canvas c, int at, float x, float y, float w, float h, int tint) {
         float r = plan.get(at);
         boolean small = plan.get(at + SMALL) != 0;
         bounds.set(x, y, x + w, y + h);
+        if (host.aero()) {
+            int i = small ? 1 : 0;
+            android.graphics.drawable.GradientDrawable pane = aeroPanes[i];
+            if (pane == null) {
+                pane = new android.graphics.drawable.GradientDrawable();
+                LiteFinish.coat(pane, false, d);
+                aeroPanes[i] = pane;
+            }
+            if (pane.getCornerRadius() != r) pane.setCornerRadius(r);
+            pane.setBounds(Math.round(x), Math.round(y), Math.round(x+w), Math.round(y+h));
+            pane.draw(c);
+            return;
+        }
+        if (host.frost()) {
+            if (frostPaint.getShader() != null) c.drawRoundRect(bounds, r, r, frostPaint);
+            paint.setColor(0x783b4050);
+            c.drawRoundRect(bounds, r, r, paint);
+            line.setStrokeWidth(plan.get(at + BORDER));
+            line.setColor(0x55ffffff);
+            c.drawRoundRect(bounds, r, r, line);
+            return;
+        }
         if (glass != null)
             crop.set((int) plan.get(at + 1), (int) plan.get(at + 2),
                 (int) plan.get(at + 3), (int) plan.get(at + 4));
@@ -863,7 +964,8 @@ final class Surface extends View {
         float cx = plan.get(row + CX), cy = plan.get(row + CY), r = plan.get(at + RADIUS);
         if (host.themed) {
             paint.setColor(Color.WHITE);
-            for (int i = 0; i < 4; i++) {
+            int layers = host.lite() ? 3 : 4;
+            for (int i = 0; i < layers; i++) {
                 float inset = i < 2 ? 0 : plan.get(at + (i == 2 ? MINUTE_INSET : SECOND_INSET));
                 float angle = i == 0 ? 0 : angles[tick + SWEEP_HOUR + i - 1];
                 target.set(x + inset, y + inset, x + w - inset, y + h - inset);
@@ -887,6 +989,7 @@ final class Surface extends View {
         c.rotate(angles[tick + MINUTE], cx, cy);
         c.drawLine(cx, cy, cx, plan.get(at + MINUTE_Y), line);
         c.restore();
+        if (host.lite()) return;
         c.save();
         c.rotate(angles[tick + SECOND], cx, cy);
         line.setColor(0xffff9600);
@@ -945,15 +1048,17 @@ final class Surface extends View {
         hand(c, angles[tick + SWEEP_MINUTE], .344f);
         paint.setColor(0xff141415);
         c.drawCircle(0, 0, .0275f, paint);
-        line.setColor(0xffff9200);
-        line.setStrokeWidth(.011f);
-        c.rotate(angles[tick + SECOND]);
-        c.drawLine(0, .066f, 0, -.388f, line);
-        paint.setColor(0xffff9200);
-        c.drawCircle(0, 0, .0165f, paint);
+        if (!host.lite()) {
+            line.setColor(0xffff9200);
+            line.setStrokeWidth(.011f);
+            c.rotate(angles[tick + SECOND]);
+            c.drawLine(0, .066f, 0, -.388f, line);
+            paint.setColor(0xffff9200);
+            c.drawCircle(0, 0, .0165f, paint);
+        }
         c.restore();
     }
-    // The 512px template is cached until the date changes. Use the center of
+    // The calendar template is cached until the date changes. Use the center of
     // the ink so "1" and "31" sit on the same column axis inside today's disc.
     private void monthCell(String text, float x, float y, int color) {
         monthType.setColor(color);
@@ -1114,23 +1219,25 @@ final class Surface extends View {
                 dateType.setColor(color);
             } else {
                 c.scale(w, w);
-                int tick = (int)(System.currentTimeMillis() / 1000 % 60) * ANGLES;
+                int tick = host.lite() ? 0 : (int)(System.currentTimeMillis() / 1000 % 60) * ANGLES;
                 line.setColor(Color.WHITE);
                 line.setAlpha((int)(alpha * 255));
                 hand(c, angles[tick + SWEEP_HOUR], .238f);
                 hand(c, angles[tick + SWEEP_MINUTE], .328f);
-                c.rotate(angles[tick + SECOND]);
-                line.setColor(0xffd35f5f);
-                line.setAlpha((int)(alpha * 255));
-                line.setStrokeWidth(.014f);
-                c.drawLine(0, 0, 0, -.328f, line);
-                paint.setColor(0xffd35f5f);
-                paint.setAlpha((int)(alpha * 255));
-                c.drawCircle(0, 0, .024f, paint);
+                if (!host.lite()) {
+                    c.rotate(angles[tick + SECOND]);
+                    line.setColor(0xffd35f5f);
+                    line.setAlpha((int)(alpha * 255));
+                    line.setStrokeWidth(.014f);
+                    c.drawLine(0, 0, 0, -.328f, line);
+                    paint.setColor(0xffd35f5f);
+                    paint.setAlpha((int)(alpha * 255));
+                    c.drawCircle(0, 0, .024f, paint);
+                }
             }
             c.restore();
         } else if (host.themed && it.style.equals("ic_clock_adaptive") && it.live) {
-            second = (int) (System.currentTimeMillis() / 1000 % 60);
+            second = host.lite() ? 0 : (int) (System.currentTimeMillis() / 1000 % 60);
             clockIcon(c, x, y, w);
         } else if (host.themed && it.style.equals("calendar_icon") && it.live) {
             iconPlate(c, x, y, w);
@@ -1194,7 +1301,7 @@ final class Surface extends View {
             } else
                 c.drawColor(0xff1c3460);
         }
-        second = (int) (System.currentTimeMillis() / 1000 % 60);
+        second = host.lite() ? 0 : (int) (System.currentTimeMillis() / 1000 % 60);
         boolean clockVisible = false;
         host.slots.begin();
         if (Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated() && retained == null)
@@ -1340,7 +1447,7 @@ final class Surface extends View {
                 c.restore();
         }
         host.slots.finish();
-        updateClock(clockVisible && host.slots.getAlpha() > 0 && isShown() && hasWindowFocus());
+        updateClock(!host.lite() && clockVisible && host.slots.getAlpha() > 0 && isShown() && hasWindowFocus());
     }
     @Override
     public void onWindowFocusChanged(boolean yes) {

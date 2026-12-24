@@ -26,10 +26,10 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         int[] settings);
     private static native long batch(ByteBuffer state, IntBuffer positions, int first,
         int dx, int dy, int width, int height, float[] vertices, float[] coords, short[] faces);
-    private final ByteBuffer state = ByteBuffer.allocateDirect(meshBytes());
+    private final ByteBuffer state;
     private final int[] origin = new int[2], location = new int[2];
-    private final float[] vertices = new float[FLOATS * BATCH], coords = new float[vertices.length];
-    private final short[] faces = new short[INDICES * BATCH];
+    private final float[] vertices, coords;
+    private final short[] faces;
     private int shelfX, shelfY, clipTop, clipBottom;
     private float subpixelX, shiftY, scale = 1;
     private final Matrix matrix = new Matrix();
@@ -61,8 +61,19 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         launcher = h.glass.launcher();
         int[] style = h.glass.snapshot();
         blurred = style[2] > 0;
-        float mix = mesh(state, size, radius, h.density, style);
+        state = style[0] <= 0 || style[1] <= 0 ? null : ByteBuffer.allocateDirect(meshBytes());
+        float mix = state == null ? -1 : mesh(state, size, radius, h.density, style);
         opacity = mix < 0 ? 0 : launcher ? 255 : 200;
+        // Neither lightweight renderer needs mesh storage, even during a fling.
+        if (opacity == 0) {
+            vertices = coords = null;
+            faces = null;
+            setWillNotDraw(true);
+        } else {
+            vertices = new float[FLOATS * BATCH];
+            coords = new float[vertices.length];
+            faces = new short[INDICES * BATCH];
+        }
         image.setAlpha(opacity);
         if (launcher)
             image.setColorFilter(new PorterDuffColorFilter(0x66000000, PorterDuff.Mode.SRC_ATOP));
@@ -85,8 +96,10 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         pane.setColor(fallbackFill);
         pane.setCornerRadius(radius);
         pane.setStroke(Math.max(1, home.dp(.5f)), 0x55ffffff);
+        if (home.aero()) LiteFinish.coat(pane, false, home.density);
+        if (home.frost()) pane.setColor(home.night ? 0x783d4150 : 0x59f5f8ff);
         card.setBackground(pane);
-        cards.add(card);
+        if (opacity != 0) cards.add(card);
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {

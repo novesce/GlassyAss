@@ -12,9 +12,37 @@
 #include <math.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
+#include <sys/sysinfo.h>
+#include <sched.h>
 
 #define API(f) Java_org_glassyass_launcher_Home_##f
 #define STATE ((struct home *)(intptr_t)ptr)
+#define POWER(f) Java_org_glassyass_launcher_PowerBudget_##f
+JNIEXPORT jint JNICALL POWER(detect)(JNIEnv *env, jclass cls, jboolean low, jint heap, jint api) {
+    struct sysinfo ram;
+    uint64_t bytes = sysinfo(&ram) == 0 ? (uint64_t)ram.totalram * ram.mem_unit : 0;
+    int mode = automatic_mode(low, bytes, sysconf(_SC_NPROCESSORS_CONF), heap, api);
+    return mode | ((bytes && bytes <= (UINT64_C(1) << 30)) || (heap > 0 && heap <= 64) ? 4 : 0);
+}
+
+JNIEXPORT jint JNICALL POWER(shift)(JNIEnv *env, jclass cls, jint w, jint h, jboolean tiny) {
+    return wallpaper_shift(w, h, tiny);
+}
+
+// The offscreen icon tail has no display deadline. Batch scheduling yields
+// wakeup preference to interactive tasks. Never touch UI or RenderThread.
+JNIEXPORT jboolean JNICALL POWER(batchWorker)(JNIEnv *env, jclass cls, jboolean enable) {
+#ifdef SCHED_BATCH
+    int from = enable ? SCHED_OTHER : SCHED_BATCH;
+    if (sched_getscheduler(0) == from) {
+        const struct sched_param param = {0};
+        return sched_setscheduler(0, enable ? SCHED_BATCH : SCHED_OTHER, &param) == 0;
+    }
+#endif
+    return JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_PowerBudget_configure(
         JNIEnv *env, jclass cls, jboolean low_ram, jboolean thermal, jboolean hidden) {
     unsigned flags = (low_ram ? LOW_MEMORY : 0) |
@@ -249,6 +277,20 @@ JNIEXPORT jboolean JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobje
     jint settings[19];
     (*env)->GetIntArrayRegion(env, options, 0, 19, settings);
     AndroidBitmapInfo a, b;
+    if (!glass) {
+        // Lightweight profiles only need the flattened wallpaper. Avoid a
+        // second bitmap, tile scheduler and full-screen glass pass.
+        if (AndroidBitmap_getInfo(env, base, &a) || a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
+            !a.width || !a.height || a.width > 8192 || a.height > 8192 || a.stride != a.width * 4)
+            return JNI_FALSE;
+        if (palette >= 0) {
+            uint32_t *pixels;
+            if (AndroidBitmap_lockPixels(env, base, (void **)&pixels)) return JNI_FALSE;
+            paint_art(pixels, a.width, a.height, palette);
+            AndroidBitmap_unlockPixels(env, base);
+        }
+        return JNI_TRUE;
+    }
     if (AndroidBitmap_getInfo(env, base, &a) || AndroidBitmap_getInfo(env, glass, &b) ||
         a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || a.format != b.format || a.width != b.width ||
         a.height != b.height || a.stride != a.width * 4 || a.stride != b.stride)

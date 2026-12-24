@@ -217,7 +217,7 @@ final class FolderPages extends HorizontalScrollView {
             h.edit(true);
         window = h.popup;
         ViewGroup root = (ViewGroup) box.getParent();
-        if (h.prefs.getBoolean("blur", true)) prepareBackdrop(root);
+        if (h.blur()) prepareBackdrop(root);
         // A stable full-window receiver survives page recycling and visual exit.
         if (editable) {
             box.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;

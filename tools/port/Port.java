@@ -132,7 +132,7 @@ final class Port {
             }
             if (count==0 || diagnostics.getDiagnostics().stream().anyMatch(d->d.getKind()==Diagnostic.Kind.ERROR))
                 throw new IllegalStateException(diagnostics.getDiagnostics().toString());
-            System.out.println("Scanned "+(paths.size()-1)+" Android sources, generated "+count+" C11 functions");
+            System.out.println("Scanned "+(paths.size()-1)+" Android sources, generated "+count+" C23 functions");
         }
         Files.writeString(out.resolve("launcher_math.h"),header+"#undef GA_INLINE\n");
         Files.writeString(out.resolve("Oracle.java"),"""

@@ -34,7 +34,7 @@ final class ShortcutMenu extends FrameLayout {
         h = home;
         item = selected;
         dark = SettingsHub.isDark(h);
-        modern = h.glass.enabled;
+        modern = h.glass.active();
         rows = h.column();
         rows.setPadding(0, h.dp(4), 0, h.dp(4));
         card = new ScrollView(h);

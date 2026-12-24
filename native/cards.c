@@ -127,9 +127,9 @@ void cards_translate(float *restrict dst, const float *restrict tile, const stru
 // All bands have identical topology. A run of N bands always uses the
 // first N bands of the template, rebased to the packed vertex range.
 void cards_faces(int16_t *restrict dst, const struct card_mesh *m, struct card_draw b) {
-    _Static_assert(CARD_BATCH * CARD_FLOATS <= UINT16_MAX, "packed float count");
-    _Static_assert(CARD_BATCH * CARD_INDICES <= UINT16_MAX, "packed index count");
-    _Static_assert(CARD_BATCH * CARD_FLOATS / 2 <= INT16_MAX, "mesh indices fit Canvas");
+    static_assert(CARD_BATCH * CARD_FLOATS <= UINT16_MAX, "packed float count");
+    static_assert(CARD_BATCH * CARD_INDICES <= UINT16_MAX, "packed index count");
+    static_assert(CARD_BATCH * CARD_FLOATS / 2 <= INT16_MAX, "mesh indices fit Canvas");
     for (int i = 0; i < b.count; ++i) {
         int n = m->part[i].bands * (6 * CARD_GRID);
         int offset = m->part[i].line * CARD_ROW;

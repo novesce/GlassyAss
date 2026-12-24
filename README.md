@@ -2,11 +2,11 @@
 
 [![Android on Azure Linux](https://github.com/novesce/GlassyAss/actions/workflows/android.yml/badge.svg)](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
 
-An Android home screen with a C11 layout, gesture and glass engine.
+An Android home screen with a C23 layout, gesture and glass engine.
 
 GlassyAss was inspired by **Super Launcher OS** and its approach to bringing
 an iOS-like experience to Android. Our goal is to explore that experience
-through open-source software, native C11 engineering, and efficient rendering.
+through open-source software, native C23 engineering, and efficient rendering.
 
 GlassyAss supports Android 8 or newer on ARMv7, ARM64 and x86-64. The package
 is `org.glassyass.launcher`. Open it as an app to try it. To make it Home, open
@@ -96,6 +96,18 @@ app to check the selection. Choose your previous Home app there to switch back.
   and five page effects.
   Restoring the layout replaces the manual order after confirmation. The
   launcher settings tile and Android's Settings app are separate.
+- **Themes → Rendering** (also in **Settings → Liquid Ass**) lets you choose
+  **Auto**, **Full**, **Frost** or **Aero**. Auto uses Frutiger Aero for up to
+  2 GiB of RAM reported by Linux or an Android heap class up to 64 MiB.
+  Other low-RAM devices, phones with one or two configured CPUs and Android
+  8–9 devices with up to 3 GiB use classic Frost. All other devices default
+  to Full. You can override Auto at any time.
+- Frost shares one downsampled wallpaper blur. Aero uses a blue-green gloss
+  without blur. Both skip live refraction, app icon rims, second-hand updates
+  and extra transition effects. They cap the wallpaper texture at 393,216
+  pixels, or 131,072 pixels on devices with up to 1 GiB or a heap class up to
+  64 MiB. Text, layout and touch geometry stay at screen resolution. Full
+  restores your saved glass and motion preferences.
 - **Themes** or **Settings → Liquid Ass** opens the dock preview, glass
   styles, presets and optics controls. Keep **Launcher glass** off to use your
   Pear presets. Switch it on to try a separate directional rim and wallpaper
@@ -205,7 +217,7 @@ Icons are loaded once on the worker. Adaptive layers are painted before
 Android masks them. The C fitter examines the alpha channel and checks
 coverage along the tile outline. Artwork that can fill the tile gets one
 mask. Transparent marks retain their proportions on a backing plate.
-The C11 scanner matches WhiteSur by package ID and known app roles.
+The C23 scanner matches WhiteSur by package ID and known app roles.
 Unmatched apps keep their Android icons. An active imported pack takes
 priority for its matching apps, and a personal choice takes priority over
 both packs. **Browse WhiteSur** opens the full picker when an imported
@@ -268,12 +280,17 @@ These savings are always active. A hidden launcher stops clock broadcasts,
 defers package scans and frees parked scratch memory. Low-RAM devices use a
 512 KiB scratch retention limit. Low memory, moderate thermal pressure or
 a hidden window suppress speculative read-ahead and helper startup. Rendering
-continues at the same material settings. Android 8 and 9 use the visibility
+keeps the selected profile stable through temperature and visibility changes.
+Android 8 and 9 use the visibility
 and memory signals alone. On devices with up to 2 GiB of RAM, App Library
 slides skip the temporary Home and row textures even when Android reports
 a normal memory budget.
 
-App Library cards share one wallpaper texture and a C-generated refraction
+Background icon decoding requests Linux batch scheduling just for the
+offscreen tail when the kernel allows it. Newly decoded icons arrive together
+on an Android animation callback so several batches can share one redraw.
+
+In Full mode, App Library cards share one wallpaper texture and a C-generated refraction
 mesh. They sample the central ray at the current scroll position, using
 the same material during a fling and at rest. This approximates the full
 renderer’s dispersion and avoids a second rendering pass when scrolling stops.
@@ -305,7 +322,7 @@ suites against static musl. The Android library links the device's Bionic.
 
 ```sh
 mkdir -p build
-gcc -std=c11 -O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-math-errno -ffp-contract=off \
+gcc -std=c23 -O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-math-errno -ffp-contract=off \
     -fno-semantic-interposition -D_GNU_SOURCE -I native native/launcher_glass.c \
     native/mobile.c tools/bench-controls.c -pthread -lm -o build/bench-controls
 taskset -c 0 build/bench-controls
@@ -330,7 +347,7 @@ half-resolution filtering on even, odd and partial tiles. It measures the
 candidates on the host CPU. The refraction harness sweeps 101 corner
 settings by 101 depth settings as well as edge and invalid rectangles.
 
-The shelf harness compares the C11 App Library mesh cache against a CUDA
+The shelf harness compares the C23 App Library mesh cache against a CUDA
 scan of the original clipping rules. It verifies every triangle index,
 position and texture coordinate across 10,240 frames at five scroll speeds.
 The counters measure skipped native calls and index writes. Use Android
@@ -404,7 +421,7 @@ erases its saved layout. Never upload private artwork or signing credentials.
 
 Use a Linux x86-64 host, JDK 17 or newer, Python 3.11+, Android SDK
 platform 36, Android Build Tools 35.0.1 or compatible and Android NDK r29.
-Install GCC and GNU binutils for x86-64, AArch64 and ARMv7. On CachyOS the
+Install GCC 15 or newer for C23, and GNU binutils for x86-64, AArch64 and ARMv7. On CachyOS the
 packages are `gcc`, `binutils`, `aarch64-linux-gnu-gcc`,
 `aarch64-linux-gnu-binutils`, `arm-none-eabi-gcc` and `arm-none-eabi-binutils`.
 GCC 15 and 16 build the launcher with link-time optimization. ARMv7 uses Thumb,
@@ -443,7 +460,7 @@ Android normally manages compilation of the DEX code with ART. For local
 testing after installing an APK, run `tools/compile-android.sh SERIAL` with
 a specific ADB serial. This asks ART for the speed compiler filter on just
 GlassyAss. It costs extra install time and storage, and updating the APK
-can replace the compiled code. The C11 libraries are already native.
+can replace the compiled code. The C23 libraries are already native.
 
 ### Optional private artwork
 
@@ -513,7 +530,7 @@ pack** to use the local theme. There is no import of third-party code, user data
   prepares labels, usage and reusable scratch once per open view. One ranked
   query crosses JNI once. Icon cache reads batch up to 12 activity keys and
   hold one bitmap lock at a time. A single layout call returns the full
-  Control Center grid. C11 also computes handle bounds, swipe decisions,
+  Control Center grid. C23 also computes handle bounds, swipe decisions,
   page settling, switch motion and shortcut edits.
 - Java handles Android activities, the widget host, touch delivery, text
   measurement, settings and Canvas drawing. System dialogs and third-party

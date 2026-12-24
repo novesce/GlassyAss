@@ -268,10 +268,11 @@ final class SettingsHub {
         nav.setElevation(dp(8));
         nav.setClickable(true);
         int tint = theme[TINT];
-        boolean glass = h.glass.enabled && h.prefs.getBoolean("blur", true) && h.glass.controls();
+        boolean glass = h.glass.enabled && h.blur() && h.glass.controls();
         GradientDrawable pane = glass ? GlassPane.navigation(h, nav, backdrop, tint, height / 2f)
                                       : h.rounded(theme[PANE], 32);
         pane.setStroke(Math.max(1, dp(.5f)), theme[STROKE]);
+        if (h.aero()) LiteFinish.coat(pane, !dark, h.density);
         nav.setBackground(pane);
         frame.addView(nav, dock);
 
@@ -894,7 +895,8 @@ final class SettingsHub {
             applyNavigation(h);
         });
         option("Auto Arrange Home Screen", "arrange", h.prefs.getBoolean("arrange", false));
-        option("Blur effect", "blur", h.prefs.getBoolean("blur", true));
+        if (h.lite()) item("Rendering", null, h.glass::panel);
+        else option("Blur effect", "blur", h.prefs.getBoolean("blur", true));
         section("Change App Size");
         Switch hide = option("Hide app name", "labels", !h.labels);
         Switch flexible = option("Flexible Text Size", "flexible", h.prefs.getBoolean("flexible", true));
@@ -1047,6 +1049,7 @@ final class SettingsHub {
     private void style() {
         open("Homescreen Style", Page.STYLE);
         h.prefs.edit().putBoolean("styleSeen", true).apply();
+        if (h.lite()) note("These choices apply in Full mode. Change rendering in Liquid Ass.");
         String modern = "Apply the modern OS 26 interface";
         String classic = "Experience the OS 18 visual style";
         TextView description = text(h.glass.enabled ? modern : classic, 14, false);
@@ -1291,7 +1294,8 @@ final class SettingsHub {
         option("Resume Animation", "unlock_animation", h.prefs.getBoolean("unlock_animation", false));
         option("Open/Close Apps Animation", "remote_animation", h.prefs.getBoolean("remote_animation", true));
         section("Motion");
-        option("Reduce motion", "reduced", h.prefs.getBoolean("reduced", false));
+        if (h.lite()) note("Frost and Aero reduce motion. Your settings apply again in Full mode.");
+        else option("Reduce motion", "reduced", h.prefs.getBoolean("reduced", false));
         item("Page Transition", null, () -> transitions(Page.ANIMATION_TRANSITION));
     }
     private void transitions() {

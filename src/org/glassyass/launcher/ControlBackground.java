@@ -19,7 +19,7 @@ final class ControlBackground {
     void attach(View root) { panel = new java.lang.ref.WeakReference<>(root); }
 
     static boolean blurred(Home h) {
-        return h.prefs.getBoolean("cc_blur",true) && h.prefs.getBoolean("blur",true);
+        return h.prefs.getBoolean("cc_blur",true) && (h.blur() || h.frost());
     }
     static void blur(Home h,boolean enabled) {
         h.prefs.edit().putBoolean("cc_blur",enabled).apply();
@@ -39,7 +39,7 @@ final class ControlBackground {
     void prepare(Home h) {
         photo = h.prefs.getBoolean("cc_photo",false);
         image = h.prefs.getBoolean("cc_image",true);
-        blur = blurred(h);
+        blur = blurred(h) && !(photo && h.lite());
         if (!photo || !image || sharp != null || loading || h.optics.isShutdown()) return;
         int version = ++generation;
         loading = true;
@@ -50,7 +50,7 @@ final class ControlBackground {
                 options.inPreferredConfig = Bitmap.Config.ARGB_8888;
                 options.inSampleSize = 2;
                 bitmap = BitmapFactory.decodeFile(new File(h.getFilesDir(),"control-image").getPath(),options);
-                if (bitmap != null) {
+                if (bitmap != null && !h.lite()) {
                     small = Bitmap.createScaledBitmap(bitmap,Math.max(1,bitmap.getWidth()/5),
                         Math.max(1,bitmap.getHeight()/5),true);
                     if (small == bitmap || !small.isMutable()) small = small.copy(Bitmap.Config.ARGB_8888,true);

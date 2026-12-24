@@ -45,15 +45,18 @@ final class GlassOptions {
         edit(ENABLE, 0, on ? 1 : 0);
         save(refresh);
     }
-    boolean launcher() { return state[MODE_ACTIVE] != 0; }
-    boolean controls() { return state[CONTROLS] != 0; }
+    boolean active() { return enabled && !h.lite(); }
+    boolean launcher() { return !h.lite() && state[MODE_ACTIVE] != 0; }
+    boolean controls() { return !h.lite() && state[CONTROLS] != 0; }
     private String iconKey() { return state[MODE_SELECTED] != 0 ? "launcherIconRims" : "pearIconRims"; }
     private boolean rimsSelected() { return h.prefs.getBoolean(iconKey(), true); }
-    boolean iconRims() { return state[RIMS] != 0 && rimsSelected(); }
+    boolean iconRims() { return !h.lite() && state[RIMS] != 0 && rimsSelected(); }
     int[] snapshot() {
         // Callers can change diffusion on their own copies, including on workers.
-        int start = FLAGS + (h.prefs.getBoolean("blur", true) ? 0 : values.length);
-        return Arrays.copyOfRange(state, start, start + values.length);
+        int start = FLAGS + (h.blur() ? 0 : values.length);
+        int[] style = Arrays.copyOfRange(state, start, start + values.length);
+        if (h.lite()) style[0] = style[1] = style[2] = 0;
+        return style;
     }
     void save(boolean refresh) {
         SharedPreferences.Editor e = h.prefs.edit().putBoolean("glassOn", enabled).putInt("recipe", state[PRESET]);
@@ -101,7 +104,7 @@ final class GlassOptions {
         TextView name = Mini.text(h,"Themes",34,Color.WHITE,true);
         name.setGravity(Gravity.START);
         heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        heading.addView(Mini.button(h,"Reset","Reset Liquid Ass",() -> recipe(-1)));
+        if (!h.lite()) heading.addView(Mini.button(h,"Reset","Reset Liquid Ass",() -> recipe(-1)));
         heading.addView(new Space(h),h.dp(8),1);
         heading.addView(Mini.button(h,"×","Close themes", h::close));
         heading.setPadding(0,0,0,h.dp(14));
@@ -130,7 +133,29 @@ final class GlassOptions {
         TextView section=h.title("Liquid Ass",21);
         section.setPadding(h.dp(3),h.dp(18),0,h.dp(10));
         box.addView(section);
-        LinearLayout options=h.column();
+
+        String[] modes = {"Auto", "Full", "Frost", "Aero"};
+        PowerBudget budget = h.powerBudget;
+        h.group(box, "Rendering", modes, budget.choice, selected -> {
+            budget.choose(h, selected);
+            panel();
+        });
+        String auto = budget.choice == PowerBudget.AUTO ? "Auto chose " + modes[budget.mode] + ". " : "";
+        String explanation = h.aero() ? "Frutiger Aero uses glossy highlights without blur or refraction."
+            : h.frost() ? "Classic Frost uses a single soft wallpaper for the dock and panels."
+            : "Full uses your saved Liquid Glass and animation settings.";
+        TextView detail = h.title(auto + explanation + (h.lite()
+            ? " Motion is reduced. Choose Full to restore your effects." : ""), 14);
+        detail.setTextColor(Home.DIM);
+        detail.setSingleLine(false);
+        detail.setPadding(h.dp(5), h.dp(10), h.dp(5), h.dp(14));
+        box.addView(detail);
+        if (h.lite()) {
+            outer.setPadding(h.dp(18),h.dp(10),h.dp(18),h.dp(6));
+            Mini.full(h,outer,0xff000000);
+            return;
+        }
+        LinearLayout options = h.column();
         options.setBackground(h.rounded(0xff1c1c1e,22));
         box.addView(options);
         Switch sw = new Switch(h);

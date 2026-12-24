@@ -10,7 +10,7 @@ cc=${CC:-gcc}
 nvcc=${NVCC:-/opt/cuda/bin/nvcc}
 if [[ ! -x $nvcc && -z ${NVCC:-} ]]; then nvcc=nvcc; fi
 for unit in art mobile; do
-    "$cc" -O3 -std=c11 -D_GNU_SOURCE -ffunction-sections -fdata-sections -I native \
+    "$cc" -O3 -std=c23 -D_GNU_SOURCE -ffunction-sections -fdata-sections -I native \
         -c "native/$unit.c" -o "$tmp/$unit.o"
 done
 "$nvcc" -O3 -std=c++17 -arch=native -Xlinker=--gc-sections -Xcompiler=-pthread \

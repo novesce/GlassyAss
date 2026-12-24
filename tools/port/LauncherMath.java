@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Host-only reference expressions extracted from Android callbacks. The APK
-// uses their generated C11 equivalents, inlined into the owning state machines.
+// uses their generated C23 equivalents, inlined into the owning state machines.
 final class LauncherMath {
     // ControlPanel.Pager
     static boolean vertical(float dx, float dy, int slop) {

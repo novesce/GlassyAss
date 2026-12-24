@@ -115,7 +115,7 @@ final class HomeSearch {
         field.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         viewport.addView(bar, field);
         bar.setClickable(true);
-        boolean glass = h.prefs.getBoolean("blur", true);
+        boolean glass = h.blur();
         GradientDrawable background = glass
             ? GlassPane.abovePanel(h, bar, 0x80868686, dp(24), .3f, PanelHost.SEARCH_TINT)
             : h.rounded(0xfff1f1f1, 24);
