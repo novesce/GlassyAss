@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  BUILD_TOOLS: 35.0.1
+
 defaults:
   run:
     shell: bash
@@ -36,7 +39,6 @@ jobs:
       max-parallel: 4
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      BUILD_TOOLS: 35.0.1
       PLATFORM: android-36
       NDK: 29.0.14206865
     steps:
@@ -155,6 +157,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh run download "$GITHUB_RUN_ID" --pattern 'GlassyAss-*' --dir artifacts
+      - name: Prepare the same Android Build Tools as the build job
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+              --install "build-tools;$BUILD_TOOLS" </dev/null
+          fi
+          for tool in aapt2 apksigner zipalign; do
+            test -x "$ANDROID_HOME/build-tools/$BUILD_TOOLS/$tool"
+          done
       - name: Sign, verify and build the update feed
         env:
           STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -164,24 +176,28 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          : "${STORE:?Missing Android signing keystore}" "${PASSWORD:?Missing signing password}"
           keys=$(mktemp -d "$RUNNER_TEMP/sign.XXXXXXXX")
           trap 'rm -rf -- "$keys"' EXIT
           printf %s "$STORE" | base64 --decode > "$keys/key.p12"
           printf %s "$PASSWORD" > "$keys/pass"
           unset STORE PASSWORD
           pin=f03e71488ba5bf47dce383cc83566446106a219356e06b1e87af3c93344bbc26
-          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | sort -V | tail -1)
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
           mapfile -t revisions < <(jq -r '.include[].revisions | split(" ")[]' <<< "$PLAN")
           for sha in "${revisions[@]}"; do
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
             dir=$(find artifacts -type d -name "$sha" -print -quit)
             if [[ -z "$dir" && "$BUILD_RESULT" != success ]]; then continue; fi
-            test -n "$dir"
+            [[ -n "$dir" ]] || { echo "::error::Missing APK for $sha"; exit 1; }
             (cd "$dir" && sha256sum GlassyAss.apk | cmp - GlassyAss.apk.sha256)
             apk="$dir/GlassyAss.apk"
             badging=$("$tools/aapt2" dump badging "$apk")
             version=$(sed -n "1s/^package: name='org.glassyass.launcher' versionCode='\\([0-9]*\\)'.*/\\1/p" <<< "$badging")
-            [[ "$version" =~ ^[1-9][0-9]{4,9}$ && $version -le 2100000000 ]]
+            if [[ ! "$version" =~ ^[1-9][0-9]{4,9}$ || $version -gt 2100000000 ]]; then
+              echo "::error::Unexpected package or version code for $sha"
+              exit 1
+            fi
             dest="$RUNNER_TEMP/signed/$sha"
             mkdir -p "$dest"
             "$tools/apksigner" sign --ks "$keys/key.p12" --ks-key-alias glassyass \
@@ -190,7 +206,19 @@ jobs:
             (
               cd "$dest"
               "$tools/zipalign" -c -P 16 4 GlassyAss.apk
-              "$tools/apksigner" verify --print-certs GlassyAss.apk | grep -Fx "Signer #1 certificate SHA-256 digest: $pin"
+              # Build Tools 37 changed the signer labels. Pin the DER certificate itself.
+              cert="$keys/signer.pem"
+              "$tools/apksigner" verify --print-certs-pem GlassyAss.apk > "$cert"
+              if [[ $(grep -c '^-----BEGIN CERTIFICATE-----$' "$cert") != 1 ]]; then
+                echo "::error::Expected one release signing certificate for $sha"
+                exit 1
+              fi
+              digest=$(openssl x509 -in "$cert" -outform DER | sha256sum | cut -d' ' -f1)
+              if [[ "$digest" != "$pin" ]]; then
+                echo "::error::Release certificate fingerprint mismatch for $sha"
+                exit 1
+              fi
+              echo "Verified release signature for $sha (build $version)"
               sha256sum GlassyAss.apk > GlassyAss.apk.sha256
               jq -n --arg commit "$sha" --argjson versionCode "$version" \
                 --arg sha256 "$(cut -d' ' -f1 GlassyAss.apk.sha256)" --argjson size "$(stat -c%s GlassyAss.apk)" \
