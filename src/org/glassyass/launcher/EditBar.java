@@ -116,6 +116,7 @@ final class EditBar extends FrameLayout {
         });
         option(menu, "Add Widget", 0, this::widgetSlots);
         option(menu, "Customize Theme", 1, h::settings);
+        option(menu, "Mini Apps", 1, () -> new SettingsHub(h).miniApps());
         option(menu, "Edit Wallpaper", 2, h::appearance);
         if (!h.reduced) {
             popup.setExitTransition(new android.transition.Visibility() {
@@ -201,23 +202,6 @@ final class EditBar extends FrameLayout {
             Toast.makeText(h, "Widgets are unavailable in safe mode", Toast.LENGTH_SHORT).show();
             return;
         }
-        LinearLayout box = h.column();
-        h.header(box, "Add Widget", null, null);
-        if (!h.widgets)
-            box.addView(h.title("Choosing a slot will show widgets on Home.", 14));
-        for (int i = 0; i < 2; i++) {
-            int slot = i;
-            boolean removed = (h.prefs.getInt("widgetMask", 3) & (1 << i)) == 0;
-            String label = (removed ? "Restore " : "") + h.slots.label(i);
-            h.row(box, (i == 0 ? "Left" : "Right") + "   ·   " + label, () -> {
-                if (!h.widgets && !removed) {
-                    h.widgets = true;
-                    h.prefs.edit().putBoolean("widgets", true).apply();
-                    h.surface.layoutScene(true);
-                }
-                h.slots.change(slot);
-            });
-        }
-        h.sheet(box, false, null);
+        h.slots.addWidget();
     }
 }

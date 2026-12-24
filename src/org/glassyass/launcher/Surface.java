@@ -16,6 +16,7 @@ final class Surface extends View {
     final float d;
     int top, bottom, left, right, dockCount = 4, gridColumns = 4;
     int[] screenProfile;
+    int[] widgetPreview;
     final ByteBuffer bytes = ByteBuffer.allocateDirect(192 * 32).order(ByteOrder.nativeOrder());
     final FloatBuffer list = bytes.asFloatBuffer();
     // Parallel to the touch scene. See struct dial_row in dialplan.h. The first
@@ -185,9 +186,10 @@ final class Surface extends View {
     private int[] sceneKey(int palette, int[] profile, int[] style, long apk) {
         if (apk == 0)
             return null;
-        int[] key = Arrays.copyOf(profile, profile.length + style.length + 7);
-        System.arraycopy(style, 0, key, profile.length, style.length);
-        int at = profile.length + style.length;
+        // Widget cells are live views, outside the cached background and dock.
+        int[] key = Arrays.copyOf(profile, 30 + style.length + 7);
+        System.arraycopy(style, 0, key, 30, style.length);
+        int at = 30 + style.length;
         key[at++] = 1; // renderer revision
         key[at++] = palette;
         key[at++] = Float.floatToIntBits(d);
@@ -403,7 +405,7 @@ final class Surface extends View {
         searchBaseline = -glyphBounds.exactCenterY();
         searchWidth = searchType.measureText("Search") + host.dp(10) + host.dp(2);
         int pillWidth = (int) Math.ceil(searchWidth) + host.dp(6) * 2;
-        // Input fields followed by five outputs from the C layout engine.
+        // The last 11 words carry two widget requests and the resolved grid.
         int[] profile = {w, h, t, b, left, right, cols, pillWidth,
             config.smallestScreenWidthDp >= 720 ? 2 : tablet ? 1 : 0, unfolded ? 1 : 0,
             getLayoutDirection() == LAYOUT_DIRECTION_RTL ? 1 : 0,
@@ -411,7 +413,9 @@ final class Surface extends View {
                 : host.prefs.getBoolean("flexible", true) ? 0
                                                           : 1,
             percent, widgets, 0, 0, 0, 0, 0, host.prefs.getInt("transition", 1), pagingSlop, 0, 0, 0,
-            0, 0, 0, 0, host.prefs.getInt("gridRows", 0), host.prefs.getInt("gridOffset", 0)};
+            0, 0, 0, 0, host.prefs.getInt("gridRows", 0), host.prefs.getInt("gridOffset", 0),
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        WidgetEditor.requests(host.prefs, widgetPreview, profile);
         screenProfile = profile;
         byte[] folders = new byte[host.items.size()];
         for (int i = 0; i < folders.length; i++)
@@ -455,8 +459,10 @@ final class Surface extends View {
                 }
                 it.label = fitCaption(name, width);
             }
-            float widgetWidth = layout[4];
-            for (int i = 0; i < 2; i++) widgetTitles[i] = fitCaption(host.slots.label(i), widgetWidth);
+            for (int i = 0; i < 2; i++) {
+                int span = Math.max(1, profile[32 + i * 4]);
+                widgetTitles[i] = fitCaption(host.slots.label(i), layout[4] + (span - 2) * cellWidth);
+            }
         }
         invalidate();
         if (!refresh && (wallpaper != null || baking))
@@ -850,7 +856,7 @@ final class Surface extends View {
     private void clock(Canvas c, int row, float x, float y, float w, float h) {
         int at = row + DATA, tick = second * ANGLES;
         float cx = plan.get(row + CX), cy = plan.get(row + CY), r = plan.get(at + RADIUS);
-        if (host.art.local) {
+        if (host.themed) {
             paint.setColor(Color.WHITE);
             for (int i = 0; i < 4; i++) {
                 float inset = i < 2 ? 0 : plan.get(at + (i == 2 ? MINUTE_INSET : SECOND_INSET));
@@ -1207,17 +1213,19 @@ final class Surface extends View {
                     if (host.slots.active(kind - 3)) {
                         host.slots.place(kind - 3, x, y, plan, at, row + POSE);
                     } else {
-                        float radius = plan.get(at + CORNER);
+                        float side = Math.min(w, h);
+                        float radius = Math.min(plan.get(at + CORNER), side * .19f);
                         paint.setColor(0xf01d1d1f);
                         c.drawRoundRect(x, y, x + w, y + h, radius, radius, paint);
                         line.setColor(0x50ffffff);
                         line.setStrokeWidth(plan.get(at + EDGE));
                         c.drawRoundRect(x, y, x + w, y + h, radius, radius, line);
+                        float left = x + (w - side) * .5f, top = y + (h - side) * .5f;
                         if (kind == 3) {
-                            clock(c, row, x, y, w, h);
+                            clock(c, row, left, top, side, side);
                             clockVisible = true;
                         } else
-                            calendar(c, x, y, w, h);
+                            calendar(c, left, top, side, side);
                         if (host.panels.editing())
                             removeBadge(c, x, y, iconSize, editTime);
                     }

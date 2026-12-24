@@ -201,6 +201,148 @@ static void layouts(void) {
                     }
                 }
 }
+static void check_widget_grid(struct grid g) {
+    assert(g.first >= 1 && g.first <= g.capacity);
+    int pad = ((int)g.cell_w - (int)g.icon) / 2;
+    int top = grid_origin_y(&g);
+    assert(top + pad == g.top);
+    int expected[GRID_MAX_COLS * GRID_MAX_ROWS] = {0};
+    for (int i = 0; i < 2; ++i) {
+        struct widget_cells r = g.slots[i];
+        if (!(g.widgets & (1u << i))) {
+            assert(!r.w && !r.h);
+            continue;
+        }
+        assert(r.w > 0 && r.col >= 0 && r.col + r.w <= g.cols);
+        assert(r.h > 0 && r.row >= 0 && r.row + r.h <= g.rows);
+        struct rect box = i ? g.month : g.clock;
+        assert(box.x == g.side + r.col * g.cell_w + pad && box.y == g.top + r.row * g.cell_h);
+        assert(box.w == r.w * g.cell_w - 2 * pad && box.h == r.h * g.cell_h - 2 * pad);
+        assert(box.y + box.h + ceilf(1.45f * g.label) <= g.search.y);
+        for (int y = r.row; y < r.row + r.h; ++y)
+            for (int x = r.col; x < r.col + r.w; ++x) {
+                int k = y * g.cols + x;
+                assert(!expected[k]);
+                expected[k] = i ? OPEN_MONTH : OPEN_CLOCK;
+            }
+    }
+    struct home s = {0};
+    int next = g.dock_count + g.first;
+    home_resize(&s, g, next + g.capacity, true);
+    assert(s.pages == 2);
+    struct command scene[MAX_COMMANDS];
+    for (int page = 0; page < 2; ++page) {
+        int slot = page ? next : g.dock_count;
+        input(&s, LOCATE, slot, 0, 1);
+        assert(s.page == page);
+        for (int k = 0; k < g.capacity; ++k) {
+            float x = g.side + (k % g.cols + .5f) * g.cell_w;
+            float y = top + (k / g.cols + .5f) * g.cell_h;
+            int id = !page && expected[k] ? expected[k] : slot++;
+            assert(hit(&s, x, y) == id);
+        }
+        assert(slot == (page ? s.count : next));
+        int n = render(&s, scene, 2), apps = 0;
+        unsigned widgets = 0;
+        for (int i = 0; i < n; ++i) {
+            struct command c = scene[i];
+            if (c.kind == ICON) ++apps;
+            else if (c.kind == CLOCK) widgets |= LEFT_WIDGET;
+            else if (c.kind == MONTH) widgets |= RIGHT_WIDGET;
+            else continue;
+            float x = c.x + c.w * .5f;
+            assert(hit(&s, x, c.y + c.h * .5f) == c.slot);
+            if (c.slot < 0 || c.slot >= g.dock_count)
+                assert(hit(&s, x, c.y + c.h - 1 + 1.4f * g.label) == c.slot);
+        }
+        assert(apps == g.dock_count + (page ? g.capacity : g.first));
+        assert(widgets == (page ? 0 : g.widgets));
+    }
+}
+
+static void widget_layouts(void) {
+    struct grid g = grid_make(1080, 2340, 2.8125f, 111, 42, 4, true, 100);
+    assert(grid_origin_y(&g) == 167 && g.side == 38);
+    g.requested[0] = (struct widget_cells){1, 1, 1, 3};
+    g.requested[1] = (struct widget_cells){2, 2, 2, 1};
+    grid_rows(&g, 4, 100);
+    for (unsigned mask = 0; mask <= BOTH_WIDGETS; ++mask) {
+        grid_widgets(&g, mask);
+        assert(g.first == 16 - (mask & LEFT_WIDGET ? 3 : 0) - (mask & RIGHT_WIDGET ? 2 : 0));
+        check_widget_grid(g);
+    }
+    assert(g.clock.x == 332 && g.clock.y == g.top + 251 && g.clock.w == 165 && g.clock.h == 667);
+    assert(g.month.x == 583 && g.month.y == g.top + 502 && g.month.w == 416 && g.month.h == 165);
+
+    // Drag across the tall gap to an app, the dock, a widget and a vacancy.
+    struct home s = {0};
+    float x = g.side + .5f * g.cell_w, y = grid_origin_y(&g) + 1.5f * g.cell_h;
+    float dest_x = x + 2 * g.cell_w;
+    const struct { float x, y; int action, slot; } drops[] = {
+        {dest_x, y, MERGE, 9},
+        {x, g.dock.y + g.dock.h / 2, SWAP, 0},
+        {dest_x, y + g.cell_h, NONE, OPEN_MONTH},
+        {dest_x, y + 2 * g.cell_h, APPEND, NONE},
+    };
+    for (int i = 0; i < 4; ++i) {
+        home_resize(&s, g, 10, true);
+        input(&s, DOWN, x, y, 1);
+        assert(input(&s, LONG_PRESS, x, y, 400000001) == EDIT && s.src == 8);
+        assert(input(&s, MOVE, drops[i].x, drops[i].y, 500000001) == PICKUP);
+        assert(input(&s, UP, drops[i].x, drops[i].y, 600000001) == drops[i].action);
+        assert(s.dst == drops[i].slot);
+    }
+    input(&s, DOWN, g.month.x, g.month.y, 700000001);
+    assert(input(&s, LONG_PRESS, g.month.x, g.month.y, 1200000001) == WIDGET_MENU && s.src == 1);
+
+    // Both custom requests collide. The edit hint pins the second one.
+    g.requested[0] = (struct widget_cells){0, 1, 4, 1};
+    g.requested[1] = (struct widget_cells){1, 1, 1, 1};
+    for (int right = 0; right <= 1; ++right) {
+        g.prefer_right = right;
+        grid_widgets(&g, BOTH_WIDGETS);
+        assert(g.slots[right].row == 1 && g.slots[1 - right].row != 1);
+        assert(g.slots[0].w == 4 && g.slots[1].w == 1 && g.first == 11);
+        assert(g.requested[0].row == 1 && g.requested[1].row == 1);
+        check_widget_grid(g);
+    }
+    g.requested[0] = (struct widget_cells){0, 0, 4, 3};
+    g.requested[1] = (struct widget_cells){1, 3, 3, 1};
+    grid_widgets(&g, BOTH_WIDGETS);
+    assert(g.first == 1 && g.slots[1].col == 1 && g.slots[0].h == 3);
+    check_widget_grid(g);
+    g.requested[1].w = 4;
+    grid_widgets(&g, BOTH_WIDGETS);
+    check_widget_grid(g);
+
+    // Odd excess around the icon leaves a 1x1 widget one pixel taller.
+    struct grid odd = grid_make(1084, 2340, 2.8125f, 111, 42, 4, false, 100);
+    grid_rows(&odd, 4, 100);
+    int original_top = odd.top;
+    odd.requested[1] = (struct widget_cells){0, 3, 4, 1};
+    grid_widgets(&odd, RIGHT_WIDGET);
+    assert(odd.month.h == odd.icon + 1 && odd.top == original_top - 1);
+    check_widget_grid(odd);
+    grid_widgets(&odd, 0);
+    assert(odd.top == original_top);
+
+    // A vertical RTL dock changes the cell origin, never the slot order.
+    struct display d = {.top = 54, .bottom = 32, .left = 21, .right = 9, .rtl = true};
+    struct grid rail = grid_profile(1800, 940, 2, d, false, 100);
+    assert(rail.vertical && rail.side > rail.dock.x + rail.dock.w);
+    rail.requested[0] = (struct widget_cells){0, 5, 4, 1};
+    rail.requested[1] = (struct widget_cells){INT32_MAX, INT32_MIN, INT32_MAX, INT32_MAX};
+    grid_widgets(&rail, BOTH_WIDGETS);
+    assert(rail.slots[0].row == 3 && rail.requested[0].row == 5);
+    check_widget_grid(rail);
+    struct grid short_grid = grid_profile(480, 490, 2, d, true, 100);
+    assert(short_grid.rows < 3 && !short_grid.widgets);
+    short_grid.requested[0] = short_grid.requested[1] = (struct widget_cells){1, 0, 1, 1};
+    grid_widgets(&short_grid, BOTH_WIDGETS);
+    assert(short_grid.first == short_grid.capacity - 2);
+    check_widget_grid(short_grid);
+}
+
 static void placement(void) {
     assert(workspace_slot(0, 4, 4) == 4 && workspace_slot(7, 4, 4) == 11);
     assert(workspace_slot(12, 5, 5) == 5 && workspace_slot(3, 5, 5) == 6);
@@ -682,6 +824,7 @@ static void grid_adjustments(void) {
 }
 
 int main(void) {
+    widget_layouts();
     grid_adjustments();
     icon_bounds();
     layouts();

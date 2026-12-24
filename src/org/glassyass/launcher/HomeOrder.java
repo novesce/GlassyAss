@@ -88,10 +88,18 @@ final class HomeOrder {
         int n = h.apps.size();
         read(h.apps, h.prefs.getString("order", "[]"));
         for (int i = 0; i < n; i++) {
-            String key = h.apps.get(i).key;
-            batch[i] = (h.hidden.contains(key) ? HIDDEN : 0) | (h.concealed.contains(key) ? CONCEALED : 0)
-                | (previous != null && !previous.contains(key) ? NEW : 0);
+            Item item = h.apps.get(i);
+            batch[i] = (h.hidden.contains(item.key) ? HIDDEN : 0) | (!h.visible(item) ? CONCEALED : 0)
+                | (!item.mini && previous != null && !previous.contains(item.key) ? NEW : 0);
         }
+        // A visibility change may collapse a folder. Keep the original order,
+        // including its members, until the user actually edits the workspace.
+        boolean preserveOrder = false;
+        for (int id : saved)
+            if (id >= 0 && id < n && h.apps.get(id).miniHidden) {
+                preserveOrder = true;
+                break;
+            }
         int size = plan(batch, saved, false, h.prefs.getBoolean("add", true), h.prefs.contains("order"));
         if (size < 0) throw new IllegalStateException("Invalid restore plan");
         if (previous != null)
@@ -121,7 +129,7 @@ final class HomeOrder {
         slots = null;
         saved = null;
         source = null;
-        h.save();
+        h.save(preserveOrder);
     }
 
     private static final int SWAP = 1, MOVE = 2, GROUP = 3;

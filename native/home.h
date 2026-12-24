@@ -31,6 +31,10 @@ struct command {
     float kind, slot, x, y, w, h, alpha, flags;
 };
 enum { LEFT_WIDGET = 1, RIGHT_WIDGET = 2, BOTH_WIDGETS = 3 };
+enum { GRID_MAX_COLS = 14, GRID_MAX_ROWS = 10 };
+struct widget_cells {
+    int col, row, w, h;
+};
 // Workspace scroll distances use the child bounds plus the inter-page gap.
 // Fling duration and edge damping still use the full viewport width.
 struct page_layout {
@@ -39,10 +43,14 @@ struct page_layout {
 };
 struct grid {
     float width, height, top, bottom, scale, cell_w, cell_h, side, icon, label, dock_icon;
-    int cols, rows, first, capacity, dock_count;
-    bool vertical;
+    int cols, rows, first, capacity, dock_count, natural_top, offset;
+    bool vertical, prefer_right;
     struct rect dock, search, clock, month;
     unsigned widgets;
+    // Only the resolved slots reserve cells. Keep requests intact when
+    // changing the row limit or making a hidden widget available again.
+    struct widget_cells requested[2], slots[2];
+    uint8_t first_cells[GRID_MAX_COLS * GRID_MAX_ROWS];
     struct page_layout pager;
 };
 struct home {
@@ -93,6 +101,7 @@ struct display {
 };
 void grid_widgets(struct grid *g, unsigned mask);
 void grid_rows(struct grid *g, int rows, int offset);
+int grid_origin_y(const struct grid *g);
 struct grid grid_profile(int w, int h, float density, struct display screen, bool widgets, int percent);
 struct grid grid_make(float w, float h, float scale, float top, float bottom, int columns, bool widgets,
                       int percent);

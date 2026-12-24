@@ -4,54 +4,106 @@ package org.glassyass.launcher;
 import android.app.*;
 import android.appwidget.*;
 import android.content.*;
+import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Outline;
 import android.os.*;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.util.SizeF;
 import android.view.*;
 import android.widget.*;
 import java.nio.FloatBuffer;
+import java.text.Collator;
+import java.util.ArrayList;
+import java.util.Collections;
 
-// Two optional 2x2 slots. Widgets are always bound with Android approval.
-// Only the C grid knows which page is visible and where the slots should be.
+// Slot identity survives moves and resizes. The native grid owns placement.
 final class WidgetSlots extends FrameLayout {
     private final Home home;
     private final AppWidgetManager manager;
     private final AppWidgetHost host;
-    private final FrameLayout[] children = new FrameLayout[2];
-    private final int[] ids = new int[2];
-    private final String[] labels = {"Clock", "Calendar"};
-    private int picking = -1, allocated = -1;
-    private static final int PICK = 271, CONFIGURE = 272;
+    private final Slot[] children = new Slot[2];
+    private final int[] ids = {-1, -1};
+    private static final String[] BUILTIN = {"Clock", "Calendar"};
+    private static final String[] SIDE = {"Left", "Right"};
+    // Home uses 273 for the default-launcher role.
+    private static final int BIND = 271, CONFIGURE = 272, RECONFIGURE = 274;
+    private int picking = -1, allocated = -1, pending;
+    private ComponentName requested;
+
     WidgetSlots(Home h, Bundle state) {
         super(h);
         home = h;
         manager = AppWidgetManager.getInstance(h);
-        host = new AppWidgetHost(h, 6145);
+        host = new AppWidgetHost(h, 6145) {
+            @Override public void onAppWidgetRemoved(int id) {
+                for (int i = 0; i < ids.length; i++)
+                    if (ids[i] == id)
+                        replace(i, null, mask());
+            }
+        };
         addView(h.surface, new LayoutParams(-1, -1));
         if (state != null) {
             picking = state.getInt("slot", -1);
             allocated = state.getInt("allocated", -1);
+            pending = state.getInt("widgetStep", 0);
+            String name = state.getString("widgetProvider");
+            if (name != null)
+                requested = ComponentName.unflattenFromString(name);
         }
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < ids.length; i++)
             ids[i] = h.prefs.getInt("slot" + i, -1);
-            if (ids[i] != -1)
-                bind(i);
-        }
     }
     void save(Bundle b) {
         b.putInt("slot", picking);
         b.putInt("allocated", allocated);
+        b.putInt("widgetStep", pending);
+        if (requested != null)
+            b.putString("widgetProvider", requested.flattenToString());
     }
     void start() {
-        // Reclaim an unfinished selection after the picker process was killed.
-        for (int id : host.getAppWidgetIds()) {
-            if (id != ids[0] && id != ids[1] && id != allocated)
-                host.deleteAppWidgetId(id);
+        int[] owned = null;
+        try {
+            // Keep both saved IDs and any bind/configuration still in progress.
+            owned = host.getAppWidgetIds();
+            for (int id : owned)
+                if (id != allocated)
+                    release(id);
+        } catch (RuntimeException ignored) {
+            // Still try the saved IDs if the host inventory was unavailable.
         }
+        for (int i = 0; i < ids.length; i++)
+            if (ids[i] > 0)
+                restore(i, owned);
         try {
             host.startListening();
         } catch (RuntimeException e) {
             message("Widget updates are unavailable");
+        }
+    }
+    private void restore(int index, int[] owned) {
+        int id = ids[index];
+        try {
+            // Older releases do not notify the host when an app is uninstalled.
+            if (owned != null && !home.getPackageManager().isSafeMode()) {
+                boolean found = false;
+                for (int candidate : owned)
+                    found |= candidate == id;
+                if (!found) {
+                    replace(index, null, mask());
+                    return;
+                }
+            }
+            if (!active(index)) {
+                AppWidgetProviderInfo info = manager.getAppWidgetInfo(id);
+                if (info != null) {
+                    attach(index, new Slot(index, id, info));
+                    home.surface.layoutScene(false);
+                }
+            }
+        } catch (RuntimeException e) {
+            message("Could not load the " + SIDE[index] + " widget");
         }
     }
     void stop() {
@@ -72,10 +124,7 @@ final class WidgetSlots extends FrameLayout {
             return;
         home.catalog.confirm("Remove “" + label(index) + "”?",
             "This widget will be removed from your Home Screen.", "Remove", () -> {
-                int remaining = mask() & ~bit;
-                home.widgets = remaining != 0;
-                home.prefs.edit().putInt("widgetMask", remaining).putBoolean("widgets", home.widgets).apply();
-                replace(index, -1);
+                replace(index, null, mask() & ~bit);
                 home.edit(true);
             });
     }
@@ -89,154 +138,425 @@ final class WidgetSlots extends FrameLayout {
         super.dispatchDraw(canvas);
         home.surface.drawSpotlight(canvas);
         if (home.panels.editing()) {
-            for (int i = 0; i < children.length; i++) {
-                FrameLayout frame = children[i];
+            for (Slot frame : children) {
                 if (frame == null || frame.getVisibility() != VISIBLE)
                     continue;
                 canvas.save();
                 canvas.concat(frame.getMatrix());
-                canvas.concat(frame.getChildAt(0).getMatrix());
+                canvas.concat(frame.widget.getMatrix());
                 home.surface.removeBadge(canvas, 0, 0, home.surface.iconSize, home.panels.editElapsed());
                 canvas.restore();
             }
         }
     }
-    void change(int index) {
-        int bit = 1 << index;
-        if ((home.prefs.getInt("widgetMask", 3) & bit) == 0) {
-            int next = mask() | bit;
-            home.widgets = true;
-            home.prefs.edit().putBoolean("widgets", true).putInt("widgetMask", next).apply();
-            home.close();
-            home.surface.layoutScene(false);
-            return;
+    private void sheet(LinearLayout box, boolean tall) {
+        if (!tall) {
+            // Keep all slot actions reachable in landscape and with large text.
+            ScrollView scroll = new ScrollView(home);
+            scroll.addView(box);
+            box = home.column();
+            box.addView(scroll);
         }
-        if (ids[index] != -1) {
-            LinearLayout box = home.column();
-            home.header(box, "Widget", null, null);
-            home.row(box, "Choose another widget", () -> pick(index));
-            home.row(box, index == 0 ? "Restore clock" : "Restore calendar", () -> {
+        home.sheet(box, tall, null);
+        box.setBackground(GlassPane.wallpaper(home, box, 0xce202027, home.dp(30), .1f));
+    }
+    private void row(LinearLayout box, String title, Runnable action) {
+        TextView item = home.row(box, title, action);
+        item.setMinHeight(home.dp(48));
+        item.setFocusable(true);
+        item.setMaxLines(2);
+        item.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    }
+    void change(int index) {
+        LinearLayout box = home.column();
+        boolean visible = (mask() & (1 << index)) != 0;
+        home.header(box, slotTitle(index), null, null);
+        if (visible)
+            row(box, "Move or resize", () -> WidgetEditor.open(home, index));
+        else if (active(index))
+            row(box, "Show " + label(index), () -> {
                 home.close();
-                replace(index, -1);
+                replace(index, children[index], mask() | (1 << index));
             });
-            home.sheet(box, false, null);
-        } else
-            pick(index);
+        row(box, "Choose installed widget", () -> pick(index));
+        if (active(index) && reconfigurable(children[index].widget.getAppWidgetInfo()))
+            row(box, "Configure " + label(index), () -> {
+                home.close();
+                try {
+                    host.startAppWidgetConfigureActivityForResult(home, ids[index], 0, RECONFIGURE, null);
+                } catch (RuntimeException e) {
+                    message("Cannot configure that widget");
+                }
+            });
+        if (ids[index] > 0 || !visible)
+            row(box, "Restore " + BUILTIN[index], () -> {
+                home.close();
+                replace(index, null, mask() | (1 << index));
+            });
+        if (visible)
+            row(box, "Remove " + label(index), () -> confirmRemoval(index));
+        sheet(box, false);
+    }
+    void addWidget() {
+        pick(-1);
+    }
+    String slotTitle(int index) {
+        boolean hidden = (mask() & (1 << index)) == 0;
+        String name = hidden && ids[index] <= 0 ? "Empty" : label(index) + (hidden ? " (hidden)" : "");
+        // After a move or swap the slot number no longer implies a side.
+        boolean moved = home.prefs.contains("widgetCells0") || home.prefs.contains("widgetCells1");
+        return (moved ? "Slot " + (index + 1) : SIDE[index]) + "   ·   " + name;
+    }
+    private void chooseSlot(AppWidgetProviderInfo provider, String title) {
+        LinearLayout box = home.column();
+        home.header(box, "Choose a slot", null, null);
+        box.addView(home.title("Place " + title + " in an empty slot or replace a widget.", 15));
+        for (int i = 0; i < ids.length; i++) {
+            int slot = i;
+            row(box, slotTitle(i), () -> request(slot, provider));
+        }
+        sheet(box, false);
+    }
+    private String widgetName(AppWidgetProviderInfo info) {
+        try {
+            String label = info.loadLabel(home.getPackageManager());
+            if (label != null && !label.trim().isEmpty())
+                return label.trim();
+        } catch (RuntimeException ignored) {
+        }
+        return info.provider.getShortClassName();
+    }
+    private String providerTitle(AppWidgetProviderInfo info) {
+        PackageManager pm = home.getPackageManager();
+        String app = info.provider.getPackageName();
+        try {
+            app = pm.getApplicationLabel(pm.getApplicationInfo(app, 0)).toString();
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
+        }
+        String name = widgetName(info);
+        return app.equalsIgnoreCase(name) ? name : app + "   ·   " + name;
     }
     private void pick(int index) {
+        if (home.getPackageManager().isSafeMode()) {
+            message("Widgets are unavailable in safe mode");
+            return;
+        }
         LinearLayout outer = home.column(), rows = home.column();
-        home.header(outer, "Widgets", null, null);
+        home.header(outer, index < 0 ? "Add Widget" : slotTitle(index), null, null);
+        EditText search = home.field("Search installed widgets");
+        outer.addView(search);
         ScrollView scroll = new ScrollView(home);
         scroll.addView(rows);
         outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        for (AppWidgetProviderInfo provider : manager.getInstalledProviders()) {
-            if ((provider.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) == 0)
-                continue;
-            String title;
-            try {
-                title = provider.loadLabel(home.getPackageManager());
-            } catch (RuntimeException e) {
-                title = provider.provider.getShortClassName();
+        TextView status = home.title("Loading Android widgets…", 15);
+        status.setGravity(Gravity.CENTER);
+        rows.addView(status, -1, home.dp(56));
+        if (index < 0) {
+            LinearLayout slots = new LinearLayout(home);
+            for (int i = 0; i < ids.length; i++) {
+                int slot = i;
+                TextView button = home.button(slotTitle(i), () -> change(slot));
+                button.setMinHeight(home.dp(48));
+                button.setMaxLines(2);
+                button.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                button.setFocusable(true);
+                button.setContentDescription("Manage " + slotTitle(i));
+                slots.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
             }
-            home.row(rows, title, () -> request(index, provider));
+            outer.addView(slots);
         }
-        if (rows.getChildCount() == 0)
-            rows.addView(home.title("No widgets available", 16));
-        home.sheet(outer, true, null);
-        outer.setBackground(GlassPane.wallpaper(home, outer, 0xce202027, home.dp(30), .1f));
+        sheet(outer, true);
+        // Loading other apps' labels can require package and resource I/O.
+        home.icons.execute(() -> {
+            ArrayList<Choice> choices = new ArrayList<>();
+            try {
+                for (AppWidgetProviderInfo info : manager.getInstalledProviders()) {
+                    if (info == null || info.provider == null
+                        || (info.widgetCategory & AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN) == 0
+                        || (Build.VERSION.SDK_INT >= 28
+                            && (info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_HIDE_FROM_PICKER) != 0))
+                        continue;
+                    choices.add(new Choice(info, providerTitle(info)));
+                }
+                Collator order = Collator.getInstance();
+                choices.sort((a, b) -> order.compare(a.title, b.title));
+            } catch (RuntimeException e) {
+                home.ui.post(() -> status.setText("Android widgets are unavailable"));
+                return;
+            }
+            home.ui.post(() -> {
+                if (!outer.isAttachedToWindow())
+                    return;
+                if (choices.isEmpty()) {
+                    status.setText("No installed apps offer Home widgets");
+                    return;
+                }
+                for (Choice choice : choices)
+                    row(rows, choice.title, () -> {
+                        if (index < 0)
+                            chooseSlot(choice.info, choice.title);
+                        else
+                            request(index, choice.info);
+                    });
+                TextWatcher filter = new TextWatcher() {
+                    public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                    public void afterTextChanged(Editable s) {}
+                    public void onTextChanged(CharSequence s, int start, int before, int count) {
+                        String query = Home.fold(s.toString().trim());
+                        boolean any = false;
+                        for (int i = 0; i < choices.size(); i++) {
+                            boolean match = choices.get(i).filter.contains(query);
+                            rows.getChildAt(i + 1).setVisibility(match ? VISIBLE : GONE);
+                            any |= match;
+                        }
+                        status.setText("No matching widgets");
+                        status.setVisibility(any ? GONE : VISIBLE);
+                        scroll.scrollTo(0, 0);
+                    }
+                };
+                search.addTextChangedListener(filter);
+                filter.onTextChanged(search.getText(), 0, 0, 0);
+            });
+        });
+    }
+    private static final class Choice {
+        final AppWidgetProviderInfo info;
+        final String title, filter;
+        Choice(AppWidgetProviderInfo info, String title) {
+            this.info = info;
+            this.title = title;
+            filter = Home.fold(title + " " + info.provider.getPackageName());
+        }
     }
     private void request(int index, AppWidgetProviderInfo provider) {
         home.close();
+        if (allocated > 0)
+            abandon();
         picking = index;
+        requested = provider.provider;
+        pending = BIND;
         try {
             allocated = host.allocateAppWidgetId();
-            if (manager.bindAppWidgetIdIfAllowed(allocated, provider.provider))
-                result(PICK, Activity.RESULT_OK, null);
+            if (allocated <= 0) {
+                abandon();
+                message("Android widgets are unavailable");
+                return;
+            }
+            Bundle options = new Bundle();
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,
+                AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN);
+            UserHandle profile = provider.getProfile();
+            if (manager.bindAppWidgetIdIfAllowed(allocated, profile, requested, options))
+                result(BIND, Activity.RESULT_OK, null);
             else
-                home.startActivityForResult(
-                    new Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
-                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider.provider)
-                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, allocated),
-                    PICK);
+                home.startActivityForResult(new Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, requested)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, profile)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, allocated), BIND);
         } catch (RuntimeException e) {
             abandon();
             message("Widget could not be added");
         }
     }
+    private static boolean reconfigurable(AppWidgetProviderInfo info) {
+        return info != null && info.configure != null && Build.VERSION.SDK_INT >= 28
+            && (info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_RECONFIGURABLE) != 0;
+    }
+    private static boolean optional(AppWidgetProviderInfo info) {
+        return Build.VERSION.SDK_INT >= 31 && reconfigurable(info)
+            && (info.widgetFeatures & AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL) != 0;
+    }
+    private void release(int id) {
+        if (id <= 0 || id == ids[0] || id == ids[1])
+            return;
+        try {
+            host.deleteAppWidgetId(id);
+        } catch (RuntimeException ignored) {
+            // Retry orphan cleanup the next time Home starts.
+        }
+    }
     private void abandon() {
-        if (allocated != -1)
-            host.deleteAppWidgetId(allocated);
+        release(allocated);
+        clearPending();
+    }
+    private void clearPending() {
         allocated = picking = -1;
+        pending = 0;
+        requested = null;
     }
     boolean result(int code, int result, Intent value) {
-        if (code != PICK && code != CONFIGURE)
+        // A canceled reconfiguration must never delete an existing widget.
+        if (code == RECONFIGURE)
+            return true;
+        if (code != BIND && code != CONFIGURE)
             return false;
-        if (picking < 0 || allocated < 0)
+        if (code != pending || picking < 0 || picking >= ids.length || allocated <= 0)
             return true;
-        if (result != Activity.RESULT_OK
-            || (value != null
-                && value.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, allocated) != allocated)) {
+        if (result != Activity.RESULT_OK) {
             abandon();
             return true;
         }
-        AppWidgetProviderInfo info = manager.getAppWidgetInfo(allocated);
-        if (info == null) {
-            abandon();
-            return true;
-        }
-        if (code == PICK && info.configure != null) {
-            try {
-                host.startAppWidgetConfigureActivityForResult(home, allocated, 0, CONFIGURE, null);
-            } catch (RuntimeException e) {
+        Slot slot;
+        try {
+            // Some providers return RESULT_OK without data. Only use our own ID.
+            AppWidgetProviderInfo info = manager.getAppWidgetInfo(allocated);
+            if (info == null || requested == null || !requested.equals(info.provider)
+                || (value != null && value.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, allocated)
+                        != allocated)) {
                 abandon();
-                message("Cannot configure that widget");
+                message("Widget is no longer available");
+                return true;
             }
+            if (code == BIND && info.configure != null && !optional(info)) {
+                pending = CONFIGURE;
+                host.startAppWidgetConfigureActivityForResult(home, allocated, 0, CONFIGURE, null);
+                return true;
+            }
+            slot = new Slot(picking, allocated, info);
+        } catch (RuntimeException e) {
+            message(pending == CONFIGURE ? "Cannot configure that widget" : "Widget could not be added");
+            abandon();
             return true;
         }
-        replace(picking, allocated);
-        picking = allocated = -1;
+        // Keep the previous view, ID and visibility until the new view exists.
+        replace(picking, slot, mask() | (1 << picking));
+        clearPending();
+        home.surface.event(5, 0, 0, 0); // Show the first Home page.
         return true;
     }
-    private void replace(int index, int id) {
+    private void attach(int index, Slot slot) {
+        if (slot == children[index])
+            return;
         if (children[index] != null)
             removeView(children[index]);
-        if (ids[index] != -1)
-            host.deleteAppWidgetId(ids[index]);
-        children[index] = null;
-        ids[index] = id;
-        labels[index] = index == 0 ? "Clock" : "Calendar";
-        home.prefs.edit().putInt("slot" + index, id).apply();
-        if (id != -1)
-            bind(index);
-        home.surface.layoutScene(false);
+        children[index] = slot;
+        if (slot != null)
+            addView(slot, new LayoutParams(1, 1));
     }
-    void bind(int index) {
-        AppWidgetProviderInfo info = manager.getAppWidgetInfo(ids[index]);
-        if (info == null)
-            return;
-        AppWidgetHostView v = host.createView(home, ids[index], info);
-        // Keep the page pivot on the outer view. The hosted view can then
-        // rotate about its own center beneath any page scale or 3D turn.
-        FrameLayout page = new FrameLayout(home);
-        children[index] = page;
-        page.setClipChildren(false);
-        page.addView(v, new LayoutParams(-1, -1));
-        labels[index] = info.loadLabel(home.getPackageManager());
-        v.setPadding(0, 0, 0, 0);
-        v.setOutlineProvider(new ViewOutlineProvider() {
-            public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), view.getHeight() * .19f);
-            }
-        });
-        v.setClipToOutline(true);
-        page.setVisibility(INVISIBLE);
-        addView(page, new LayoutParams(1, 1));
+    private void replace(int index, Slot slot, int nextMask) {
+        int previous = ids[index];
+        attach(index, slot);
+        ids[index] = slot == null ? -1 : slot.widget.getAppWidgetId();
+        SharedPreferences.Editor prefs = home.prefs.edit().putInt("slot" + index, ids[index]);
+        // If a provider disappears while Home widgets are switched off, keep
+        // the saved visibility of the other slot for when they are enabled.
+        if (nextMask != mask()) {
+            home.widgets = nextMask != 0;
+            prefs.putInt("widgetMask", nextMask).putBoolean("widgets", home.widgets);
+        }
+        // Keep placement when showing the same hidden provider. A replacement
+        // must not inherit a removed provider's position or size.
+        if (slot == null || previous != ids[index])
+            prefs.remove("widgetCells" + index);
+        prefs.apply();
+        release(previous);
+        home.surface.layoutScene(false);
     }
     boolean active(int index) {
         return children[index] != null;
     }
     String label(int index) {
-        return labels[index];
+        return active(index) ? children[index].name : BUILTIN[index];
+    }
+
+    // The page pivot belongs to the frame. Its child rocks about its own center.
+    private final class Slot extends FrameLayout {
+        final AppWidgetHostView widget;
+        final String name;
+        private final GestureDetector hold;
+        private boolean editing;
+        private int widthDp, heightDp;
+
+        Slot(int index, int id, AppWidgetProviderInfo info) {
+            super(home);
+            name = widgetName(info);
+            widget = host.createView(home, id, info);
+            widget.setPadding(0, 0, 0, 0);
+            widget.setOutlineProvider(new ViewOutlineProvider() {
+                public void getOutline(View view, Outline outline) {
+                    int w = view.getWidth(), h = view.getHeight();
+                    outline.setRoundRect(0, 0, w, h, Math.min(w, h) * .19f);
+                }
+            });
+            widget.setClipToOutline(true);
+            setClipChildren(false);
+            addView(widget, new LayoutParams(-1, -1));
+            setVisibility(INVISIBLE);
+            // Expose the same options through Android's accessibility long-click.
+            widget.setOnLongClickListener(v -> {
+                if (home.panels.editing())
+                    return false;
+                change(index);
+                return true;
+            });
+            hold = new GestureDetector(home, new GestureDetector.SimpleOnGestureListener() {
+                @Override public boolean onDown(MotionEvent e) {
+                    return true;
+                }
+                @Override public void onLongPress(MotionEvent e) {
+                    if (!isShown() || !hasWindowFocus() || home.panels.editing())
+                        return;
+                    // Cancel any pressed RemoteViews child before opening its menu.
+                    MotionEvent cancel = MotionEvent.obtain(e);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    Slot.super.dispatchTouchEvent(cancel);
+                    cancel.recycle();
+                    widget.performLongClick();
+                }
+            });
+            setOnClickListener(v -> {
+                if (home.panels.editing())
+                    confirmRemoval(index);
+            });
+            setClickable(false);
+            setFocusable(false);
+        }
+        @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            hold.onTouchEvent(e);
+            super.dispatchTouchEvent(e);
+            // Even empty provider space must not launch the clock/calendar behind it.
+            return true;
+        }
+        void editMode(boolean enabled) {
+            if (editing == enabled)
+                return;
+            editing = enabled;
+            // Touch uses Surface's badge hit test. Mirror it for TalkBack and keyboard users.
+            widget.setImportantForAccessibility(enabled ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                                         : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            setDescendantFocusability(enabled ? FOCUS_BLOCK_DESCENDANTS : FOCUS_AFTER_DESCENDANTS);
+            setContentDescription(enabled ? "Remove " + name + " widget" : null);
+            setClickable(enabled);
+            setFocusable(enabled);
+        }
+        void size(int w, int h, int dw, int dh) {
+            LayoutParams lp = (LayoutParams) getLayoutParams();
+            if (lp.width != w || lp.height != h) {
+                lp.width = w;
+                lp.height = h;
+                setLayoutParams(lp);
+            }
+            if (dw == widthDp && dh == heightDp)
+                return;
+            widthDp = dw;
+            heightDp = dh;
+            // Padding is zero here. updateAppWidgetSize would subtract system padding
+            // from the grid's already exact content bounds a second time.
+            Bundle options = new Bundle();
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, dw);
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, dw);
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, dh);
+            options.putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, dh);
+            if (Build.VERSION.SDK_INT >= 31)
+                options.putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES,
+                    new ArrayList<>(Collections.singletonList(new SizeF(dw, dh))));
+            try {
+                widget.updateAppWidgetOptions(options);
+            } catch (RuntimeException ignored) {
+                // An app may have been removed while a resize was in flight.
+            }
+        }
     }
     private int shown;
     void begin() {
@@ -245,20 +565,13 @@ final class WidgetSlots extends FrameLayout {
     // Read the page pivot, child motion and provider dimensions from the
     // same plan as the painted widget, including the idle reset pose.
     void place(int index, float x, float y, FloatBuffer plan, int at, int pose) {
-        FrameLayout v = children[index];
+        Slot v = children[index];
         if (v == null)
             return;
-        AppWidgetHostView widget = (AppWidgetHostView) v.getChildAt(0);
+        AppWidgetHostView widget = v.widget;
         shown |= 1 << index;
-        int w = (int) plan.get(at), h = (int) plan.get(at + 1);
-        LayoutParams lp = (LayoutParams) v.getLayoutParams();
-        if (lp.width != w || lp.height != h) {
-            lp.width = w;
-            lp.height = h;
-            v.setLayoutParams(lp);
-            int dw = (int) plan.get(at + 2), dh = (int) plan.get(at + 3);
-            widget.updateAppWidgetSize(null, dw, dh, dw, dh);
-        }
+        v.size((int) plan.get(at), (int) plan.get(at + 1), (int) plan.get(at + 2), (int) plan.get(at + 3));
+        v.editMode(home.panels.editing());
         EditMotion.place(widget, plan, pose);
         v.setTranslationX(x);
         v.setTranslationY(y);

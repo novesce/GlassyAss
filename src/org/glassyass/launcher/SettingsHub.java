@@ -314,9 +314,9 @@ final class SettingsHub {
             "ic_control_center", () -> ControlSettings.show(h));
         function(first, "Theme", "Style your screen", "ic_theme_pack", h.glass::panel);
         function(first, "Wallpaper", "Make screens uniquely yours", "ic_appearance", h::appearance);
-        function(h.art.local ? second : first, "Calculator", "Easy to use for daily math tasks",
+        function(h.themed ? second : first, "Calculator", "Easy to use for daily math tasks",
             "calculator_icon", () -> Calculator.show(h));
-        if (h.art.local)
+        if (h.themed)
             function(first, "Change App Icon", "Choose icons for your apps",
                 "ic_change_app_icon_settings", () -> choose(true));
         function(second, "App Lock", "Use your device lock to protect apps", "ic_app_lock", h.guard::panel);
@@ -544,6 +544,9 @@ final class SettingsHub {
         divider(false);
         h.toggle(block, title, key, value);
         Switch s = (Switch) block.getChildAt(block.getChildCount() - 1);
+        return styleSwitch(s);
+    }
+    private Switch styleSwitch(Switch s) {
         s.setMinHeight(dp(44));
         s.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
         s.setTextColor(ink);
@@ -567,13 +570,15 @@ final class SettingsHub {
     boolean isDefaultHome() {
         if (Build.VERSION.SDK_INT >= 29) {
             RoleManager roles = h.getSystemService(RoleManager.class);
-            if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME))
-                return roles.isRoleHeld(RoleManager.ROLE_HOME);
+            if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME)
+                    && !roles.isRoleHeld(RoleManager.ROLE_HOME)) return false;
         }
+        // Verify the component that actually receives the Home button.
         Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
         ResolveInfo info = h.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
         return info != null && info.activityInfo != null
-            && h.getPackageName().equals(info.activityInfo.packageName);
+            && h.getPackageName().equals(info.activityInfo.packageName)
+            && Home.class.getName().equals(info.activityInfo.name);
     }
 
     private void defaultPrompt() {
@@ -617,12 +622,15 @@ final class SettingsHub {
         item("Beginner’s Guide", "icon_logo_rounded", () -> Welcome.show(h));
         item("Select Default Launcher", "ic_set_default", h::chooseDefault);
         item("General", "ic_settings_icon", this::general);
-        if (h.art.local)
+        if (!h.art.bundled)
+            item("Local Icons", "ic_change_app_icon_settings", this::localIcons);
+        if (h.themed)
             item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true));
         item("Homescreen Style", "ic_homescreen_style", this::style);
         item("Screen Grid", "ic_green_grid", this::grid);
         item("Page Transition", "ic_page_transition", this::transitions);
         item("Hidden Apps", "ic_hidden_apps_settings", h.catalog::privatePanel);
+        item("Mini Apps", "ic_app_hub", this::miniApps);
         item("App Library", "ic_app_library_settings", h.catalog::manage);
         item("Change App Name", "ic_change_app_name_settings", () -> choose(false));
         item("Appearance", "ic_appearance", this::appearance);
@@ -650,6 +658,81 @@ final class SettingsHub {
         foot.setTextColor(muted);
         foot.setPadding(0, dp(24), 0, 0);
         stack.addView(foot);
+    }
+    private void localIcons() {
+        open("Local Icons", false);
+        if (h.art.imported != null) {
+            note("Your icons and clock are stored on this device. They stay through launcher updates.");
+            section("Imported icons");
+            option("Use imported icons", "icons", h.themed);
+            item("Remove imported icons", null, () -> h.catalog.confirm("Remove imported icons?",
+                "GlassyAss will use its standard artwork. Your original file and Home layout will stay intact.",
+                "Remove", () -> h.updateIcons(null)));
+        } else {
+            note("Choose the GlassyAss icons ZIP, a GlassyAss local-icons APK or the matching Super Launcher OS 1.0.1 base APK. Only icon layers and clock images are copied. Nothing is installed or uploaded.");
+            section("On this device");
+            item("Import icons", "ic_change_app_icon_settings", h::pickIcons);
+            note("You can delete the source file after import. Keep a backup in case you uninstall GlassyAss or clear its storage.");
+        }
+    }
+    void miniApps() {
+        open("Mini Apps", false);
+        note("Choose which built-in shortcuts appear on Home, in App Library and in search. Your installed apps stay separate.");
+        section("Shortcuts");
+        java.util.Map<Home.Item, Switch> toggles = new java.util.LinkedHashMap<>();
+        for (Home.Item app : h.apps) {
+            if (!app.mini) continue;
+            divider(false);
+            Switch s = styleSwitch(new Switch(h));
+            s.setTypeface(h.art.font);
+            s.setText(app.name);
+            s.setMaxLines(2);
+            s.setEllipsize(TextUtils.TruncateAt.END);
+            s.setMinHeight(dp(56));
+            if (app.image != null) {
+                BitmapDrawable icon = new BitmapDrawable(h.getResources(), app.image);
+                icon.setBounds(0, 0, dp(32), dp(32));
+                s.setCompoundDrawablesRelative(icon, null, null, null);
+                s.setCompoundDrawablePadding(dp(12));
+            }
+            s.setChecked(!app.miniHidden);
+            toggles.put(app, s);
+            block.addView(s, -1, -2);
+        }
+        LinearLayout actions = new LinearLayout(h);
+        stack.addView(actions, -1, -2);
+        TextView hide = bulkAction(actions, "Hide All");
+        TextView show = bulkAction(actions, "Show All");
+        Runnable refresh = () -> {
+            int visible = 0;
+            for (Home.Item app : toggles.keySet()) {
+                if (!app.miniHidden) visible++;
+                toggles.get(app).setChecked(!app.miniHidden);
+            }
+            hide.setEnabled(visible > 0);
+            show.setEnabled(visible < toggles.size());
+            hide.setAlpha(hide.isEnabled() ? 1f : .45f);
+            show.setAlpha(show.isEnabled() ? 1f : .45f);
+        };
+        toggles.forEach((app, toggle) -> toggle.setOnCheckedChangeListener((v, checked) -> {
+            if (checked == !app.miniHidden) return; // Already applied by a bulk action.
+            h.miniVisible(app, checked);
+            refresh.run();
+        }));
+        hide.setOnClickListener(v -> { h.miniVisible(null, false); refresh.run(); });
+        show.setOnClickListener(v -> { h.miniVisible(null, true); refresh.run(); });
+        refresh.run();
+        note("To return here even with Settings Launcher hidden, hold a blank area on Home and choose Edit → Mini Apps.");
+    }
+    private TextView bulkAction(LinearLayout actions, String label) {
+        TextView v = text(label, 16, true);
+        v.setGravity(Gravity.CENTER);
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), h.rounded(fill, 22), null));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), 1);
+        p.topMargin = dp(14);
+        if (actions.getChildCount() > 0) p.setMarginStart(dp(12));
+        actions.addView(v, p);
+        return v;
     }
     private void updates() {
         open("Launcher updates", false);
@@ -922,8 +1005,7 @@ final class SettingsHub {
         if (h.widgets) {
             for (int i = 0; i < 2; i++) {
                 int slot = i;
-                String name = (h.slots.mask() & (1 << i)) == 0 ? "Add" : h.slots.label(i);
-                item((i == 0 ? "Left widget   ·   " : "Right widget   ·   ") + name, null,
+                item(h.slots.slotTitle(i), null,
                     () -> h.slots.change(slot));
             }
         }

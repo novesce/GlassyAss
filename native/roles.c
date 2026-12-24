@@ -50,14 +50,15 @@ static const struct {
 const int role_style_count = STYLE_COUNT;
 
 const struct role_shortcut role_shortcuts[] = {
-    {"HomeSettings", "Settings Launcher", LAUNCHER_SETTINGS, 0, false},
-    {"Forecast", "Weather", WEATHER, 1, true},
-    {"Calculator", "Calculator", CALCULATOR, 4, true},
-    {"Themes", "Themes", THEME_PACK, 6, false},
-    {"Security", "App Lock", APP_LOCK, 8, false},
-    {"GamePicks", "Game Picks", GAME_HUB, 9, false},
-    {"Controls", "Control Center", CONTROL_CENTER, 10, false},
-    {"Library", "App Picks", APP_HUB, 11, false}
+    {"HomeSettings", "Settings Launcher", LAUNCHER_SETTINGS, 0, ALWAYS},
+    {"Forecast", "Weather", WEATHER, 1, FALLBACK},
+    {"Calculator", "Calculator", CALCULATOR, 4, FALLBACK},
+    {"Themes", "Themes", THEME_PACK, 6, ALWAYS},
+    {"Security", "App Lock", APP_LOCK, 8, ALWAYS},
+    {"GamePicks", "Game Picks", GAME_HUB, 9, ALWAYS},
+    {"Controls", "Control Center", CONTROL_CENTER, 10, ALWAYS},
+    {"Library", "App Picks", APP_HUB, 11, ALWAYS},
+    {"Gallery", "Gallery", PHOTOS, 3, OPT_IN}
 };
 const int role_shortcut_count = COUNT(role_shortcuts);
 _Static_assert(COUNT(role_shortcuts) <= 31, "shortcut mask must fit in a positive int");
@@ -258,8 +259,11 @@ int roles_choose(struct role_info *apps, int count, bool themed) {
         if (winner[s])
             apps[winner[s] - 1].theme = s == PHOTOS ? ROLE_PHOTOS : ROLE_THEMED;
     int mask = 0;
-    for (int i = 0; i < role_shortcut_count; ++i)
-        if (!role_shortcuts[i].fallback || !present[role_shortcuts[i].icon]) mask |= 1 << i;
+    for (int i = 0; i < role_shortcut_count; ++i) {
+        const struct role_shortcut *entry = &role_shortcuts[i];
+        if (entry->policy == ALWAYS || (entry->policy == FALLBACK && !present[entry->icon]))
+            mask |= 1 << i;
+    }
     return mask;
 }
 

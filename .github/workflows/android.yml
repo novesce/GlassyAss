@@ -112,6 +112,11 @@ jobs:
                   javac -d build/feed-test src/org/glassyass/launcher/UpdateFeed.java tests/UpdateFeedTest.java &&
                     java -ea -cp build/feed-test org.glassyass.launcher.UpdateFeedTest || status=1
                 fi
+                if [[ -f tests/IconPackTest.java ]]; then
+                  mkdir -p build/icon-test
+                  javac -d build/icon-test src/org/glassyass/launcher/{IconPack,UpdateFeed}.java tests/IconPackTest.java &&
+                    java -ea -cp build/icon-test org.glassyass.launcher.IconPackTest || status=1
+                fi
                 bash build.sh || status=1
                 (( status == 0 )) || exit 1
                 install -m 0644 build/GlassyAss.apk /export/GlassyAss.apk

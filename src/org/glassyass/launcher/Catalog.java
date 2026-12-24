@@ -255,7 +255,7 @@ final class Catalog {
         rows.addView(info);
         int count = 0;
         for (Item item : h.apps)
-            if (!h.visible(item)) {
+            if (h.concealed.contains(item.key)) {
                 count++;
                 h.row(rows, item.name + "    ·    Unhide", () -> {
                     h.concealed.remove(item.key);

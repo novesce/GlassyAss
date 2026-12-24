@@ -102,6 +102,8 @@ static void pages(void) {
     assert(!memcmp(pose, p[1].pose, sizeof pose));
     assert(p[1].widget.width == 201 && p[1].widget.dp_width == 80);
     assert(p[1].widget.height == 240 && p[1].widget.dp_height == 96);
+    assert(p[1].widget.corner == 200.5f * .19f && p[3].widget.corner == 180 * .19f);
+    assert(p[3].widget.dp_width == 80 && p[3].widget.dp_height == 72);
     assert(p[1].widget.pivot_x == 714.5f && p[1].widget.pivot_y == 427);
     assert(p[1].widget.rotation == 0 && p[1].widget.rotation_y == -17);
     assert(p[1].widget.scale == .88f && p[1].widget.alpha == .75f);

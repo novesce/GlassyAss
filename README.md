@@ -5,8 +5,10 @@
 An Android home screen with a C11 layout, gesture and glass engine. It targets
 Android 8 or newer on ARMv7, ARM64 and x86-64. The launcher package is
 `org.glassyass.launcher`. Open it as an app to try it. To make it Home, open
-the launcher settings tile and choose **Select Default Launcher**. Android asks
-for confirmation. Choose your previous Home app in Android settings to switch back.
+the launcher settings tile and choose **Select Default Launcher**. Select
+**GlassyAss** and confirm in Android. If the device opens its own chooser,
+use **Settings → Apps → Default apps → Home app**. Press Home from another
+app to check the selection. Choose your previous Home app there to switch back.
 
 ## Using the launcher
 
@@ -30,10 +32,23 @@ for confirmation. Choose your previous Home app in Android settings to switch ba
 - Hold a blank area to enter edit mode. Tap **−** on an app to remove its
   Home shortcut or request an uninstall. Android confirms uninstall requests.
   System apps and launcher shortcuts offer Home removal only. Select **Done**
-  to stop editing. Tap **−** on either widget to free its four cells.
-  Use **Edit → Add Widget** to restore a clock or calendar. Removing a
-  third-party widget releases its Android binding. To use it again, select
-  it in the widget picker. The **Edit** menu also offers themes and wallpaper.
+  to stop editing. Tap **−** on either widget to release its cells.
+- **Edit → Add Widget** lists installed Android widgets. Search by app or
+  widget name and choose one of two slots on the first Home page. Android
+  may ask you to approve or configure it. Hold a widget, choose **Move or
+  resize**, drag its center to move it or drag an edge handle to resize it.
+  Try the size presets or **Swap**, then tap **Done** to keep the arrangement.
+  **Cancel** restores the previous layout. Removing an Android widget releases
+  its binding. You can add it again through the picker.
+- **Settings → Mini Apps** controls each built-in shortcut across Home, App
+  Library and search. Use **Hide All** or **Show All** for the whole group.
+  To get back with Settings Launcher hidden, hold an empty area on Home
+  and choose **Edit → Mini Apps**. Your phone's own apps stay available.
+  Enable **Calculator** to keep both calculators. **Gallery** is optional
+  and asks for photo access only when you choose to allow it. It browses
+  local photos, including just the photos you select on supported devices.
+- **Settings → Local Icons → Import icons** adds your own matching artwork
+  to a public build. See [Optional private artwork](#optional-private-artwork).
 - Hold an icon for 300 ms to see its shortcut menu. Release to choose a
   command, or keep moving past 16 dp to start dragging. Drop it on the center of
   another Home icon to make a folder. Drop near the edge of the destination
@@ -372,7 +387,17 @@ can replace the compiled code. The C11 libraries are already native.
 ### Optional private artwork
 
 The standard APK and source distribution include no artwork from the
-reference APK. An optional local build can read the user's own verified
+reference APK. In the public build, choose **Settings → Local Icons →
+Import icons** and select your own GlassyAss icons ZIP, GlassyAss local-icons
+APK or matching Super Launcher OS 1.0.1 base APK in the Android file picker.
+You do not need to install the source APK. The importer verifies a fixed set
+of 57 adaptive layers and four clock images before activating it. It does
+not import code, wallpaper, settings graphics or fonts. The files stay
+in app-private storage across in-place updates. **Use imported icons**
+toggles the theme. **Remove imported icons** deletes the imported copy.
+Keep your source file for reinstallation or after clearing app storage.
+
+Alternatively, a private build can read the user's own verified
 1.0.1 base APK. Set `GLASSYASS_ICON_APK` to its file path when running
 `./build.sh` to create `build/GlassyAss-local-icons.apk`. This selects
 57 adaptive layers, four clock images and eight starter wallpapers. The APK checker

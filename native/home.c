@@ -76,8 +76,8 @@ struct grid grid_profile(int w, int h, float d, struct display screen, bool widg
     }
     // Safety for very short windows and extreme aspect ratios outside of
     // the handset profiles. Keep the search control clear of the last row.
-    cols = (int)limit(cols, 4, 14);
-    rows = (int)limit(rows, 1, spread ? 4 : 10);
+    cols = (int)limit(cols, 4, GRID_MAX_COLS);
+    rows = (int)limit(rows, 1, spread ? 4 : GRID_MAX_ROWS);
     int maxWidth = rail ? (width - 3 * dp(16, d)) / (cols + 1) : width / cols;
     int maxHeight = rail ? (h - head - bottom - gap - pill) / rows
                          : (h - head - dockGap - edge - gap - pill) / (rows + 1);
@@ -116,11 +116,7 @@ struct grid grid_profile(int w, int h, float d, struct display screen, bool widg
     int lastBottom = g.top + (rows - 1) * pitch + icon + caption_height(g.label);
     if (lastBottom > g.bottom)
         g.top = fmaxf(top + padding, g.top - (lastBottom - g.bottom));
-    // Each widget occupies exactly four cells. Extra columns are usable.
-    int box = pitch * 2 - 2 * padding;
-    g.clock = (struct rect){gridX + padding, g.top, box, box};
-    g.month = g.clock;
-    g.month.x += 2 * pitch;
+    g.natural_top = g.top;
     g.capacity = cols * rows;
     // Workspace.setInsets and t1c.onLayout. The page extends below the
     // last row to the bottom inset. Its local origin excludes cell padding.
@@ -146,22 +142,108 @@ void grid_rows(struct grid *g, int rows, int offset) {
     if (rows >= 3 && rows < g->rows) {
         g->rows = rows;
         g->capacity = g->cols * rows;
-        grid_widgets(g, g->widgets);
     }
-    int space = (int)g->bottom - (int)g->top - (g->rows-1)*(int)g->cell_h -
-                (int)g->icon - caption_height(g->label);
-    if (space > 0 && offset > 0) {
-        int shift = (space * (offset > 100 ? 100 : offset) + 50) / 100;
-        g->top += shift;
-        g->clock.y += shift;
-        g->month.y += shift;
-        g->pager.top += shift;
-        g->pager.height -= shift;
-    }
+    g->offset = ga_max(0, ga_min(offset, 100));
+    grid_widgets(g, g->widgets);
 }
+
+int grid_origin_y(const struct grid *g) { return (int)g->top - inset(g->cell_h, g->icon); }
+
+static bool overlaps(struct widget_cells a, struct widget_cells b) {
+    return a.col < b.col + b.w && b.col < a.col + a.w &&
+           a.row < b.row + b.h && b.row < a.row + a.h;
+}
+
+// Clamp before adding or multiplying any persisted coordinates. On rotation
+// keep as much of the requested span as fits, then minimize travel in cells.
+static struct widget_cells fit_widget(const struct grid *g, struct widget_cells want,
+                                      struct widget_cells occupied, int budget) {
+    want.w = ga_min(want.w, g->cols);
+    want.h = ga_min(want.h, g->rows);
+    want.col = ga_max(0, ga_min(want.col, g->cols - want.w));
+    want.row = ga_max(0, ga_min(want.row, g->rows - want.h));
+    if (want.w * want.h <= budget && !overlaps(want, occupied))
+        return want;
+
+    struct widget_cells best = {0};
+    int area = 0, distance = 0;
+    for (int w = want.w; w > 0; --w)
+        for (int h = want.h; h > 0; --h) {
+            if (w * h > budget || w * h < area)
+                continue;
+            for (int y = 0; y <= g->rows - h; ++y)
+                for (int x = 0; x <= g->cols - w; ++x) {
+                    struct widget_cells candidate = {x, y, w, h};
+                    int travel = abs(want.col - x) + abs(want.row - y);
+                    if ((w * h > area || travel < distance) && !overlaps(candidate, occupied)) {
+                        best = candidate;
+                        area = w * h;
+                        distance = travel;
+                    }
+                }
+        }
+    return best;
+}
+
+static struct rect widget_rect(const struct grid *g, struct widget_cells r) {
+    if (!r.w) return (struct rect){0};
+    int px = inset(g->cell_w, g->icon), py = inset(g->cell_h, g->icon);
+    return (struct rect){g->side + r.col * g->cell_w + px, g->top + r.row * g->cell_h,
+                         r.w * g->cell_w - 2 * px, r.h * g->cell_h - 2 * py};
+}
+
+static void position_grid(struct grid *g) {
+    // Symmetric integer padding can make the last widget one pixel taller
+    // than the last icon. Reserve that pixel even at the zero offset.
+    int last = g->natural_top + (g->rows - 1) * g->cell_h + g->icon + caption_height(g->label);
+    int space = ga_max(0, (int)g->bottom - last);
+    if (g->slots[0].row + g->slots[0].h == g->rows || g->slots[1].row + g->slots[1].h == g->rows)
+        space -= ((int)g->cell_h - (int)g->icon) % 2;
+    int shift = space < 0 ? space : (space * g->offset + 50) / 100;
+    int delta = g->natural_top + shift - g->top;
+    g->top += delta;
+    g->pager.top += delta;
+    g->pager.height -= delta;
+    g->clock = widget_rect(g, g->slots[0]);
+    g->month = widget_rect(g, g->slots[1]);
+}
+
 void grid_widgets(struct grid *g, unsigned mask) {
-    g->widgets = g->rows >= 3 ? mask & BOTH_WIDGETS : 0;
-    g->first = g->capacity - 4 * ((!!(g->widgets & LEFT_WIDGET)) + (!!(g->widgets & RIGHT_WIDGET)));
+    mask &= BOTH_WIDGETS;
+    struct widget_cells want[2] = {{0, 0, 2, 2}, {2, 0, 2, 2}};
+    unsigned custom = 0;
+    for (int i = 0; i < 2; ++i) {
+        struct widget_cells r = g->requested[i];
+        if ((mask & (1u << i)) && r.w > 0 && r.h > 0) {
+            want[i] = r;
+            custom |= 1u << i;
+        }
+        g->slots[i] = (struct widget_cells){0};
+    }
+    // Preserve the original short-window behavior for the stock layout.
+    g->widgets = g->rows < 3 && !custom ? 0 : mask;
+    g->first = g->capacity;
+    if (g->widgets) {
+        // The editor can pin slot 1. Otherwise prefer a lone custom slot.
+        // Leave one cell for an app and one for the other enabled widget.
+        bool right_first = g->prefer_right || custom == RIGHT_WIDGET;
+        int a = mask == RIGHT_WIDGET || (mask == BOTH_WIDGETS && right_first);
+        int b = 1 - a;
+        int budget = g->capacity - 1;
+        g->slots[a] = fit_widget(g, want[a], (struct widget_cells){0}, budget - (mask == BOTH_WIDGETS));
+        if (mask == BOTH_WIDGETS)
+            g->slots[b] = fit_widget(g, want[b], g->slots[a], budget - g->slots[a].w * g->slots[a].h);
+
+        // Pack once per layout. Rendering, taps, folder drops and vacant
+        // cells on the last page all index this same row-major sequence.
+        g->first = 0;
+        for (int k = 0; k < g->capacity; ++k) {
+            struct widget_cells cell = {k % g->cols, k / g->cols, 1, 1};
+            if (!overlaps(cell, g->slots[0]) && !overlaps(cell, g->slots[1]))
+                g->first_cells[g->first++] = k;
+        }
+    }
+    position_grid(g);
 }
 struct grid grid_make(float w, float h, float d, float top, float bottom, int columns, bool widgets,
                       int percent) {
@@ -193,23 +275,10 @@ static struct rect cell(const struct home *s, int slot, int page) {
                              g->dock.y + (g->vertical ? slot * g->cell_h : 0), g->cell_w, g->cell_h};
     }
     int k = slot - first(s, page);
-    if (!page && g->widgets) {
-        // Pack the first two rows around the 2x2 slots. A right widget
-        // leaves two usable cells before its reserved columns in each row.
-        int used = g->widgets == BOTH_WIDGETS ? 4 : 2;
-        int free = g->cols - used;
-        if (k >= 2 * free)
-            k += 2 * used;
-        else {
-            if (k >= free)
-                k += used;
-            if (g->widgets != RIGHT_WIDGET || k % g->cols >= 2)
-                k += used;
-        }
-    }
+    if (!page && g->widgets)
+        k = g->first_cells[k];
     return (struct rect){g->side + (k % g->cols) * g->cell_w + (page - s->page) * g->pager.stride,
-                         g->top - inset(g->cell_h, g->icon) + k / g->cols * g->cell_h, g->cell_w,
-                         g->cell_h};
+                         grid_origin_y(g) + k / g->cols * g->cell_h, g->cell_w, g->cell_h};
 }
 int hit(struct home *s, float x, float y) {
     const struct grid *g = &s->g;
@@ -672,7 +741,7 @@ int render(struct home *s, struct command *c, int64_t t) {
     advance(s, t);
     struct indicator_frame pebble = update_pebble(s, INDICATOR_FRAME, 0, 0, t);
     int n = 0;
-    struct grid g = s->g;
+    const struct grid *g = &s->g;
     for (int p = (int)fmaxf(0, floorf(s->page)); p < s->pages && p <= s->page + 1; p++) {
         if (fabsf(s->page - p) >= 1)
             continue;
@@ -680,32 +749,32 @@ int render(struct home *s, struct command *c, int64_t t) {
         // and picked-up item keep device coordinates. No offscreen bitmap.
         float phase = s->page - p;
         bool overscroll = s->page < 0 || s->page > s->pages - 1;
-        float offset = -phase * g.pager.stride;
+        float offset = -phase * g->pager.stride;
         // Workspace.L0 fades the contents independently of the selected
         // page effect, including during edge damping. Drag skips this fade.
-        bool fade = g.pager.fade && s->mode != DRAG;
+        bool fade = g->pager.fade && s->mode != DRAG;
         int type = !overscroll && s->effect >= 2 && s->effect <= 5 ? s->effect : 1;
         bool effect = !s->reduced && phase != 0 && (type != 1 || fade);
         if (effect) {
             struct page_effect pose = page_effect(type, phase);
-            float x = offset + g.pager.left, y = g.pager.top;
+            float x = offset + g->pager.left, y = g->pager.top;
             if (type != 2) {
-                x += g.pager.width * .5f;
-                y += g.pager.height * .5f;
+                x += g->pager.width * .5f;
+                y += g->pager.height * .5f;
             }
             if (fade)
                 pose.alpha *= 1.f - fabsf(phase);
             emit(c, &n, PAGE_START, p, (struct rect){x, y, pose.scale, pose.angle}, pose.alpha, type);
         }
-        if (!p && (g.widgets & LEFT_WIDGET)) {
-            struct rect r = g.clock;
+        if (!p && (g->widgets & LEFT_WIDGET)) {
+            struct rect r = g->clock;
             r.x += offset;
-            emit(c, &n, CLOCK, OPEN_CLOCK, r, 1, (int)roundf(g.clock.x));
+            emit(c, &n, CLOCK, OPEN_CLOCK, r, 1, (int)roundf(g->clock.x));
         }
-        if (!p && (g.widgets & RIGHT_WIDGET)) {
-            struct rect r = g.month;
+        if (!p && (g->widgets & RIGHT_WIDGET)) {
+            struct rect r = g->month;
             r.x += offset;
-            emit(c, &n, MONTH, OPEN_MONTH, r, 1, (int)roundf(g.month.x));
+            emit(c, &n, MONTH, OPEN_MONTH, r, 1, (int)roundf(g->month.x));
         }
         int start = first(s, p), end = first(s, p + 1);
         if (end > s->count)
@@ -714,7 +783,7 @@ int render(struct home *s, struct command *c, int64_t t) {
         // the dock, drag overlays and touch feedback always stay live.
         if (end > start && !s->editing && s->mode != DRAG &&
             !(s->mode == PRESS && s->press >= start && s->press < end))
-            emit(c, &n, GRID_RUN, p, (struct rect){0, 0, g.width, g.height}, offset, end - start);
+            emit(c, &n, GRID_RUN, p, (struct rect){0, 0, g->width, g->height}, offset, end - start);
         // Preview the insertion without mutating saved order until release.
         bool insert = s->mode == DRAG && s->reorder && t - s->hover >= REORDER_NS;
         for (int i = start; i < end; i++) {
@@ -736,10 +805,10 @@ int render(struct home *s, struct command *c, int64_t t) {
         if (effect)
             emit(c, &n, PAGE_END, p, (struct rect){0}, 1, 0);
     }
-    emit(c, &n, DOCK, NONE, g.dock, 1, 0);
-    for (int i = 0; i < s->count && i < s->g.dock_count; i++)
+    emit(c, &n, DOCK, NONE, g->dock, 1, 0);
+    for (int i = 0; i < s->count && i < g->dock_count; i++)
         item(s, c, &n, i, 0);
-    emit(c, &n, SEARCH, OPEN_SEARCH, g.search, pebble.search_alpha, 0);
+    emit(c, &n, SEARCH, OPEN_SEARCH, g->search, pebble.search_alpha, 0);
     for (int i = 0; i < pebble.count; i++) {
         struct indicator_dot dot = pebble.dots[i];
         float r = dot.diameter * .5f;
@@ -748,8 +817,8 @@ int render(struct home *s, struct command *c, int64_t t) {
     if (s->mode == DRAG) {
         int i = s->press, p = page_of(s, i);
         struct rect r = icon(s, i, p);
-        if (i >= s->g.dock_count)
-            r.x += (s->page - s->base) * g.pager.stride;
+        if (i >= g->dock_count)
+            r.x += (s->page - s->base) * g->pager.stride;
         r.x += s->x - s->grabx;
         r.y += s->y - s->graby;
         emit(c, &n, ICON, i, r, 1, 1);

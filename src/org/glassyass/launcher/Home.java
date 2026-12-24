@@ -62,6 +62,7 @@ public final class Home extends Activity {
         final ComponentName component;
         Bitmap image;
         boolean game, live;
+        boolean mini, miniDefault, miniHidden;
         final ArrayList<Item> members;
         String label;
         private Object slotOwner;
@@ -262,8 +263,8 @@ public final class Home extends Activity {
         columns = prefs.getInt("columns", 0);
         percent = prefs.getInt("size", 100);
         art = new Artwork(this);
-        palette = prefs.getInt("palette", art.local ? Artwork.STARTER + 3 : 4);
-        if (!art.local && palette >= Artwork.STARTER)
+        palette = prefs.getInt("palette", art.bundled ? Artwork.STARTER + 3 : 4);
+        if (!art.bundled && palette >= Artwork.STARTER)
             palette = 4;
         themed = art.local && prefs.getBoolean("icons", true);
         glass = new GlassOptions(this);
@@ -397,7 +398,13 @@ public final class Home extends Activity {
             return;
         }
         guard.cancelPending();
-        if (popup != null && popup.isShowing())
+        if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_HOME)) {
+            // Home is a destination. Back is the action that unwinds one panel at a time.
+            controlReturn = null;
+            leavingPanel = false;
+            close();
+            surface.event(5, 0, 0, 0);
+        } else if (popup != null && popup.isShowing())
             popup.dismiss();
         else if (shortcuts != null)
             shortcuts.dismiss(true);
@@ -440,16 +447,19 @@ public final class Home extends Activity {
     private static native int[] roleLayout(long[] placement, boolean[] games, int columns, int dock);
 
     private void shortcut(IconCache cache, ArrayList<Item> list, Artwork.Roles roles,
-        int index, int row, int edge) {
+        int index, int row, int edge, boolean usePack) {
         String[] data = Artwork.Roles.shortcuts;
         String id = data[index * 3], name = data[index * 3 + 1], key = data[index * 3 + 2];
         ComponentName cn = new ComponentName(getPackageName(), id);
         Bitmap icon = cache.get(id, key);
         if (icon == null) {
-            icon = art.render(key, getDrawable(R.drawable.launcher), edge);
+            icon = art.render(key, getDrawable(R.drawable.launcher), edge, usePack);
             cache.put(id, key, icon);
         }
-        list.add(new Item(cn, name, icon, null, roles, row));
+        Item shortcut = new Item(cn, name, icon, null, roles, row);
+        shortcut.mini = true;
+        shortcut.miniDefault = (roles.include & (1 << index)) != 0;
+        list.add(shortcut);
     }
     // Only the icons worker accesses ResolveInfo. It publishes immutable
     // bitmaps to the UI in batches, tagged with the inventory generation.
@@ -548,8 +558,7 @@ public final class Home extends Activity {
         cache.finishReads(miss);
         int hits = result.size() - pending.size();
         for (int i = 0; i < Artwork.Roles.shortcuts.length / 3; i++)
-            if ((roles.include & (1 << i)) != 0)
-                shortcut(cache, result, roles, i, visible.size() + i, edge);
+            shortcut(cache, result, roles, i, visible.size() + i, edge, usePack);
         for (Item item : result) {
             Object custom = settings.get("name." + item.key);
             if (custom instanceof String) {
@@ -642,7 +651,12 @@ public final class Home extends Activity {
             popup.dismiss();
         Set<String> previous = prefs.getStringSet("known", Collections.emptySet());
         HashSet<String> known = new HashSet<>();
-        for (Item it : result) known.add(it.key);
+        for (Item it : result) {
+            known.add(it.key);
+            // Read at publication so a scan cannot undo a newer switch change.
+            if (it.mini)
+                it.miniHidden = !prefs.getBoolean("mini." + it.key, it.miniDefault);
+        }
         if (!previous.equals(known))
             prefs.edit().putStringSet("known", known).apply();
         if (version != 1 && !panels.editing())
@@ -723,6 +737,7 @@ public final class Home extends Activity {
                         .putInt("size", 100)
                         .putBoolean("widgets", true)
                         .remove("widgetMask")
+                        .remove("widgetCells0").remove("widgetCells1")
                         .putBoolean("labels", true)
                         .apply();
                     columns = 0;
@@ -736,35 +751,39 @@ public final class Home extends Activity {
             .show();
     }
     void save() {
+        save(false);
+    }
+    void save(boolean preserveOrder) {
         // Every workspace edit, including folder changes, passes through save.
         // A fresh identity invalidates detached apps and replaced folders in O(1).
         slotOwner = new Object();
-        JSONArray order = new JSONArray();
+        JSONArray order = preserveOrder ? null : new JSONArray();
         try {
             for (int slot = 0; slot < items.size(); slot++) {
                 Item app = items.get(slot);
                 app.slotOwner = slotOwner;
                 app.slot = slot;
                 if (!app.folder()) {
-                    order.put(app.key);
+                    if (!preserveOrder) order.put(app.key);
                     continue;
                 }
-                JSONArray children = new JSONArray();
+                JSONArray children = preserveOrder ? null : new JSONArray();
                 for (int i = 0; i < app.members.size(); i++) {
                     Item child = app.members.get(i);
                     child.slotOwner = slotOwner;
                     child.slot = slot;
-                    children.put(child.key);
+                    if (!preserveOrder) children.put(child.key);
                 }
-                order.put(new JSONObject().put("name", app.name).put("apps", children));
+                if (!preserveOrder)
+                    order.put(new JSONObject().put("name", app.name).put("apps", children));
             }
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
-        prefs.edit()
-            .putString("order", order.toString())
-            .putStringSet("hidden", new HashSet<>(hidden))
-            .apply();
+        SharedPreferences.Editor editor = prefs.edit().putStringSet("hidden", new HashSet<>(hidden));
+        if (!preserveOrder)
+            editor.putString("order", order.toString());
+        editor.apply();
         surface.layoutScene(false);
     }
     // Freeze both coordinate spaces while the tile is attached. Panels and
@@ -825,7 +844,18 @@ public final class Home extends Activity {
         }
     }
     boolean visible(Item app) {
-        return !concealed.contains(app.key);
+        return !app.miniHidden && !concealed.contains(app.key);
+    }
+    // One preference transaction and one C layout pass even when hiding all.
+    void miniVisible(Item target, boolean show) {
+        SharedPreferences.Editor editor = prefs.edit();
+        for (Item item : apps) {
+            if (!item.mini || (target != null && item != target)) continue;
+            item.miniHidden = !show;
+            editor.putBoolean("mini." + item.key, show);
+        }
+        editor.apply();
+        arrange();
     }
     LaunchZoom zoom;
     boolean leavingPanel;
@@ -869,6 +899,9 @@ public final class Home extends Activity {
                     break;
                 case "Calculator":
                     Calculator.show(this);
+                    break;
+                case "Gallery":
+                    safe(new Intent(this, Gallery.class), icon);
                     break;
                 case "Forecast":
                     safe(new Intent(Intent.ACTION_VIEW, Uri.parse("https://weather.com/")), icon);
@@ -939,6 +972,7 @@ public final class Home extends Activity {
         switch (code) {
             case -2:
             case -3: {
+                if (slots.active(-code - 2)) return;
                 Launch widget = capture(surface, surface.bytes, surface.commandCount, code);
                 String type = code == -2 ? "ic_clock_adaptive" : "calendar_icon";
                 for (Item it : apps)
@@ -1333,9 +1367,14 @@ public final class Home extends Activity {
                 close();
                 arrange();
             });
-            if (!it.component.getPackageName().equals(getPackageName())) {
+            if (it.mini) {
+                row(box, "Hide mini app", () -> {
+                    close();
+                    miniVisible(it, false);
+                });
+            } else if (!it.component.getPackageName().equals(getPackageName())) {
                 row(box, "Hide app", () -> catalog.hide(it));
-                if (art.local)
+                if (themed)
                     row(box, "Change icon", () -> art.choose(this, it));
                 row(box, guard.requires(it) ? "Remove app lock" : "Require device unlock",
                     () -> guard.change(it));
@@ -1458,7 +1497,7 @@ public final class Home extends Activity {
             palette = i;
             applyOptions();
         });
-        if (art.local)
+        if (art.bundled)
             art.starters(this, box);
         row(box, "Choose a photo", () -> {
             Intent photo = new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -1484,8 +1523,8 @@ public final class Home extends Activity {
             });
         toggle(box, "Clock and calendar", "widgets", widgets);
         if (widgets) {
-            row(box, "Left widget   ·   " + slots.label(0), () -> slots.change(0));
-            row(box, "Right widget   ·   " + slots.label(1), () -> slots.change(1));
+            row(box, slots.slotTitle(0), () -> slots.change(0));
+            row(box, slots.slotTitle(1), () -> slots.change(1));
         }
         toggle(box, "App names", "labels", labels);
         toggle(box, "Reduce motion", "reduced", prefs.getBoolean("reduced", false));
@@ -1495,14 +1534,61 @@ public final class Home extends Activity {
         toggle(box, "Auto Arrange Home Screen", "arrange", prefs.getBoolean("arrange", false));
         sheet(sheet, true, null);
     }
+    private static final int REQUEST_HOME = 273, REQUEST_ICONS = 481;
+    private boolean changingIcons;
+    void pickIcons() {
+        close();
+        // Providers disagree on the MIME type of APKs. Validate the image set instead.
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_LOCAL_ONLY, true),
+                REQUEST_ICONS);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show();
+        }
+    }
+    void updateIcons(Uri source) {
+        if (changingIcons) return;
+        changingIcons = true;
+        icons.execute(() -> {
+            boolean remove = source == null;
+            try {
+                if (remove) IconPack.remove(getFilesDir());
+                else {
+                    try (InputStream in = getContentResolver().openInputStream(source)) {
+                        IconPack.install(in, getFilesDir(), getCacheDir());
+                    }
+                    prefs.edit().putBoolean("icons", true).apply();
+                }
+            } catch (IOException | RuntimeException e) {
+                ui.post(() -> {
+                    if (ptr == 0) return;
+                    changingIcons = false;
+                    Toast.makeText(this, remove ? "Could not remove icons"
+                        : "Could not import. Choose the matching GlassyAss icons ZIP or local APK.",
+                        Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
+            ui.post(() -> {
+                if (ptr == 0 || isFinishing()) return;
+                Toast.makeText(this, remove ? "Imported icons removed" : "Icons imported", Toast.LENGTH_SHORT).show();
+                recreate();
+            });
+        });
+    }
     void chooseDefault() {
         close();
         if (Build.VERSION.SDK_INT >= 29) {
             RoleManager r = getSystemService(RoleManager.class);
             if (r != null && r.isRoleAvailable(RoleManager.ROLE_HOME)
                 && !r.isRoleHeld(RoleManager.ROLE_HOME)) {
-                safe(r.createRequestRoleIntent(RoleManager.ROLE_HOME));
-                return;
+                try {
+                    startActivityForResult(r.createRequestRoleIntent(RoleManager.ROLE_HOME), REQUEST_HOME);
+                    return;
+                } catch (ActivityNotFoundException | SecurityException ignored) {
+                    // Some vendors expose the role but only allow changes in Settings.
+                }
             }
         }
         safe(new Intent(Settings.ACTION_HOME_SETTINGS));
@@ -1515,6 +1601,23 @@ public final class Home extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == REQUEST_ICONS) {
+            if (result == RESULT_OK && data != null && data.getData() != null
+                    && "content".equals(data.getData().getScheme()))
+                updateIcons(data.getData());
+            return;
+        }
+        if (code == REQUEST_HOME) {
+            if (!new SettingsHub(this).isDefaultHome()) {
+                popup = new AlertDialog.Builder(this)
+                    .setTitle("GlassyAss isn’t your Home app yet")
+                    .setMessage("Choose GlassyAss as the default Home app in Android settings to use it when you press Home.")
+                    .setPositiveButton("Home settings", (dialog, which) -> safe(new Intent(Settings.ACTION_HOME_SETTINGS)))
+                    .setNegativeButton("Not now", null)
+                    .setOnDismissListener(dialog -> { if (popup == dialog) popup = null; }).show();
+            }
+            return;
+        }
         if (slots.result(code, result, data) || guard.result(code, result))
             return;
         if ((code != 11 && code != 911) || result != RESULT_OK || data == null || data.getData() == null)

@@ -1,0 +1,692 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package org.glassyass.launcher;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.database.Cursor;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.net.Uri;
+import android.os.*;
+import android.provider.MediaStore;
+import android.provider.MediaStore.Images.Media;
+import android.provider.Settings;
+import android.text.format.DateUtils;
+import android.util.LruCache;
+import android.util.Size;
+import android.view.*;
+import android.widget.*;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.function.Consumer;
+import static android.Manifest.permission.*;
+import static android.os.Build.VERSION.SDK_INT;
+import static android.view.View.*;
+
+public final class Gallery extends Activity {
+    private static final int BLUE = 0xff006be6, GLASS = 0x9828282c;
+    private static final int READ = 1;
+    private static final String PHOTOS = SDK_INT >= 33 ? READ_MEDIA_IMAGES : READ_EXTERNAL_STORAGE;
+    private final HandlerThread thread = new HandlerThread("Gallery", android.os.Process.THREAD_PRIORITY_BACKGROUND);
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Handler worker;
+    private CancellationSignal session;
+    private final LruCache<Long, Bitmap> thumbs = new LruCache<Long, Bitmap>(
+            (int) Math.min(16 << 20, Runtime.getRuntime().maxMemory() / 10)) {
+        @Override protected int sizeOf(Long id, Bitmap b) { return b.getAllocationByteCount(); }
+    };
+    private FrameLayout body;
+    private GridView grid;
+    private TextView subtitle, access;
+    private Viewer viewer;
+    private Photo[] photos;
+    private int first, tile, ink, muted, panel;
+    private long reopen = -1;
+    private boolean resumed;
+
+    private int dp(int n) {
+        return Math.round(n * getResources().getDisplayMetrics().density);
+    }
+
+    private TextView label(String text, int size, int color, boolean bold) {
+        TextView v = new TextView(this);
+        v.setTypeface(getResources().getFont(bold ? R.font.freesans_bold : R.font.freesans));
+        v.setTextSize(size);
+        v.setTextColor(color);
+        v.setGravity(Gravity.CENTER);
+        v.setText(text);
+        return v;
+    }
+
+    private Button button(String text, int fill, Runnable action) {
+        Button b = new Button(this);
+        b.setTypeface(getResources().getFont(R.font.freesans_bold));
+        b.setAllCaps(false);
+        b.setStateListAnimator(null);
+        b.setIncludeFontPadding(false);
+        b.setLetterSpacing(0);
+        b.setTextSize(16);
+        b.setMinWidth(dp(48));
+        b.setMinHeight(dp(48));
+        int pad = dp(fill == BLUE ? 28 : 14);
+        b.setPadding(pad, dp(6), pad, dp(6));
+        b.setText(text);
+        b.setTextColor(fill == panel ? ink : Color.WHITE);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x407f8490), rounded(fill, 32), null));
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        if (color == GLASS) shape.setStroke(1, 0x55ffffff);
+        return shape;
+    }
+
+    private Button arrow(boolean next, int fill, String description, Runnable action) {
+        Button b = button(next ? "›" : "‹", fill, action);
+        b.setTextSize(30);
+        b.setContentDescription(description);
+        return b;
+    }
+
+    @SuppressWarnings("deprecation") // System bar compatibility through Android 14.
+    private void inset(Window window, View controls, boolean light) {
+        if (SDK_INT < 30) {
+            if (light) window.getDecorView().setSystemUiVisibility(
+                SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            return;
+        }
+        if (light) controls.post(() -> {
+            int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            WindowInsetsController bars = window.getInsetsController();
+            if (bars != null) bars.setSystemBarsAppearance(flags, flags);
+        });
+        if (SDK_INT < 35) window.setDecorFitsSystemWindows(false);
+        controls.setOnApplyWindowInsetsListener((v, in) -> {
+            Insets safe = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return in;
+        });
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (state != null) {
+            first = state.getInt("first");
+            reopen = state.getLong("photo", -1);
+        }
+        thread.start();
+        worker = new Handler(thread.getLooper());
+        tile = Math.min(384, dp(128));
+        Configuration config = getResources().getConfiguration();
+        boolean dark = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        ink = dark ? Color.WHITE : Color.BLACK;
+        muted = dark ? 0xffaaaab0 : 0xff66666b;
+        panel = dark ? 0xff252527 : 0xfff2f2f7;
+        getWindow().setBackgroundDrawable(new ColorDrawable(dark ? Color.BLACK : Color.WHITE));
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setPadding(dp(16), dp(10), dp(16), dp(14));
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.addView(arrow(false, panel, "Back", this::finish));
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setPadding(dp(14), 0, dp(6), 0);
+        TextView title = label("Gallery", 34, ink, true);
+        title.setGravity(Gravity.START);
+        title.setMaxLines(1);
+        title.setAutoSizeTextTypeUniformWithConfiguration(18, 34, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        titles.addView(title, -1, -2);
+        subtitle = label("", 14, muted, false);
+        subtitle.setGravity(Gravity.START);
+        titles.addView(subtitle, -2, -2);
+        bar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        access = button("Access", panel, this::manageAccess);
+        access.setContentDescription("Manage photo access");
+        bar.addView(access);
+        page.addView(bar, -1, -2);
+        body = new FrameLayout(this);
+        page.addView(body, -1, -1);
+        grid = new GridView(this);
+        grid.setNumColumns(GridView.AUTO_FIT);
+        grid.setColumnWidth(dp(104));
+        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        grid.setHorizontalSpacing(dp(1));
+        grid.setVerticalSpacing(dp(1));
+        grid.setRecyclerListener(v -> ((Cell) v).clear());
+        grid.setOnItemClickListener((parent, v, position, id) -> open(position));
+        setContentView(page);
+        inset(getWindow(), page, !dark);
+    }
+
+    private void message(String title, String detail, String action, Runnable click) {
+        body.removeAllViews();
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setPadding(dp(24), dp(16), dp(24), dp(44));
+        box.addView(label(title, 26, ink, true));
+        TextView note = label(detail, 17, muted, false);
+        note.setMaxWidth(dp(340));
+        note.setLineSpacing(dp(3), 1);
+        note.setPadding(0, dp(10), 0, dp(24));
+        box.addView(note, -2, -2);
+        box.addView(button(action, BLUE, click), -2, -2);
+        scroll.addView(box);
+        body.addView(scroll);
+    }
+
+    private void settings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", getPackageName(), null)));
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "Open GlassyAss permissions in Settings", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private boolean granted(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void manageAccess() {
+        if (SDK_INT < 34 || granted(PHOTOS) || !granted(READ_MEDIA_VISUAL_USER_SELECTED)) {
+            settings();
+            return;
+        }
+        PopupMenu menu = new PopupMenu(this, access);
+        menu.getMenu().add("Change selected photos").setOnMenuItemClickListener(item -> {
+            requestAccess();
+            return true;
+        });
+        menu.getMenu().add("App settings").setOnMenuItemClickListener(item -> {
+            settings();
+            return true;
+        });
+        menu.show();
+    }
+
+    private void requestAccess() {
+        requestPermissions(SDK_INT >= 34
+            ? new String[] {READ_MEDIA_IMAGES, READ_MEDIA_VISUAL_USER_SELECTED}
+            : new String[] {PHOTOS}, READ);
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        super.onRequestPermissionsResult(code, names, results);
+        if (code == READ && resumed) refresh();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        refresh();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    private void remember() {
+        if (grid.getChildCount() > 0) first = grid.getFirstVisiblePosition();
+        if (viewer != null) reopen = viewer.dialog.isShowing() && viewer.index >= 0 ? photos[viewer.index].id : -1;
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        remember();
+        state.putInt("first", first);
+        state.putLong("photo", reopen);
+        super.onSaveInstanceState(state);
+    }
+
+    private void clear() {
+        remember();
+        if (viewer != null) viewer.dialog.dismiss();
+        viewer = null;
+        if (session != null) session.cancel();
+        worker.removeCallbacksAndMessages(null);
+        main.removeCallbacksAndMessages(null);
+        grid.setAdapter(null);
+        photos = null;
+        thumbs.evictAll();
+        body.removeAllViews();
+    }
+
+    @Override protected void onStop() {
+        clear();
+        super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        thread.quit();
+        super.onDestroy();
+    }
+
+    private void refresh() {
+        clear();
+        boolean optedIn = getPreferences(MODE_PRIVATE).getBoolean("optIn", false);
+        boolean full = granted(PHOTOS);
+        boolean partial = !full && SDK_INT >= 34 && granted(READ_MEDIA_VISUAL_USER_SELECTED);
+        access.setVisibility(optedIn && (full || partial) ? VISIBLE : GONE);
+        subtitle.setText("On this device");
+        if (!optedIn) {
+            message("Your photos stay here",
+                "View photos on this device without uploading them or changing the originals.",
+                full || partial ? "View photos" : "Allow photo access", () -> {
+                    // Remember the user's opt-in, never the Android grant or a photo list.
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("optIn", true).apply();
+                    if (full || partial) refresh();
+                    else requestAccess();
+                });
+            return;
+        }
+        if (!full && !partial) {
+            reopen = -1;
+            boolean retry = shouldShowRequestPermissionRationale(PHOTOS);
+            message("Photo access is off",
+                retry ? "Allow GlassyAss to read photos so you can browse them here."
+                      : "Open Permissions in the GlassyAss app settings to allow photo access.",
+                retry ? "Allow photo access" : "Open settings", retry ? this::requestAccess : this::settings);
+            return;
+        }
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(muted));
+        body.addView(spinner, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
+        CancellationSignal signal = session = new CancellationSignal();
+        worker.post(() -> {
+            Photo[] found = query(signal);
+            main.post(() -> {
+                if (!signal.isCanceled() && !isFinishing()) show(found, partial);
+            });
+        });
+    }
+
+    private static final Uri IMAGES = SDK_INT >= 29
+        ? Media.getContentUri(MediaStore.VOLUME_EXTERNAL) : Media.EXTERNAL_CONTENT_URI;
+
+    private static final class Photo {
+        final long id, date;
+        final int rotation;
+        Photo(Cursor c) {
+            id = c.getLong(0);
+            rotation = c.getInt(1);
+            long taken = c.getLong(2);
+            date = taken > 0 ? taken : c.getLong(3) * 1000L;
+        }
+    }
+
+    private Photo[] query(CancellationSignal signal) {
+        String[] columns = {Media._ID, Media.ORIENTATION, Media.DATE_TAKEN, Media.DATE_ADDED};
+        try (Cursor c = getContentResolver().query(IMAGES, columns, null, null,
+                Media.DATE_ADDED + " DESC, " + Media._ID + " DESC", signal)) {
+            if (c == null) return null;
+            Photo[] rows = new Photo[c.getCount()];
+            for (int i = 0; i < rows.length; i++) {
+                if (signal.isCanceled() || !c.moveToNext()) return null;
+                rows[i] = new Photo(c);
+            }
+            return rows;
+        } catch (RuntimeException e) {
+            return null; // Volume removed, grant changed or provider unavailable.
+        }
+    }
+
+    private void show(Photo[] found, boolean partial) {
+        body.removeAllViews();
+        if (found == null) {
+            message("Can’t load photos", "Check photo access and try again.", "Try again", this::refresh);
+            return;
+        }
+        photos = found;
+        int count = found.length;
+        subtitle.setText(count + (count == 1 ? " photo" : " photos") + (partial ? " · Selected only" : ""));
+        if (count == 0) {
+            reopen = -1;
+            if (partial) message("No photos selected", "Choose which photos Gallery can show.",
+                "Select photos", this::requestAccess);
+            else message("No photos yet", "Photos you take or save on this device will appear here.",
+                "Refresh", this::refresh);
+            return;
+        }
+        grid.setAdapter(new BaseAdapter() {
+            public int getCount() { return count; }
+            public Photo getItem(int i) { return found[i]; }
+            public long getItemId(int i) { return found[i].id; }
+            public View getView(int i, View recycled, ViewGroup parent) {
+                Cell cell = recycled == null ? new Cell() : (Cell) recycled;
+                cell.bind(found[i], i);
+                return cell;
+            }
+        });
+        body.addView(grid);
+        grid.setSelection(Math.min(first, count - 1));
+        long id = reopen;
+        reopen = -1;
+        if (id != -1) {
+            for (int i = 0; i < count; i++) {
+                if (found[i].id == id) {
+                    open(i);
+                    break;
+                }
+            }
+        }
+    }
+
+    private final class Cell extends ImageView {
+        Photo photo;
+        Runnable pending;
+        Cell() {
+            super(Gallery.this);
+            setScaleType(ScaleType.CENTER_CROP);
+            setBackgroundColor(panel);
+        }
+        @Override protected void onMeasure(int width, int height) {
+            int side = MeasureSpec.getSize(width);
+            setMeasuredDimension(side, side);
+        }
+        void clear() {
+            if (pending != null) worker.removeCallbacks(pending);
+            pending = null;
+            photo = null;
+            setImageDrawable(null);
+        }
+        void bind(Photo item, int position) {
+            if (photo == item) return;
+            clear();
+            photo = item;
+            setContentDescription("Photo " + (position + 1));
+            Bitmap cached = thumbs.get(item.id);
+            if (cached != null) setImageBitmap(cached);
+            else pending = load(item, true, b -> {
+                if (photo != item) return;
+                if (b == null) setImageResource(android.R.drawable.ic_menu_gallery);
+                else {
+                    thumbs.put(item.id, b);
+                    setImageBitmap(b);
+                }
+            });
+        }
+    }
+
+    // One queued job per cell. The current full-size preview jumps ahead of the grid.
+    private Runnable load(Photo photo, boolean small, Consumer<Bitmap> ready) {
+        CancellationSignal signal = session;
+        Runnable job = () -> {
+            Bitmap bitmap = decode(photo, small, signal);
+            main.post(() -> {
+                if (!signal.isCanceled()) ready.accept(bitmap);
+            });
+        };
+        if (small) worker.post(job);
+        else worker.postAtFrontOfQueue(job);
+        return job;
+    }
+
+    private Bitmap decode(Photo photo, boolean small, CancellationSignal signal) {
+        Uri uri = ContentUris.withAppendedId(IMAGES, photo.id);
+        ContentResolver resolver = getContentResolver();
+        int edge = small ? tile : 2048;
+        try {
+            if (small && SDK_INT >= 29) {
+                try {
+                    return resolver.loadThumbnail(uri, new Size(edge, edge), signal);
+                } catch (IOException unavailable) {
+                    if (signal.isCanceled()) return null;
+                    // A readable image may have no provider thumbnail. Sample it below.
+                }
+            }
+            if (SDK_INT >= 28) {
+                return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri), (d, info, src) -> {
+                    Size s = info.getSize();
+                    int w = s.getWidth(), h = s.getHeight();
+                    float ratio = (float) edge / Math.max(w, h);
+                    if (ratio < 1) d.setTargetSize(Math.max(1, Math.round(w * ratio)),
+                        Math.max(1, Math.round(h * ratio)));
+                });
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            try (InputStream in = resolver.openInputStream(uri)) {
+                BitmapFactory.decodeStream(in, null, opts);
+            }
+            if (opts.outWidth <= 0 || opts.outHeight <= 0 || signal.isCanceled()) return null;
+            opts.inJustDecodeBounds = false;
+            opts.inSampleSize = 1;
+            while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > edge)
+                opts.inSampleSize *= 2;
+            try (InputStream in = resolver.openInputStream(uri)) {
+                Bitmap b = BitmapFactory.decodeStream(in, null, opts);
+                if (b == null || photo.rotation == 0) return b;
+                Matrix m = new Matrix();
+                m.setRotate(photo.rotation);
+                return Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+            }
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    private void open(int position) {
+        if (viewer != null || photos == null) return;
+        viewer = new Viewer();
+        viewer.dialog.show();
+        viewer.go(position);
+    }
+
+    private final class Viewer extends View {
+        final Dialog dialog = new Dialog(Gallery.this, android.R.style.Theme_Material_NoActionBar);
+        final FrameLayout controls = new FrameLayout(Gallery.this);
+        final TextView date = label("", 15, Color.WHITE, true);
+        final TextView count = label("", 13, Color.WHITE, false);
+        final TextView status = label("", 16, Color.LTGRAY, false);
+        final Cell[] strip = new Cell[photos.length == 1 ? 0 :
+            Math.min(getResources().getConfiguration().screenWidthDp < 320 ? 3 : 5, photos.length)];
+        final Button previous, next, zoom;
+        final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        final RectF bounds = new RectF();
+        final ScaleGestureDetector scale;
+        final GestureDetector taps;
+        Bitmap bitmap;
+        Runnable pending;
+        int index = -1, start;
+        float factor = 1, x, y, downX, downY;
+        boolean swipe;
+
+        Viewer() {
+            super(Gallery.this);
+            FrameLayout frame = new FrameLayout(Gallery.this);
+            frame.setBackgroundColor(Color.BLACK);
+            frame.addView(this);
+            frame.addView(status);
+            frame.addView(controls);
+            inset(dialog.getWindow(), controls, false);
+            addControl(arrow(false, GLASS, "Back to Gallery", dialog::dismiss), Gravity.TOP | Gravity.START);
+            zoom = button("2×", GLASS, () -> toggleZoom(getWidth() / 2f, getHeight() / 2f));
+            addControl(zoom, Gravity.TOP | Gravity.END);
+            LinearLayout heading = new LinearLayout(Gallery.this);
+            heading.setOrientation(LinearLayout.VERTICAL);
+            heading.setBackground(rounded(GLASS, 28));
+            heading.setPadding(dp(18), dp(6), dp(18), dp(6));
+            heading.setMinimumHeight(dp(48));
+            heading.setGravity(Gravity.CENTER);
+            date.setMaxLines(1);
+            date.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            count.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+            heading.addView(date);
+            heading.addView(count);
+            addControl(heading, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            LinearLayout nav = new LinearLayout(Gallery.this);
+            nav.setGravity(Gravity.CENTER);
+            nav.setBackground(rounded(GLASS, 32));
+            nav.setMinimumHeight(dp(54));
+            previous = arrow(false, Color.TRANSPARENT, "Previous photo", () -> go(index - 1));
+            next = arrow(true, Color.TRANSPARENT, "Next photo", () -> go(index + 1));
+            nav.addView(previous);
+            for (int i = 0; i < strip.length; i++) {
+                final int slot = i;
+                Cell cell = strip[i] = new Cell();
+                cell.setBackground(rounded(0xff333336, 5));
+                cell.setClipToOutline(true);
+                cell.setOnClickListener(v -> go(start + slot));
+                nav.addView(cell, dp(36), dp(36));
+            }
+            nav.addView(next);
+            if (photos.length > 1) addControl(nav, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            dialog.setContentView(frame);
+            dialog.setOnDismissListener(d -> {
+                if (pending != null) worker.removeCallbacks(pending);
+                for (Cell cell : strip) cell.clear();
+                if (viewer != this) return;
+                viewer = null;
+                if (index < grid.getFirstVisiblePosition() || index > grid.getLastVisiblePosition())
+                    grid.setSelection(index);
+            });
+            setContentDescription("Toggle photo controls");
+            setOnClickListener(v -> toggleControls());
+            scale = new ScaleGestureDetector(Gallery.this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                @Override public boolean onScale(ScaleGestureDetector d) {
+                    magnify(factor * d.getScaleFactor(), d.getFocusX(), d.getFocusY());
+                    return true;
+                }
+            });
+            scale.setQuickScaleEnabled(false);
+            taps = new GestureDetector(Gallery.this, new GestureDetector.SimpleOnGestureListener() {
+                @Override public boolean onDown(MotionEvent e) { return true; }
+                @Override public boolean onSingleTapConfirmed(MotionEvent e) { return performClick(); }
+                @Override public boolean onDoubleTap(MotionEvent e) {
+                    toggleZoom(e.getX(), e.getY());
+                    return true;
+                }
+                @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
+                    if (factor > 1 && b.getPointerCount() == 1) {
+                        x -= dx;
+                        y -= dy;
+                        invalidate();
+                    }
+                    return true;
+                }
+            });
+        }
+
+        private void addControl(View v, int gravity) {
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, gravity);
+            int side = dp(gravity == (Gravity.TOP | Gravity.CENTER_HORIZONTAL) ? 74 : 14);
+            lp.setMargins(side, dp(12), side, dp(16));
+            controls.addView(v, lp);
+        }
+
+        @SuppressWarnings("deprecation") // Immersive flags on API 26–29.
+        private void toggleControls() {
+            if (!dialog.isShowing()) return;
+            boolean hide = controls.getVisibility() == VISIBLE;
+            controls.setVisibility(hide ? INVISIBLE : VISIBLE);
+            Window w = dialog.getWindow();
+            if (SDK_INT >= 30) {
+                WindowInsetsController bars = w.getInsetsController();
+                if (bars == null) return;
+                bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                if (hide) bars.hide(WindowInsets.Type.systemBars());
+                else bars.show(WindowInsets.Type.systemBars());
+            } else {
+                w.getDecorView().setSystemUiVisibility(hide ? SYSTEM_UI_FLAG_FULLSCREEN
+                    | SYSTEM_UI_FLAG_HIDE_NAVIGATION | SYSTEM_UI_FLAG_IMMERSIVE_STICKY : SYSTEM_UI_FLAG_VISIBLE);
+            }
+        }
+
+        void go(int i) {
+            if (viewer != this || i == index || i < 0 || i >= photos.length) return;
+            if (pending != null) worker.removeCallbacks(pending);
+            index = i;
+            Photo item = photos[i];
+            date.setText(item.date > 0 ? DateUtils.formatDateTime(Gallery.this, item.date,
+                DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_YEAR | DateUtils.FORMAT_ABBREV_MONTH) : "");
+            date.setVisibility(item.date > 0 ? VISIBLE : GONE);
+            count.setText((i + 1) + " of " + photos.length);
+            previous.setVisibility(i == 0 ? INVISIBLE : VISIBLE);
+            next.setVisibility(i + 1 == photos.length ? INVISIBLE : VISIBLE);
+            zoom.setText("2×");
+            factor = 1;
+            x = y = 0;
+            bitmap = thumbs.get(item.id);
+            status.setText(bitmap == null ? "Loading…" : "");
+            invalidate();
+            pending = load(item, false, b -> {
+                if (viewer != this || index != i) return;
+                bitmap = b;
+                status.setText(b == null ? "Photo unavailable" : "");
+                invalidate();
+            });
+            start = Math.max(0, Math.min(i - strip.length / 2, photos.length - strip.length));
+            for (int j = 0; j < strip.length; j++) {
+                Cell cell = strip[j];
+                cell.bind(photos[start + j], start + j);
+                boolean current = start + j == i;
+                cell.setSelected(current);
+                cell.setAlpha(current ? 1 : .74f);
+                cell.setScaleX(current ? 1 : .83f);
+                cell.setScaleY(current ? 1 : .83f);
+            }
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            scale.onTouchEvent(e);
+            taps.onTouchEvent(e);
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    swipe = factor == 1;
+                    downX = e.getX();
+                    downY = e.getY();
+                    break;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    swipe = false;
+                    break;
+                case MotionEvent.ACTION_UP:
+                    float dx = e.getX() - downX;
+                    if (swipe && Math.abs(dx) > Math.max(dp(48), Math.abs(e.getY() - downY)))
+                        go(index + (dx < 0 ? 1 : -1));
+                    break;
+            }
+            return true;
+        }
+
+        private void toggleZoom(float fx, float fy) {
+            magnify(factor > 1 ? 1 : 2, fx, fy);
+        }
+
+        private void magnify(float value, float fx, float fy) {
+            if (bitmap == null) return;
+            float target = Math.max(1, Math.min(6, value));
+            float ratio = target / factor;
+            x = ratio * x + (1 - ratio) * (fx - getWidth() / 2f);
+            y = ratio * y + (1 - ratio) * (fy - getHeight() / 2f);
+            if ((factor > 1) != (target > 1)) zoom.setText(target > 1 ? "Fit" : "2×");
+            factor = target;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            if (bitmap == null) return;
+            float w = getWidth(), h = getHeight();
+            float fit = Math.min(w / bitmap.getWidth(), h / bitmap.getHeight()) * factor;
+            float dw = fit * bitmap.getWidth(), dh = fit * bitmap.getHeight();
+            float limitX = Math.max(0, (dw - w) / 2), limitY = Math.max(0, (dh - h) / 2);
+            x = Math.max(-limitX, Math.min(limitX, x));
+            y = Math.max(-limitY, Math.min(limitY, y));
+            float left = (w - dw) / 2 + x, top = (h - dh) / 2 + y;
+            bounds.set(left, top, left + dw, top + dh);
+            c.drawBitmap(bitmap, null, bounds, paint);
+        }
+    }
+}

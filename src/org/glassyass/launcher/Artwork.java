@@ -13,11 +13,14 @@ import java.util.*;
 
 final class Artwork {
     final Context context;
-    final boolean local;
+    final boolean local, bundled;
+    final File imported;
     final Typeface font, bold;
     final Bitmap[] face = new Bitmap[4];
     Artwork(Context c) {
         context = c;
+        File dir = IconPack.directory(c.getFilesDir());
+        imported = dir.isDirectory() ? dir : null;
         clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
         font = c.getResources().getFont(R.font.freesans);
         bold = c.getResources().getFont(R.font.freesans_bold);
@@ -30,6 +33,7 @@ final class Artwork {
             face[loaded++] = part;
         }
         local = loaded == face.length;
+        bundled = local && imported == null;
         if (!local) {
             for (int i = 0; i < loaded; i++) {
                 face[i].recycle();
@@ -41,7 +45,9 @@ final class Artwork {
         return read(path, 1);
     }
     private Bitmap read(String path, int subsample) {
-        try (InputStream stream = context.getAssets().open("local/" + path)) {
+        if (path.indexOf('/') >= 0) return null;
+        try (InputStream stream = imported == null ? context.getAssets().open("local/" + path)
+                                                   : new FileInputStream(new File(imported, path))) {
             if (subsample == 1)
                 return BitmapFactory.decodeStream(stream);
             BitmapFactory.Options options = new BitmapFactory.Options();
@@ -54,7 +60,7 @@ final class Artwork {
     static final int STARTER = 5;
     Bitmap starter(int palette, boolean thumbnail) {
         int number = palette - STARTER + 1;
-        return local && number >= 1 && number <= 8
+        return bundled && number >= 1 && number <= 8
             ? read("start_wallpaper_" + number + ".webp", thumbnail ? 16 : 1)
             : null;
     }
@@ -236,7 +242,10 @@ final class Artwork {
     // The local pack keeps the original adaptive layers. Crop their safe area
     // before applying the continuous corners, never a second system mask.
     Bitmap render(String style, Drawable fallback, int edge) {
-        boolean themed = local && !style.isEmpty();
+        return render(style, fallback, edge, local);
+    }
+    Bitmap render(String style, Drawable fallback, int edge, boolean usePack) {
+        boolean themed = local && usePack && !style.isEmpty();
         Bitmap layer = themed ? read(style + "_background.webp") : null;
         boolean background = layer != null;
         if (themed && !background)
@@ -259,7 +268,25 @@ final class Artwork {
                 if (foreground != null)
                     drawLayer(canvas, foreground);
             }
-        } else if (!local && !style.isEmpty()) {
+        } else if (!themed && "photos_icon".equals(style)) {
+            Paint p = new Paint(brush);
+            p.setShader(new LinearGradient(0, 0, edge, edge, 0xff95ddff, 0xff3555ae, Shader.TileMode.CLAMP));
+            canvas.drawPaint(p);
+            p.setShader(null);
+            p.setColor(0xffffdd81);
+            canvas.drawCircle(edge * .68f, edge * .3f, edge * .123f, p);
+            p.setColor(0xffd5fbf2);
+            Path hills = new Path();
+            hills.moveTo(0, edge * .73f);
+            hills.lineTo(edge * .33f, edge * .34f);
+            hills.lineTo(edge * .65f, edge * .75f);
+            hills.lineTo(edge * .84f, edge * .55f);
+            hills.lineTo(edge, edge * .7f);
+            hills.lineTo(edge, edge);
+            hills.lineTo(0, edge);
+            hills.close();
+            canvas.drawPath(hills, p);
+        } else if (!themed && !style.isEmpty()) {
             paint = new Paint(brush);
             String symbol;
             switch (style) {

@@ -10,10 +10,11 @@ enum { ROLE_OTHER = 4, ROLE_UNRANKED = 50 };
 enum role_theme { ROLE_ORIGINAL, ROLE_THEMED, ROLE_PHOTOS };
 enum { ROLE_GOOGLE_FOLDER = -1, ROLE_GAMES_FOLDER = -2 };
 
+enum shortcut_policy { ALWAYS, FALLBACK, OPT_IN };
 struct role_shortcut {
     const char *id, *label;
     int icon, rank;
-    bool fallback;
+    enum shortcut_policy policy;
 };
 extern const struct role_shortcut role_shortcuts[];
 extern const int role_shortcut_count;
@@ -37,7 +38,7 @@ struct role_info role_classify(const char *pkg, const char *activity,
                                const char *const handlers[ROLE_HANDLERS]);
 bool role_preload(const struct role_info *app);
 // Non-exported activities are zero rows. Resolve ties in PackageManager order.
-// Returns a bit mask of shortcuts to include, even when artwork is disabled.
+// Defaults only. Explicit Mini Apps choices take precedence over this mask.
 int roles_choose(struct role_info *apps, int count, bool themed);
 // Output: Google count, Games count, member indices for each, then ordered
 // item indices (negative folder IDs). Allocate count + 4 words.

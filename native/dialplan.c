@@ -100,9 +100,10 @@ static void widget_plan(const struct dial_view *v, const struct command *c,
     p->widget.rotation_y = page && page->flags == 3 ? page->h : 0;
     p->widget.scale = page ? page->w : 1;
     p->widget.alpha = page ? page->alpha : 1;
-    p->widget.corner = w * .19f;
+    float edge = fminf(w, h);
+    p->widget.corner = edge * .19f;
     p->widget.stroke = fmaxf(1, d * .5f);
-    float r = fminf(w, h) * .45f;
+    float r = edge * .45f;
     p->widget.radius = r;
     p->widget.hand_width = .05f * r;
     p->widget.hour_y = p->cy - r * .5f;

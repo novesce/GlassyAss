@@ -11,12 +11,20 @@
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.flash" android:required="false"/>
     <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
     <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.READ_SYNC_SETTINGS"/>
+    <uses-permission android:name="android.permission.BIND_APPWIDGET"/>
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.HOME"/>
+        </intent>
         <intent><action android:name="com.sec.android.app.camera.action.SCAN_QR_CODE"/></intent>
         <intent><action android:name="com.google.zxing.client.android.SCAN"/></intent>
         <intent>
@@ -47,14 +55,23 @@
             <meta-data android:name="android.service.notification.disabled_filter_types"
                 android:value="conversations|alerting|ongoing|silent"/>
         </service>
+        <activity android:name=".Gallery" android:exported="false"/>
         <activity android:name=".Home" android:launchMode="singleTask"
             android:stateNotNeeded="true" android:exported="true"
+            android:taskAffinity="" android:clearTaskOnLaunch="true"
+            android:excludeFromRecents="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.HOME"/>
                 <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.LAUNCHER_APP"/>
             </intent-filter>
+        </activity>
+        <!-- Opening the app icon must not create an ordinary task for the Home component. -->
+        <activity android:name=".LauncherEntry" android:exported="true"
+            android:excludeFromRecents="true" android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

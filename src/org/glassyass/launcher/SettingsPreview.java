@@ -67,6 +67,7 @@ final class SettingsPreview extends FrameLayout {
             paint.setColor(0xf2ffffff);
         }
         System.arraycopy(screen, 0, profile, 0, screen.length);
+        WidgetEditor.requests(h.prefs, null, profile);
         profile[6] = cols;
         profile[28] = rows;
         profile[29] = offset;

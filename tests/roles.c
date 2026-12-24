@@ -64,7 +64,7 @@ static void identities(void) {
     assert(app("com.android.deskclock").period == 1000);
     assert(app("com.android.calendar").period == 60000);
     assert(!app("com.android.gallery").period);
-    int ranks[] = {0, 1, 4, 6, 8, 9, 10, 11};
+    int ranks[] = {0, 1, 4, 6, 8, 9, 10, 11, 3};
     assert(role_shortcut_count == COUNT(ranks));
     for (int i = 0; i < role_shortcut_count; ++i) {
         struct role_info r = role_classify("com.android.music", role_shortcuts[i].id, NULL);
@@ -80,6 +80,9 @@ static void themes(void) {
         app("com.android.weather"), app("com.google.android.apps.weather")
     };
     int mask = roles_choose(rows, COUNT(rows), true);
+    assert(!strcmp(role_shortcuts[8].id, "Gallery"));
+    assert(!(mask & (1 << 8)));
+    assert(roles_choose(NULL, 0, false) == 255); // Gallery always requires opt-in.
     assert(!(mask & 2) && !(mask & 4)); // Both fallbacks suppressed even for an excluded theme.
     for (int i = 0; i < COUNT(rows); ++i)
         assert(rows[i].theme == (i == 5 ? ROLE_PHOTOS : i == 1 || i == 9 ? ROLE_THEMED : ROLE_ORIGINAL));

@@ -41,10 +41,11 @@ JNIEXPORT void JNICALL API(destroy)(JNIEnv *env, jclass cl, jlong ptr) {
 }
 // Copy the display inputs once per resize. The worker uses the same immutable
 // snapshot as the touch map, even if rotation happens during a glass bake.
+enum { WIDGET_BASE = 30, PROFILE_WORDS = 41 };
 static bool profile(JNIEnv *env, jintArray layout, float density, struct grid *grid, jint *v) {
-    if (!layout || (*env)->GetArrayLength(env, layout) != 30 || density <= 0)
+    if (!layout || (*env)->GetArrayLength(env, layout) != PROFILE_WORDS || density <= 0)
         return false;
-    (*env)->GetIntArrayRegion(env, layout, 0, 30, v);
+    (*env)->GetIntArrayRegion(env, layout, 0, PROFILE_WORDS, v);
     if (v[0] <= v[4] + v[5] || v[1] <= v[2] + v[3])
         return false;
     struct display display = {.top = v[2],
@@ -60,15 +61,20 @@ static bool profile(JNIEnv *env, jintArray layout, float density, struct grid *g
                               .fixed_labels = v[11] == 1,
                               .hide_labels = v[11] < 0};
     *grid = grid_profile(v[0], v[1], density, display, false, v[12]);
-    grid_widgets(grid, v[13]);
     grid_rows(grid, v[28], v[29]);
+    grid->prefer_right = v[38] == -1; // Edit hint on input, grid rows on output.
+    for (int i = 0; i < 2; ++i) {
+        const jint *r = v + WIDGET_BASE + 4 * i;
+        grid->requested[i] = (struct widget_cells){r[0], r[1], r[2], r[3]};
+    }
+    grid_widgets(grid, v[13]);
     return true;
 }
 // Preview from a separate Home scene, with no writes to the live pager.
 // The output is a single compact batch of normalized rectangles.
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_SettingsPreview_grid(
         JNIEnv *env, jclass cls, jintArray layout, jfloat density, jfloatArray tiles) {
-    jint v[30];
+    jint v[PROFILE_WORDS];
     struct grid g;
     if (!tiles || !profile(env, layout, density, &g, v)) return 0;
     struct home s = {0};
@@ -85,7 +91,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_SettingsPreview_grid(
         rects[k++] = c->y / g.height;
         rects[k++] = (c->x + c->w) / g.width;
         rects[k++] = (c->y + c->h) / g.height;
-        rects[k++] = (c->kind == SEARCH ? .5f * c->h : .23f * c->w) / g.width;
+        rects[k++] = (c->kind == SEARCH ? .5f * c->h : .23f * fminf(c->w, c->h)) / g.width;
     }
     if (k > (*env)->GetArrayLength(env, tiles)) return 0;
     (*env)->SetFloatArrayRegion(env, tiles, 0, k, rects);
@@ -94,7 +100,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_SettingsPreview_grid(
 
 JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray layout, jfloat density,
                                  jint n, jboolean reduced, jbyteArray folderFlags) {
-    jint v[30];
+    jint v[PROFILE_WORDS];
     struct grid g;
     if (!ptr || !profile(env, layout, density, &g, v))
         return;
@@ -113,9 +119,15 @@ JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray la
     const int width = g.width - v[4] - v[5];
     struct library_grid shelf = library_grid(width, g.icon, density);
     STATE->panel_inset = (width - shelf.span) / 2;
+    // Return the resolved cells for this viewport, followed by the grid
+    // height in rows and the unpadded origin (y, x) used by cell().
+    struct widget_cells a = g.slots[0], b = g.slots[1];
     jint result[] = {g.label, g.icon, g.dock_count, g.cols, g.cell_w, v[19], v[20],
-                     shelf.cols, shelf.side, shelf.gap, shelf.span, shelf.icon, shelf.mini, g.cell_h};
-    (*env)->SetIntArrayRegion(env, layout, 14, 14, result);
+                     shelf.cols, shelf.side, shelf.gap, shelf.span, shelf.icon, shelf.mini, g.cell_h,
+                     v[28], v[29], a.col, a.row, a.w, a.h, b.col, b.row, b.w, b.h,
+                     g.rows, grid_origin_y(&g), g.side};
+    _Static_assert(sizeof result / sizeof *result == PROFILE_WORDS - 14, "Home.size profile");
+    (*env)->SetIntArrayRegion(env, layout, 14, PROFILE_WORDS - 14, result);
 }
 static int64_t tick(void) {
     struct timespec t;
@@ -209,7 +221,7 @@ JNIEXPORT jint JNICALL API(scene)(JNIEnv *env, jclass cl, jlong ptr, jobject buf
 }
 JNIEXPORT jboolean JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject glass, jfloat d,
                                      jintArray layout, jint palette, jintArray options) {
-    jint v[30];
+    jint v[PROFILE_WORDS];
     struct grid g;
     if (!profile(env, layout, d, &g, v))
         return JNI_FALSE;

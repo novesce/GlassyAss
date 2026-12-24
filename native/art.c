@@ -341,9 +341,9 @@ static bool compose_glass(const struct grid *g, const uint32_t *bg, uint32_t *ds
         panes[1].opacity = 0;
     int count = 2;
     if (widgets && (g->widgets & LEFT_WIDGET))
-        panes[count++] = pane(g->clock, g->clock.w * .19f * roundness, d, bevel);
+        panes[count++] = pane(g->clock, fminf(g->clock.w, g->clock.h) * .19f * roundness, d, bevel);
     if (widgets && (g->widgets & RIGHT_WIDGET))
-        panes[count++] = pane(g->month, g->month.w * .19f * roundness, d, bevel);
+        panes[count++] = pane(g->month, fminf(g->month.w, g->month.h) * .19f * roundness, d, bevel);
     if (radius >= 0) {
         count = 1;
         panes[0] = pane(g->dock, radius * roundness, d, bevel);
