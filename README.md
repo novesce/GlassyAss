@@ -318,6 +318,7 @@ Optional CUDA comparisons
 tools/bench-icons.sh
 tools/bench-blur.sh
 tools/bench-filter.sh
+tools/bench-shelf.sh
 tools/bench-refraction.sh
 tools/port.sh
 python3 tools/tune-gcc.py
@@ -328,6 +329,12 @@ independent CUDA samples across all diffusion and scale steps. It also checks
 half-resolution filtering on even, odd and partial tiles. It measures the
 candidates on the host CPU. The refraction harness sweeps 101 corner
 settings by 101 depth settings as well as edge and invalid rectangles.
+
+The shelf harness compares the C11 App Library mesh cache against a CUDA
+scan of the original clipping rules. It verifies every triangle index,
+position and texture coordinate across 10,240 frames at five scroll speeds.
+The counters measure skipped native calls and index writes. Use Android
+FrameTimeline on a device to measure presentation timing.
 
 The port harness inventories Java methods in `build/port/methods.tsv`.
 Only reviewed, bounded scalar expressions in `tools/port/LauncherMath.java`

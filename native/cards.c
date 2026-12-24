@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "cards.h"
+#include <math.h>
 
 // Both edges of a horizontal band bow at the rounded corners. Derive
 // conservative bounds from the actual mesh once, including those vertices.
@@ -13,9 +14,21 @@ void cards_prepare(struct card_mesh *m) {
             if (value < lo) lo = value;
             if (value > hi) hi = value;
         }
-        m->low[i] = lo;
-        m->high[i] = hi;
+        // Integer top positions keeping this band, including the same
+        // one-pixel guard as the floating point test. leave is relative
+        // to the lower viewport edge. Both tables are nonincreasing.
+        m->enter[i] = -1 - (int)floorf(hi);
+        m->leave[i] = 1 - (int)ceilf(lo);
     }
+}
+
+// Each visibility constraint contains dy, so a tightening bound always
+// fits in int, even when the card's origin is close to INT32_MIN/MAX.
+static inline void lower(struct card_draw *b, int64_t value) {
+    if (value > b->min_dy) b->min_dy = (int)value;
+}
+static inline void upper(struct card_draw *b, int64_t value) {
+    if (value < b->max_dy) b->max_dy = (int)value;
 }
 
 struct card_draw cards_visible(struct card_mesh *m, const int32_t *origins, int count, int start,
@@ -26,7 +39,7 @@ struct card_draw cards_visible(struct card_mesh *m, const int32_t *origins, int 
         return batch;
 
     // Skip whole rows above the viewport, even after a large scroll jump.
-    int hi = count;
+    int begin = start, hi = count;
     while (start < hi) {
         int mid = start + (hi - start) / 2;
         if ((int64_t)origins[2 * mid + 1] + dy + m->side <= 0)
@@ -34,11 +47,19 @@ struct card_draw cards_visible(struct card_mesh *m, const int32_t *origins, int 
         else
             hi = mid;
     }
-    int lines = 0;
+    // The previous row must stay above the viewport. The first unseen
+    // row below it bounds the other direction. Reuse only complete batches.
+    batch.min_dy = INT32_MIN;
+    batch.max_dy = INT32_MAX;
+    if (start > begin)
+        upper(&batch, -(int64_t)m->side - origins[2 * start - 1]);
+    int lines = 0, indices = 0;
     for (int i = start; i < count; ++i) {
         int32_t x = origins[2 * i], y = origins[2 * i + 1];
-        if ((int64_t)y + dy >= height)
+        if ((int64_t)y + dy >= height) {
+            lower(&batch, (int64_t)height - y);
             break;
+        }
         if ((int64_t)x + dx >= width || (int64_t)x + dx + m->side <= 0)
             continue;
         // Keep a pixel of guard space for fractional motion. Never clip or
@@ -46,15 +67,28 @@ struct card_draw cards_visible(struct card_mesh *m, const int32_t *origins, int 
         int64_t top = (int64_t)y + dy;
         int first = 0, end = CARD_GRID;
         if (top < 0)
-            while (first < CARD_GRID && m->high[first] < -top - 1) ++first;
+            while (first < CARD_GRID && top < m->enter[first]) ++first;
         if (top + m->side > height)
-            while (end > first && m->low[end - 1] > height - top + 1) --end;
-        if (end == first) continue;
+            while (end > first && top - height > m->leave[end - 1]) --end;
+        // The first and last included bands must remain visible, and
+        // their neighbours must stay outside. Whole cards have stricter
+        // outer edges than individual bands (no extra guard there).
+        int64_t bottom = (int64_t)height - y;
+        if (first >= end) continue;
+        lower(&batch, 1LL - m->side - y);
+        upper(&batch, bottom - 1);
+        lower(&batch, (int64_t)m->enter[first] - y);
+        upper(&batch, bottom + m->leave[end - 1]);
+        if (first) upper(&batch, (int64_t)m->enter[first - 1] - y - 1);
+        if (end < CARD_GRID) lower(&batch, bottom + m->leave[end] + 1);
 
         int slot = batch.count++;
         struct card_part old = m->part[slot];
         int changed = slot >= m->valid || old.bands != end - first || old.line != lines;
-        if (changed) batch.faces_dirty = 1;
+        // Index data before the first size change remains byte-identical.
+        if (!changed && batch.face_start == indices)
+            batch.face_start += (end - first) * (6 * CARD_GRID);
+        indices += (end - first) * (6 * CARD_GRID);
         if (changed || old.first != first || x != m->local[2 * slot] || y != m->local[2 * slot + 1]) {
             m->part[slot] = (struct card_part){first, end - first, lines};
             m->local[2 * slot] = x;
@@ -72,7 +106,7 @@ struct card_draw cards_visible(struct card_mesh *m, const int32_t *origins, int 
     }
     m->valid = batch.count;
     batch.floats = lines * 2 * CARD_ROW;
-    batch.indices = (lines - batch.count) * (6 * CARD_GRID);
+    batch.indices = indices;
     return batch;
 }
 
@@ -99,8 +133,9 @@ void cards_faces(int16_t *restrict dst, const struct card_mesh *m, struct card_d
     for (int i = 0; i < b.count; ++i) {
         int n = m->part[i].bands * (6 * CARD_GRID);
         int offset = m->part[i].line * CARD_ROW;
-        for (int j = 0; j < n; ++j)
-            dst[j] = m->triangles[j] + offset;
-        dst += n;
+        int first = (m->part[i].line - i) * (6 * CARD_GRID);
+        if (first >= b.face_start)
+            for (int j = 0; j < n; ++j)
+                dst[first + j] = m->triangles[j] + offset;
     }
 }

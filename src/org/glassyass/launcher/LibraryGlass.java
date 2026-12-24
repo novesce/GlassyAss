@@ -41,6 +41,8 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private final ArrayList<View> cards = new ArrayList<>();
     private final Rect rect = new Rect();
     private IntBuffer positions;
+    private int minDy, maxDy, cachedDx, cachedWidth, cachedHeight;
+    private long retained;
     private final boolean launcher, blurred;
     private final int opacity;
     private int width, height, generation = -1;
@@ -91,8 +93,10 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         super.onLayout(changed, l, t, r, b);
         if (opacity == 0)
             return;
-        if (positions == null || positions.capacity() != cards.size() * 2)
-            positions = ByteBuffer.allocateDirect(cards.size() * 2 * Integer.BYTES)
+        retained = 0;
+        int words = cards.size() * 2 + 2;
+        if (positions == null || positions.capacity() != words)
+            positions = ByteBuffer.allocateDirect(words * Integer.BYTES)
                 .order(ByteOrder.nativeOrder()).asIntBuffer();
         for (int i = 0; i < cards.size(); i++) {
             View card = cards.get(i);
@@ -198,10 +202,27 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         int w = width + (subpixelX == 0 ? 0 : 1);
         int h = clipBottom - clipTop + (shiftY == (int) shiftY ? 0 : 1);
         boolean flat = Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated();
+        // C bounds the offsets that reuse these exact arrays. The shader
+        // matrix above still tracks every subpixel, even on a cache hit.
+        boolean reuse = !flat && retained != 0 && dx == cachedDx && w == cachedWidth
+            && h == cachedHeight && dy >= minDy && dy <= maxDy;
         int first = 0;
         do {
-            long result = batch(state, positions, first, dx, dy, w, h,
-                vertices, flat ? null : coords, faces);
+            long result = retained;
+            if (!reuse) {
+                result = batch(state, positions, first, dx, dy, w, h,
+                    vertices, flat ? null : coords, faces);
+                // Later batches overwrite the arrays. Never keep their tail.
+                retained = 0;
+                if (!flat && first == 0 && result != 0 && result >>> 32 == 0) {
+                    cachedDx = dx;
+                    cachedWidth = w;
+                    cachedHeight = h;
+                    minDy = positions.get(positions.capacity() - 2);
+                    maxDy = positions.get(positions.capacity() - 1);
+                    retained = result;
+                }
+            }
             int floats = (int) result & 0xffff, indices = (int) (result >>> 16) & 0xffff;
             first = (int) (result >>> 32);
             if (flat) {

@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
+#include <string.h>
 
 static void setup(struct card_mesh *m, int mode, float radius) {
     int p[] = {mode, 100, 25, 50, 16, 28, 3, 2, 22, 0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
@@ -40,12 +41,13 @@ static void scrolling(int columns, int rtl) {
         }
         do {
             struct card_draw b = cards_visible(&m, origins, N, start, dx, dy, width, height);
+            assert(b.min_dy <= dy && b.max_dy >= dy);
             assert(b.count <= CARD_BATCH && (!b.next || b.next > start));
             int k = b.first_dirty, n = b.end_dirty - k;
             assert(k >= 0 && n >= 0 && k + n <= b.count);
             cards_translate(vertices, m.xy, &m, b);
             cards_translate(coords, m.uv, &m, b);
-            if (b.faces_dirty) cards_faces(indices, &m, b);
+            if (b.face_start < b.indices) cards_faces(indices, &m, b);
             int f = 0, t = 0;
             for (int i = 0; i < b.count; ++i) {
                 assert(shown < expected);
@@ -76,14 +78,52 @@ static void scrolling(int columns, int rtl) {
             }
             assert(f == b.floats && t == b.indices);
             struct card_draw again = cards_visible(&m, origins, N, start, dx, dy, width, height);
-            assert(!again.end_dirty && !again.faces_dirty);
+            assert(!again.end_dirty && again.face_start == again.indices);
             start = b.next;
         } while (start);
         assert(shown == expected);
     }
 }
 
+// Replay scrolling one pixel at a time. Compare a retained batch to a
+// fresh dispatch even on the exact boundary of a band, card or gap.
+static void vertical(int side, float radius, int height) {
+    struct card_mesh m = {.side = side};
+    setup(&m, 2, radius);
+    enum { N = 12 };
+    int32_t origins[2*N];
+    for (int i = 0; i < N; ++i) {
+        origins[i*2] = (i % 2) * (side + 7);
+        origins[i*2+1] = (i / 2) * (side + 37);
+    }
+    struct card_draw keep = {0};
+    struct card_mesh last = {0};
+    int calls = 0, reused = 0;
+    int start = -N/2 * (side + 37);
+    for (int step = 0; step <= 2 * (height - start); ++step) {
+        int dy = step <= height - start ? start + step : 2 * height - start - step;
+        struct card_draw b = cards_visible(&m, origins, N, 0, 0, dy, 2 * side + 7, height);
+        assert(!b.next && b.min_dy <= dy && b.max_dy >= dy);
+        if (keep.count && dy >= keep.min_dy && dy <= keep.max_dy) {
+            assert(!b.end_dirty && b.face_start == b.indices);
+            assert(b.count == keep.count && b.floats == keep.floats && b.indices == keep.indices);
+            assert(!memcmp(m.part, last.part, b.count * sizeof(*m.part)));
+            assert(!memcmp(m.local, last.local, b.count * 2 * sizeof(*m.local)));
+            ++reused;
+        } else {
+            keep = b;
+            last = m;
+            ++calls;
+        }
+    }
+    if (side >= 100 && height >= side) assert(reused > 3 * calls);
+}
+
 int main(void) {
+    vertical(2, 1, 1);
+    vertical(63, 31.5f, 29);
+    vertical(292, 52.14f, 1096);
+    vertical(449, 97.5f, 1421);
     for (int i = 1; i <= 6; i++)
         for (int rtl = 0; rtl < 2; ++rtl)
             scrolling(i, rtl);
@@ -93,8 +133,8 @@ int main(void) {
     struct card_draw whole = cards_visible(&m, pair, 2, 0, 0, 0, 210, 100);
     assert(whole.indices == 2 * CARD_INDICES && whole.floats == 2 * CARD_FLOATS);
     struct card_draw edge = cards_visible(&m, pair, 2, 0, 0, -98, 210, 100);
-    assert(edge.indices < whole.indices / 2 && edge.floats < whole.floats / 2 && edge.faces_dirty);
-    assert(cards_visible(&m, pair, 2, 0, 0, 0, 210, 100).faces_dirty);
+    assert(edge.indices < whole.indices / 2 && edge.floats < whole.floats / 2 && !edge.face_start);
+    assert(!cards_visible(&m, pair, 2, 0, 0, 0, 210, 100).face_start);
     int32_t pos[] = {0, INT_MIN, 1, INT_MAX};
     assert(cards_visible(&m, pos, 2, 0, 0, INT_MIN, 300, 300).count == 1);
     assert(!cards_visible(&m, pos, 2, 0, 0, 0, 300, 300).count);

@@ -77,9 +77,11 @@ JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass cls, jobject buffer, jobj
     if (!m || !positions || !vertices || !faces)
         return 0;
     jlong size = (*env)->GetDirectBufferCapacity(env, positions);
-    if (size <= 0 || size > INT32_MAX || (size % 2))
+    if (size <= 2 || size > INT32_MAX || (size % 2))
         return 0;
-    const int32_t *origins = (*env)->GetDirectBufferAddress(env, positions);
+    int32_t *origins = (*env)->GetDirectBufferAddress(env, positions);
+    if (!origins) return 0;
+    size -= 2; // Last pair carries the vertical reuse interval back to Canvas.
     struct card_draw b = cards_visible(m, origins, size / 2, start, dx, dy, width, height);
     if (!coords) {
         if ((*env)->GetArrayLength(env, vertices) < 2 * b.count) return 0;
@@ -93,9 +95,13 @@ JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass cls, jobject buffer, jobj
     }
     if ((b.end_dirty && (!publish(env, vertices, m->xy, m, b) ||
                          !publish(env, coords, m->uv, m, b))) ||
-        (b.faces_dirty && !publish(env, faces, NULL, m, b))) {
+        (b.face_start < b.indices && !publish(env, faces, NULL, m, b))) {
         m->valid = 0;
         return 0;
+    }
+    if (!start && !b.next) {
+        origins[size] = b.min_dy;
+        origins[size + 1] = b.max_dy;
     }
     return ((jlong)b.next << 32) | ((jlong)b.indices << 16) | b.floats;
 }

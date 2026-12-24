@@ -12,14 +12,15 @@ struct card_part {
 struct card_mesh {
     float xy[CARD_FLOATS], uv[CARD_FLOATS];
     int16_t triangles[CARD_INDICES];
-    float low[CARD_GRID], high[CARD_GRID];
+    int enter[CARD_GRID], leave[CARD_GRID];
     struct card_part part[CARD_BATCH];
     int32_t local[CARD_BATCH * 2];
     int side, valid;
 };
 struct card_draw {
     int count, next, first_dirty, end_dirty;
-    int floats, indices, faces_dirty;
+    int floats, indices, face_start;
+    int min_dy, max_dy; // inclusive, for unchanged origins and viewport
 };
 
 // Card origins are in row order, including right-to-left layouts.
