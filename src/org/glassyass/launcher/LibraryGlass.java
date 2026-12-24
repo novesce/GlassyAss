@@ -20,6 +20,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     static native int[] material(int[] settings, int fill);
     private static final int FLOATS = 2 * (DIVISIONS + 1) * (DIVISIONS + 1);
     private static final int INDICES = 6 * DIVISIONS * DIVISIONS;
+    static native int slideLayers(int w, int h, int span, int pitch);
     private static native int meshBytes();
     private static native float mesh(ByteBuffer state, int side, float radius, float density,
         int[] settings, short[] faces);

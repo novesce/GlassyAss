@@ -6,6 +6,10 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import android.app.Dialog;
 import android.content.Intent;
+import android.content.ComponentName;
+import android.net.Uri;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -137,6 +141,8 @@ final class ControlSettings {
                 back.run();
         });
         dialog.setOnDismissListener(d -> {
+            if (h.controlSetup == dialog)
+                h.controlSetup = null;
             if (h.popup == dialog)
                 h.popup = null;
         });
@@ -212,7 +218,19 @@ final class ControlSettings {
 
     private void toggle(LinearLayout parent, Icon icon, String title, String key, boolean initial, Runnable after) {
         LinearLayout row = row(parent, icon, title);
-        Slide slide = new Slide(h.prefs.getBoolean(key, initial));
+        Slide slide = addSwitch(row, h.prefs.getBoolean(key, initial), title);
+        tap(row, () -> {
+            slide.flip();
+            h.prefs.edit().putBoolean(key, slide.on).apply();
+            if (after != null)
+                after.run();
+            if (key.equals("cc_vibration") && slide.on)
+                row.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        });
+    }
+
+    private Slide addSwitch(LinearLayout row, boolean checked, String title) {
+        Slide slide = new Slide(checked);
         row.addView(slide, dp(60), dp(26));
         row.setContentDescription(title);
         row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -223,14 +241,7 @@ final class ControlSettings {
                 info.setChecked(slide.on);
             }
         });
-        tap(row, () -> {
-            slide.flip();
-            h.prefs.edit().putBoolean(key, slide.on).apply();
-            if (after != null)
-                after.run();
-            if (key.equals("cc_vibration") && slide.on)
-                row.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-        });
+        return slide;
     }
 
     private void main() {
@@ -242,7 +253,20 @@ final class ControlSettings {
         heading(title);
         title.setPadding(0, 0, 0, dp(32));
         content.addView(title, -1, -2);
-        toggle(group(content, null), null, words.enable, "cc_enabled", false, h.panels::updateControlEdge);
+        LinearLayout access = group(content, null);
+        boolean enabled = h.prefs.getBoolean("cc_enabled", false);
+        LinearLayout enable = row(access, null, words.enable);
+        Slide master = addSwitch(enable, enabled, words.enable);
+        tap(enable, () -> {
+            if (!master.on) {
+                permissions(true, false);
+                return;
+            }
+            h.prefs.edit().putBoolean("cc_enabled", false).apply();
+            master.flip();
+            h.panels.updateControlEdge();
+        });
+        link(access, null, "Permissions", () -> permissions(false, false));
         LinearLayout customize = group(content, words.customize);
         link(customize, Icon.BACKGROUND, words.background, () -> ControlBackground.show(h));
         link(customize, Icon.POSITION, words.position, () -> ControlPosition.show(h));
@@ -260,6 +284,128 @@ final class ControlSettings {
                     open.run();
             });
         toggle(other, Icon.VIBRATE, words.vibration, "cc_vibration", false, null);
+    }
+
+    static void setup(Home h) {
+        new ControlSettings(h).permissions(true, true);
+    }
+
+    private Runnable restoreSetup;
+    private void permissions(boolean enable, boolean fromHome) {
+        permissions(enable, fromHome, h.prefs.getBoolean("cc_overlay", false) && Settings.canDrawOverlays(h));
+    }
+
+    private void permissions(boolean enable, boolean fromHome, boolean wantOverlay) {
+        TextView done = text("Done", 16, blue);
+        done.setTypeface(h.art.bold);
+        done.setGravity(Gravity.CENTER);
+        done.setMinWidth(dp(60));
+        LinearLayout content = scroll(words.title, fromHome ? null : this::main, done);
+        h.controlSetup = h.popup;
+        TextView title = text("Permissions", 28, ink);
+        heading(title);
+        content.addView(title, -1, -2);
+        TextView caption = text("Use Control Center on Home with no extra permissions. Choose what else you want to control.", 15, ink);
+        caption.setPadding(0, dp(6), 0, dp(20));
+        content.addView(caption);
+        LinearLayout group = group(content, null);
+        Uri pkg = Uri.parse("package:" + h.getPackageName());
+        boolean[] overlay = {wantOverlay};
+        restoreSetup = () -> permissions(enable, fromHome, overlay[0]);
+        ArrayList<Runnable> checks = new ArrayList<>();
+        access(group, "Display over other apps", "Swipe from the same edge inside other apps. Android may ask you to find GlassyAss in a list.",
+            () -> overlay[0] && Settings.canDrawOverlays(h), () -> {
+                if (Settings.canDrawOverlays(h)) {
+                    overlay[0] = !overlay[0];
+                } else {
+                    overlay[0] = true;
+                    manage(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg),
+                        new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
+                }
+            }, checks);
+        access(group, "Unrestricted battery use", "Only needed if Android stops the edge handle. Leaving optimization on saves power.",
+            () -> h.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(h.getPackageName()),
+            () -> manage(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)), checks);
+        access(group, "Notification access", "Show the current song and player controls. Android grants broad access. GlassyAss uses media sessions and ignores notification contents.",
+            () -> ControlMusic.granted(h), () -> {
+                Intent list = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+                Intent page = Build.VERSION.SDK_INT >= 30
+                    ? new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                            new ComponentName(h, ControlMusic.class).flattenToString()) : list;
+                manage(page, list);
+            }, checks);
+        access(group, "Modify system settings", "Change brightness, rotation lock and screen timeout outside the panel.",
+            () -> Settings.System.canWrite(h),
+            () -> manage(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, pkg),
+                new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)), checks);
+        Intent auto = autoStart();
+        if (auto != null)
+            link(group, Icon.START, words.auto, () -> manage(auto, new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)));
+        TextView edge = text("", 15, dark ? 0xffbebec5 : 0xff595961);
+        edge.setGravity(Gravity.CENTER);
+        edge.setMinHeight(dp(48));
+        String[] swipes = {"", "down from the top right", "up from the bottom right",
+            "right from the left edge", "left from the right edge"};
+        int side = h.prefs.getInt("cc_side", 1);
+        edge.setText(enable || h.prefs.getBoolean("cc_enabled", false)
+            ? "Swipe " + swipes[side >= 1 && side <= 4 ? side : 1] + " on Home."
+            : "Turn on " + words.enable + " to use the edge swipe.");
+        content.addView(edge, -1, -2);
+        // Settings grants special access out of process. Recheck when the
+        // dialog regains focus, also after denial or returning via Back.
+        content.getViewTreeObserver().addOnWindowFocusChangeListener(focus -> {
+            if (focus) for (Runnable check : checks) check.run();
+        });
+        tap(done, () -> {
+            h.prefs.edit().putBoolean("cc_enabled", enable || h.prefs.getBoolean("cc_enabled", false))
+                .putBoolean("cc_overlay", overlay[0] && Settings.canDrawOverlays(h))
+                .putBoolean("cc_setup_done", true).apply();
+            h.panels.updateControlEdge();
+            if (fromHome) h.controls();
+            else main();
+        });
+    }
+
+    private void access(LinearLayout parent, String title, String detail,
+            java.util.function.BooleanSupplier granted, Runnable action, ArrayList<Runnable> checks) {
+        divider(parent, 16);
+        LinearLayout row = new LinearLayout(h);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(dp(16), dp(14), dp(12), dp(14));
+        LinearLayout labels = h.column();
+        TextView name = text(title, 16, ink);
+        name.setTypeface(h.art.bold);
+        labels.addView(name);
+        TextView note = text(detail, 13, dark ? 0xffbebec5 : 0xff595961);
+        note.setPadding(0, dp(4), dp(12), 0);
+        labels.addView(note);
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        Slide slide = addSwitch(row, granted.getAsBoolean(), title + ". " + detail);
+        Runnable check = () -> {
+            if (granted.getAsBoolean() != slide.on) slide.flip();
+        };
+        checks.add(check);
+        tap(row, () -> { action.run(); check.run(); });
+        parent.addView(row, -1, -2);
+    }
+
+    private void manage(Intent page, Intent fallback) {
+        Runnable open = () -> {
+            try {
+                h.startActivity(page);
+            } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                h.safe(fallback);
+            }
+        };
+        if (h.guard.locked.contains("com.android.settings")
+                || (page.getComponent() != null && h.guard.locked.contains(page.getComponent().getPackageName()))) {
+            h.guard.authenticate(() -> {
+                restoreSetup.run();
+                open.run();
+            });
+        } else open.run();
     }
 
     // Only show OEM settings that are exported and actually accessible.

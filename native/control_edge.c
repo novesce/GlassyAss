@@ -31,6 +31,20 @@ void cc_edge(int *r, int w, int h, int side, int thickness, int length, int offs
     r[EDGE_Y] = horizontal ? (side == CC_TOP ? 0 : h - thick)
                            : bound(h * bound(offset, 0, 100) / 100, 0, h - span);
     r[EDGE_RADIUS] = unit / 50;
+    // Anchor the extra touch depth inward, including on the two far edges.
+    r[EDGE_HIT_X] = side == CC_RIGHT ? w - r[EDGE_HIT_W] : r[EDGE_X];
+    r[EDGE_HIT_Y] = side == CC_BOTTOM ? h - r[EDGE_HIT_H] : r[EDGE_Y];
+}
+
+// A Home gesture can start well inside the screen. Over another app
+// reserve only the edge, leaving its toolbar buttons available for taps.
+void cc_limit_overlay(int *r, int side, int depth) {
+    int horizontal = side == CC_TOP || side == CC_BOTTOM;
+    int hit = horizontal ? EDGE_HIT_H : EDGE_HIT_W;
+    int narrow = bound(depth, r[horizontal ? EDGE_H : EDGE_W], r[hit]);
+    if (side == CC_RIGHT || side == CC_BOTTOM)
+        r[horizontal ? EDGE_HIT_Y : EDGE_HIT_X] += r[hit] - narrow;
+    r[hit] = narrow;
 }
 
 // Decide once after Android's gesture slop. Reject outward or perpendicular

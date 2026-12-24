@@ -3,8 +3,8 @@
 #include "home.h"
 
 // One plan is captured before the originating panel is detached. Android
-// wants the reveal relative to its View and the intent bounds on screen.
-enum launch_mode { LAUNCH_DEFAULT, LAUNCH_REVEAL, LAUNCH_INSTANT };
+// wants the zoom origin relative to its View and the intent bounds on screen.
+enum launch_mode { LAUNCH_DEFAULT, LAUNCH_ZOOM, LAUNCH_INSTANT };
 struct launch_plan {
     enum launch_mode mode;
     int left, top, right, bottom, x, y;

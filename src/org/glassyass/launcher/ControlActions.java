@@ -179,7 +179,7 @@ final class ControlActions {
         else note(h,"Camera permission is needed for the flashlight");
     }
 
-    static void run(Home h,String id) {
+    static void run(Home h,String id,View source) {
         if (h.prefs.getBoolean("cc_vibration",false) && h.popup != null)
             h.popup.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         switch (id) {
@@ -214,16 +214,16 @@ final class ControlActions {
             if (id.equals("record") && name.equals(pkg) || id.equals("camera") && "camera_icon".equals(item.style)
                     || id.equals("voice") && "voice_icon".equals(item.style)
                     || id.startsWith("app:") && id.length() == item.key.length()+4 && id.startsWith(item.key,4)) {
-                h.close();
-                h.launch(item,null);
+                h.launchFrom(item, source);
                 return;
             }
             if (id.equals("alarm") && "ic_clock_adaptive".equals(item.style)) {
+                Home.Launch icon = h.capture(source);
                 h.close();
                 Intent alarms = new Intent(AlarmClock.ACTION_SHOW_ALARMS).setPackage(name);
-                if (alarms.resolveActivity(h.getPackageManager()) == null) h.launch(item,null);
-                else if (h.guard.requires(item)) h.guard.authenticate(() -> h.safe(alarms));
-                else h.safe(alarms);
+                if (alarms.resolveActivity(h.getPackageManager()) == null) h.launch(item,icon);
+                else if (h.guard.requires(item)) h.guard.authenticate(() -> h.safe(alarms,icon));
+                else h.safe(alarms,icon);
                 return;
             }
         }

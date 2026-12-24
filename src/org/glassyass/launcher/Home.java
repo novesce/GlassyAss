@@ -159,6 +159,20 @@ public final class Home extends Activity {
     final ControlBackground controlBackground = new ControlBackground();
     final ControlActions controlActions = new ControlActions();
     private long resumeUntil;
+    private ControlEdgeWindow edgeWindow;
+    private long edgeRequested;
+    Dialog controlSetup;
+    private boolean firstGuide;
+
+    // Only the live handle can arm an open. An outside intent to the
+    // exported Home activity must never be enough to trigger the panel.
+    void openEdgeControls() {
+        if (active || isFinishing() || isDestroyed()) return;
+        edgeRequested = SystemClock.uptimeMillis();
+        safe(new Intent(this, Home.class).setAction(getPackageName() + ".EDGE")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+    }
+
     private boolean screenOff;
     private final BroadcastReceiver presence = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent event) {
@@ -239,6 +253,8 @@ public final class Home extends Activity {
         super.onCreate(state);
         density = getResources().getDisplayMetrics().density;
         prefs = getSharedPreferences("home", MODE_PRIVATE);
+        firstGuide = !prefs.contains("known") && !prefs.contains("order") && !prefs.contains("guide_seen");
+        edgeWindow = new ControlEdgeWindow(this);
         night = SettingsHub.isDark(this);
         columns = prefs.getInt("columns", 0);
         percent = prefs.getInt("size", 100);
@@ -287,6 +303,7 @@ public final class Home extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        edgeWindow.hide();
         powerBudget.start();
         active = true;
         IntentFilter time = new IntentFilter(Intent.ACTION_TIME_TICK);
@@ -304,11 +321,17 @@ public final class Home extends Activity {
     @Override
     protected void onStop() {
         active = false;
+        if (leavingPanel) {
+            leavingPanel = false;
+            panels.reset();
+        }
         unregisterReceiver(clock);
         powerBudget.stop();
         slots.stop();
         releaseWorkingSet();
         super.onStop();
+        if (!isFinishing() && !isChangingConfigurations() && (popup == null || popup != controlSetup))
+            edgeWindow.show();
     }
     @Override
     public void onTrimMemory(int level) {
@@ -331,6 +354,7 @@ public final class Home extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        leavingPanel = false;
         panels.updateControlEdge();
         refreshMode();
         SettingsHub.applyNavigation(this);
@@ -354,6 +378,15 @@ public final class Home extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        boolean edge = edgeRequested != 0 && SystemClock.uptimeMillis() - edgeRequested < 2000
+            && (getPackageName() + ".EDGE").equals(intent.getAction());
+        edgeRequested = 0;
+        if (edge && prefs.getBoolean("cc_enabled", false) && prefs.getBoolean("cc_overlay", false)
+                && Settings.canDrawOverlays(this) && guard.km != null && !guard.km.isKeyguardLocked()) {
+            guard.cancelPending();
+            showControls(() -> moveTaskToBack(true));
+            return;
+        }
         guard.cancelPending();
         if (popup != null && popup.isShowing())
             popup.dismiss();
@@ -371,6 +404,7 @@ public final class Home extends Activity {
     }
     @Override
     protected void onDestroy() {
+        edgeWindow.hide();
         controlActions.stop();
         guard.cancelPending();
         panels.reset();
@@ -588,7 +622,9 @@ public final class Home extends Activity {
             });
             return;
         }
-        if (popup != null && !apps.isEmpty())
+        // Returning from Android's special-access screens can trigger a
+        // package refresh. The permissions sheet has no catalog rows.
+        if (popup != null && popup != controlSetup && !apps.isEmpty())
             popup.dismiss();
         Set<String> previous = prefs.getStringSet("known", Collections.emptySet());
         HashSet<String> known = new HashSet<>();
@@ -603,6 +639,13 @@ public final class Home extends Activity {
         homeOrder = order;
         homeOrder.restore(this, previous);
         loaded("arranged", launchNs);
+        if (firstGuide) {
+            firstGuide = false;
+            surface.postOnAnimation(() -> {
+                if (active && popup == null && !isFinishing() && !isDestroyed())
+                    Welcome.show(this);
+            });
+        }
         ArrayList<Bitmap> front = new ArrayList<>(24);
         for (Item app : items) {
             if (front.size() >= 24)
@@ -735,8 +778,11 @@ public final class Home extends Activity {
             android.util.Log.d("GlassyLoad", "launch mode=" + mode + " bounds=" + bounds.toShortString());
         ActivityOptions options;
         switch (mode) {
-            case 1: // LAUNCH_REVEAL
-                options = ActivityOptions.makeClipRevealAnimation(tile, box[4], box[5], bounds.width(), bounds.height());
+            case 1: // LAUNCH_ZOOM
+                // Scale the incoming task itself from the icon. A clip reveal
+                // only uncovers it and can look like a lateral wipe on One UI.
+                options = ActivityOptions.makeScaleUpAnimation(tile, box[4], box[5],
+                    bounds.width(), bounds.height());
                 break;
             case 2: // LAUNCH_INSTANT
                 options = ActivityOptions.makeCustomAnimation(this, 0, 0);
@@ -755,22 +801,29 @@ public final class Home extends Activity {
                 intent.setSourceBounds(origin.bounds);
             startActivity(intent, origin == null ? null : origin.options);
         } catch (ActivityNotFoundException | SecurityException e) {
+            leavingPanel = false;
             Toast.makeText(this, "No available app for this action", Toast.LENGTH_SHORT).show();
         }
     }
     boolean visible(Item app) {
         return !concealed.contains(app.key);
     }
+    private boolean leavingPanel;
     void launchFrom(Item item, View tile) {
         Launch origin = capture(tile);
-        close();
+        // Leave Library/Search underneath an opening task until the screen
+        // is actually hidden. Dismissing it on tap flashes Home for a frame.
+        leavingPanel = origin != null && popup == null && panels.overlayVisible()
+            && !item.folder() && visible(item) && !guard.requires(item)
+            && !getPackageName().equals(item.component.getPackageName());
+        if (!leavingPanel) close();
         launch(item, origin);
     }
     void launch(Item it, Launch icon) {
         if (!visible(it))
             return;
         if (!it.folder() && guard.requires(it)) {
-            guard.authenticate(() -> open(it, null));
+            guard.authenticate(() -> open(it, icon));
             return;
         }
         open(it, icon);
@@ -797,7 +850,7 @@ public final class Home extends Activity {
                     Calculator.show(this);
                     break;
                 case "Forecast":
-                    safe(new Intent(Intent.ACTION_VIEW, Uri.parse("https://weather.com/")));
+                    safe(new Intent(Intent.ACTION_VIEW, Uri.parse("https://weather.com/")), icon);
                     break;
                 case "Security":
                     guard.panel();
@@ -811,7 +864,10 @@ public final class Home extends Activity {
                     break;
                 }
                 case "Controls":
-                    controls();
+                    if (prefs.getBoolean("cc_setup_done", prefs.getBoolean("cc_enabled", false)))
+                        controls();
+                    else
+                        ControlSettings.setup(this);
                     break;
             }
         } else {

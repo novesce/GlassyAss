@@ -25,6 +25,9 @@ final class LibraryShelf extends ScrollView {
     private final LinearLayout stack;
     private final LibraryGlass lenses;
     private final int[] positions;
+    private final int cacheRows;
+    private final boolean cacheHome;
+    private boolean cached;
     private LinearLayout row;
     private int n;
     private TextView mode, hint;
@@ -33,7 +36,7 @@ final class LibraryShelf extends ScrollView {
     private EditText field;
     private FrameLayout body, root, bar;
     private View headerShade;
-    private boolean aligned;
+    private boolean aligned, blurHeader;
     private EdgeFrame overview, category;
     private GridView results;
     private boolean listing, closingCategory;
@@ -55,6 +58,10 @@ final class LibraryShelf extends ScrollView {
         span = grid[3];
         icon = grid[4];
         mini = grid[5];
+        int layers = h.reduced ? 0 : LibraryGlass.slideLayers(h.surface.getWidth(),
+            h.surface.getHeight(), span, side + h.dp(37));
+        cacheRows = layers & 0xffff;
+        cacheHome = (layers & 0x10000) != 0;
         lenses = new LibraryGlass(h, this, side);
         stack = lenses;
         stack.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -349,6 +356,17 @@ final class LibraryShelf extends ScrollView {
         return true;
     }
 
+    // Keep the moving refraction mesh live. Discard temporary layers at
+    // both endpoints, including a cancelled swipe or a direct panel reset.
+    void sliding(boolean moving) {
+        if (cached == moving) return;
+        cached = moving;
+        int layer = moving ? LAYER_TYPE_HARDWARE : LAYER_TYPE_NONE;
+        if (cacheHome) h.slots.setLayerType(layer, null);
+        for (int i = 0; i < Math.min(cacheRows, stack.getChildCount()); ++i)
+            stack.getChildAt(i).setLayerType(layer, null);
+    }
+
     void backdrop(boolean stationary, boolean changed) {
         if (changed)
             headerShade.invalidate();
@@ -362,14 +380,15 @@ final class LibraryShelf extends ScrollView {
     // screen coordinates, independent of the field width and both scrollers.
     private void addHeaderShade(int fieldBottom) {
         int height = fieldBottom + h.dp(120) - h.dp(92);
+        blurHeader = h.prefs.getBoolean("blur", true);
         headerShade = new View(h) {
             final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
-            final boolean blur = h.prefs.getBoolean("blur", true);
+
             Bitmap sample;
 
             @Override
             protected void onDraw(Canvas canvas) {
-                Bitmap source = blur ? h.surface.softened : null;
+                Bitmap source = blurHeader ? h.surface.softened : null;
                 if (source != null && source.isRecycled())
                     source = null;
                 if (source != sample || paint.getShader() == null) {
@@ -689,7 +708,11 @@ final class LibraryShelf extends ScrollView {
             // The opaque part of the search header repeats the same dimmed
             // wallpaper as the backdrop. Skip both it and the rows behind
             // it, keeping the fade below the bar and the bar itself intact.
-            if (panel != null || !aligned || child == bar)
+            // During a slide the header itself must move. Its fully opaque
+            // strip still covers the rows underneath inside the alpha group.
+            Bitmap soft = h.surface.softened;
+            if (panel != null || child == bar || (!aligned &&
+                    (child == headerShade || soft == null || soft.hasAlpha() || !blurHeader)))
                 return super.drawChild(c, child, time);
             int save = c.save();
             c.clipRect(0, bar.getBottom(), getWidth(), getHeight());
@@ -832,6 +855,7 @@ final class LibraryShelf extends ScrollView {
 
     @Override
     protected void onDetachedFromWindow() {
+        sliding(false);
         lenses.detach();
         if (searchAnimation != null)
             searchAnimation.cancel();

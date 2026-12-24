@@ -8,6 +8,7 @@
     <uses-feature android:name="android.hardware.camera.flash" android:required="false"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.READ_SYNC_SETTINGS"/>
@@ -27,6 +28,18 @@
     <application android:label="GlassyAss" android:theme="@style/Home"
         android:allowBackup="false" android:hardwareAccelerated="true"
         android:icon="@drawable/launcher" android:extractNativeLibs="false">
+        <!-- Only used for access to active media sessions. Do not subscribe
+             to notification content on platforms supporting type filters. -->
+        <service android:name=".ControlMusic" android:exported="false"
+            android:label="GlassyAss music controls"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+            <meta-data android:name="android.service.notification.default_filter_types" android:value=""/>
+            <meta-data android:name="android.service.notification.disabled_filter_types"
+                android:value="conversations|alerting|ongoing|silent"/>
+        </service>
         <activity android:name=".Home" android:launchMode="singleTask"
             android:stateNotNeeded="true" android:exported="true"
             android:windowSoftInputMode="adjustResize">

@@ -10,6 +10,10 @@ for confirmation. Choose your previous Home app in Android settings to switch ba
 
 ## Using the launcher
 
+- A fresh install opens a five-page beginner’s guide. Swipe through the
+  previews or choose **Skip**. Replay it from **Settings → Beginner’s Guide**.
+  Upgrading keeps your layout and goes straight to Home.
+
 - Swipe down or tap **Search** above the dock. The capsule shows dots while
   paging and returns to Search after about two seconds. A vertical swipe up
   from Home has no default action. Swipe right from the first page for
@@ -18,7 +22,7 @@ for confirmation. Choose your previous Home app in Android settings to switch ba
   alphabetical list. Tap the small preview icons to open a group.
   On supported devices the **Scan QR code** button opens the installed
   scanner. GlassyAss does not need camera access.
-- Tapping an app asks Android to expand its window from the icon. Home,
+- Tapping an app asks Android to scale its window from the icon. Home,
   the dock, folders, App Library and search all use the bounds recorded
   before the originating view closes. **App Animations** controls the
   request. **Reduce motion** disables it. Android decides how to show
@@ -68,24 +72,34 @@ for confirmation. Choose your previous Home app in Android settings to switch ba
 
 ## Control Center
 
-Tap the Control Center icon on Home. Swipe vertically between the controls,
-music and connectivity pages, or use the three icons on the right. Long-press
-the brightness or volume slider to enlarge it. The media buttons send Android
-media keys. Playback status comes from Android audio activity. The launcher
-does not read notifications or other apps’ song metadata.
+Tap the **Control Center** icon for setup, or open **Home Settings →
+Control Center → Permissions**. On first use, choose **Done** to enable the
+Home edge. You can decline every special permission and still use it. The
+settings page also offers a preview, background, screen recorder and shortcut
+editor. Drag a shortcut to swap it, tap minus to remove it, and save with
+the check mark. All 12 slots respect hidden apps and App Lock.
 
-Open **Home Settings → Functions → Control Center** to preview the panel,
-choose a background, select a screen recorder app or edit shortcuts. The plus
-on the panel also opens the editor. Drag to swap shortcuts, tap a minus to
-remove one, and save with the check mark. There are 12 slots. A shortcut
-still respects the launcher's hidden apps and App Lock.
+Swipe inward from the top right of Home by default. **Position** changes
+the edge, color, dimensions, opacity and vertical position. **Hide Edge**
+hides the indicator without disabling the gesture. Turn **Enable Feature**
+off to remove the handle on Home and over other apps.
 
-Turn on **Enable Feature** for an inward swipe on Home. It starts at the top
-right by default. **Position** changes the edge, color, dimensions, opacity
-and vertical position. **Hide Edge** hides the indicator without disabling
-the gesture. Android owns the system bars. The launcher has no overlay service
-and cannot intercept a swipe inside another app.
+Swipe vertically between the controls, music and connectivity pages, or use
+the three icons on the right. Hold brightness or volume to enlarge it.
+The media controls send Android media keys by default.
 
+- **Display over other apps** adds a small, touchable edge while Home is in
+  the background. The handle takes touches that start in its area. Android
+  can hide it on protected screens or stop the launcher process. Return Home
+  to restore it. No always-running foreground service is required.
+- **Unrestricted battery use** opens Android’s power settings. Leave
+  optimization enabled unless the background handle keeps disappearing.
+  Some phones also expose an auto-start settings link.
+- **Notification access** is optional and grants broad system access.
+  GlassyAss uses it for active media sessions while the panel is visible.
+  It can display the current song, artist and progress when the player shares
+  them. It does not inspect or save notifications. You can revoke access
+  from Android settings.
 - The flashlight requests camera permission on first use. It uses torch mode.
 - Brightness is local to the panel by default. Android's optional **Modify
   system settings** access enables system brightness, timeout and rotation
@@ -192,6 +206,8 @@ microsecond durations and hit counts. No app names or icons are logged.
 Query, metadata, front and icons measure time from scan start. Scene and Home
 markers measure from Activity creation. Panel markers measure from opening.
 The launch marker records the requested animation mode and icon rectangle.
+Mode 1 requests an Android scale-up, mode 2 requests no transition. Android
+and device manufacturers have final control of cross-task animations.
 Drawing a view precedes display presentation. Restore the log level with
 `adb shell setprop log.tag.GlassyLoad INFO`.
 

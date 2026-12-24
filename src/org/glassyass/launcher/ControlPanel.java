@@ -35,6 +35,8 @@ final class ControlPanel {
 
     private final Home h;
     private final AudioManager audio;
+    private final ControlMusic.Player music;
+    private final ArrayList<Runnable> musicRefresh = new ArrayList<>();
     private final TileArt art;
     private final ArrayList<Runnable> refresh = new ArrayList<>();
     private final ArrayList<Meter> meters = new ArrayList<>();
@@ -58,8 +60,32 @@ final class ControlPanel {
     ControlPanel(Home home) {
         h = home;
         audio = h.getSystemService(AudioManager.class);
+        music = new ControlMusic.Player(h);
         boolean dark = h.night;
         art = ControlBackground.blurred(h) && h.glass.controls() ? new TileArt(h.density, dark, h.glass.launcher()) : null;
+    }
+
+    // The guide owns input. Reuse the real layout without opening a
+    // second dialog, starting the media listener, or scheduling the clock.
+    View preview() {
+        h.controlBackground.prepare(h);
+        root = new FrameLayout(h) {
+            @Override protected void dispatchDraw(Canvas c) {
+                ControlBackground.paint(h, c, getWidth(), getHeight());
+                super.dispatchDraw(c);
+            }
+            @Override protected void onMeasure(int ws, int hs) {
+                int w = MeasureSpec.getSize(ws), ht = MeasureSpec.getSize(hs);
+                if (w > 0 && ht > 0 && (w != width || ht != height)) populate(w, ht);
+                super.onMeasure(ws, hs);
+            }
+            @Override public boolean dispatchTouchEvent(MotionEvent e) { return false; }
+        };
+        root.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        h.controlBackground.attach(root);
+        return root;
     }
 
     void show() {
@@ -79,6 +105,18 @@ final class ControlPanel {
         w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
         root = new FrameLayout(h) {
+            @Override public void onWindowFocusChanged(boolean focus) {
+                super.onWindowFocusChanged(focus);
+                musicVisible(focus && isShown() && getWindowVisibility() == VISIBLE);
+            }
+            @Override public void onVisibilityAggregated(boolean visible) {
+                super.onVisibilityAggregated(visible);
+                musicVisible(visible && hasWindowFocus());
+            }
+            @Override protected void onDetachedFromWindow() {
+                musicVisible(false);
+                super.onDetachedFromWindow();
+            }
             @Override protected void dispatchDraw(Canvas c) {
                 ControlBackground.paint(h, c, getWidth(), getHeight());
                 super.dispatchDraw(c);
@@ -118,6 +156,7 @@ final class ControlPanel {
         root.removeAllViews();
         meters.clear();
         refresh.clear();
+        musicRefresh.clear();
         expanded = null;
         musicVolume = null;
         Configuration cfg = h.getResources().getConfiguration();
@@ -139,7 +178,7 @@ final class ControlPanel {
             scroll.addView(grid,bounds.get(0),-1);
             pager.pages[0].addView(scroll,-1,-1);
         } else pager.pages[0].addView(grid,-1,-1);
-        slot(root, status(), STATUS);
+        if (dialog != null) slot(root, status(), STATUS);
         View add = icon("plus",base*6/100);
         bind(add,"Edit controls",glass(100), h::editControls);
         slot(pager.pages[0],add,EDIT);
@@ -162,16 +201,29 @@ final class ControlPanel {
         for (int i=0;i<6;i++) radios[i] = ControlActions.active(h,RADIOS[i]);
         locked = ControlActions.active(h,"rotation");
         silent = ControlActions.active(h,"silent");
-        playing = audio != null && audio.isMusicActive();
+        music.checkAccess();
+        updateMusic();
         BatteryManager manager = h.getSystemService(BatteryManager.class);
         battery = manager == null ? -1 : manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
         for (Runnable task : refresh) task.run();
         for (Meter meter : meters) meter.read();
         if (musicVolume != null && !musicVolume.isPressed()) musicVolume.setProgress(volume());
     }
+    private void musicVisible(boolean visible) {
+        if (visible) music.start();
+        else music.stop();
+        updateMusic();
+    }
+    private void updateMusic() {
+        playing = music.hasState() ? music.playing() : audio != null && audio.isMusicActive();
+        for (Runnable task : musicRefresh) task.run();
+    }
     private void run(String id) {
+        run(id, null);
+    }
+    private void run(String id, View source) {
         // The action handles dismissal after haptics and app visibility checks.
-        ControlActions.run(h,id);
+        ControlActions.run(h,id,source);
         if (dialog.isShowing()) update();
     }
     private int volume() {
@@ -183,7 +235,7 @@ final class ControlPanel {
         catch (SecurityException e) { run("sound"); }
     }
     private void key(int code) {
-        if (audio == null) return;
+        if (music.key(code) || audio == null) return;
         try {
             audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,code));
             audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,code));
@@ -231,7 +283,7 @@ final class ControlPanel {
     private ImageView button(String id, String name) {
         ImageView v = icon(id,small);
         pad(v,base/20);
-        bind(v,name,glass(100),() -> run(id));
+        bind(v,name,glass(100),() -> run(id,v));
         refresh.add(() -> {
             boolean active = id.equals("rotation") ? locked : id.equals("silent") ? silent : ControlActions.active(h,id);
             if (id.equals("battery")) glyph(v).setLevel(Math.max(0,battery));
@@ -239,7 +291,7 @@ final class ControlPanel {
             v.setSelected(active);
             glyph(v).ink(!active ? Color.WHITE : id.equals("rotation") ? 0xffec6b69 :
                 id.equals("silent") ? 0xff685cdc : 0xff1878fe);
-            bind(v,name,active ? h.rounded(0xc3ffffff,100) : glass(100),() -> run(id));
+            bind(v,name,active ? h.rounded(0xc3ffffff,100) : glass(100),() -> run(id,v));
         });
         return v;
     }
@@ -252,7 +304,7 @@ final class ControlPanel {
                 tile.item = app;
                 pad(cell,base*24/1000);
                 cell.addView(tile,-1,-1);
-                bind(cell,app.name,glass(100),() -> run(id));
+                bind(cell,app.name,glass(100),() -> run(id,tile));
                 return cell;
             }
         }
@@ -416,18 +468,25 @@ final class ControlPanel {
             ImageView v=icon(ids[i],large?base*8/100:base*6/100);
             bind(v,i==0?"Previous":i==1?"Play":"Next",h.rounded(0,100),() -> key(code));
             if(!large) v.setOnLongClickListener(t -> { pager.go(1); return true; });
-            if(i==1) refresh.add(() -> {
+            if(i==1) musicRefresh.add(() -> {
                 glyph(v).symbol(playing?"pause":"play"); v.setContentDescription(playing?"Pause":"Play");
             });
             keys.addView(v,new LinearLayout.LayoutParams(0,-1,1));
         }
         return keys;
     }
+    private String trackName() {
+        return music.title != null ? music.title : playing ? "Playing" : "Not Playing";
+    }
+    private static void showText(TextView view, String value) {
+        if (!value.contentEquals(view.getText())) view.setText(value);
+    }
     private View player() {
         FrameLayout box=new FrameLayout(h);
         box.setBackground(glass(28));
         TextView label=text("Not Playing",3.5f);
-        refresh.add(() -> label.setText(playing?"Playing":"Not Playing"));
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        musicRefresh.add(() -> showText(label,trackName()));
         put(box,label,0,base*12/100,big,base*6/100);
         put(box,keys(false),0,big-gap-base*14/100,big,base*14/100);
         box.setContentDescription("Now Playing");
@@ -446,24 +505,38 @@ final class ControlPanel {
         art.setBackground(h.rounded(0x66000000,28));
         glyph(art).ink(0x80ffffff);
         card.addView(art,d,d);
-        TextView app=text(h.getApplicationInfo().loadLabel(h.getPackageManager()).toString(),3);
+        String launcher=h.getApplicationInfo().loadLabel(h.getPackageManager()).toString();
+        TextView app=text(launcher,3);
+        app.setEllipsize(android.text.TextUtils.TruncateAt.END);
         app.setTextColor(0xb3ffffff);
         card.addView(app,-2,base/12);
         TextView track=text("",4.2f);
-        refresh.add(() -> track.setText(playing?"Playing":"Not Playing"));
+        track.setEllipsize(android.text.TextUtils.TruncateAt.END);
         card.addView(track,-2,base/15);
         View progress=new View(h);
         progress.setBackground(h.rounded(0x60ffffff,6));
+        ClipDrawable fill=new ClipDrawable(h.rounded(Color.WHITE,6),Gravity.LEFT,ClipDrawable.HORIZONTAL);
+        progress.setForeground(fill);
         LinearLayout.LayoutParams line=new LinearLayout.LayoutParams(-1,Math.max(1,h.dp(4)));
         line.topMargin=gap;
         card.addView(progress,line);
         LinearLayout times=new LinearLayout(h);
-        times.addView(text("0:00",2.6f),-2,-2);
+        TextView elapsed=text("0:00",2.6f), remaining=text("-0:00",2.6f);
+        times.addView(elapsed,-2,-2);
         times.addView(new Space(h),new LinearLayout.LayoutParams(0,1,1));
-        times.addView(text("-0:00",2.6f),-2,-2);
+        times.addView(remaining,-2,-2);
         card.addView(times,-1,gap);
-        // AudioManager exposes transport and playback state, not track position.
-        refresh.add(() -> times.setVisibility(playing ? View.INVISIBLE : View.VISIBLE));
+        musicRefresh.add(() -> {
+            showText(app,music.artist != null ? music.artist : music.title == null ? launcher : "");
+            showText(track,trackName());
+            long ms=music.position(), total=music.duration;
+            boolean timed=ms>=0 && total>0;
+            fill.setLevel(timed ? (int)(10000.0*ms/total) : 0);
+            times.setVisibility(ms<0 && playing ? View.INVISIBLE : View.VISIBLE);
+            showText(elapsed,ms<0 ? "0:00" : android.text.format.DateUtils.formatElapsedTime(ms/1000));
+            showText(remaining,timed ? "-"+android.text.format.DateUtils.formatElapsedTime((total-ms)/1000)
+                : ms<0 ? "-0:00" : "");
+        });
         card.addView(keys(true),-1,base/5);
         LinearLayout volume=new LinearLayout(h);
         volume.setGravity(Gravity.CENTER_VERTICAL);

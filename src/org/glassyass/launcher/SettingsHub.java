@@ -533,7 +533,7 @@ final class SettingsHub {
         s.setSwitchMinWidth(dp(60));
         return s;
     }
-    private boolean isDefaultHome() {
+    boolean isDefaultHome() {
         if (Build.VERSION.SDK_INT >= 29) {
             RoleManager roles = h.getSystemService(RoleManager.class);
             if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME))
@@ -583,6 +583,7 @@ final class SettingsHub {
         if (!isDefaultHome())
             defaultPrompt();
         section("General");
+        item("Beginner’s Guide", "icon_logo_rounded", () -> Welcome.show(h));
         item("Select Default Launcher", "ic_set_default", h::chooseDefault);
         item("General", "ic_settings_icon", this::general);
         if (h.art.local)

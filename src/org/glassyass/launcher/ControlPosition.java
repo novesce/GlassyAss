@@ -6,37 +6,39 @@ import android.graphics.*;
 import android.view.*;
 import android.widget.*;
 
-// Home owns the edge. No global overlay, accessibility service or interception
-// of touches inside other apps. Recompute only on insets, size or option changes.
+// Home and the optional overlay each keep geometry for their own safe frame.
 final class ControlPosition {
     private static native int bounds(int[] out, int w, int h, int side, int thickness,
-            int length, int offset, int dp, int opacity);
+            int length, int offset, int dp, int opacity, int overlayDepth);
+    static native int direction(int side, float dx, float dy, int slop);
     private final Home h;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final int[] box = new int[7];
+    private final int[] box = new int[9]; // EDGE_SIZE in control_edge.h
     private final Rect hit = new Rect();
     private int side;
     ControlPosition(Home home) { h = home; }
 
     void update() {
         Surface s = h.surface;
-        int w = s.getWidth() - s.left - s.right, height = s.getHeight() - s.top - s.bottom;
-        if (w <= 0 || height <= 0 || !h.prefs.getBoolean("cc_enabled", false)) {
+        update(s.left, s.top, s.getWidth() - s.left - s.right, s.getHeight() - s.top - s.bottom, 0);
+    }
+    Rect update(int left, int top, int w, int height, int overlayDepth) {
+        side = h.prefs.getInt("cc_side", 1);
+        if (w <= 0 || height <= 0 || side < 1 || side > 4 || !h.prefs.getBoolean("cc_enabled", false)) {
             hit.setEmpty();
             side = 0;
-            return;
+            return hit;
         }
-        side = h.prefs.getInt("cc_side", 1);
         int alpha = bounds(box, w, height, side, h.prefs.getInt("cc_width", -1),
             h.prefs.getInt("cc_length", -1), h.prefs.getInt("cc_offset", 20),
-            h.dp(7), h.prefs.getInt("cc_opacity", 31));
-        box[0] += s.left;
-        box[1] += s.top;
-        int x = side == 4 ? s.left + w - box[4] : box[0];
-        int y = side == 2 ? s.top + height - box[5] : box[1];
+            h.dp(7), h.prefs.getInt("cc_opacity", 31), overlayDepth);
+        box[0] += left;
+        box[1] += top;
+        int x = left + box[7], y = top + box[8];
         hit.set(x, y, x + box[4], y + box[5]);
         paint.setColor(h.prefs.getInt("cc_tint", 0xff000000));
         paint.setAlpha(h.prefs.getBoolean("cc_hide", true) ? 0 : alpha);
+        return hit;
     }
     int hit(float x, float y) { return hit.contains((int)x, (int)y) ? side : 0; }
     void draw(Canvas c) {

@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "cards.h"
+#include "power.h"
 #include "launcher_glass.h"
 #include <jni.h>
 #include <stddef.h>
 
 #define API(f) Java_org_glassyass_launcher_LibraryGlass_##f
+
+JNIEXPORT jint JNICALL API(slideLayers)(JNIEnv *env, jclass cls, jint w, jint h, jint span, jint pitch) {
+    (void)env;
+    (void)cls;
+    return slide_layers(current_budget(), w, h, span, pitch);
+}
 
 static struct card_mesh *state(JNIEnv *env, jobject buffer) {
     if (!buffer || (*env)->GetDirectBufferCapacity(env, buffer) != sizeof(struct card_mesh))

@@ -16,6 +16,20 @@ static inline struct work_budget work_budget(unsigned flags) {
     return (struct work_budget){spare, flags ? 0 : 4u << 20, !flags};
 }
 
+// Reuse the stationary rows during shelf slides. Budget two independent
+// RGBA targets (Home and the first screenful of icons) up to 6 MiB each.
+// Never cache the moving optics. The high bit above the row count is Home.
+enum { CACHE_HOME = 1 << 16, LAYER_PIXELS = (6 << 20) / 4 };
+static inline int slide_layers(struct work_budget budget, int w, int h, int span, int pitch) {
+    if (!budget.parallel || w < 1 || h < 1 || span < 1 || pitch < 1)
+        return 0;
+    int rows = 1 + (h - 1) / pitch;
+    int available = LAYER_PIXELS / span / pitch;
+    if (rows > available) rows = available;
+    if (rows >= CACHE_HOME) rows = CACHE_HOME - 1;
+    return rows | (w <= LAYER_PIXELS / h ? CACHE_HOME : 0);
+}
+
 #ifdef __ANDROID__
 #include <stdatomic.h>
 extern atomic_uint render_flags;

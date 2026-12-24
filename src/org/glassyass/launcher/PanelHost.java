@@ -198,8 +198,10 @@ final class PanelHost extends FrameLayout {
         boolean sampled = blur && h.surface.softened != null;
         boolean covered = sampled && value == 1;
         h.slots.setAlpha(sampled && !covered ? 1 : frame.get(HOME_ALPHA));
-        if (shelf != null)
+        if (shelf != null) {
+            shelf.sliding(value > 0 && value < 1);
             shelf.backdrop(covered && frame.get(PROGRESS) == 1, changed);
+        }
         if (covered != obscured) {
             obscured = covered;
             invalidate();
@@ -275,6 +277,16 @@ final class PanelHost extends FrameLayout {
             }
         });
         animation.start();
+    }
+    // Show the real shelf or search page behind the guide. Keep the
+    // keyboard closed and never change the saved page or Home order.
+    void preview(int type) {
+        reset();
+        if (type == 0) return;
+        if (step(DIRECT, 0, 0, 0, type, false) != SETTLE) return;
+        mount(type);
+        searchShown = true;
+        finish(true);
     }
     void open(int type) {
         if (kind == type && panel != null) {

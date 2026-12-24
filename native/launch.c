@@ -43,7 +43,7 @@ struct launch_plan launch_plan(const struct command *scene, int count, int slot,
     } else if (count || slot != NONE)
         return p;
     // A regular Android source is the icon View itself, excluding any label.
-    return (struct launch_plan){p.mode == LAUNCH_INSTANT ? LAUNCH_INSTANT : LAUNCH_REVEAL,
+    return (struct launch_plan){p.mode == LAUNCH_INSTANT ? LAUNCH_INSTANT : LAUNCH_ZOOM,
                                 screen_x + l, screen_y + t, screen_x + r, screen_y + b, l, t};
 }
 
