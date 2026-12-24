@@ -89,6 +89,8 @@ final class PanelHost extends FrameLayout {
         // Once the opaque panel backdrop covers Home, omit the full-size
         // wallpaper beneath it. Re-record both lists if a bake finishes.
         obscured = panel != null && blur && h.surface.softened != null && backdrop.getAlpha() == 1;
+        if (shelf != null)
+            shelf.backdrop(obscured && progress == 1, true);
         backdrop.invalidate();
         invalidate();
     }
@@ -176,6 +178,8 @@ final class PanelHost extends FrameLayout {
         h.slots.setAlpha(1 - value);
         backdrop.setAlpha(closing ? 1 - tintOut.getInterpolation(1 - value) : tintIn.getInterpolation(value));
         boolean covered = blur && h.surface.softened != null && backdrop.getAlpha() == 1;
+        if (shelf != null)
+            shelf.backdrop(covered && value == 1, false);
         if (covered != obscured) {
             obscured = covered;
             invalidate();

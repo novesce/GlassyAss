@@ -30,6 +30,8 @@ final class LibraryShelf extends ScrollView {
     private ValueAnimator searchAnimation, categoryAnimation;
     private EditText field;
     private FrameLayout body, root, bar;
+    private View headerShade;
+    private boolean aligned;
     private EdgeFrame overview, category;
     private GridView results;
     private boolean listing, closingCategory;
@@ -380,11 +382,20 @@ final class LibraryShelf extends ScrollView {
         return true;
     }
 
+    void backdrop(boolean stationary, boolean changed) {
+        if (changed)
+            headerShade.invalidate();
+        if (stationary != aligned) {
+            aligned = stationary;
+            overview.invalidate();
+        }
+    }
+
     // The parent already reserves the system inset. Keep the gradient in
     // screen coordinates, independent of the field width and both scrollers.
     private void addHeaderShade(int fieldBottom) {
         int height = fieldBottom + h.dp(120) - h.dp(92);
-        View shade = new View(h) {
+        headerShade = new View(h) {
             final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
             final boolean blur = h.prefs.getBoolean("blur", true);
             Bitmap sample;
@@ -421,8 +432,8 @@ final class LibraryShelf extends ScrollView {
                 return e.getY() < fieldBottom;
             }
         };
-        shade.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        overview.addView(shade, -1, height);
+        headerShade.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        overview.addView(headerShade, -1, height);
     }
 
     void attach(LinearLayout box, EditText input, FrameLayout results, Home.Library list, GridView grid) {
@@ -691,6 +702,20 @@ final class LibraryShelf extends ScrollView {
         EdgeFrame(ListView panel) {
             super(LibraryShelf.this.h);
             this.panel = panel;
+        }
+
+        @Override
+        protected boolean drawChild(Canvas c, View child, long time) {
+            // The opaque part of the search header repeats the same dimmed
+            // wallpaper as the backdrop. Skip both it and the rows behind
+            // it, keeping the fade below the bar and the bar itself intact.
+            if (panel != null || !aligned || child == bar)
+                return super.drawChild(c, child, time);
+            int save = c.save();
+            c.clipRect(0, bar.getBottom(), getWidth(), getHeight());
+            boolean more = super.drawChild(c, child, time);
+            c.restoreToCount(save);
+            return more;
         }
 
         @Override
