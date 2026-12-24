@@ -40,7 +40,7 @@ build/test-scratch
 build/test-scene-cache
 "$cc" "${flags[@]}" native/{dialplan,widgets}.c tests/dialplan.c -lm -o build/test-dialplan
 build/test-dialplan
-for suite in desk memoryplan sections prefsmodel control_edge control_settings control_layout control_edit cards find toggle panels search folder widgets icon_cache; do
+for suite in desk memoryplan sections prefsmodel control_edge control_settings control_layout control_edit cards find toggle panels search folder widgets icon_cache mini; do
     "$cc" "${flags[@]}" "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
     "build/test-$suite"
 done

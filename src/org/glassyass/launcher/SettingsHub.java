@@ -10,6 +10,7 @@ import android.app.TimePickerDialog;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -50,7 +51,7 @@ final class SettingsHub {
     static boolean isDark(Home h) {
         return readMode(h, null);
     }
-    private static boolean readMode(Home h, int[] theme) {
+    static boolean readMode(Home h, int[] theme) {
         int mode = h.prefs.getInt("settingsMode", INITIAL);
         int now = 0, light = LIGHT_START, night = DARK_START;
         if (mode == AUTO) {
@@ -91,7 +92,7 @@ final class SettingsHub {
     private void open(String name, boolean root, Runnable backAction) {
         h.close();
         preparePage();
-        Dialog dialog = new Dialog(h, android.R.style.Theme_Material_NoActionBar);
+        Dialog dialog = new Dialog(h.owner(), android.R.style.Theme_Material_NoActionBar);
         h.popup = dialog;
         Window w = dialog.getWindow();
         w.setBackgroundDrawable(new ColorDrawable(background));
@@ -315,7 +316,7 @@ final class SettingsHub {
         function(first, "Theme", "Style your screen", "ic_theme_pack", h.glass::panel);
         function(first, "Wallpaper", "Make screens uniquely yours", "ic_appearance", h::appearance);
         function(h.themed ? second : first, "Calculator", "Easy to use for daily math tasks",
-            "calculator_icon", () -> Calculator.show(h));
+            "calculator_icon", () -> h.safe(new Intent(h, Calculator.class)));
         if (h.themed)
             function(first, "Change App Icon", "Choose icons for your apps",
                 "ic_change_app_icon_settings", () -> choose(true));
@@ -489,12 +490,15 @@ final class SettingsHub {
                     return tile;
                 }
         }
-        TextView mark = text(label.substring(0, 1), side / 2, true);
-        mark.setGravity(Gravity.CENTER);
-        mark.setTextColor(Color.WHITE);
-        int[] colors = {0xff007aff, 0xff30b560, 0xffef8a17, 0xff6458cc, 0xffed445c};
-        mark.setBackground(h.rounded(colors[Math.floorMod(label.hashCode(), colors.length)], side * .23f));
-        return mark;
+        int edge = Math.min(dp(side),128);
+        Bitmap bitmap = Bitmap.createBitmap(edge,edge,Bitmap.Config.ARGB_8888);
+        if (!Mini.settingIcon(bitmap,id)) Mini.settingIcon(bitmap,"ic_settings_icon");
+        ImageView glyph = new ImageView(h);
+        glyph.setBackground(h.rounded(Color.WHITE,side*.23f));
+        glyph.setClipToOutline(true);
+        glyph.setImageBitmap(bitmap);
+        glyph.setScaleType(ImageView.ScaleType.FIT_XY);
+        return glyph;
     }
     private void item(String title, String icon, Runnable action) {
         boolean hero = "icon_logo_rounded".equals(icon);
@@ -547,24 +551,27 @@ final class SettingsHub {
         return styleSwitch(s);
     }
     private Switch styleSwitch(Switch s) {
-        s.setMinHeight(dp(44));
+        return styleSwitch(h,s,theme);
+    }
+    static Switch styleSwitch(Home h, Switch s, int[] theme) {
+        s.setMinHeight(h.dp(48));
         s.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
-        s.setTextColor(ink);
-        s.setPadding(dp(16), 0, dp(16), 0);
-        s.setSwitchPadding(dp(8));
+        s.setTextColor(theme[0]);
+        s.setPadding(h.dp(16), 0, h.dp(16), 0);
+        s.setSwitchPadding(h.dp(8));
         s.setSplitTrack(false);
         int[][] states = {{android.R.attr.state_checked}, {}};
         GradientDrawable track = h.rounded(Color.WHITE, 16);
-        track.setSize(dp(60), dp(26));
+        track.setSize(h.dp(60), h.dp(26));
         track.setColor(new ColorStateList(states, new int[] {
             theme[TRACK_ON], theme[TRACK_OFF]}));
         GradientDrawable thumb = h.rounded(Color.WHITE, 14);
-        thumb.setSize(dp(35), dp(22));
+        thumb.setSize(h.dp(35), h.dp(22));
         s.setTrackTintList(null);
         s.setThumbTintList(null);
         s.setTrackDrawable(track);
-        s.setThumbDrawable(new InsetDrawable(thumb, dp(2)));
-        s.setSwitchMinWidth(dp(60));
+        s.setThumbDrawable(new InsetDrawable(thumb, h.dp(2)));
+        s.setSwitchMinWidth(h.dp(60));
         return s;
     }
     boolean isDefaultHome() {
@@ -636,8 +643,8 @@ final class SettingsHub {
         item("Appearance", "ic_appearance", this::appearance);
         section("App Functions Settings");
         item("Search", "search", this::search);
-        item("Control Center", "ic_settings_icon", () -> ControlSettings.show(h));
-        item("App Lock", "ic_hidden_apps_settings", h.guard::panel);
+        item("Control Center", "ic_control_center", () -> ControlSettings.show(h));
+        item("App Lock", "ic_app_lock", h.guard::panel);
         item("Liquid Ass", "ic_appearance", h.glass::panel);
         section("Launcher");
         item(Updates.state(h).getInt("ready", 0) > 0 ? "Launcher updates · Ready" : "Launcher updates",
@@ -1060,7 +1067,7 @@ final class SettingsHub {
         row.addView(badge);
         block.addView(row, -1, -2);
         row.setOnClickListener(button -> {
-            TimePickerDialog picker = new TimePickerDialog(h, (v, hour, minute) -> {
+            TimePickerDialog picker = new TimePickerDialog(h.owner(), (v, hour, minute) -> {
                 int other = h.prefs.getInt(light ? "settingsDark" : "settingsLight",
                     light ? DARK_START : LIGHT_START);
                 int next = scheduleTime(hour, minute, other);
@@ -1178,7 +1185,7 @@ final class SettingsHub {
         };
         done.setOnClickListener(v -> {
             if (selected.needsConfirmation()) {
-                new android.app.AlertDialog.Builder(h, dark ? android.R.style.Theme_Material_Dialog_Alert
+                new android.app.AlertDialog.Builder(h.owner(), dark ? android.R.style.Theme_Material_Dialog_Alert
                     : android.R.style.Theme_Material_Light_Dialog_Alert)
                     .setTitle("Change Home Screen grid?")
                     .setMessage("Icons that no longer fit will move to the following pages.")

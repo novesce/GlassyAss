@@ -30,9 +30,9 @@ static void appearance(void) {
     assert(prefs_schedule(-1, 0, 5) == -1 && prefs_schedule(1, -1, 5) == -1);
     struct prefs_theme dark = prefs_theme(true), light = prefs_theme(false);
     assert(dark.manual_mode == 2 && light.manual_mode == 1);
-    assert(dark.ink == 0xfffbf9f9 && light.ink == 0xff000000);
-    assert(dark.background == 0xff0e0e0e && light.background == 0xfff2f2f7);
-    assert(dark.fill == 0xff202020 && light.fill == 0xffffffff);
+    assert(dark.ink == 0xffffffff && light.ink == 0xff000000);
+    assert(dark.background == 0xff000000 && light.background == 0xfff2f1f6);
+    assert(dark.fill == 0xff1c1c1e && light.fill == 0xffffffff);
     assert(dark.rule == 0x0dffffff && light.rule == 0x5c3c3c43);
     assert(dark.muted == 0xff8b8b8b && light.muted == dark.muted);
     assert(dark.fade == 0 && light.fade == 0x00ffffff);

@@ -22,6 +22,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
     private enum Page { SETUP, PICK, HOME, SELECT, SEARCH, SETTINGS }
     private final Guard guard;
     private final Home h;
+    private final Activity host;
     private final boolean dark;
     private final int bg, card, ink, secondary, line;
     private static final int MUTED = 0xff8b8b8b;
@@ -42,15 +43,17 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
                                         + "Notifications, Recents and other launchers are unaffected.";
 
     LockPanel(Guard g, boolean verified) {
-        super(g.h, android.R.style.Theme_Material_NoActionBar);
+        super(g.h.owner(), android.R.style.Theme_Material_NoActionBar);
         guard = g;
         h = g.h;
-        dark = h.night;
-        bg = dark ? 0xff0e0e0e : 0xfff2f2f7;
-        card = dark ? 0xff202020 : Color.WHITE;
-        ink = dark ? 0xfffbf9f9 : Color.BLACK;
-        secondary = dark ? 0xffc6c6c6 : 0xff434343;
-        line = dark ? 0x0dffffff : 0x0d000000;
+        host = h.owner();
+        int[] theme = new int[18];
+        dark = SettingsHub.readMode(h,theme);
+        ink = theme[0];
+        bg = theme[1];
+        card = theme[2];
+        secondary = theme[12];
+        line = theme[4];
         root = new FrameLayout(h);
         body = h.column();
         root.addView(body, -1, -1);
@@ -109,15 +112,15 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         super.onStop();
     }
     public void onActivityPaused(Activity a) {
-        if (a == h)
+        if (a == host)
             dismiss();
     }
     public void onActivityStopped(Activity a) {
-        if (a == h)
+        if (a == host)
             dismiss();
     }
     public void onActivityDestroyed(Activity a) {
-        if (a == h)
+        if (a == host)
             dismiss();
     }
     public void onActivityCreated(Activity a, Bundle b) {}

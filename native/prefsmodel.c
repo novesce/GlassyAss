@@ -22,9 +22,9 @@ int prefs_schedule(int hour, int minute, int other) {
 
 struct prefs_theme prefs_theme(bool dark) {
     return (struct prefs_theme){
-        .ink = dark ? 0xfffbf9f9 : 0xff000000,
-        .background = dark ? 0xff0e0e0e : 0xfff2f2f7,
-        .fill = dark ? 0xff202020 : 0xffffffff,
+        .ink = dark ? 0xffffffff : 0xff000000,
+        .background = dark ? 0xff000000 : 0xfff2f1f6,
+        .fill = dark ? 0xff1c1c1e : 0xffffffff,
         .muted = 0xff8b8b8b,
         .rule = dark ? 0x0dffffff : 0x5c3c3c43,
         .fade = dark ? 0 : 0x00ffffff,

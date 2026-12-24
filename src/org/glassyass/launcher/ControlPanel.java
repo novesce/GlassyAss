@@ -51,7 +51,7 @@ final class ControlPanel {
     private SeekBar musicVolume;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
-            if (!dialog.isShowing()) return;
+            if (!dialog.isShowing() || !root.isShown() || root.getWindowVisibility()!=View.VISIBLE) return;
             update();
             root.postDelayed(this, 1000);
         }
@@ -90,7 +90,7 @@ final class ControlPanel {
 
     void show() {
         h.close();
-        dialog = new Dialog(h, android.R.style.Theme_Material_NoActionBar) {
+        dialog = new Dialog(h.owner(), android.R.style.Theme_Material_NoActionBar) {
             @Override public void onBackPressed() {
                 if (expanded != null) collapse();
                 else if (landscape && pager != null && pager.selected() != 0) pager.go(0);
@@ -111,6 +111,8 @@ final class ControlPanel {
             }
             @Override public void onVisibilityAggregated(boolean visible) {
                 super.onVisibilityAggregated(visible);
+                removeCallbacks(tick);
+                if (visible) postDelayed(tick,1000);
                 musicVisible(visible && hasWindowFocus());
             }
             @Override protected void onDetachedFromWindow() {
@@ -145,7 +147,6 @@ final class ControlPanel {
         });
         dialog.show();
         w.setLayout(-1,-1);
-        root.postDelayed(tick, 1000);
     }
 
     private void populate(int w, int ht) {

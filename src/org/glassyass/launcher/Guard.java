@@ -61,7 +61,7 @@ final class Guard {
         pending = success;
         h.getApplication().registerActivityLifecycleCallbacks(returning);
         try {
-            h.startActivityForResult(prompt, request);
+            h.owner().startActivityForResult(prompt, request);
         } catch (ActivityNotFoundException | SecurityException e) {
             cancelPending();
             Toast.makeText(h, "Device unlock unavailable", Toast.LENGTH_SHORT).show();

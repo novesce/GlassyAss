@@ -6,7 +6,6 @@ import android.app.Dialog;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
-import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.*;
 import android.graphics.drawable.*;
@@ -41,7 +40,15 @@ public final class Gallery extends Activity {
     };
     private FrameLayout body;
     private GridView grid;
-    private TextView subtitle, access;
+    private TextView title, subtitle, access;
+    private Button libraryTab, albumsTab;
+    private LinearLayout tabs;
+    private static final int LIBRARY=0, COLLECTIONS=1, ALBUM=2, RESULTS=3;
+    private int mode, zoom, album;
+    private int[] buckets, groups;
+    private String query="";
+    private boolean selectedOnly;
+    private Photo[] library;
     private Viewer viewer;
     private Photo[] photos;
     private int first, tile, ink, muted, panel;
@@ -119,53 +126,137 @@ public final class Gallery extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        MiniTask.describe(this);
+        Mini.handleBack(this);
         if (state != null) {
             first = state.getInt("first");
+            mode=state.getInt("page");
+            zoom=state.getInt("zoom");
+            album=state.getInt("album");
+            query=state.getString("query","");
             reopen = state.getLong("photo", -1);
         }
         thread.start();
         worker = new Handler(thread.getLooper());
         tile = Math.min(384, dp(128));
-        Configuration config = getResources().getConfiguration();
-        boolean dark = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        ink = dark ? Color.WHITE : Color.BLACK;
-        muted = dark ? 0xffaaaab0 : 0xff66666b;
-        panel = dark ? 0xff252527 : 0xfff2f2f7;
-        getWindow().setBackgroundDrawable(new ColorDrawable(dark ? Color.BLACK : Color.WHITE));
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setPadding(dp(16), dp(10), dp(16), dp(14));
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.addView(arrow(false, panel, "Back", this::finish));
-        LinearLayout titles = new LinearLayout(this);
-        titles.setOrientation(LinearLayout.VERTICAL);
-        titles.setPadding(dp(14), 0, dp(6), 0);
-        TextView title = label("Gallery", 34, ink, true);
-        title.setGravity(Gravity.START);
-        title.setMaxLines(1);
-        title.setAutoSizeTextTypeUniformWithConfiguration(18, 34, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-        titles.addView(title, -1, -2);
-        subtitle = label("", 14, muted, false);
-        subtitle.setGravity(Gravity.START);
-        titles.addView(subtitle, -2, -2);
-        bar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
-        access = button("Access", panel, this::manageAccess);
-        access.setContentDescription("Manage photo access");
-        bar.addView(access);
-        page.addView(bar, -1, -2);
+        ink = Color.WHITE;
+        muted = 0xffaeaeb2;
+        panel = 0xff1c1c1e;
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+        FrameLayout page = new FrameLayout(this);
         body = new FrameLayout(this);
         page.addView(body, -1, -1);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setPadding(dp(14), dp(6), dp(14), dp(16));
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] {0xcb000000, 0x91000000, 0x00000000}));
+        LinearLayout titles = Mini.column(this);
+        title = label("Library", 34, ink, true);
+        title.setGravity(Gravity.START);
+        title.setMaxLines(1);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setAutoSizeTextTypeUniformWithConfiguration(18, 34, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        titles.addView(title, -1, -2);
+        subtitle = label("", 14, 0xffeeeeef, false);
+        subtitle.setGravity(Gravity.START);
+        subtitle.setSingleLine(true);
+        titles.addView(subtitle, -1, -2);
+        bar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+        access = button("•••", GLASS, this::options);
+        access.setContentDescription("Library options");
+        access.setPadding(0,0,0,0);
+        bar.addView(access,dp(46),dp(46));
+        bar.addView(new Space(this),dp(8),1);
+        bar.addView(arrow(false, GLASS, "Back", this::onBackPressed),dp(46),dp(46));
+        page.addView(bar,-1,-2);
+
+        tabs = new LinearLayout(this);
+        tabs.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout pair = new LinearLayout(this);
+        pair.setBackground(rounded(0xd627272a,32));
+        pair.setPadding(dp(4),dp(4),dp(4),dp(4));
+        libraryTab = button("Library", 0, () -> browse(LIBRARY));
+        albumsTab = button("Collections", 0, () -> browse(COLLECTIONS));
+        for (Button b : new Button[]{libraryTab,albumsTab}) {
+            b.setPadding(dp(11),0,dp(11),0);
+            b.setTextSize(15);
+            pair.addView(b,-2,dp(44));
+        }
+        tabs.addView(pair);
+        tabs.addView(new Space(this),dp(12),1);
+        ImageButton search = new ImageButton(this);
+        search.setContentDescription("Search photos");
+        search.setImageResource(R.drawable.search);
+        search.setBackground(rounded(GLASS,30));
+        search.setOnClickListener(v -> search());
+        tabs.addView(search,dp(52),dp(52));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin = dp(12);
+        page.addView(tabs,lp);
         grid = new GridView(this);
-        grid.setNumColumns(GridView.AUTO_FIT);
-        grid.setColumnWidth(dp(104));
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setHorizontalSpacing(dp(1));
         grid.setVerticalSpacing(dp(1));
+        grid.setClipToPadding(false);
         grid.setRecyclerListener(v -> ((Cell) v).clear());
         grid.setOnItemClickListener((parent, v, position, id) -> open(position));
+        grid.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (r-l != or-ol && r>l) columns(r-l);
+        });
         setContentView(page);
-        inset(getWindow(), page, !dark);
+        Mini.insets(getWindow(),page,false);
+    }
+
+    private void columns(int width) {
+        grid.setNumColumns(Mini.columns(width,getResources().getDisplayMetrics().density,zoom));
+    }
+
+    private void options() {
+        PopupMenu menu = new PopupMenu(this, access);
+        if (grid.getParent()!=null) {
+            for (int step : new int[]{1,-1})
+                menu.getMenu().add(step>0 ? "Zoom In" : "Zoom Out")
+                    .setEnabled(Math.abs(zoom+step)<=1).setOnMenuItemClickListener(it -> {
+                        int start = grid.getFirstVisiblePosition();
+                        zoom += step;
+                        columns(grid.getWidth());
+                        grid.setSelection(start);
+                        return true;
+                    });
+        }
+        menu.getMenu().add("Refresh").setOnMenuItemClickListener(it -> {refresh(); return true;});
+        menu.getMenu().add("Manage Photo Access").setOnMenuItemClickListener(it -> {manageAccess(); return true;});
+        menu.show();
+    }
+
+    private void search() {
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setHint("Filename or album");
+        field.setText(query);
+        field.selectAll();
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this,
+            android.app.AlertDialog.THEME_DEVICE_DEFAULT_DARK)
+            .setTitle("Search Photos").setView(field)
+            .setPositiveButton("Search",(d,which) -> {
+                query = field.getText().toString().trim();
+                if (library!=null) browse(query.isEmpty()?LIBRARY:RESULTS);
+            }).setNegativeButton("Cancel",null).create();
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        field.setOnEditorActionListener((v,id,event)->{
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            return true;
+        });
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dialog.show();
+        field.requestFocus();
+    }
+
+    @Override public void onBackPressed() {
+        if (mode == LIBRARY || library == null) finish();
+        else browse(mode==ALBUM ? COLLECTIONS : LIBRARY);
     }
 
     private void message(String title, String detail, String action, Runnable click) {
@@ -247,6 +338,10 @@ public final class Gallery extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         remember();
         state.putInt("first", first);
+        state.putInt("page", mode);
+        state.putInt("zoom", zoom);
+        state.putInt("album", album);
+        state.putString("query", query);
         state.putLong("photo", reopen);
         super.onSaveInstanceState(state);
     }
@@ -259,7 +354,10 @@ public final class Gallery extends Activity {
         worker.removeCallbacksAndMessages(null);
         main.removeCallbacksAndMessages(null);
         grid.setAdapter(null);
-        photos = null;
+        library = photos = null;
+        buckets = groups = null;
+        tabs.setVisibility(GONE);
+        title.setText("Library");
         thumbs.evictAll();
         body.removeAllViews();
     }
@@ -307,8 +405,12 @@ public final class Gallery extends Activity {
         CancellationSignal signal = session = new CancellationSignal();
         worker.post(() -> {
             Photo[] found = query(signal);
+            if (signal.isCanceled()) return;
+            int[] ids=new int[found==null?0:found.length];
+            for (int i=0;i<ids.length;i++) ids[i]=found[i].bucket;
+            int[] grouped=Mini.albums(ids,false,0);
             main.post(() -> {
-                if (!signal.isCanceled() && !isFinishing()) show(found, partial);
+                if (!signal.isCanceled() && !isFinishing()) show(found, partial, ids, grouped);
             });
         });
     }
@@ -318,17 +420,22 @@ public final class Gallery extends Activity {
 
     private static final class Photo {
         final long id, date;
-        final int rotation;
+        final int rotation, bucket;
+        final String folder, name;
         Photo(Cursor c) {
             id = c.getLong(0);
             rotation = c.getInt(1);
+            bucket=c.getInt(4);
+            folder=c.isNull(5) ? "Photos" : c.getString(5);
+            name=c.isNull(6) ? "" : c.getString(6);
             long taken = c.getLong(2);
             date = taken > 0 ? taken : c.getLong(3) * 1000L;
         }
     }
 
     private Photo[] query(CancellationSignal signal) {
-        String[] columns = {Media._ID, Media.ORIENTATION, Media.DATE_TAKEN, Media.DATE_ADDED};
+        String[] columns = {Media._ID, Media.ORIENTATION, Media.DATE_TAKEN, Media.DATE_ADDED,
+            Media.BUCKET_ID, Media.BUCKET_DISPLAY_NAME, Media.DISPLAY_NAME};
         try (Cursor c = getContentResolver().query(IMAGES, columns, null, null,
                 Media.DATE_ADDED + " DESC, " + Media._ID + " DESC", signal)) {
             if (c == null) return null;
@@ -343,9 +450,9 @@ public final class Gallery extends Activity {
         }
     }
 
-    private void show(Photo[] found, boolean partial) {
+    private void show(Photo[] found, boolean partial, int[] ids, int[] grouped) {
         body.removeAllViews();
-        if (found == null) {
+        if (found == null || grouped==null || (found.length>0 && grouped.length==0)) {
             message("Can’t load photos", "Check photo access and try again.", "Try again", this::refresh);
             return;
         }
@@ -360,6 +467,90 @@ public final class Gallery extends Activity {
                 "Refresh", this::refresh);
             return;
         }
+        library = found;
+        buckets = ids;
+        groups = grouped;
+        selectedOnly = partial;
+        tabs.setVisibility(VISIBLE);
+        browse(mode);
+    }
+
+    private static String countText(int n) {
+        return n + (n == 1 ? " photo" : " photos");
+    }
+
+    private void tab(Button button,boolean active) {
+        button.setBackground(rounded(active ? 0xff434347 : Color.TRANSPARENT,26));
+        button.setTextColor(active ? 0xff69b5ff : Color.WHITE);
+        button.setSelected(active);
+    }
+
+    private void browse(int page) {
+        if (library==null) return;
+        if (page!=mode) first=0;
+        grid.setAdapter(null);
+        body.removeAllViews();
+        mode = page;
+        if (mode!=RESULTS) query="";
+        boolean collections = mode==COLLECTIONS || mode==ALBUM;
+        tab(libraryTab,!collections);
+        tab(albumsTab,collections);
+        if (mode==COLLECTIONS) {
+            photos=null;
+            title.setText("Collections");
+            int count = groups.length/2;
+            subtitle.setText(count+(count==1?" album":" albums"));
+            ListView list=new ListView(this);
+            list.setDivider(null);
+            list.setPadding(dp(16),dp(84),dp(16),dp(82));
+            list.setClipToPadding(false);
+            list.setRecyclerListener(v->((AlbumRow)v).cover.clear());
+            list.setAdapter(new BaseAdapter() {
+                public int getCount(){return count;}
+                public Photo getItem(int i){return library[groups[i]];}
+                public long getItemId(int i){return getItem(i).id;}
+                public View getView(int i,View old,ViewGroup parent) {
+                    AlbumRow row=old==null?new AlbumRow():(AlbumRow)old;
+                    row.cover.bind(getItem(i),i);
+                    row.name.setText(getItem(i).folder);
+                    row.size.setText(countText(groups[i+count]));
+                    return row;
+                }
+            });
+            list.setOnItemClickListener((p,v,i,id)->{
+                album=library[groups[i]].bucket;
+                browse(ALBUM);
+            });
+            body.addView(list);
+            return;
+        }
+        if (mode==ALBUM) {
+            int[] subset=Mini.albums(buckets,true,album);
+            if (subset==null || subset.length==0) {browse(COLLECTIONS); return;}
+            photos=new Photo[subset.length];
+            for (int i=0;i<subset.length;i++) photos[i]=library[subset[i]];
+            title.setText(photos[0].folder);
+        } else if (mode==RESULTS) {
+            String needle=query.toLowerCase(java.util.Locale.ROOT);
+            java.util.ArrayList<Photo> matches=new java.util.ArrayList<>();
+            for(Photo photo:library)
+                if (photo.name.toLowerCase(java.util.Locale.ROOT).contains(needle)
+                    || photo.folder.toLowerCase(java.util.Locale.ROOT).contains(needle)) matches.add(photo);
+            photos=matches.toArray(new Photo[0]);
+            title.setText("Search");
+        } else {
+            title.setText("Library");
+            photos=library;
+        }
+        final Photo[] found=photos;
+        int count=photos.length;
+        subtitle.setText(countText(count)+(selectedOnly?" · Selected only":""));
+        if (count==0) {
+            message("No Results","Try another filename or album.","Search",this::search);
+            return;
+        }
+        columns(body.getWidth());
+        grid.setPadding(0,dp(82),0,dp(82));
         grid.setAdapter(new BaseAdapter() {
             public int getCount() { return count; }
             public Photo getItem(int i) { return found[i]; }
@@ -381,6 +572,30 @@ public final class Gallery extends Activity {
                     break;
                 }
             }
+        }
+    }
+
+    private final class AlbumRow extends LinearLayout {
+        final Cell cover=new Cell();
+        final TextView name=label("",19,Color.WHITE,true);
+        final TextView size=label("",15,muted,false);
+        AlbumRow() {
+            super(Gallery.this);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setPadding(0,dp(7),0,dp(7));
+            cover.setBackground(rounded(panel,15));
+            cover.setClipToOutline(true);
+            addView(cover,dp(82),dp(82));
+            LinearLayout labels=Mini.column(Gallery.this);
+            labels.setPadding(dp(16),0,dp(8),0);
+            for (TextView v:new TextView[]{name,size}) {
+                v.setGravity(Gravity.START);
+                v.setMaxLines(1);
+                v.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                labels.addView(v,-1,-2);
+            }
+            addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            addView(label("›",26,muted,false));
         }
     }
 
@@ -482,6 +697,7 @@ public final class Gallery extends Activity {
         if (viewer != null || photos == null) return;
         viewer = new Viewer();
         viewer.dialog.show();
+        viewer.dialog.getWindow().setLayout(-1,-1);
         viewer.go(position);
     }
 

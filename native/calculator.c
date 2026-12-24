@@ -63,6 +63,9 @@ static int render_decimal(char *out, struct decimal d, bool negative, bool compa
     char *p = out;
     if (negative)
         *p++ = '-';
+    // Ordinary results such as 10 or 120 must retain their trailing zeros.
+    if (!compact && d.exponent >= n && d.exponent < 12)
+        n = d.exponent + 1;
     bool scientific = d.exponent < -6 || d.exponent >= n;
     int point = scientific ? 1 : d.exponent + 1;
     // At most 1 sign + "0.00000" + 12 digits, or 12 digits + sign, dot and E±ddd.
@@ -135,11 +138,13 @@ bool calculator_press(struct calculator *state, int key) {
     }
     bool entry = (key >= '0' && key <= '9') || key == '.' || key == CALC_DOUBLE_ZERO;
     bool binary = key == '+' || key == '-' || key == '*' || key == '/';
-    if (!entry && !binary && key != '=' && key != CALC_SIGN && key != '%')
+    if (!entry && !binary && key != '=' && key != CALC_SIGN && key != '%'
+        && key != CALC_DELETE && key != CALC_ENTRY_CLEAR)
         return false;
 
     char *s = state->display;
-    if (!memchr(s, '\0', sizeof state->display) || state->entering > 1 || !isfinite(state->total) ||
+    if (!memchr(s, '\0', sizeof state->display) || !memchr(state->expression, '\0', sizeof state->expression) ||
+        state->entering > 1 || !isfinite(state->total) ||
         (state->operation && !strchr("+-*/", state->operation)))
         return false;
     if (strcmp(s, "Error") == 0)
@@ -149,7 +154,19 @@ bool calculator_press(struct calculator *state, int key) {
     if (end == s || *end || !isfinite(x) || strspn(s, "0123456789E+-.") != strlen(s))
         return false;
 
-    if (entry) {
+    if (!state->operation) state->expression[0] = 0;
+    if (key == CALC_ENTRY_CLEAR || key == CALC_DELETE) {
+        if (key == CALC_DELETE && state->entering && !strchr(s, 'E') &&
+            strlen(s) > (size_t)(1 + (s[0] == '-')))
+            s[strlen(s) - 1] = 0;
+        else if (key == CALC_DELETE && state->operation && !state->entering) {
+            state->operation = 0;
+            state->expression[0] = 0;
+        } else {
+            memcpy(s, "0", 2);
+            state->entering = 0;
+        }
+    } else if (entry) {
         enter(state, key);
     } else if (key == CALC_SIGN) {
         result(state, -x);
@@ -158,11 +175,21 @@ bool calculator_press(struct calculator *state, int key) {
         result(state, (relative ? state->total : 1) * x / 100);
     } else {
         // A second operator replaces the pending one without applying it.
+        char equation[56] = {0};
+        if (key == '=' && state->operation && state->entering) {
+            struct calculator lhs = {0};
+            result(&lhs, state->total);
+            snprintf(equation, sizeof equation, "%s %c %s =", lhs.display, state->operation, s);
+        }
         if (state->entering || !state->operation)
             state->total = calculate(state->total, x, state->operation);
         state->operation = binary ? (char)key : 0;
         state->entering = 0;
         result(state, state->total);
+        if (state->operation)
+            snprintf(state->expression, sizeof state->expression, "%s %c", s, key);
+        else
+            memcpy(state->expression, equation, sizeof equation);
     }
     return true;
 }

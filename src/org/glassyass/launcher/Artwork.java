@@ -268,65 +268,9 @@ final class Artwork {
                 if (foreground != null)
                     drawLayer(canvas, foreground);
             }
-        } else if (!themed && "photos_icon".equals(style)) {
-            Paint p = new Paint(brush);
-            p.setShader(new LinearGradient(0, 0, edge, edge, 0xff95ddff, 0xff3555ae, Shader.TileMode.CLAMP));
-            canvas.drawPaint(p);
-            p.setShader(null);
-            p.setColor(0xffffdd81);
-            canvas.drawCircle(edge * .68f, edge * .3f, edge * .123f, p);
-            p.setColor(0xffd5fbf2);
-            Path hills = new Path();
-            hills.moveTo(0, edge * .73f);
-            hills.lineTo(edge * .33f, edge * .34f);
-            hills.lineTo(edge * .65f, edge * .75f);
-            hills.lineTo(edge * .84f, edge * .55f);
-            hills.lineTo(edge, edge * .7f);
-            hills.lineTo(edge, edge);
-            hills.lineTo(0, edge);
-            hills.close();
-            canvas.drawPath(hills, p);
-        } else if (!themed && !style.isEmpty()) {
-            paint = new Paint(brush);
-            String symbol;
-            switch (style) {
-                case "launcher_settings_icon":
-                    symbol = "⚙";
-                    break;
-                case "weather_icon":
-                    symbol = "☀";
-                    break;
-                case "calculator_icon":
-                    symbol = "±";
-                    break;
-                case "ic_app_lock":
-                    symbol = "Lock";
-                    break;
-                case "ic_game_hub":
-                    symbol = "♟";
-                    break;
-                case "ic_control_center":
-                    symbol = "☰";
-                    break;
-                case "ic_app_hub":
-                    symbol = "▦";
-                    break;
-                default:
-                    symbol = "◐";
-            }
-            float hue = Math.floorMod(style.hashCode(), 360);
-            paint.setShader(
-                new LinearGradient(0, 0, edge, edge, Color.HSVToColor(new float[] {hue, .57f, .86f}),
-                    Color.HSVToColor(new float[] {hue, .83f, .52f}), Shader.TileMode.CLAMP));
-            canvas.drawPaint(paint);
-            paint.setShader(null);
-            paint.setTypeface(font);
-            paint.setTextSize(edge * (symbol.length() > 1 ? .31f : .56f));
-            paint.setTextAlign(Paint.Align.CENTER);
-            paint.setColor(Color.WHITE);
-            canvas.drawText(symbol, edge * .5f, (edge - paint.descent() - paint.ascent()) * .5f, paint);
-        } else
-            drawSource(canvas, paint, fallback, edge);
+        } else if (style.isEmpty() || !Mini.settingIcon(bitmap,style)) {
+            drawSource(canvas,paint,fallback,edge);
+        }
         if (maskEdge != edge) {
             outline(mask, edge);
             mask.setFillType(Path.FillType.INVERSE_WINDING);

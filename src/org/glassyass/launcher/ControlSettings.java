@@ -53,12 +53,13 @@ final class ControlSettings {
 
     private ControlSettings(Home home) {
         h = home;
-        dark = h.night;
-        ink = dark ? 0xfffbf9f9 : Color.BLACK;
-        background = dark ? Color.BLACK : 0xfff2f2f7;
-        fill = dark ? 0xff282828 : Color.WHITE;
+        int[] theme = new int[18];
+        dark = SettingsHub.readMode(h,theme);
+        ink = theme[0];
+        background = theme[1];
+        fill = theme[2];
         blue = dark ? 0xff0a84ff : 0xff007aff;
-        rule = dark ? 0x0dffffff : 0x0d000000;
+        rule = theme[4];
         words = Words.current(h);
     }
 
@@ -86,7 +87,7 @@ final class ControlSettings {
 
     private LinearLayout screen(String title, Runnable back, View trailing) {
         h.close();
-        Dialog dialog = new Dialog(h, android.R.style.Theme_Material_NoActionBar);
+        Dialog dialog = new Dialog(h.owner(), android.R.style.Theme_Material_NoActionBar);
         h.popup = dialog;
         Window window = dialog.getWindow();
         window.setBackgroundDrawable(new ColorDrawable(background));
@@ -390,7 +391,7 @@ final class ControlSettings {
     private void manage(Intent page, Intent fallback) {
         Runnable open = () -> {
             try {
-                h.startActivity(page);
+                h.owner().startActivity(page);
             } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
                 h.safe(fallback);
             }

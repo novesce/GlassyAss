@@ -73,6 +73,8 @@ final class GlassOptions {
         label.setPadding(h.dp(4), h.dp(10), 0, 0);
         box.addView(label);
         SeekBar bar = new SeekBar(h);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff0a84ff));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
         bar.setMax(100);
         bar.setProgress(values[key]);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -94,7 +96,21 @@ final class GlassOptions {
     }
     void panel() {
         LinearLayout outer = h.column(), box = h.column();
-        h.header(outer, "Liquid Ass", "Reset", () -> recipe(-1));
+        LinearLayout heading = new LinearLayout(h);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = Mini.text(h,"Themes",34,Color.WHITE,true);
+        name.setGravity(Gravity.START);
+        heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+        heading.addView(Mini.button(h,"Reset","Reset Liquid Ass",() -> recipe(-1)));
+        heading.addView(new Space(h),h.dp(8),1);
+        heading.addView(Mini.button(h,"×","Close themes", h::close));
+        heading.setPadding(0,0,0,h.dp(14));
+        outer.addView(heading);
+        int[] theme = new int[18];
+        SettingsHub.readMode(h,theme);
+        // The live wallpaper preview sits on an always-dark surface.
+        theme[0]=Color.WHITE;
+        theme[11]=0x44ffffff;
         preview = new View(h) {
             protected void onDraw(Canvas c) {
                 int y = h.surface.getHeight() - h.surface.bottom;
@@ -104,10 +120,19 @@ final class GlassOptions {
                 h.surface.draw(c);
             }
         };
+        preview.setBackground(h.rounded(0xff1c1c1e,22));
+        preview.setClipToOutline(true);
         outer.addView(preview, -1, h.dp(90));
         ScrollView scroll = new ScrollView(h);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(box);
         outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView section=h.title("Liquid Ass",21);
+        section.setPadding(h.dp(3),h.dp(18),0,h.dp(10));
+        box.addView(section);
+        LinearLayout options=h.column();
+        options.setBackground(h.rounded(0xff1c1c1e,22));
+        box.addView(options);
         Switch sw = new Switch(h);
         sw.setTypeface(h.art.font);
         sw.setText("Liquid Glass");
@@ -115,7 +140,7 @@ final class GlassOptions {
         sw.setMinHeight(h.dp(48));
         sw.setChecked(enabled);
         sw.setOnCheckedChangeListener((v, b) -> setEnabled(b, true));
-        box.addView(sw);
+        options.addView(SettingsHub.styleSwitch(h,sw,theme));
         if (enabled) {
             Switch mode = new Switch(h);
             mode.setText("Launcher glass");
@@ -130,7 +155,7 @@ final class GlassOptions {
                 h.surface.layoutScene(true);
                 panel();
             });
-            box.addView(mode);
+            options.addView(SettingsHub.styleSwitch(h,mode,theme));
             Switch rims = new Switch(h);
             rims.setText("App icon rims");
             rims.setTypeface(h.art.font);
@@ -143,7 +168,7 @@ final class GlassOptions {
                 h.prefs.edit().putBoolean(key, checked).apply();
                 h.surface.layoutScene(true);
             });
-            box.addView(rims);
+            options.addView(SettingsHub.styleSwitch(h,rims,theme));
         }
         if (launcher()) {
             TextView info = h.title("A thin, directional rim with wallpaper refraction. Turn this off to return to your previous style.", 14);
@@ -168,7 +193,8 @@ final class GlassOptions {
                 edit(REDUCE, 0, b ? 1 : 0);
                 save(false);
             });
-            box.addView(small);
+            small.setBackground(h.rounded(0xff1c1c1e,18));
+            box.addView(SettingsHub.styleSwitch(h,small,theme));
             h.row(box, fine ? "Hide fine tuning" : "Fine tune", () -> {
                 fine = !fine;
                 panel();
@@ -187,6 +213,7 @@ final class GlassOptions {
                     for (int i = 4; i <= 16; i++) slider(box, i);
             }
         }
-        h.sheet(outer, true, null);
+        outer.setPadding(h.dp(18),h.dp(10),h.dp(18),h.dp(6));
+        Mini.full(h,outer,0xff000000);
     }
 }

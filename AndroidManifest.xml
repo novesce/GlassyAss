@@ -55,7 +55,25 @@
             <meta-data android:name="android.service.notification.disabled_filter_types"
                 android:value="conversations|alerting|ongoing|silent"/>
         </service>
-        <activity android:name=".Gallery" android:exported="false"/>
+        <!-- Independent task roots keep Mini Apps visible while Home stays out of Recents. -->
+        <activity android:name=".Calculator" android:exported="false" android:label="Calculator"
+            android:taskAffinity="org.glassyass.launcher.calculator" android:launchMode="singleTask"/>
+        <activity android:name=".Gallery" android:exported="false" android:label="Gallery"
+            android:taskAffinity="org.glassyass.launcher.gallery" android:launchMode="singleTask"/>
+        <activity android:name=".Weather" android:exported="false" android:label="Weather"
+            android:taskAffinity="org.glassyass.launcher.forecast" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".MiniTask$Settings" android:exported="false" android:label="Settings Launcher"
+            android:taskAffinity="org.glassyass.launcher.homesettings" android:launchMode="singleTask"/>
+        <activity android:name=".MiniTask$Themes" android:exported="false" android:label="Themes"
+            android:taskAffinity="org.glassyass.launcher.themes" android:launchMode="singleTask"/>
+        <activity android:name=".MiniTask$Lock" android:exported="false" android:label="App Lock"
+            android:taskAffinity="org.glassyass.launcher.security" android:launchMode="singleTask"/>
+        <activity android:name=".MiniTask$Games" android:exported="false" android:label="Game Picks"
+            android:taskAffinity="org.glassyass.launcher.gamepicks" android:launchMode="singleTask"/>
+        <activity android:name=".MiniTask$Controls" android:exported="false" android:label="Control Center"
+            android:taskAffinity="org.glassyass.launcher.controls" android:launchMode="singleTask"/>
+        <activity android:name=".MiniTask$Apps" android:exported="false" android:label="App Picks"
+            android:taskAffinity="org.glassyass.launcher.library" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".Home" android:launchMode="singleTask"
             android:stateNotNeeded="true" android:exported="true"
             android:taskAffinity="" android:clearTaskOnLaunch="true"

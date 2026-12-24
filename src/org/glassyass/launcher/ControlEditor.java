@@ -101,7 +101,7 @@ final class ControlEditor {
         }
         original = items(h);
         for (String id : original) order[count++] = catalog.indexOf(id);
-        window = new Dialog(h, android.R.style.Theme_Material_NoActionBar) {
+        window = new Dialog(h.owner(), android.R.style.Theme_Material_NoActionBar) {
             @Override public void onBackPressed() { leave(); }
         };
         indicators = h.column();
@@ -221,7 +221,7 @@ final class ControlEditor {
             done();
             return;
         }
-        child = new AlertDialog.Builder(h, android.R.style.Theme_Material_Dialog_Alert)
+        child = new AlertDialog.Builder(h.owner(), android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Unsaved Edits")
             .setMessage("You have unsaved edits. Do you want to save before leaving?")
             .setPositiveButton("Save Edits", (d, i) -> save())

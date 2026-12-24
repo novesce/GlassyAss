@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "mini.h"
+#include <assert.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static void controls(void) {
+    int box[MINI_BOXES][4];
+    assert(!keypad_layout(0, 1000, 1, box));
+    assert(!keypad_layout(512, 512, NAN, box));
+    const int sizes[][2]={{320,420},{320,600},{390,814},{768,1024},{800,360},{1080,2400},{2400,1080}};
+    for (unsigned k=0;k<sizeof sizes/sizeof sizes[0];k++) {
+        int w=sizes[k][0],h=sizes[k][1];
+        for (int scale=2;scale<=8;scale++) {
+            assert(keypad_layout(w,h,scale*.5f,box));
+            for (int i=0;i<MINI_BOXES;i++) {
+                const int *a=box[i];
+                assert(a[0]>=0 && a[1]>=0 && a[2]>0 && a[3]>0);
+                assert(a[0]+a[2]<=w && a[1]+a[3]<=h);
+                if (i<MINI_KEYS) assert(a[2]==a[3]);
+                for (int j=0;j<i;j++) {
+                    const int *b=box[j];
+                    assert(a[0]+a[2]<=b[0] || b[0]+b[2]<=a[0] ||
+                        a[1]+a[3]<=b[1] || b[1]+b[3]<=a[1]);
+                }
+            }
+        }
+    }
+}
+static void library(void) {
+    assert(gallery_columns(720,1.8375f,0)==3);
+    assert(gallery_columns(720,1.8375f,1)==2);
+    assert(gallery_columns(720,1.8375f,-1)==6);
+    assert(gallery_columns(1600,2,0)==7);
+    const int ids[]={0,INT_MIN,INT_MAX,0,-1,-1,INT_MIN,0,53};
+    int first[9],n[9];
+    assert(gallery_groups(ids,0,first,n)==0);
+    assert(gallery_groups(ids,9,first,n)==5);
+    assert(!memcmp(first,(int[]){0,1,2,4,8},5*sizeof(int)));
+    assert(!memcmp(n,(int[]){3,2,1,2,1},5*sizeof(int)));
+    assert(gallery_subset(ids,9,INT_MIN,first)==2 && first[0]==1 && first[1]==6);
+    assert(gallery_subset(ids,9,42,first)==0);
+}
+static void forecast(void) {
+    assert(weather_symbol(0,true)==SUN && weather_symbol(0,false)==MOON);
+    assert(weather_symbol(2,false)==PARTLY_NIGHT && weather_symbol(2,true)==PARTLY);
+    assert(weather_symbol(48,true)==FOG && weather_symbol(81,false)==RAIN);
+    assert(weather_symbol(86,false)==SNOW && weather_symbol(99,true)==STORM);
+    assert(weather_symbol(-1,true)==UNKNOWN && !strcmp(weather_name(1,false),"Mostly Clear"));
+    float in[FORECAST_ROWS*WEATHER_FIELDS]={0};
+    int out[FORECAST_ROWS*WEATHER_FIELDS];
+    int daily=(1+FORECAST_HOURS)*WEATHER_FIELDS;
+    in[1]=-10; in[2]=1; in[4]=120;
+    for (int i=0;i<FORECAST_DAYS;i++) {
+        in[daily+i*5]=i-4;
+        in[daily+i*5+1]=i+7;
+    }
+    assert(weather_plan(in,out,true));
+    assert(out[0]==32 && out[1]==14 && out[2]==PARTLY_NIGHT && out[3]==100);
+    assert(weather_plan(in,out,false));
+    for (int i=0;i<FORECAST_DAYS;i++) {
+        int *row=out+daily+i*5;
+        assert(row[0]==i-4 && row[1]==i+7);
+        assert(row[3]==i*50 && row[4]==i*50+550);
+    }
+    in[daily]=12;
+    assert(!weather_plan(in,out,false));
+    in[daily]=NAN;
+    assert(!weather_plan(in,out,false));
+}
+static void paint(void) {
+    enum { N=40, STRIDE=N+1 };
+    uint32_t bitmap[STRIDE*N];
+    for (int s=SUN;s<=UNKNOWN;++s) {
+        memset(bitmap,0,sizeof bitmap);
+        weather_sky(bitmap,N,N,STRIDE,s);
+        for (int i=0;i<N*STRIDE;i++)
+            assert((bitmap[i]>>24)==(i%STRIDE==N ? 0 : 255));
+        weather_icon(bitmap,N,STRIDE,s);
+        unsigned painted=0;
+        for (int i=0;i<N*STRIDE;i++) {
+            uint32_t pixel=bitmap[i];
+            if (i%STRIDE==N) assert(!pixel);
+            unsigned a=pixel>>24;
+            assert((pixel&255)<=a && ((pixel>>8)&255)<=a && ((pixel>>16)&255)<=a);
+            painted+=a;
+        }
+        assert((painted==0)==(s==UNKNOWN));
+    }
+    static uint32_t sky[1008*16];
+    weather_sky(sky,16,1008,16,SUN);
+    assert(sky[60*16+15]==0xff986026u);
+    assert(sky[440*16+15]==0xffb57739u);
+    assert(sky[910*16+15]==0xffdda269u);
+    static const char *const apps[]={
+        "ic_app_hub","ic_app_lock","photos_icon","calculator_icon","weather_icon",
+        "ic_game_hub","ic_control_center","launcher_settings_icon","ic_theme_pack"
+    };
+    assert(!setting_icon(bitmap,N,N-1,apps[0]));
+    assert(!setting_icon(bitmap,N,STRIDE,"unknown"));
+    for (unsigned i=0;i<sizeof apps/sizeof *apps;i++) {
+        memset(bitmap,0,sizeof bitmap);
+        assert(setting_icon(bitmap,N,STRIDE,apps[i]));
+        for (int y=0;y<N;y++) {
+            assert(bitmap[y*STRIDE+N]==0);
+            for (int x=0;x<N;x++) assert((bitmap[y*STRIDE+x]>>24)==255);
+        }
+    }
+}
+int main(void) {
+    controls();
+    library();
+    forecast();
+    paint();
+    puts("Mini Apps: keypad geometry, photo albums, weather plans and bitmaps passed");
+}

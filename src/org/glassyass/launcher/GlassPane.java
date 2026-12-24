@@ -187,7 +187,9 @@ final class GlassPane extends GradientDrawable
         }
         View origin = source == null ? h.panels : source;
         int x, y;
-        if (panelScrim != 0) {
+        // App Picks can also own an independent task. In that window the
+        // header is not a child of PanelHost and uses screen coordinates.
+        if (panelScrim != 0 && owner.getWindowToken()==h.panels.getWindowToken()) {
             // The fixed header and its shaded wallpaper move as one. Use
             // layout coordinates even while the panel is still off screen.
             // Screen coordinates clamp the first sample to a wallpaper edge

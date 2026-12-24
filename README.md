@@ -47,6 +47,24 @@ app to check the selection. Choose your previous Home app there to switch back.
   Enable **Calculator** to keep both calculators. **Gallery** is optional
   and asks for photo access only when you choose to allow it. It browses
   local photos, including just the photos you select on supported devices.
+  **Collections** groups photos by folder. Search matches filenames and
+  folder names. Use the ••• menu to zoom the grid or manage photo access.
+- Open a Mini App from its icon, then press **Recents** (III on Samsung)
+  to switch back to it. Each shortcut, including Settings Launcher, has
+  its own task. Home stays out of the switcher. App Lock protects its
+  preview and asks for authentication again when required.
+- **Weather** lets you search for a city, select a result and switch
+  between Celsius and Fahrenheit. Search terms and the chosen city's
+  coordinates go to [Open-Meteo](https://open-meteo.com/). It uses no
+  GPS permission. The last eight cities and their forecasts stay on the
+  device. A saved forecast opens immediately and refreshes after 15 minutes
+  when reopened. Tap **Cities** and the minus beside a city to remove it.
+  Forecasts use [Open-Meteo data](https://open-meteo.com/en/docs) and
+  place names from [GeoNames](https://www.geonames.org/) via
+  [geocoding](https://open-meteo.com/en/docs/geocoding-api), formatted
+  for display under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+  The [public endpoints](https://open-meteo.com/en/terms) are for
+  noncommercial use.
 - **Settings → Local Icons → Import icons** adds your own matching artwork
   to a public build. See [Optional private artwork](#optional-private-artwork).
 - Hold an icon for 300 ms to see its shortcut menu. Release to choose a
@@ -80,8 +98,7 @@ app to check the selection. Choose your previous Home app there to switch back.
   are available when GlassyAss has permission as the Home app.
 - App Lock requests the Android device credential on launches through
   GlassyAss. Other launch paths, notifications, Recents, and other launchers
-  remain outside its scope. Weather opens the browser if no weather app is
-  present. Game Picks lists installed
+  remain outside its scope. Game Picks lists installed
   games, and App Picks opens the app library. No remote games, paid packs,
   subscription services or advertisements are included.
 
@@ -436,6 +453,11 @@ pack** to use the local theme. There is no import of third-party code, user data
 - C handles app classification, initial dock and folder placement, icon
   launch bounds, folder reordering, panel motion, search gestures and
   ranking, calculator state, clock ticks, calendar positions and edit motion.
+  `native/mini.c` lays out the keypad and Gallery grid, groups albums,
+  generates the built-in icons and renders Weather skies and symbols. A
+  single C pass computes hourly temperatures and ten daily range bars.
+  Android supplies the task switcher, accessibility, HTTPS, JSON, local
+  preferences and MediaStore photo access.
   Settings previews share the workspace's icon sizing and page effects.
   Android normalizes app names and provides locale order. App Library keeps
   that order within exact, prefix and substring matches.

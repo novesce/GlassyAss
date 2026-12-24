@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "mini.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Geometry is calculated once per viewport, including a split landscape layout.
+// 20 keys, result pane, then the toolbar. All rectangles are x, y, width, height.
+bool keypad_layout(int w, int h, float d, int boxes[MINI_BOXES][4]) {
+    if (w < 100 || h < 120 || w > 32768 || h > 32768 || !(d > 0 && d <= 16)) return false;
+    bool wide = w > h * 1.12f;
+    int pad = (int)fminf(d * 16, w * .039f);
+    int bar = (int)fminf(h * .18f, d * 54);
+    int usable = wide ? w * 56 / 100 : w;
+    int maxh = wide ? h - 2 * pad : h - bar - pad - (int)fminf(h * .17f, d * 128);
+    int pitch = (int)fminf(fminf((usable - 2 * pad) / 4, maxh / 5), d * 124);
+    if (pitch < 2) return false;
+    int gap = (int)fmaxf(1, pitch * .115f);
+    int x = w - usable + (usable - 4 * pitch) / 2, y = wide ? (h - 5*pitch)/2 : h - 5*pitch - pad;
+    for (int i = 0; i < MINI_KEYS; i++) {
+        int *b = boxes[i];
+        b[0] = x + i%4*pitch + gap/2;
+        b[1] = y + i/4*pitch + gap/2;
+        b[2] = b[3] = pitch - gap;
+    }
+    int end = wide ? x : w;
+    int bottom = (wide ? h : y) - pad/2;
+    int top = (int)fmaxf(bar, bottom - d*148);
+    int display[4] = {pad, top, end - 2*pad, bottom - top};
+    int tools[4] = {pad, 0, end - 2*pad, bar};
+    memcpy(boxes[20], display, sizeof display);
+    memcpy(boxes[21], tools, sizeof tools);
+    return true;
+}
+
+int gallery_columns(int width, float density, int zoom) {
+    if (width <= 0 || !(density > 0)) return 3;
+    int base = (int)fminf(10, fmaxf(3, width / (density * 112)));
+    return zoom < 0 ? base * 2 : zoom > 0 ? base - 1 : base;
+}
+
+// Stable album order by first appearance. No sort, JNI calls or allocations per photo.
+int gallery_groups(const int *album, int n, int *first, int *sizes) {
+    if (n <= 0 || n > 1<<24) return 0;
+    unsigned cap = 8;
+    while (cap < (unsigned)n * 2) cap <<= 1;
+    int *slots = calloc(cap, sizeof *slots);
+    if (!slots) return 0;
+    int groups = 0;
+    for (int i=0; i<n; ++i) {
+        uint32_t k = (uint32_t)album[i];
+        k = (k ^ (k >> 16)) * 0x7feb352du;
+        unsigned at = (k ^ (k >> 15)) & (cap-1);
+        while (slots[at] && album[first[slots[at]-1]] != album[i]) at = (at + 1) & (cap-1);
+        if (!slots[at]) {
+            first[groups] = i;
+            sizes[groups] = 0;
+            slots[at] = ++groups;
+        }
+        sizes[slots[at]-1]++;
+    }
+    free(slots);
+    return groups;
+}
+
+int gallery_subset(const int *album, int n, int target, int *index) {
+    int count = 0;
+    for (int i = 0; i < n; ++i)
+        if (album[i] == target) index[count++] = i;
+    return count;
+}
+
+int weather_symbol(int code, bool day) {
+    if (code == 0) return day ? SUN : MOON;
+    if (code == 1 || code == 2) return day ? PARTLY : PARTLY_NIGHT;
+    if (code == 3) return CLOUDS;
+    if (code == 45 || code == 48) return FOG;
+    if ((code>=51 && code<=55 && (code&1)) || code==56 || code==57 ||
+        (code>=61 && code<=67 && ((code&1) || code==66)) || (code>=80 && code<=82)) return RAIN;
+    if ((code>=71 && code<=77 && (code&1)) || code==85 || code==86) return SNOW;
+    if (code == 95 || code == 96 || code == 99) return STORM;
+    return UNKNOWN;
+}
+const char *weather_name(int code, bool day) {
+    switch (code) {
+    case 0: return day ? "Sunny" : "Clear";
+    case 1: return day ? "Mostly Sunny" : "Mostly Clear";
+    case 2: return "Partly Cloudy";
+    case 3: return "Cloudy";
+    case 45: case 48: return "Fog";
+    case 51: case 53: case 55: return "Drizzle";
+    case 56: case 57: return "Freezing Drizzle";
+    case 61: return "Light Rain";
+    case 63: return "Rain";
+    case 65: return "Heavy Rain";
+    case 66: case 67: return "Freezing Rain";
+    case 71: case 73: case 75: case 77: return "Snow";
+    case 80: case 81: case 82: return "Showers";
+    case 85: case 86: return "Snow Showers";
+    case 95: case 96: case 99: return "Thunderstorms";
+    default: return "Unavailable";
+    }
+}
+
+static int temperature(float t, bool fahrenheit) {
+    return (int)roundf(fahrenheit ? t * 1.8f + 32 : t);
+}
+
+bool weather_plan(const float *in, int *out, bool fahrenheit) {
+    float low = 200, high = -200;
+    for (int i = 0; i < FORECAST_ROWS; i++) {
+        const float *p = in + i*WEATHER_FIELDS;
+        for (int j = 0; j < WEATHER_FIELDS; j++)
+            if (!isfinite(p[j]) || fabsf(p[j]) > 200) return false;
+        if (i <= FORECAST_HOURS) continue;
+        if (p[0] > p[1]) return false;
+        low = fminf(low, p[0]);
+        high = fmaxf(high, p[1]);
+    }
+    float range = fmaxf(1, high - low);
+    for (int i = 0; i < FORECAST_ROWS; ++i, in += WEATHER_FIELDS, out += WEATHER_FIELDS) {
+        out[0] = temperature(in[0], fahrenheit);
+        out[1] = temperature(in[1], fahrenheit);
+        out[2] = weather_symbol((int)in[2], in[3] != 0);
+        if (i <= FORECAST_HOURS) {
+            out[3] = (int)fminf(100, fmaxf(0, in[4]));
+            out[4] = 0;
+        } else {
+            out[3] = (int)roundf(1000 * (in[0] - low) / range);
+            out[4] = (int)roundf(1000 * (in[1] - low) / range);
+        }
+    }
+    return true;
+}
+
+// Android RGBA bitmap, little endian. sRGB stops sampled from Apple's sunny forecast.
+static float clamp(float v) { return fminf(1, fmaxf(0, v)); }
+static uint32_t rgb(int r, int g, int b) { return 0xff000000u | (unsigned)b<<16 | (unsigned)g<<8 | (unsigned)r; }
+static uint32_t mix(uint32_t a, uint32_t b, float t) {
+    int k = (int)(clamp(t) * 256), l = 256 - k;
+    return rgb(((a & 255)*l + (b & 255)*k)>>8, (((a>>8)&255)*l + ((b>>8)&255)*k)>>8,
+               (((a>>16)&255)*l + ((b>>16)&255)*k)>>8);
+}
+static uint32_t clear_sky(float t) {
+    // Unobstructed sky down the right edge of a 490 x 1008 reference.
+    const struct { int y, r, g, b; } stop[] = {
+        {0,34,92,148}, {60,38,96,152}, {160,49,104,160}, {280,54,112,169},
+        {440,57,119,181}, {500,63,125,186}, {650,79,139,199},
+        {775,92,150,209}, {910,105,162,221}, {1008,110,167,226}
+    };
+    float row=t*1008;
+    unsigned i=0;
+    while (row>stop[i+1].y && i+2<sizeof stop/sizeof *stop) ++i;
+    return mix(rgb(stop[i].r,stop[i].g,stop[i].b),
+               rgb(stop[i+1].r,stop[i+1].g,stop[i+1].b),
+               (row-stop[i].y)/(stop[i+1].y-stop[i].y));
+}
+void weather_sky(uint32_t *p, int w, int h, int stride, int symbol) {
+    bool night = symbol == MOON || symbol == PARTLY_NIGHT;
+    bool grey = symbol >= CLOUDS;
+    uint32_t top = night ? rgb(11,17,47) : grey ? rgb(57,79,103) : rgb(34,92,148);
+    uint32_t bottom = night ? rgb(55,85,137) : grey ? rgb(126,153,177) : rgb(110,167,226);
+    uint32_t seed = 8323;
+    for (int y=0; y<h; ++y, p+=stride) {
+        float v = y/(float)h;
+        uint32_t base = night || grey ? mix(top,bottom,v) : clear_sky(v);
+        for (int x=0; x<w; ++x) {
+            float u = x/(float)w, dx = u - .205f, dy = (v - .105f)*h/w;
+            float r = dx*dx + dy*dy;
+            seed = seed*1664525u + 1013904223u;
+            if (night) {
+                p[x] = mix(base, 0xffffffffu, (seed>>23)==0 ? .65f : .11f/(1+8*r));
+            } else {
+                float glow = .69f/(1+16*r) + .48f/(1+520*r);
+                glow *= clamp(1.62f - 1.85f*u);
+                if (grey) glow = .32f/(1+6*r);
+                p[x] = mix(base, rgb(255,247,237), glow);
+            }
+        }
+    }
+}
+
+static bool circle(float x, float y, float r) { return x*x + y*y < r*r; }
+static uint32_t sample(int symbol, float x, float y) {
+    if (symbol == UNKNOWN) return 0;
+    bool partly = symbol == PARTLY || symbol == PARTLY_NIGHT;
+    float a = x - (partly ? .7f : .5f), b = y - (partly ? .34f : .5f);
+    uint32_t ink = 0;
+    if (symbol == SUN || symbol == PARTLY) {
+        float t = partly ? 1.38f : 1;
+        a *= t; b *= t;
+        float c = fabsf(a), d = fabsf(b);
+        if (circle(a,b,.247f) || (circle(a,b,.456f) && !circle(a,b,.31f)
+                && (c<.031f || d<.031f || fabsf(c-d)<.042f))) ink = rgb(255,216,19);
+    } else if (symbol == MOON || symbol == PARTLY_NIGHT) {
+        float r = partly ? .235f : .365f;
+        if (circle(a,b,r) && !circle(a-.13f,b+.13f,r)) ink = 0xffffffffu;
+    }
+    if (!partly && symbol < CLOUDS) return ink;
+    a = x - (partly ? .42f : .5f);
+    b = y - (symbol >= FOG ? .46f : .64f);
+    if (circle(a+.22f,b,.158f) || circle(a-.21f,b-.023f,.181f)
+            || circle(a+.012f,b+.124f,.218f) || (fabsf(a)<.22f && b>-.1f && b<.156f))
+        return 0xffffffffu;
+    if (symbol==FOG && fabsf(a)<.34f && (fabsf(b-.26f)<.027f || fabsf(b-.37f)<.027f))
+        return 0xffffffffu;
+    if (symbol==RAIN && b>.21f && b<.46f && fabsf(a)<.32f
+        && fabsf(remainderf(a+(b-.32f)*.42f,.18f))<.035f) return rgb(98,220,255);
+    if (symbol==SNOW && fabsf(a)<.28f && circle(remainderf(a,.20f),b-.33f,.054f)) return 0xffffffffu;
+    if (symbol==STORM && b>.15f && b<.51f && fabsf(a+(b-.32f)*.65f-(b>.30f?.1f:0))<.07f)
+        return rgb(255,216,19);
+    return ink;
+}
+
+void weather_icon(uint32_t *p, int size, int stride, int symbol) {
+    for (int y=0; y<size; ++y,p+=stride)
+        for (int x=0; x<size; ++x) {
+            unsigned r=0,g=0,b=0,a=0;
+            for (int i=0;i<4;i++) {
+                uint32_t col=sample(symbol, (x+.25f+.5f*(i&1))/size, (y+.25f+.5f*(i>>1))/size);
+                r+=col&255; g+=(col>>8)&255; b+=(col>>16)&255; a+=col>>24;
+            }
+            p[x] = (a/4)<<24 | (b/4)<<16 | (g/4)<<8 | (r/4);
+        }
+}
+
+// Draw the public built-in icons with the same geometry in Settings and Home.
+// Coordinates span -1..1. The Android owner clips to the requested corner mask.
+enum badge { HOUSE, GEAR, STACK, SCREEN, GRID, PAGES, HIDDEN, HUB, LIBRARY, PEN,
+             APPEAR, REFRESH, MOTION, SWITCHES, LOCK, GAMES, CALC, SKY, PHOTO };
+static const struct badge_style {
+    const char *key;
+    enum badge shape;
+    unsigned color; // sRGB
+} badges[] = {
+    {"ic_set_default",HOUSE,0xff9500}, {"ic_settings_icon",GEAR,0x86868b},
+    {"launcher_settings_icon",GEAR,0x86868b}, {"ic_change_app_icon_settings",STACK,0x007aff},
+    {"ic_homescreen_style",SCREEN,0x5856d6}, {"ic_green_grid",GRID,0x34c759},
+    {"ic_page_transition",PAGES,0x007aff}, {"ic_hidden_apps_settings",HIDDEN,0x5856d6},
+    {"ic_app_hub",HUB,0x007aff}, {"ic_app_library_settings",LIBRARY,0x34c759},
+    {"ic_change_app_name_settings",PEN,0xff9500}, {"ic_appearance",APPEAR,0x1c1c1e},
+    {"ic_theme_pack",APPEAR,0x5856d6}, {"ic_force_reload_settings",REFRESH,0x007aff},
+    {"ic_app_animation_settings",MOTION,0xff2d55}, {"ic_control_center",SWITCHES,0x48484a},
+    {"ic_app_lock",LOCK,0x007aff}, {"ic_game_hub",GAMES,0xff375f},
+    {"calculator_icon",CALC,0x1c1c1e}, {"weather_icon",SKY,0x007aff},
+    {"photos_icon",PHOTO,0xffffff}
+};
+static bool rect(float x,float y,float w,float h,float radius) {
+    float u=fmaxf(0,fabsf(x)-w+radius), v=fmaxf(0,fabsf(y)-h+radius);
+    return circle(u,v,radius);
+}
+static uint32_t pigment(unsigned hex) { return rgb(hex>>16,(hex>>8)&255,hex&255); }
+static uint32_t mark(enum badge shape,float x,float y,uint32_t bg) {
+    const uint32_t white=0xffffffffu;
+    float a=fabsf(x),b=fabsf(y),r=x*x+y*y;
+    bool fill=false;
+    switch (shape) {
+    case HOUSE:
+        fill=(fabsf(y+.55f-a)<.11f && a<.7f) ||
+             (a<.49f && y>a-.49f && y<.56f && (a>.14f || y<.1f));
+        break;
+    case GEAR:
+        fill=(r<.29f || (r<.49f && (a<.10f || b<.10f || fabsf(a-b)<.14f))) &&
+             (r>.105f || r<.043f);
+        break;
+    case STACK:
+        fill=(fabsf(y+.29f)+.5f*a<.37f) || (fabsf(y+.5f*a-.32f)<.075f && a<.7f)
+             || (fabsf(y+.5f*a-.60f)<.075f && a<.7f);
+        break;
+    case SCREEN:
+        fill=(rect(x,y,.44f,.69f,.17f) && !rect(x,y,.35f,.6f,.1f)) ||
+            (a<.27f && b<.39f && a>.04f && b>.16f) || (a<.21f && fabsf(y-.47f)<.05f);
+        break;
+    case GRID: case HUB: case LIBRARY:
+        if (shape==GRID) fill=rect(a>.22f?a-.445f:a,b>.22f?b-.445f:b,.17f,.17f,.05f);
+        else if (shape==LIBRARY && x>0 && y>0) fill=rect(fabsf(x-.34f)-.15f,fabsf(y-.34f)-.15f,.12f,.12f,.035f);
+        else fill=rect(a-.34f,b-.34f,.286f,.286f,.084f);
+        break;
+    case PAGES:
+        fill=rect(x,y,.29f,.51f,.08f) || (a>.4f && a<.6f && b<.39f);
+        break;
+    case HIDDEN:
+        fill=fabsf(y-x)<.081f ? a<.6f : fabsf(y-x)>.18f && a<.74f &&
+             (fabsf(b+.71f*x*x-.4f)<.066f || r<.05f);
+        break;
+    case PEN: fill=fabsf(x+y)<.21f && x-y<1.13f && y-x+fabsf(x+y)<1.3f; break;
+    case APPEAR: fill=r<.40f && (x<0 || r>.27f); break;
+    case REFRESH:
+        fill=(r<.34f && r>.17f && (y>0 || x<.18f || y<-.28f))
+             || (x>.09f && x<.61f && y<-.12f && y> x*-1.06f);
+        break;
+    case MOTION:
+        fill=circle(x-.27f,y,.43f) || (x<-.26f && x>-.7f+b*.48f &&
+            (b<.059f || fabsf(b-.24f)<.053f));
+        break;
+    case SWITCHES:
+        fill=rect(x,b-.307f,.604f,.254f,.25f)
+            && (y>0 ? (!rect(x,b-.307f,.512f,.163f,.16f) || circle(x+.33f,b-.307f,.135f))
+                     : !circle(x-.33f,b-.307f,.175f));
+        break;
+    case LOCK:
+        fill=rect(x,y-.21f,.45f,.355f,.09f) ||
+             (rect(x,y+.23f,.32f,.405f,.31f) && !rect(x,y+.23f,.19f,.275f,.18f));
+        break;
+    case GAMES:
+        fill=rect(x,y,.69f,.392f,.31f) && !(fabsf(x+.33f)<.19f && b<.056f)
+            && !(fabsf(x+.33f)<.056f && b<.19f) && !circle(x-.23f,y-.095f,.085f)
+            && !circle(x-.43f,y+.095f,.085f);
+        break;
+    case CALC:
+        if (circle(a-.38f,b-.38f,.333f)) {
+            float u=fabsf(a-.38f),v=fabsf(b-.38f);
+            if (x>0 && y>0) {
+                if (u<.18f && fabsf(v-.079f)<.029f) return white;
+                return pigment(0xff9200);
+            }
+            if (x<0 && y>0) return u<.155f && fabsf(u-v)<.055f ? white : pigment(0x5a5a5a);
+            fill=(u<.173f && v<.035f) || (x<0 && v<.173f && u<.035f);
+            if (!fill) return pigment(0x5a5a5a);
+        }
+        break;
+    case SKY:
+        if (circle(x-.28f,y+.28f,.382f)) bg=pigment(0xffd60a);
+        fill=circle(x+.38f,y-.16f,.26f) || circle(x+.09f,y+.025f,.375f)
+            || circle(x-.27f,y-.13f,.293f) || (x>-.38f && x<.28f && y>0 && y<.42f);
+        break;
+    case PHOTO: {
+        static const unsigned colors[]={0xff9500,0xffcc00,0x34c759,0x00c7be,0x007aff,0x5856d6,0xaf52de,0xff2d55};
+        for (int i=0;i<8;i++) {
+            if (rect(x,y+.44f,.185f,.36f,.18f)) bg=mix(bg,pigment(colors[i]),.78f);
+            float nx=(x-y)*.70710678f;
+            y=(x+y)*.70710678f;
+            x=nx;
+        }
+        break;
+    }
+    }
+    return fill?white:bg;
+}
+bool setting_icon(uint32_t *p,int size,int stride,const char *name) {
+    if (!name || !p || size<1 || size>2048 || stride<size) return false;
+    const struct badge_style *style=NULL;
+    for (unsigned i=0;i<sizeof badges/sizeof *badges;i++)
+        if (!strcmp(name,badges[i].key)) { style=&badges[i]; break; }
+    if (!style) return false;
+    float step=2.f/size;
+    uint32_t color=pigment(style->color);
+    for (int y=0;y<size;y++,p+=stride) {
+        float v=y*step-1;
+        uint32_t bg=mix(color,0xffffffffu,(1-v)*(style->shape==SKY?.18f:.065f));
+        for (int x=0;x<size;x++) {
+            unsigned r=0,g=0,b=0;
+            for (int k=0;k<4;k++) {
+                uint32_t pixel=mark(style->shape,x*step-1+step*(.25f+.5f*(k&1)),v+step*(.25f+.5f*(k>>1)),bg);
+                r+=pixel&255; g+=(pixel>>8)&255; b+=(pixel>>16)&255;
+            }
+            p[x]=rgb(r/4,g/4,b/4);
+        }
+    }
+    return true;
+}

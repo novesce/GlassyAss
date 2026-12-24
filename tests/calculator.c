@@ -30,7 +30,13 @@ static void entry(void) {
     sequence(&c, "C123456789012345", "123456789012");
     sequence(&c, ".7", "123456789012.");
     sequence(&c, "C12345678901Z8", "1234567890100");
-    sequence(&c, "C100~23.", "-1E+2");
+    sequence(&c, "C100~23.", "-10023.");
+    sequence(&c, "C23+93<=", "32");
+    assert(!strcmp(c.expression, "23 + 9 ="));
+    sequence(&c, "5+8c12=", "17");
+    sequence(&c, "C12+<", "12");
+    assert(!*c.expression && !c.operation);
+    sequence(&c, "C12~<<", "0");
     sequence(&c, "=7", "7");
 }
 
@@ -42,31 +48,31 @@ static void arithmetic(void) {
     sequence(&b, "1/3*", "0.333333333333");
     sequence(&a, "-*4==", "36");
     sequence(&b, "3=", "1"); // The chained total was not rounded to the display.
-    sequence(&a, "8+2*3=", "3E+1");
+    sequence(&a, "8+2*3=", "30");
     sequence(&a, "7+=", "7");
     sequence(&a, "9+~=", "9");
     sequence(&a, "1-7=", "-6");
     sequence(&a, "C.1+.2=", "0.3");
     sequence(&a, "55+2C=", "0");
     sequence(&a, "25%", "0.25");
-    sequence(&a, "C200+10%", "2E+1");
-    sequence(&a, "=", "2.2E+2");
-    sequence(&a, "200-10%=", "1.8E+2");
-    sequence(&a, "200*10%=", "2E+1");
-    sequence(&a, "200/10%=", "2E+3");
+    sequence(&a, "C200+10%", "20");
+    sequence(&a, "=", "220");
+    sequence(&a, "200-10%=", "180");
+    sequence(&a, "200*10%=", "20");
+    sequence(&a, "200/10%=", "2000");
 }
 
 static void formatting(void) {
     struct calculator c;
     calculator_reset(&c);
-    sequence(&c, "120=", "1.2E+2");
+    sequence(&c, "120=", "120");
     sequence(&c, "1/1000000=", "0.000001");
     sequence(&c, "1/10000000=", "1E-7");
     sequence(&c, "2/3=", "0.666666666667");
     sequence(&c, "1/300=", "0.003333333");
     sequence(&c, "1/3=~", "-0.3333333");
     sequence(&c, "899999999997/2=", "449999999999"); // HALF_UP at an even digit.
-    sequence(&c, "999999999999/2=", "5E+11");
+    sequence(&c, "999999999999/2=", "500000000000");
     sequence(&c, "999999999999*999999999999=", "1.000000E+24");
     sequence(&c, "246913578025*5=", "1.234568E+12");
     sequence(&c, "1/7=~", "-0.1428571");
@@ -117,6 +123,9 @@ static void malformed(void) {
     c.operation = '+';
     c.total = NAN;
     assert(!calculator_press(&c, '1'));
+    sequence(&c, "C1+", "1");
+    memset(c.expression, '9', sizeof c.expression);
+    assert(!calculator_press(&c, '2'));
     sequence(&c, "C", "0");
 }
 

@@ -210,7 +210,7 @@ final class ControlPosition {
             });
         }
         preview.setBackground(h.rounded(color,12));
-        android.app.AlertDialog picker = new android.app.AlertDialog.Builder(h).setTitle("Color").setView(panel)
+        android.app.AlertDialog picker = new android.app.AlertDialog.Builder(h.owner()).setTitle("Color").setView(panel)
             .setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(android.R.string.ok,(d,n) -> {
                 h.prefs.edit().putInt("cc_tint",Color.rgb(rgb[0].getProgress(),rgb[1].getProgress(),

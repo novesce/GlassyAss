@@ -63,7 +63,7 @@ final class Welcome {
     private Welcome(Home home) {
         h = home;
         isHome = new SettingsHub(h).isDefaultHome();
-        dialog = new Dialog(h, android.R.style.Theme_Material_NoActionBar) {
+        dialog = new Dialog(h.owner(), android.R.style.Theme_Material_NoActionBar) {
             @Override public void onBackPressed() {
                 if (page > 0) select(page - 1);
                 else cancel();

@@ -138,7 +138,7 @@ final class ControlBackground {
         change.setOnClickListener(v -> {
             Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                 .addCategory(Intent.CATEGORY_OPENABLE);
-            try { h.startActivityForResult(choose,911); }
+            try { h.owner().startActivityForResult(choose,911); }
             catch (android.content.ActivityNotFoundException | SecurityException ex) {
                 Toast.makeText(h,"No image picker available",Toast.LENGTH_SHORT).show();
             }

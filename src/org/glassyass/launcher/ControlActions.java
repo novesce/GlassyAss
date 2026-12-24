@@ -60,7 +60,7 @@ final class ControlActions {
     private static void settings(Home h, Intent page) {
         h.close();
         Runnable action = () -> {
-            try { h.startActivity(page); }
+            try { h.owner().startActivity(page); }
             catch (ActivityNotFoundException | SecurityException e) { h.safe(new Intent(Settings.ACTION_SETTINGS)); }
         };
         if (h.guard.locked.contains("com.android.settings")) h.guard.authenticate(action);
@@ -110,7 +110,7 @@ final class ControlActions {
             return;
         }
         if (!Settings.System.canWrite(h)) {
-            prompt(h,new AlertDialog.Builder(h).setTitle("Display controls")
+            prompt(h,new AlertDialog.Builder(h.owner()).setTitle("Display controls")
                 .setMessage("Allow GlassyAss to change brightness, rotation lock and screen timeout across apps. Without access, brightness applies only in Control Center.")
                 .setNegativeButton(android.R.string.cancel,null)
                 .setNeutralButton("Display settings",(d,i) -> settings(h,Settings.ACTION_DISPLAY_SETTINGS))
@@ -125,7 +125,7 @@ final class ControlActions {
             String[] labels = {"15 seconds","30 seconds","1 minute","2 minutes","5 minutes","10 minutes","30 minutes"};
             int current = Settings.System.getInt(h.getContentResolver(), WAIT,-1)/1000, selected = -1;
             for (int i=0;i<times.length;i++) if (times[i]==current) selected=i;
-            prompt(h,new AlertDialog.Builder(h).setTitle("Screen Timeout")
+            prompt(h,new AlertDialog.Builder(h.owner()).setTitle("Screen Timeout")
                 .setSingleChoiceItems(labels,selected,(d,i) -> { d.dismiss(); write(h,WAIT,times[i]*1000); })
                 .setNegativeButton(android.R.string.cancel,null));
         } else settings(h,Settings.ACTION_DISPLAY_SETTINGS);
@@ -148,7 +148,7 @@ final class ControlActions {
             return;
         }
         if (h.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            h.requestPermissions(new String[] {Manifest.permission.CAMERA}, TORCH);
+            h.owner().requestPermissions(new String[] {Manifest.permission.CAMERA}, TORCH);
             return;
         }
         try {
@@ -184,7 +184,7 @@ final class ControlActions {
             h.popup.getWindow().getDecorView().performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         switch (id) {
         case "flash": h.controlActions.flashlight(h); return;
-        case "calculator": h.close(); Calculator.show(h); return;
+        case "calculator": h.close(); h.safe(new Intent(h, Calculator.class)); return;
         case "settings": settings(h,Settings.ACTION_SETTINGS); return;
         case "battery": settings(h,Settings.ACTION_BATTERY_SAVER_SETTINGS); return;
         case "wifi": settings(h,Build.VERSION.SDK_INT>=29?Settings.Panel.ACTION_WIFI:Settings.ACTION_WIFI_SETTINGS);return;

@@ -145,6 +145,8 @@ public final class Home extends Activity {
     boolean themed;
     boolean widgets, labels, reduced;
     Dialog popup;
+    MiniTask tool;
+    Activity owner() { return tool==null ? this : tool; }
     ShortcutMenu shortcuts;
     void dismissShortcuts() {
         if (shortcuts != null) shortcuts.dismiss(false);
@@ -209,6 +211,7 @@ public final class Home extends Activity {
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
         if (focus && slots != null) {
+            MiniTask.ready(this);
             SettingsHub.applyNavigation(this);
             resumeMotion();
         }
@@ -424,6 +427,7 @@ public final class Home extends Activity {
     }
     @Override
     protected void onDestroy() {
+        MiniTask.forget(this);
         if (zoom != null) zoom.remove();
         edgeWindow.hide();
         controlActions.stop();
@@ -667,6 +671,7 @@ public final class Home extends Activity {
         homeOrder = order;
         homeOrder.restore(this, previous);
         loaded("arranged", launchNs);
+        MiniTask.ready(this);
         if (firstGuide) {
             firstGuide = false;
             surface.postOnAnimation(() -> {
@@ -722,7 +727,7 @@ public final class Home extends Activity {
         }
     }
     void restoreLayout() {
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(owner())
             .setTitle("Restore home layout?")
             .setMessage("Recreate the dock, folders and pages from your installed apps. This replaces your "
                 + "manual arrangement.")
@@ -836,7 +841,9 @@ public final class Home extends Activity {
                 if (!origin.animate) intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
             }
             boolean instant = (intent.getFlags() & Intent.FLAG_ACTIVITY_NO_ANIMATION) != 0;
-            startActivity(intent, origin == null || instant ? null : origin.options);
+            if (intent.getComponent()!=null && getPackageName().equals(intent.getComponent().getPackageName()))
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            owner().startActivity(intent, origin == null || instant ? null : origin.options);
         } catch (ActivityNotFoundException | SecurityException e) {
             if (zoom != null) zoom.remove();
             leavingPanel = false;
@@ -887,43 +894,8 @@ public final class Home extends Activity {
         if (it.folder())
             library(false, it);
         else if (it.component.getPackageName().equals(getPackageName())) {
-            switch (it.component.getClassName()) {
-                case "HomeSettings":
-                    settings();
-                    break;
-                case "Themes":
-                    glass.panel();
-                    break;
-                case "Library":
-                    library(false, null);
-                    break;
-                case "Calculator":
-                    Calculator.show(this);
-                    break;
-                case "Gallery":
-                    safe(new Intent(this, Gallery.class), icon);
-                    break;
-                case "Forecast":
-                    safe(new Intent(Intent.ACTION_VIEW, Uri.parse("https://weather.com/")), icon);
-                    break;
-                case "Security":
-                    guard.panel();
-                    break;
-                case "GamePicks": {
-                    ArrayList<Item> games = new ArrayList<>();
-                    for (Item app : apps)
-                        if (app.game && visible(app))
-                            games.add(app);
-                    library(false, new Item(null, "Games", null, games));
-                    break;
-                }
-                case "Controls":
-                    if (prefs.getBoolean("cc_setup_done", prefs.contains("cc_enabled")))
-                        controls();
-                    else
-                        ControlSettings.setup(this);
-                    break;
-            }
+            Class<? extends Activity> task=MiniTask.component(it.component.getClassName());
+            if (task!=null) safe(new Intent(this,task),icon);
         } else {
             // A launcher entry point must start or resume the app's own task.
             // Some splash activities finish immediately when nested in Home.
@@ -1097,7 +1069,7 @@ public final class Home extends Activity {
     }
     void sheet(LinearLayout content, boolean tall, EditText focus, boolean floating) {
         close();
-        Dialog dialog = popup = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        Dialog dialog = popup = new Dialog(owner(), android.R.style.Theme_Material_NoActionBar);
         Window win = dialog.getWindow();
         win.setBackgroundDrawable(new ColorDrawable(0));
         win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -1485,7 +1457,11 @@ public final class Home extends Activity {
         appearance();
     }
     void settings() {
-        new SettingsHub(this).show();
+        if (tool!=null) new SettingsHub(this).show();
+        else {
+            close();
+            safe(new Intent(this,MiniTask.Settings.class));
+        }
     }
     void appearance() {
         LinearLayout sheet = column(), box = column();
@@ -1504,7 +1480,7 @@ public final class Home extends Activity {
                                .addCategory(Intent.CATEGORY_OPENABLE)
                                .setType("image/*");
             try {
-                startActivityForResult(photo, 11);
+                owner().startActivityForResult(photo, 11);
             } catch (ActivityNotFoundException ex) {
                 Toast.makeText(this, "No image picker", Toast.LENGTH_SHORT).show();
             }
@@ -1540,7 +1516,7 @@ public final class Home extends Activity {
         close();
         // Providers disagree on the MIME type of APKs. Validate the image set instead.
         try {
-            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            owner().startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_LOCAL_ONLY, true),
                 REQUEST_ICONS);
         } catch (ActivityNotFoundException | SecurityException e) {
@@ -1584,7 +1560,7 @@ public final class Home extends Activity {
             if (r != null && r.isRoleAvailable(RoleManager.ROLE_HOME)
                 && !r.isRoleHeld(RoleManager.ROLE_HOME)) {
                 try {
-                    startActivityForResult(r.createRequestRoleIntent(RoleManager.ROLE_HOME), REQUEST_HOME);
+                    owner().startActivityForResult(r.createRequestRoleIntent(RoleManager.ROLE_HOME), REQUEST_HOME);
                     return;
                 } catch (ActivityNotFoundException | SecurityException ignored) {
                     // Some vendors expose the role but only allow changes in Settings.
@@ -1601,6 +1577,9 @@ public final class Home extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        toolResult(code,result,data);
+    }
+    void toolResult(int code,int result,Intent data) {
         if (code == REQUEST_ICONS) {
             if (result == RESULT_OK && data != null && data.getData() != null
                     && "content".equals(data.getData().getScheme()))
@@ -1609,7 +1588,7 @@ public final class Home extends Activity {
         }
         if (code == REQUEST_HOME) {
             if (!new SettingsHub(this).isDefaultHome()) {
-                popup = new AlertDialog.Builder(this)
+                popup = new AlertDialog.Builder(owner())
                     .setTitle("GlassyAss isn’t your Home app yet")
                     .setMessage("Choose GlassyAss as the default Home app in Android settings to use it when you press Home.")
                     .setPositiveButton("Home settings", (dialog, which) -> safe(new Intent(Settings.ACTION_HOME_SETTINGS)))
