@@ -239,10 +239,22 @@ struct library_mix library_mix(const int *p, uint32_t fill) {
     unsigned a = (fill >> 24) * (unsigned)p[13] / 45;
     if (a > 245) a = 245;
     unsigned total = a * 255 + (255 - a) * 200;
-    unsigned ratio = (255 * 255 * a + total / 2) / total;
     struct glass_material m = glass_material(p[0], p[2], p[1], 1);
-    int blur = p[2] <= 0 ? 0 : (int)lroundf(255 * m.softness * m.strength);
-    return (struct library_mix){blur, (fill & 0xffffff) | ratio << 24, (int)((total + 127) / 255)};
+    // Fold the linear part of software_glass tint() into the same coating.
+    // The blur weight is normalized by the light left after this coating.
+    float s = p[2] < 0 ? 0 : m.softness, k = s * m.strength;
+    float f = (float)(255 * a) / total, coat = f + (1 - f) * .09f * k;
+    int blur = (int)lroundf(255 * k * (1 - .09f * s) / (1 - .09f * k));
+    uint32_t tint = (uint32_t)lroundf(255 * coat) << 24;
+    const float light[] = {.06f, .05f, .045f}; // Android ARGB, low byte first
+    if (coat > 0) {
+        for (unsigned i = 0; i < 3; i++) {
+            float c = (fill >> (8 * i)) & 255;
+            float v = (f * c + (1 - f) * 255 * k * light[i]) / coat;
+            tint |= (uint32_t)lroundf(v) << (8 * i);
+        }
+    }
+    return (struct library_mix){blur, tint, (int)((total + 127) / 255)};
 }
 
 // Cosine-spaced samples keep most vertices in the curved band at the

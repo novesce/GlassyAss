@@ -265,7 +265,6 @@ public final class Home extends Activity {
     }
     private void releaseWorkingSet() {
         surface.releasePages();
-        surface.samples.evictAll();
         LauncherRim.trim();
         if (!optics.isShutdown())
             optics.execute(Home::trimOptics);
@@ -903,8 +902,12 @@ public final class Home extends Activity {
                     controls();
                     break;
             }
-        } else
-            safe(Intent.makeMainActivity(it.component).addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED), icon);
+        } else {
+            // A launcher entry point must start or resume the app's own task.
+            // Some splash activities finish immediately when nested in Home.
+            safe(Intent.makeMainActivity(it.component).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED), icon);
+        }
     }
     void controls() {
         new ControlPanel(this).show();
@@ -1192,6 +1195,16 @@ public final class Home extends Activity {
         public Item getItem(int i) {
             return visible.get(i);
         }
+        void select(int i, boolean remember) {
+            if (i < 0 || i >= getCount())
+                return;
+            // Closing the search field can synchronously clear the filter.
+            Item selected = getItem(i);
+            if (remember)
+                catalog.remember(selected);
+            close();
+            launch(selected);
+        }
         public long getItemId(int i) {
             return i;
         }
@@ -1228,11 +1241,8 @@ public final class Home extends Activity {
             public void afterTextChanged(Editable t) {}
         });
         e.setOnEditorActionListener((v, id, key) -> {
-            if (list.getCount() == 0 || e.getText().toString().trim().isEmpty())
-                return true;
-            catalog.remember(list.getItem(0));
-            close();
-            launch(list.getItem(0));
+            if (!e.getText().toString().trim().isEmpty())
+                list.select(0, true);
             return true;
         });
         FrameLayout body = new FrameLayout(this);
@@ -1242,12 +1252,7 @@ public final class Home extends Activity {
         grid.setVerticalSpacing(dp(8));
         grid.setClipToPadding(false);
         grid.setPadding(0, dp(14), 0, dp(12));
-        grid.setOnItemClickListener((p, v, i, id) -> {
-            if (e.getText().toString().trim().length() > 0)
-                catalog.remember(list.getItem(i));
-            close();
-            launch(list.getItem(i));
-        });
+        grid.setOnItemClickListener((p, v, i, id) -> list.select(i, !e.getText().toString().trim().isEmpty()));
         grid.setOnItemLongClickListener((p, v, i, id) -> {
             menu(list.getItem(i));
             return true;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "launcher_glass.h"
+#include "glass/glass.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -65,24 +66,47 @@ static void rims(void) {
     p[1] = 0;
     assert(!paint_icon_rim(img, n, 2.8125f, p));
 }
-static void material(void) {
-    int p[19] = {2, 72, 65};
-    for (int fill = 0; fill <= 100; fill++) {
-        p[13] = fill;
-        struct library_mix m = library_mix(p, 0xab333333);
-        assert(m.alpha >= 200 && m.alpha <= 255 && m.blur > 0 && m.blur <= 255);
-        assert((m.tint & 0xffffff) == 0x333333);
-        for (int sample = 0; sample <= 255; sample += 17) {
-            float a = fminf(245, 171 * fill / 45) / 255.f;
-            float f = (m.tint >> 24) / 255.f;
-            float old = 51 * a + (1 - a) * (200 * sample + 55 * 127) / 255.f;
-            float mixed = (51 * f + sample * (1 - f)) * (m.alpha / 255.f)
+static void coating(int *p, uint32_t fill) {
+    struct library_mix m = library_mix(p, fill);
+    struct glass_material g = glass_material(p[0], p[2], p[1], 1);
+    float s = p[2] < 0 ? 0 : g.softness;
+    float a = fminf(245, (int)(fill >> 24) * p[13] / 45) / 255.f;
+    float f = (m.tint >> 24) / 255.f;
+    assert(m.alpha >= 200 && m.alpha <= 255 && m.blur >= 0 && m.blur <= 255);
+    if (!s || !g.strength)
+        assert(!m.blur);
+    // Reference: software glass on neutral light, then alpha-200 wallpaper
+    // over a midtone background and finally the day/night card fill.
+    const float light[] = {.045f, .05f, .06f};
+    for (int sample = 0; sample <= 255; sample += 17) {
+        float soft = 255 - sample;
+        float field = sample + (soft - sample) * s;
+        float texture = sample + (soft - sample) * (m.blur / 255.f);
+        for (int i = 0; i < 3; i++) {
+            int shift = 16 - 8 * i;
+            float color = (fill >> shift) & 255, tint = (m.tint >> shift) & 255;
+            float lit = field * (1 - .09f * s) + 255 * light[i] * s;
+            float pane = sample + (lit - sample) * g.strength;
+            float old = color * a + (1 - a) * (200 * pane + 55 * 127) / 255.f;
+            float mixed = (tint * f + texture * (1 - f)) * (m.alpha / 255.f)
                         + 127 * (255 - m.alpha) / 255.f;
-            assert(fabsf(old - mixed) <= 1.f);
+            assert(fabsf(old - mixed) <= 1.5f);
         }
     }
-    p[2] = -1;
-    assert(!library_mix(p, 0x6dfafafa).blur);
+}
+
+static void material(void) {
+    int p[19] = {0};
+    const int diffusion[] = {-1, 0, 65, 100};
+    for (p[0] = 1; p[0] <= 6; p[0]++)
+        for (p[1] = 0; p[1] <= 100; p[1] += 25)
+            for (unsigned i = 0; i < sizeof diffusion / sizeof diffusion[0]; i++) {
+                p[2] = diffusion[i];
+                for (p[13] = 0; p[13] <= 100; p[13]++) {
+                    coating(p, 0xab333333);
+                    coating(p, 0x6dfafafa);
+                }
+            }
 }
 
 static void scrolling(void) {

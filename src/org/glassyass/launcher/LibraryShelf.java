@@ -858,6 +858,14 @@ final class LibraryShelf extends ScrollView {
     }
 
     @Override
+    protected void onScrollChanged(int x, int y, int oldX, int oldY) {
+        super.onScrollChanged(x, y, oldX, oldY);
+        // A fling can move ScrollView during draw, after the tree's pre-draw.
+        if (lenses != null)
+            lenses.scrolled();
+    }
+
+    @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         lenses.attach();

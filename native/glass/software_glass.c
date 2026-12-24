@@ -303,8 +303,8 @@ static inline void surface_normal(const struct pane *p, float px, float py, floa
 }
 
 // Bake the central ray once at each mesh vertex. Use the same lens shape,
-// bend and normal as shade(). A single texture tap approximates dispersion
-// during movement. The full spectral renderer takes over at rest.
+// bend and normal as shade(). Library cards approximate dispersion with
+// one texture sample both during movement and at rest.
 void glass_rays(const struct glass_material *m, const struct glass_optics *o, struct lens l,
                 const float *xy, float *uv, int count) {
     struct software_glass field = {.m = *m, .o = *o};

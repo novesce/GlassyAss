@@ -124,9 +124,11 @@ Clearing Android's app cache rebuilds these files without resetting Home.
 
 The C renderer writes opaque lighting directly to its destination. A worker
 can reuse up to 3 MiB of scratch mappings between optical passes. The launcher
-releases these on memory pressure and when it stops. The library shares one
-moving texture across visible cards. After scrolling settles, a bounded
-in-memory cache reuses finished wallpaper samples at matching positions.
+releases these on memory pressure and when it stops. App Library cards share
+one wallpaper texture and a C-generated refraction mesh. They sample the
+central ray at the current scroll position, using the same material during
+a fling and at rest. This approximates the full renderer's dispersion and
+avoids a second rendering pass when scrolling stops.
 
 For timing diagnostics, enable `adb shell setprop log.tag.GlassyLoad DEBUG`
 before launching a fresh process. Use `adb logcat -s GlassyLoad:D` to inspect

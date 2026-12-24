@@ -167,11 +167,6 @@ final class Surface extends View {
     int libraryAlpha;
     private Bitmap iconRim;
     int wallpaperType = -2;
-    // Only finished wallpaper samples. Never retain snapshots of app content.
-    final android.util.LruCache<String, Bitmap> samples =
-        new android.util.LruCache<String, Bitmap>((int)Math.min(3 << 20, Runtime.getRuntime().maxMemory() / 64)) {
-            @Override protected int sizeOf(String key, Bitmap image) { return image.getAllocationByteCount(); }
-        };
     volatile int generation;
     private boolean baking;
     private final AtomicReference<Runnable> readyGlass = new AtomicReference<>();
@@ -401,7 +396,6 @@ final class Surface extends View {
         if (!refresh && (wallpaper != null || baking))
             return;
         baking = true;
-        samples.evictAll();
         int id = ++generation;
         float k = (float) Math.min(1, Math.sqrt(1250000.0 / w / h));
         int width = Math.max(1, Math.round(w * k)), height = Math.max(1, Math.round(h * k));

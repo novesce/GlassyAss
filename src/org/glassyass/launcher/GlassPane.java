@@ -33,62 +33,8 @@ final class GlassPane extends GradientDrawable
     private float round;
     private boolean queued, recording, blurContainer;
     private int panelScrim;
-    private final LibraryGlass shelf;
-    private boolean live, visible;
-    private int screenX, screenY;
-
-    static GlassPane shelf(Home h, View view, int color, float radius, LibraryGlass shelf) {
-        GlassPane pane = new GlassPane(h, view, null, color, radius, .2f, shelf);
-        pane.panelScrim = 0x66000000;
-        if (h.glass.enabled && h.glass.values[1] > 0 && pane.rim == null)
-            pane.setColor((color & 0xffffff) | (Math.min(245, Color.alpha(color) * h.glass.values[13] / 45) << 24));
-        return pane;
-    }
-
-    boolean tracking() { return live && visible; }
-    int leftInStack() { return clip.left; }
-    int topInStack() { return clip.top; }
-
-    void layoutInStack() {
-        owner.getDrawingRect(clip);
-        shelf.offsetDescendantRectToMyCoords(owner, clip);
-    }
-
-    boolean place(int left, int top, int width, int height, boolean changed) {
-        int x = left + clip.left, y = top + clip.top;
-        boolean inView = x < width && x + owner.getWidth() > 0 && y < height && y + owner.getHeight() > 0;
-        if (!inView) {
-            boolean wasLive = live;
-            if (visible)
-                cancelSample();
-            return wasLive;
-        }
-        if (!changed && visible && screenX == x && screenY == y)
-            return false;
-        visible = true;
-        screenX = x;
-        screenY = y;
-        if (!live || changed) {
-            if (rim == null) {
-                int a = Math.min(245, Color.alpha(fill) * h.glass.values[13] / 45);
-                setColor(shelf.fused() ? Color.TRANSPARENT : (fill & 0xffffff) | (a << 24));
-            }
-            owner.invalidate();
-        }
-        live = true;
+    private void cancelSample() {
         request++;
-        sampledX = Integer.MIN_VALUE;
-        return true;
-    }
-
-    void finishSample() {
-        if (visible && live)
-            run();
-    }
-
-    void cancelSample() {
-        request++;
-        visible = live = false;
         sampledX = Integer.MIN_VALUE;
         paint.setShader(null);
     }
@@ -117,11 +63,7 @@ final class GlassPane extends GradientDrawable
         return new GlassPane(h, view, behind, color, r, .2f);
     }
     private GlassPane(Home h, View v, View source, int color, float r, float depth) {
-        this(h, v, source, color, r, depth, null);
-    }
-    private GlassPane(Home h, View v, View source, int color, float r, float depth, LibraryGlass shelf) {
         this.h = h;
-        this.shelf = shelf;
         owner = v;
         this.source = source;
         rim = h.glass.launcher() ? new LauncherRim() : null;
@@ -131,7 +73,7 @@ final class GlassPane extends GradientDrawable
         this.depth = depth;
         setColor(fill);
         setCornerRadius(radius);
-        if (v == h.surface || shelf != null)
+        if (v == h.surface)
             return;
         v.addOnAttachStateChangeListener(this);
         v.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, i) -> schedule(48));
@@ -179,7 +121,7 @@ final class GlassPane extends GradientDrawable
         schedule(64);
     }
     private void schedule(int delay) {
-        if (shelf == null && !queued && owner.isAttachedToWindow()) {
+        if (!queued && owner.isAttachedToWindow()) {
             queued = true;
             owner.postDelayed(this, delay);
         }
@@ -188,7 +130,7 @@ final class GlassPane extends GradientDrawable
     public void draw(Canvas c) {
         if (recording)
             return;
-        if (!live && paint.getShader() != null && revision == h.surface.generation) {
+        if (paint.getShader() != null && revision == h.surface.generation) {
             Rect b = getBounds();
             c.drawRoundRect(b.left, b.top, b.right, b.bottom, round, round, paint);
         } else if (revision != h.surface.generation)
@@ -219,7 +161,7 @@ final class GlassPane extends GradientDrawable
                 schedule(120);
             return;
         }
-        if (shelf == null && !owner.getGlobalVisibleRect(clip))
+        if (!owner.getGlobalVisibleRect(clip))
             return;
         owner.getLocationOnScreen(position);
         View origin = source == null ? h.panels : source;
@@ -230,8 +172,6 @@ final class GlassPane extends GradientDrawable
             return;
         int fullW = origin.getWidth(), fullH = origin.getHeight();
         if (fullW <= 0 || fullH <= 0 || h.optics.isShutdown())
-            return;
-        if (shelf != null && (screenX != x || screenY != y))
             return;
         int[] style = h.glass.snapshot();
         if (homeCell != null)
@@ -261,18 +201,6 @@ final class GlassPane extends GradientDrawable
         int pad = Math.max(3, Math.round(9 * h.density * k));
         int bw = ww + 2 * pad, bh = hh + 2 * pad;
         float density = k * h.density;
-        // Same optical material and wallpaper at the same screen position
-        // give exactly the same result, even for a different library category.
-        String cacheKey = shelf == null || wallpaper == null ? null
-            : gen + "/" + wallpaper.getGenerationId() + "/" + fullW + "/" + fullH + "/"
-                + x + "/" + y + "/" + w + "/" + height + "/" + radius + "/" + style[2];
-        if (cacheKey != null) {
-            Bitmap hit = screen.samples.get(cacheKey);
-            if (hit != null) {
-                apply(hit, origin, x, y, pad, ww, hh, style[13]);
-                return;
-            }
-        }
         Bitmap content = null;
         if (source != null) {
             // Only our own list behind the dock. No screen capture, file or credential window.
@@ -328,9 +256,7 @@ final class GlassPane extends GradientDrawable
                         if (h.ptr == 0 || serial != request || gen != screen.generation
                             || !owner.isAttachedToWindow())
                             return;
-                        if (cacheKey != null && h.panels.isShown())
-                            screen.samples.put(cacheKey, done);
-                        apply(done, origin, x, y, pad, ww, hh, style[13]);
+                        apply(done, pad, ww, hh, style[13]);
                     });
                 } catch (OutOfMemoryError ignored) { /* Rounded tint remains usable. */
                 }
@@ -339,16 +265,8 @@ final class GlassPane extends GradientDrawable
         }
     }
 
-    private void apply(Bitmap done, View origin, int x, int y, int pad, int ww, int hh, int tint) {
+    private void apply(Bitmap done, int pad, int ww, int hh, int tint) {
         int w = sw, height = sh;
-        if (shelf != null) {
-            owner.getLocationOnScreen(position);
-            origin.getLocationOnScreen(base);
-            if (position[0] - base[0] != x || position[1] - base[1] != y)
-                return;
-            live = false;
-            shelf.invalidate();
-        }
         BitmapShader shader =
             new BitmapShader(done, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         shaderMatrix.setTranslate(-pad, -pad);
