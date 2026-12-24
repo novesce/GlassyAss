@@ -59,6 +59,9 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_PowerBudget_configure(
     atomic_store_explicit(&render_flags, flags, memory_order_relaxed);
     if (low_ram || hidden) scratch_trim();
 }
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Surface_sceneIdle(JNIEnv *env, jclass cl) {
+    scratch_idle();
+}
 JNIEXPORT void JNICALL API(trimOptics)(JNIEnv *env, jclass cl) {
     scratch_trim();
 }

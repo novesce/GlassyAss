@@ -913,7 +913,7 @@ final class LibraryShelf extends ScrollView {
 
     // Keep software layers local to a screenful. A row is redrawn by
     // Android when one of its icons changes, including a live clock.
-    private static native int canvasFirst(int count, int pitch, int capacity, int top, int bottom, int previous);
+    private static native long canvasBand(int count, int pitch, int capacity, int top, int height, int previous);
     private int rowBudget, firstRow, endRow, pitchPx, minScroll, maxScroll;
     int rowPitch() { return side + h.dp(37); }
 
@@ -926,12 +926,13 @@ final class LibraryShelf extends ScrollView {
 
     private void updateRows(int y) {
         int count = stack.getChildCount(), top = y - getPaddingTop(), height = h.surface.getHeight();
-        int first = rowBudget == 0 ? 0 : canvasFirst(count, pitchPx, rowBudget, top, top + height, firstRow);
+        long band = rowBudget == 0 ? 0 : canvasBand(count, pitchPx, rowBudget, top, height, firstRow);
+        int first = (int)(band >>> 32), margin = (int)band;
         int end = first + rowBudget;
         // Two comparisons in a normal scroll frame. No division, JNI call,
-        // allocation or invalidation until a new row is exposed.
-        minScroll = first == 0 ? Integer.MIN_VALUE : getPaddingTop() + first * pitchPx;
-        maxScroll = end == count ? Integer.MAX_VALUE : getPaddingTop() + end * pitchPx - height;
+        // allocation or invalidation until a different row should be cached.
+        minScroll = first == 0 ? Integer.MIN_VALUE : getPaddingTop() + first * pitchPx - margin;
+        maxScroll = end == count ? Integer.MAX_VALUE : getPaddingTop() + end * pitchPx - height + margin;
         if (first == firstRow && end == endRow) return;
         for (int i = firstRow; i < endRow; ++i)
             if (i < first || i >= end) stack.getChildAt(i).setLayerType(LAYER_TYPE_NONE, null);
@@ -944,6 +945,11 @@ final class LibraryShelf extends ScrollView {
     @Override
     protected void onScrollChanged(int x, int y, int oldX, int oldY) {
         super.onScrollChanged(x, y, oldX, oldY);
+        // A partial software damage rectangle can force Android to lock
+        // both window buffers and copy the previous frame. This list covers
+        // almost the whole window, so redraw the narrow fixed margins too.
+        if (h.powerBudget.direct && !h.lite() && getHeight() >= h.panels.getHeight() * 3 / 4)
+            h.panels.invalidate();
         if (rowBudget > 0 && (y < minScroll || y > maxScroll)) updateRows(y);
         // A fling can move ScrollView during draw, after the tree's pre-draw.
         if (lenses != null)

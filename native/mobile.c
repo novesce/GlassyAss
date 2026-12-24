@@ -144,6 +144,20 @@ void scratch_free(struct area *a) {
     } else
         area_free(a);
 }
+void scratch_idle(void) {
+    struct optics *o = optics(false);
+    if (!o || !o->cached.base) return;
+    // Only this worker can borrow its private anonymous mapping. A large
+    // wallpaper bake is usually followed by much smaller lenses. Return
+    // cold pages to Linux outside animation callbacks, keeping a small
+    // hot prefix for icons. The next pass always initializes its own data.
+    const size_t warm = current_budget().prefetch ? 256u << 10 : 64u << 10;
+    size_t keep = (warm + page_size - 1) / page_size * page_size;
+    if (o->cached.len > keep && o->cached.len - keep >= (64u << 10)) {
+        if (madvise(o->cached.base + keep, o->cached.len - keep, MADV_DONTNEED))
+            area_free(&o->cached);
+    }
+}
 void scratch_trim(void) {
     struct optics *o = optics(false);
     if (o)

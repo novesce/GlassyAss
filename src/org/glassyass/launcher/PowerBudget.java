@@ -35,9 +35,13 @@ final class PowerBudget {
     private void select(int selected) {
         choice = selected >= AUTO && selected <= AERO ? selected : AUTO;
         mode = choice == AUTO ? automatic : choice;
-        lowRam = reportedLow || mode != FULL;
+        // Keep small scratch and icon staging limits even when the
+        // user selects full glass on a memory-constrained device.
+        lowRam = reportedLow || automatic == AERO || mode != FULL;
         configure(lowRam, hot, hidden);
     }
+
+    boolean preloadScene() { return !lowRam && !hot && !hidden; }
 
     void choose(Home h, int selected) {
         if (selected == choice) return;

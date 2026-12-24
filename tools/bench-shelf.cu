@@ -20,22 +20,41 @@ struct scan {
 };
 enum { VIEWPORTS = 4, SPEEDS = 5, BUDGETS = 2, SCANS = VIEWPORTS*SPEEDS*BUDGETS*FRAMES };
 #ifdef SHELF_C
+#include "scene_cache.h"
 #include "power.h"
 #include "cards.h"
 #include "launcher_glass.h"
 #include <assert.h>
 #include <string.h>
 
+unsigned shared(const uint32_t *original, const uint32_t *baked, unsigned w, unsigned h) {
+    size_t stride = 4u*w;
+    struct scene_plane bg = {(void *)original, w, h, stride, stride*h};
+    struct scene_plane fg = {(void *)baked, w, h, stride, stride*h};
+    return scene_shared_rows(bg, fg);
+}
+
+// Exercise both production C23 bakers, including their blurred edges.
+void render_planes(uint32_t *bg, uint32_t *fg, int w, int h, int launcher) {
+    const int options[] = {launcher ? LAUNCHER_GLASS : 2, 72, 25, 50, 16, 28, 3, 2, 22,
+                           0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
+    struct grid g = {.width=w, .height=h, .scale=1.5f,
+                     .dock={.03f*w, .85f*h, .94f*w, .11f*h},
+                     .search={.4f*w, .76f*h, .2f*w, .05f*h}};
+    assert(paint_scene(&g, bg, fg, 4, options));
+}
+
 void scroll_cases(struct scan *out) {
     static const int pitch[] = {143, 256, 366, 560};
     static const int height[] = {480, 854, 1096, 1616};
     static const int speed[] = {1, 4, 12, 24, 48};
-    int n = 0, changes = 0, anchored = 0, misses = 0;
+    int n = 0, changes = 0, anchored = 0, misses = 0, old_misses = 0;
     for (int v = 0; v < VIEWPORTS; v++) for (int k = 0; k < SPEEDS; k++) {
         int p = pitch[v], h = height[v];
         for (int extra = 0; extra < BUDGETS; extra++) {
             int cap = 1 + (h - 1) / p + extra;
             int old = 0, baseline = 0, top = 0;
+            int margin = canvas_margin(p, cap, h);
             for (int i = 0; i < FRAMES; ++i) {
                 // Alternating reversals, continuous travel and large jumps.
                 if (i % 257 == 0) top = ((i + 7) * 7919) % (ROWS*p - h);
@@ -43,7 +62,8 @@ void scroll_cases(struct scan *out) {
                 if (top < 0) top = 0;
                 if (top > ROWS*p - h) top = ROWS*p - h;
                 int next = old;
-                if (top < old*p || top+h > (old+cap)*p) {
+                if (top < old*p || top+h > (old+cap)*p) ++old_misses;
+                if (top < old*p-margin || top+h > (old+cap)*p+margin) {
                     ++misses;
                     next = canvas_first(ROWS, p, cap, top, top+h, old);
                 }
@@ -58,7 +78,8 @@ void scroll_cases(struct scan *out) {
             }
         }
     }
-    assert(n == SCANS);
+    assert(n == SCANS && misses < old_misses);
+    printf("Canvas band crossings: %d vs %d before margin reuse\n", misses, old_misses);
     printf("Canvas: %d/%d native calls avoided, %d row replacements vs %d top-anchored\n",
            n-misses, n, changes, anchored);
 }
@@ -129,6 +150,8 @@ void replay(const struct profile *p, const struct plan *gpu) {
 }
 #else
 #include <cuda_runtime.h>
+extern "C" unsigned shared(const uint32_t *, const uint32_t *, unsigned, unsigned);
+extern "C" void render_planes(uint32_t *, uint32_t *, int, int, int);
 extern "C" void scroll_cases(scan *);
 extern "C" void prepare(profile *, int);
 extern "C" void replay(const profile *, const plan *);
@@ -194,7 +217,66 @@ __global__ void canvas_oracle(const scan *cases, unsigned *errors) {
         atomicAdd(errors, 1u);
 }
 
+// Read the actual compact allocation, never an offset into a full-size
+// glass replica. Every pixel and both sides of the filter join must match.
+__global__ void reconstruct(const uint32_t *bg, const uint32_t *tail,
+                            const uint32_t *expected, int split, int count, unsigned *errors) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    if ((i < split ? bg[i] : tail[i-split]) != expected[i])
+        atomicAdd(errors, 1u);
+}
+
+static void test_planes() {
+    constexpr int limit = 1300000;
+    uint32_t *bg = new uint32_t[limit], *fg = new uint32_t[limit], *a, *b, *c;
+    unsigned *errors, result;
+    check(cudaMalloc(&errors, sizeof(result)));
+    check(cudaMemset(errors, 0, sizeof(result)));
+    check(cudaMalloc(&a, 4*limit));
+    check(cudaMalloc(&c, 4*limit));
+    int pixels = 0, saved = 0, baked = 0, compact[2] = {};
+    for (int i = 0; i < limit; i++) bg[i] = i*0x9e3779b1u;
+    check(cudaMemcpy(a, bg, 4*limit, cudaMemcpyHostToDevice));
+    const int sizes[][2] = {{241,319}, {480,854}, {720,1280}, {800,1600}, {1200,720}};
+    for (auto &size : sizes) {
+        int w = size[0], h = size[1], n = w*h;
+        const int starts[] = {0, h/2, 3*h/4-1, 3*h/4, 3*h/4+1, h-1, h};
+        constexpr int synthetic = sizeof(starts) / sizeof(*starts);
+        for (int j = 0; j < synthetic + 2; j++) {
+            if (j < synthetic) {
+                for (int i = 0; i < n; ++i)
+                    fg[i] = i < starts[j]*w ? bg[i] : bg[i] ^ 0xff008080u;
+            } else {
+                render_planes(bg, fg, w, h, j - synthetic);
+                check(cudaMemcpy(a, bg, 4*n, cudaMemcpyHostToDevice));
+                baked += n;
+            }
+            int rows = shared(bg, fg, w, h);
+            if (rows && j < synthetic && rows+2 > starts[j]) abort();
+            int k = rows*w;
+            if (j >= synthetic) compact[j - synthetic] += k;
+            pixels += n;
+            saved += k;
+            check(cudaMalloc(&b, 4*(n-k)));
+            check(cudaMemcpy(b, fg+k, 4*(n-k), cudaMemcpyHostToDevice));
+            check(cudaMemcpy(c, fg, 4*n, cudaMemcpyHostToDevice));
+            reconstruct<<<(n+255)/256,256>>>(a,b,c,k,n,errors);
+            check(cudaGetLastError());
+            check(cudaFree(b));
+        }
+    }
+    check(cudaMemcpy(&result,errors,sizeof(result),cudaMemcpyDeviceToHost));
+    if (result || !compact[0] || !compact[1]) abort();
+    printf("C23 bakes: %d pixels, saved %d Pear and %d Launcher pixels\n", baked, compact[0], compact[1]);
+    printf("CUDA: %d reconstructed pixels, %d shared, zero differences\n",pixels,saved);
+    check(cudaFree(a)); check(cudaFree(c)); check(cudaFree(errors));
+    delete[] bg;
+    delete[] fg;
+}
+
 int main() {
+    test_planes();
     scan *cases = new scan[SCANS], *gpu;
     scroll_cases(cases);
     unsigned *errors, count;

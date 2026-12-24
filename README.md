@@ -244,7 +244,10 @@ at decode time, including on the live clock and calendar faces. See
 for the GPLv3 artwork and the offline converter.
 
 The Android cache directory holds up to 40 MiB of decoded icons and one pair
-of built-in wallpaper and glass layers (under 11 MiB). The C readers validate
+of built-in wallpaper and glass layers (under 11 MiB). When the upper half
+of both layers matches byte for byte, Home can share those rows in memory
+and on disk. The lower texture keeps two matching rows at the join for
+filtering. A cache hit allocates only the stored rows. The C readers validate
 the dimensions, version keys and checksums before using memory-mapped data.
 Writers replace whole files atomically. Missing or damaged cache entries
 fall back to the renderer. Personal wallpapers bypass the scene cache.
@@ -256,8 +259,11 @@ The dock can appear while the blur for secondary panels finishes.
 
 The C renderer writes opaque lighting directly to its destination. A worker
 can reuse up to 3 MiB of scratch mappings between optical passes. The launcher
-releases these on memory pressure and when it stops. The worker reuses
-the last page of a mapping and asks Linux to grow parked memory with
+releases these on memory pressure and when it stops. After a scene bake,
+the worker uses `MADV_DONTNEED` to return unused pages to Linux, keeping
+a small buffer for icons. Devices with 2 GiB or less retain the smaller
+scratch and icon budgets even when you select full Liquid Glass.
+The worker reuses the last page of a mapping and asks Linux to grow parked memory with
 `mremap` when needed. A failed resize falls back to a new mapping.
 Dense blur buffers can use bounded `MAP_POPULATE` on the first allocation.
 One-shot glass renders alternate between two planes. The reconstruction
@@ -301,8 +307,12 @@ On a software Canvas, C23 divides a cache budget between the tinted panel
 background and the rows in view. Linux reports physical memory and page
 size. The budget is at most 4 MiB, 1/192 of RAM, 1/24 of the app heap limit
 and 1/8 of current heap headroom. The foreground icons move independently
-of the glass. Android redraws a cached row when its contents change. Home
-releases these layers on memory pressure, panel dismissal or stop. Uncached
+of the glass. C23 computes the range of scroll positions where the same
+rows give the most coverage. Within that range Android can skip another
+native call. When full glass covers most of a software window, scrolling
+redraws the margins too so Android can skip copying the previous buffer.
+Android redraws a cached row when its contents change. Home releases
+these layers on memory pressure, panel dismissal or stop. Uncached
 content still draws normally. The `direct canvas` startup field in
 `GlassyLoad` reports the software driver decision.
 
@@ -369,6 +379,8 @@ position and texture coordinate across 10,240 frames at five scroll speeds.
 It also checks the Android 8–9 rectangle batches and compares 40,960
 software row placements with an exhaustive CUDA search. The search
 maximizes visible coverage, then minimizes row movement on reversals.
+The GPU also reconstructs the compact glass textures for both C renderers
+and synthetic boundary cases, checking every pixel against the full image.
 The counters measure avoided work. Use device display timestamps to
 measure presentation timing.
 
@@ -540,6 +552,8 @@ pack** to use the local theme. There is no import of third-party code, user data
   `native/mini.c` lays out the keypad and Gallery grid, groups albums,
   generates the built-in icons and renders Weather skies and symbols. A
   single C pass computes hourly temperatures and ten daily range bars.
+  Gallery grows its native album index as new albums appear, preserving
+  the order of the first photo in each album.
   Android supplies the task switcher, accessibility, HTTPS, JSON, local
   preferences and MediaStore photo access.
   Settings previews share the workspace's icon sizing and page effects.

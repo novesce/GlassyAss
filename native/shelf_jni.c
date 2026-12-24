@@ -63,9 +63,10 @@ JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass cls, jobject buffer, j
     return shelf_rebound(&s->edge, attached ? now - s->released : 0, attached);
 }
 
-JNIEXPORT jint JNICALL API(canvasFirst)(JNIEnv *env, jclass cls, jint count, jint pitch,
-                                        jint capacity, jint top, jint bottom, jint previous) {
-    return canvas_first(count, pitch, capacity, top, bottom, previous);
+JNIEXPORT jlong JNICALL API(canvasBand)(JNIEnv *env, jclass cls, jint count, jint pitch,
+                                        jint capacity, jint top, jint height, jint previous) {
+    int first = canvas_first(count, pitch, capacity, top, top + height, previous);
+    return ((jlong)first << 32) | canvas_margin(pitch, capacity, height);
 }
 
 JNIEXPORT jlong JNICALL API(layerRows)(JNIEnv *env, jclass cls, jint rows, jint pitch,

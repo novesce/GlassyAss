@@ -220,6 +220,21 @@ final class Surface extends View {
             this.rim = rim;
         }
     }
+    // Called only by the optics worker, before publishing or uploading fg.
+    // Older, full-height entries are also safe to compact after reading.
+    private static native void sceneIdle();
+    private static native int sharedRows(Bitmap bg, Bitmap fg);
+    private static Bitmap compactGlass(Bitmap bg, Bitmap fg) {
+        int top = sharedRows(bg, fg);
+        if (top == 0) return fg;
+        try {
+            Bitmap tail = Bitmap.createBitmap(fg, 0, top, fg.getWidth(), fg.getHeight() - top);
+            if (tail != fg) fg.recycle();
+            return tail;
+        } catch (OutOfMemoryError unavailable) {
+            return fg;
+        }
+    }
     private volatile WarmScene warmScene;
     private Bitmap renderRim(int size, int[] style) {
         if (size < 1) return null;
@@ -231,17 +246,17 @@ final class Surface extends View {
     private void preload(int palette, boolean rims) {
         try {
             String path = new File(host.getCacheDir(), "scene").getPath();
-            int[] key = new int[30 + 19 + 7], size = new int[2];
+            int[] key = new int[30 + 19 + 7], size = new int[3];
             if (!Home.sceneHint(path, key, size)) return;
             long apk = new File(host.getApplicationInfo().sourceDir).lastModified();
             int[] style = Arrays.copyOfRange(key, 30, 49);
             if (!Arrays.equals(key, sceneKey(palette, Arrays.copyOf(key, 30), style, apk))) return;
             Bitmap bg = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
-            Bitmap fg = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
+            Bitmap fg = Bitmap.createBitmap(size[0], size[2], Bitmap.Config.ARGB_8888);
             if (!Home.sceneCache(path, key, bg, fg, false)) return;
             bg.setHasAlpha(false);
             Bitmap rim = renderRim(rims ? Math.min(512, key[15]) : 0, style);
-            warmScene = new WarmScene(key, apk, bg, fg, rim);
+            warmScene = new WarmScene(key, apk, bg, size[1] == size[2] ? compactGlass(bg, fg) : fg, rim);
             host.loaded("scene-preloaded", host.launchNs);
         } catch (OutOfMemoryError ignored) {
             // Speculation is optional. Normal loading handles reduced memory.
@@ -277,7 +292,7 @@ final class Surface extends View {
         d = h.density;
         medium = h.art.font;
         material = h.glass.snapshot();
-        if (h.palette >= 0 && material[0] > 0 && material[1] > 0) {
+        if (h.powerBudget.preloadScene() && h.palette >= 0 && material[0] > 0 && material[1] > 0) {
             int palette = h.palette;
             boolean rims = h.glass.iconRims();
             h.optics.execute(() -> preload(palette, rims));
@@ -502,7 +517,7 @@ final class Surface extends View {
         // Only cold starts read or populate the disk cache. Interactive
         // adjustments and layout changes always stay in memory.
         final boolean first = wallpaper == null;
-        final boolean cold = first && palette >= 0 && style[0] > 0 && style[1] > 0;
+        final boolean cold = first && !lite && palette >= 0 && style[0] > 0 && style[1] > 0;
         int[] opticalProfile = profile.clone();
         opticalProfile[13] = 0; // Widgets have their own surfaces.
         if (style[0] == GlassOptions.LAUNCHER && style[2] > 0)
@@ -525,15 +540,28 @@ final class Surface extends View {
                 boolean preloaded = cold && matches(warm, width, height, palette, opticalProfile, style, rimSize);
                 Bitmap bg = preloaded ? warm.bg : reuse != null ? reuse :
                     Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                Bitmap fg = lite ? null : preloaded ? warm.fg :
-                    Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 // Keep the directory locks for icons and glass independent.
                 File base = cold && !preloaded ? host.getCacheDir() : null;
                 File dir = base != null ? new File(base, "scene") : null;
                 int[] key = dir != null && (dir.isDirectory() || dir.mkdir())
                     ? sceneKey(palette, opticalProfile, style,
                         new File(host.getApplicationInfo().sourceDir).lastModified()) : null;
-                boolean cached = preloaded || (key != null && Home.sceneCache(dir.getPath(), key, bg, fg, false));
+                Bitmap plane = preloaded ? warm.fg : null;
+                if (key != null) {
+                    // Size a cache hit before allocating the optical plane.
+                    // A concurrent rename or damaged tail falls back to a full bake.
+                    int[] found = new int[key.length], size = new int[3];
+                    if (Home.sceneHint(dir.getPath(), found, size) && Arrays.equals(found, key)
+                            && size[0] == width && size[1] == height) {
+                        plane = Bitmap.createBitmap(width, size[2], Bitmap.Config.ARGB_8888);
+                        if (!Home.sceneCache(dir.getPath(), key, bg, plane, false)) {
+                            plane.recycle();
+                            plane = null;
+                        }
+                    }
+                }
+                boolean cached = plane != null;
+                Bitmap fg = lite || cached ? plane : Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 int theme = palette;
                 if (!cached && reuse == null && (theme < 0 || theme >= Artwork.STARTER)) {
                     boolean personal = theme < 0;
@@ -570,8 +598,6 @@ final class Surface extends View {
                 if (id != generation)
                     return;
                 boolean ok = cached || Home.bake(bg, fg, d, opticalProfile, reuse == null ? theme : -1, style);
-                if (id == generation && ok && !cached && key != null && (palette < Artwork.STARTER || theme < 0))
-                    Home.sceneCache(dir.getPath(), key, bg, fg, true);
                 host.loaded(cached ? "scene-hit" : "scene-rendered", host.launchNs);
                 if (id != generation)
                     return;
@@ -587,7 +613,11 @@ final class Surface extends View {
                     finishLite(bg, id, palette, style, frost);
                     return;
                 }
-                if (ok && !host.powerBudget.direct) fg.prepareToDraw();
+                final Bitmap readyGlassPlane = ok && !preloaded && fg.getHeight() == height
+                    ? compactGlass(bg, fg) : fg;
+                if (id == generation && ok && !cached && key != null && (palette < Artwork.STARTER || theme < 0))
+                    Home.sceneCache(dir.getPath(), key, bg, readyGlassPlane, true);
+                if (ok && !host.powerBudget.direct) readyGlassPlane.prepareToDraw();
                 // Let the first Home frame use the final dock and wallpaper
                 // as soon as both are immutable. The blur for hidden panels
                 // can finish later. Subsequent theme edits still swap all
@@ -599,7 +629,7 @@ final class Surface extends View {
                         wallpaper = bg;
                         wallpaperType = palette;
                         iconRim = readyRim;
-                        glass = fg;
+                        glass = readyGlassPlane;
                         material = style;
                         host.loaded("home-glass", host.launchNs);
                         invalidate();
@@ -663,7 +693,7 @@ final class Surface extends View {
                         controlBlur = readyControl;
                         wallpaperType = palette;
                         iconRim = readyRim;
-                        glass = ok ? fg : null;
+                        glass = ok ? readyGlassPlane : null;
                         material = style;
                         if (!shown) invalidate();
                         if (host.glass.preview != null)
@@ -677,6 +707,8 @@ final class Surface extends View {
                         baking = false;
                 });
                 android.util.Log.w("GlassyAss", "Using simple glass on this device");
+            } finally {
+                if (generation == id) sceneIdle();
             }
         });
     }
@@ -918,7 +950,7 @@ final class Surface extends View {
             mask.rewind();
             mask.addRoundRect(bounds, r, r, Path.Direction.CW);
             c.clipPath(mask);
-            c.drawBitmap(glass, crop, bounds, paint);
+            drawGlass(c, bounds);
             c.restore();
             LauncherRim rim = small ? searchRim : dockRim;
             rim.draw(c, bounds, r, d, LauncherRim.wallpaper(host));
@@ -927,7 +959,7 @@ final class Surface extends View {
         if (glass != null) {
             target.set(plan.get(at + 5), plan.get(at + 6), plan.get(at + 7), plan.get(at + 8));
             paint.setColor(Color.WHITE);
-            c.drawBitmap(glass, crop, target, paint);
+            drawGlass(c, target);
         }
         boolean flat = glass == null || (material[18] != 0 && small);
         int opacity = (tint >>> 24) * material[13] / 45;
@@ -1165,6 +1197,26 @@ final class Surface extends View {
         if (slot >= dockCount && !drag)
             caption(c, it.label, row);
     }
+    // Keep the original source coordinates for layout. Normally the dock
+    // and search pane lie entirely inside the retained lower texture.
+    private final RectF lower = new RectF();
+    private void drawGlass(Canvas c, RectF dest) {
+        int offset = wallpaper.getHeight() - glass.getHeight();
+        if (offset == 0 || crop.top >= offset) {
+            crop.offset(0, -offset);
+            c.drawBitmap(glass, crop, dest, paint);
+            return;
+        }
+        // Folders sample the whole scene. A resize can also span the split
+        // until its new bake arrives. Both rows at the join are identical.
+        c.drawBitmap(wallpaper, crop, dest, paint);
+        if (crop.bottom <= offset + 2 || crop.isEmpty()) return;
+        float top = dest.top + dest.height() * (offset - crop.top) / crop.height();
+        lower.set(dest.left, top, dest.right, dest.bottom);
+        crop.set(crop.left, 0, crop.right, crop.bottom - offset);
+        c.drawBitmap(glass, crop, lower, paint);
+    }
+
     // Replay only launcher-owned artwork from the last presented frame.
     // No new framePlan, hosted widget callbacks or screen capture.
     // The caller owns this small bitmap and must blur it before displaying it.
@@ -1177,7 +1229,11 @@ final class Surface extends View {
         c.scale((float) backdropWidth / w, (float) backdropHeight / h);
         paint.setColor(Color.WHITE);
         bounds.set(0, 0, w, h);
-        c.drawBitmap(glass != null ? glass : wallpaper, null, bounds, paint);
+        if (glass == null) c.drawBitmap(wallpaper, null, bounds, paint);
+        else {
+            crop.set(0, 0, wallpaper.getWidth(), wallpaper.getHeight());
+            drawGlass(c, bounds);
+        }
         for (int i = 0; i < commandCount; ++i) {
             int j = i * 8, kind = (int) list.get(j), slot = (int) list.get(j + 1);
             float x = list.get(j + 2), y = list.get(j + 3), size = list.get(j + 4);
@@ -1308,7 +1364,7 @@ final class Surface extends View {
         long editTime = host.panels.editElapsed();
         boolean cachePages = retained != null && c.isHardwareAccelerated();
         int result = framePlan(host.ptr, vsyncNs, bytes, planBytes, getWidth(), getHeight(),
-            glass == null ? 0 : glass.getWidth(), glass == null ? 0 : glass.getHeight(),
+            glass == null ? 0 : glass.getWidth(), glass == null ? 0 : wallpaper.getHeight(),
             d, captionBaseline, folderScale, searchWidth, searchBaseline, material[3],
             EditMotion.seed(), editTime, cachePages, material[0] == GlassOptions.LAUNCHER);
         vsyncNs = 0;

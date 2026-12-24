@@ -14,6 +14,8 @@ struct area scratch_new(size_t bytes);
 // For filters which will write the entire area, including both blur axes.
 struct area scratch_dense(size_t bytes);
 void scratch_free(struct area *a);
+// End of a scene batch. Discard cold pages, retaining the address range.
+void scratch_idle(void);
 void scratch_trim(void);
 void *take(struct area *a, size_t bytes);
 typedef void raster_fn(void *, int, int);

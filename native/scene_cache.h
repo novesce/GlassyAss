@@ -14,9 +14,13 @@ struct scene_plane {
     size_t stride, capacity; // bytes
 };
 
-// A layout hint for speculative reads. The live key must match before use.
-bool scene_hint(const char *directory, int32_t *key, size_t count, int32_t size[2]);
-// Both planes use the packed RGBA_8888 layout required by Home.bake.
+// Rows above this offset can be sampled from the unchanged wallpaper.
+// Keep the complete texture when the proof fails or savings are small.
+unsigned scene_shared_rows(struct scene_plane bg, struct scene_plane glass);
+
+// Returns width, wallpaper height and glass height. Recheck the key before use.
+bool scene_hint(const char *directory, int32_t *key, size_t count, int32_t size[3]);
+// Both planes are packed RGBA_8888. Glass can contain only the unshared tail.
 // A failed load leaves both buffers untouched.
 bool scene_cache(const char *directory, const int32_t *key, size_t count,
                  struct scene_plane bg, struct scene_plane glass, bool store);

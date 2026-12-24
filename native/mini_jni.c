@@ -21,17 +21,21 @@ JNIEXPORT jintArray JNICALL MINI(albums)(JNIEnv *env, jclass cls, jintArray ids,
     if (!ids) return NULL;
     int n=(*env)->GetArrayLength(env,ids);
     if (!n || n > 1<<24) return (*env)->NewIntArray(env,0);
-    int *temp=malloc(sizeof(int)*(size_t)n*(subset?1:2));
-    if (!temp) return NULL;
-    int *album=(*env)->GetIntArrayElements(env,ids,NULL);
-    if (!album) { free(temp); return NULL; }
-    int count=subset ? gallery_subset(album,n,target,temp) : gallery_groups(album,n,temp,temp+n);
-    (*env)->ReleaseIntArrayElements(env,ids,album,JNI_ABORT);
-    jintArray out=(*env)->NewIntArray(env,subset?count:count*2);
-    if (out && count) {
-        (*env)->SetIntArrayRegion(env,out,0,count,temp);
-        if (!subset) (*env)->SetIntArrayRegion(env,out,count,count,temp+n);
+    int *album = (*env)->GetIntArrayElements(env, ids, NULL);
+    if (!album) return NULL;
+    int count = 0;
+    int *temp;
+    if (subset) {
+        temp = malloc(sizeof *temp * (size_t)n);
+        if (temp) count = gallery_subset(album, n, target, temp);
+    } else {
+        temp = gallery_groups(album, n, &count);
+        count *= 2;
     }
+    (*env)->ReleaseIntArrayElements(env, ids, album, JNI_ABORT);
+    if (!temp) return NULL;
+    jintArray out = (*env)->NewIntArray(env, count);
+    if (out && count) (*env)->SetIntArrayRegion(env, out, 0, count, temp);
     free(temp);
     return out;
 }

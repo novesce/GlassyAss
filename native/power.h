@@ -95,6 +95,16 @@ static inline int canvas_first(int count, int pitch, int capacity, int top, int 
     return previous < lo ? lo : previous > hi ? hi : previous;
 }
 
+// If only one viewport fits, the two partially exposed end rows compete
+// for one slot. Keep the previous row until the other covers more pixels.
+// Equal coverage at either boundary is a hit. Compute the margin just once
+// per band change and let the UI's two comparisons skip all interior calls.
+static inline int canvas_margin(int pitch, int capacity, int height) {
+    if (pitch <= 0 || capacity <= 0 || height <= 0) return 0;
+    int64_t spare = (int64_t)pitch * capacity - height;
+    return spare >= 0 && spare < pitch ? (int)((pitch - spare) / 2) : 0;
+}
+
 // Reuse the stationary rows during shelf slides. Budget two independent
 // RGBA targets (Home and the first screenful of icons) up to 6 MiB each.
 // Never cache the moving optics. The high bit above the row count is Home.

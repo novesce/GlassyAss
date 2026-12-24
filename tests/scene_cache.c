@@ -26,9 +26,9 @@ static void round_trip(bool store, size_t count) {
         y[i] = store ? UINT32_MAX - i : 0;
     }
     assert(scene_cache(path, key, count, a, b, store));
-    int32_t saved[SCENE_CACHE_KEYS], size[2];
+    int32_t saved[SCENE_CACHE_KEYS], size[3];
     assert(scene_hint(path, saved, count, size));
-    assert(size[0] == 7 && size[1] == 5 && !memcmp(saved, key, count * sizeof *key));
+    assert(size[0] == 7 && size[1] == 5 && size[2] == 5 && !memcmp(saved, key, count * sizeof *key));
     assert(!scene_hint(path, saved, count == 1 ? 2 : 1, size));
     for (size_t i = 0; i < 35; i++)
         assert(x[i] == i * 17 && y[i] == UINT32_MAX - i);
@@ -65,13 +65,13 @@ static void damage(int dir) {
     struct stat st;
     assert(fd >= 0 && !fstat(fd, &st) && !(st.st_mode & 077));
     off_t size = st.st_size;
-    off_t offsets[] = {0, 9, 16, 32, size - sizeof y - 1, size - 1};
+    off_t offsets[] = {0, 9, 16, 24, 28, 32, size - sizeof y - 1, size - 1};
     for (size_t i = 0; i < sizeof offsets / sizeof offsets[0]; i++) {
         uint8_t byte;
         assert(pread(fd, &byte, 1, offsets[i]) == 1);
         byte ^= 0x80;
         assert(pwrite(fd, &byte, 1, offsets[i]) == 1);
-        int32_t saved[SCENE_CACHE_KEYS], dims[2];
+        int32_t saved[SCENE_CACHE_KEYS], dims[3];
         if (offsets[i] <= 32) assert(!scene_hint(path, saved, SCENE_CACHE_KEYS, dims));
         miss(key, SCENE_CACHE_KEYS, a, b);
         byte ^= 0x80;
@@ -107,6 +107,47 @@ static void limit(int dir) {
     free(pixels);
 }
 
+static void shared_planes(int dir) {
+    enum { W = 480, H = 854, PITCH = W * 4 };
+    size_t bytes = PITCH * H;
+    uint8_t *data = calloc(2, bytes);
+    assert(data);
+    struct scene_plane bg = {data, W, H, PITCH, bytes}, fg = {data + bytes, W, H, PITCH, bytes};
+    for (int row = 0; row < H; row++) {
+        uint8_t *last = data + bytes + (row + 1)*PITCH - 1;
+        *last = 1;
+        int skip = scene_shared_rows(bg, fg);
+        assert(!skip || (skip+2 <= row && skip >= H/2));
+        assert(row < H/2 + 18 || (skip && row - skip < 18));
+        *last = 0;
+    }
+    fg.capacity--;
+    assert(!scene_shared_rows(bg, fg));
+    fg.capacity++;
+    memset(data + bytes + 604*PITCH, 55, bytes - 604*PITCH);
+    unsigned rows = scene_shared_rows(bg, fg);
+    assert(rows == 590);
+    struct scene_plane tail = {data+bytes+rows*PITCH, W, H-rows, PITCH, bytes-rows*PITCH};
+    assert(scene_cache(path, key, 3, bg, tail, true));
+    int32_t saved[3], size[3];
+    assert(scene_hint(path, saved, 3, size));
+    assert(size[0] == W && size[1] == H && size[2] == (int)tail.height);
+    struct stat st;
+    assert(!fstatat(dir, SCENE_CACHE_FILE, &st, 0) && st.st_size < (off_t)(bytes*3/2));
+    memset(data, 99, bytes*2);
+    assert(!scene_cache(path, key, 3, bg, fg, false));
+    assert(data[0] == 99 && data[bytes] == 99);
+    assert(scene_cache(path, key, 3, bg, tail, false));
+    for (size_t i = 0; i < bytes; ++i) {
+        assert(data[i] == 0);
+        assert(data[bytes+i] == (i < rows*PITCH ? 99 : i < 604*PITCH ? 0 : 55));
+    }
+    assert(!scene_shared_rows(bg, tail));
+    tail.capacity--;
+    assert(!scene_cache(path, key, 3, bg, tail, false));
+    free(data);
+}
+
 int main(void) {
     assert(mkdtemp(path));
     int dir = open(path, O_RDONLY | O_DIRECTORY);
@@ -125,6 +166,7 @@ int main(void) {
     key[63]--;
     damage(dir);
     limit(dir);
+    shared_planes(dir);
     assert(!unlinkat(dir, SCENE_CACHE_FILE, 0));
     close(dir);
     assert(!rmdir(path));

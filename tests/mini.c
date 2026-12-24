@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void controls(void) {
@@ -38,11 +39,34 @@ static void library(void) {
     assert(gallery_columns(720,1.8375f,-1)==6);
     assert(gallery_columns(1600,2,0)==7);
     const int ids[]={0,INT_MIN,INT_MAX,0,-1,-1,INT_MIN,0,53};
-    int first[9],n[9];
-    assert(gallery_groups(ids,0,first,n)==0);
-    assert(gallery_groups(ids,9,first,n)==5);
-    assert(!memcmp(first,(int[]){0,1,2,4,8},5*sizeof(int)));
-    assert(!memcmp(n,(int[]){3,2,1,2,1},5*sizeof(int)));
+    int first[9], n;
+    assert(!gallery_groups(ids, 0, &n) && !n);
+    int *result = gallery_groups(ids, 9, &n);
+    assert(result && n == 5);
+    assert(!memcmp(result, (int[]){0,1,2,4,8,3,2,1,2,1}, 10 * sizeof(int)));
+    free(result);
+    // Preserve first order across repeated IDs and table growth.
+    enum { PHOTOS = 100003 };
+    int *photos = malloc(PHOTOS * sizeof *photos);
+    assert(photos);
+    int distinct[] = {1, 31, 32, 33, 64, 257, PHOTOS};
+    for (size_t j = 0; j < sizeof distinct / sizeof *distinct; ++j) {
+        int d = distinct[j];
+        for (int i = 0; i < PHOTOS; ++i) photos[i] = INT_MIN + i % d;
+        result = gallery_groups(photos, PHOTOS, &n);
+        assert(result && n == d);
+        for (int i = 0; i < d; ++i) {
+            assert(result[i] == i);
+            assert(result[d+i] == PHOTOS/d + (i < PHOTOS%d));
+        }
+        free(result);
+    }
+    // The last growth moves the size array just one element to the right.
+    result = gallery_groups(photos, 33, &n);
+    assert(result && n == 33);
+    for (int i = 0; i < n; ++i) assert(result[i] == i && result[n+i] == 1);
+    free(result);
+    free(photos);
     assert(gallery_subset(ids,9,INT_MIN,first)==2 && first[0]==1 && first[1]==6);
     assert(gallery_subset(ids,9,42,first)==0);
 }

@@ -34,6 +34,20 @@ int main(void) {
     assert(canvas_first(8, 100, 2, 60, 240, 1) == 1);
     assert(canvas_first(20, 256, 4, 0, 0, 7) == 0);
     assert(canvas_first(INT32_MAX, 1, 1, INT32_MAX-1, INT32_MAX, 0) == INT32_MAX-1);
+    assert(canvas_margin(256, 4, 854) == 43);
+    assert(canvas_margin(256, 5, 854) == 0);
+    assert(canvas_margin(0, 5, 854) == 0);
+    assert(canvas_margin(INT32_MAX, INT32_MAX, 1) == 0);
+    // Brute-force the interval endpoints, including odd heights and ties.
+    for (int pitch = 1; pitch <= 31; ++pitch) {
+        for (int height = 1; height <= 5 * pitch; ++height) {
+            int cap = (height + pitch - 1) / pitch;
+            int margin = canvas_margin(pitch, cap, height);
+            int lo = 2*pitch - margin, hi = (2+cap)*pitch - height + margin;
+            for (int y = lo-1; y <= hi+1; ++y)
+                assert((canvas_first(10, pitch, cap, y, y+height, 2) == 2) == (lo <= y && y <= hi));
+        }
+    }
     for (unsigned mask = 0; mask < 8; ++mask) {
         struct work_budget b = work_budget(mask);
         assert(b.parallel == (mask == 0));

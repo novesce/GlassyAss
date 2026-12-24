@@ -157,6 +157,32 @@ static void retention(void) {
     assert(!retained(keep));
 }
 
+static void idle(void) {
+    scratch_trim();
+    scratch_idle();
+    struct area live = acquire(9000);
+    fill(&live, 0x4a);
+    struct area spare = acquire(1024*1024);
+    fill(&spare, 0x52);
+    struct pages p = pages_of(spare);
+    release(&spare);
+    scratch_idle();
+    // MADV_DONTNEED keeps the reservation, but only dirty parked
+    // pages may disappear. A checked-out buffer must remain intact.
+    if (retained(p)) {
+        unsigned char resident;
+        assert(!mincore((void *)p.last, page_size, &resident));
+        assert(!(resident & 1));
+    }
+    check(live, 0x4a);
+    spare = acquire(1024*1024);
+    fill(&spare, 0x75);
+    check(spare, 0x75);
+    release(&spare);
+    release(&live);
+    scratch_trim();
+}
+
 static void nested(void) {
     struct area outer = acquire(8193), middle = acquire(65537), inner = acquire(4097);
     disjoint(outer, middle);
@@ -297,6 +323,7 @@ int main(void) {
     threaded();
     reuse_and_alignment();
     retention();
+    idle();
     nested();
     resize_cycles();
     return 0;

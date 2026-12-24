@@ -43,28 +43,60 @@ int gallery_columns(int width, float density, int zoom) {
     return zoom < 0 ? base * 2 : zoom > 0 ? base - 1 : base;
 }
 
-// Stable album order by first appearance. No sort, JNI calls or allocations per photo.
-int gallery_groups(const int *album, int n, int *first, int *sizes) {
-    if (n <= 0 || n > 1<<24) return 0;
-    unsigned cap = 8;
-    while (cap < (unsigned)n * 2) cap <<= 1;
-    int *slots = calloc(cap, sizeof *slots);
-    if (!slots) return 0;
-    int groups = 0;
-    for (int i=0; i<n; ++i) {
-        uint32_t k = (uint32_t)album[i];
-        k = (k ^ (k >> 16)) * 0x7feb352du;
-        unsigned at = (k ^ (k >> 15)) & (cap-1);
-        while (slots[at] && album[first[slots[at]-1]] != album[i]) at = (at + 1) & (cap-1);
-        if (!slots[at]) {
-            first[groups] = i;
-            sizes[groups] = 0;
-            slots[at] = ++groups;
+static unsigned album_hash(int id) {
+    uint32_t k = (uint32_t)id;
+    k = (k ^ (k >> 16)) * 0x7feb352du;
+    return k ^ (k >> 15);
+}
+
+// Reserve space per distinct album. The first two spans hold first indices
+// and counts in encounter order. Only the hash table needs power-of-two
+// capacity. Cap both output spans at the photo count, even on the last
+// growth where the three arrays may overlap during the move.
+int *gallery_groups(const int *album, int n, int *count) {
+    *count = 0;
+    if (n <= 0 || n > 1<<24) return NULL;
+    const unsigned photos = (unsigned)n;
+    unsigned cap = 4, groups = 0;
+    while (cap < 32 && cap < photos) cap *= 2;
+    unsigned span = cap < photos ? cap : photos;
+    int *first = calloc(2 * (span + cap), sizeof *first);
+    if (!first) return NULL;
+    int *sizes = first + span, *slots = sizes + span;
+    for (int i = 0; i < n; ++i) {
+        unsigned hash = album_hash(album[i]), at = hash & (2 * cap - 1);
+        while (slots[at] && album[first[slots[at]-1]] != album[i])
+            at = (at + 1) & (2 * cap - 1);
+        if (slots[at]) {
+            sizes[slots[at]-1]++;
+            continue;
         }
-        sizes[slots[at]-1]++;
+        if (groups == cap) {
+            // n bounds the doubled capacity to 2^24 even on ARMv7.
+            cap *= 2;
+            span = cap < photos ? cap : photos;
+            int *larger = realloc(first, 2 * (span + cap) * sizeof *first);
+            if (!larger) { free(first); return NULL; }
+            first = larger;
+            sizes = first + span;
+            memmove(sizes, first + groups, groups * sizeof *sizes);
+            slots = sizes + span;
+            memset(slots, 0, 2 * cap * sizeof *slots);
+            for (unsigned j = 0; j < groups; ++j) {
+                unsigned k = album_hash(album[first[j]]) & (2 * cap - 1);
+                while (slots[k]) k = (k + 1) & (2 * cap - 1);
+                slots[k] = j + 1;
+            }
+            at = hash & (2 * cap - 1);
+            while (slots[at]) at = (at + 1) & (2 * cap - 1);
+        }
+        first[groups] = i;
+        sizes[groups] = 1;
+        slots[at] = ++groups;
     }
-    free(slots);
-    return groups;
+    memmove(first + groups, sizes, groups * sizeof *sizes);
+    *count = (int)groups;
+    return first;
 }
 
 int gallery_subset(const int *album, int n, int target, int *index) {
