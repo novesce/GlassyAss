@@ -44,7 +44,8 @@ final class PowerBudget {
             if (tiny && (mode == FULL || before == FULL)) {
                 h.surface.prepareMonth();
                 h.surface.syncTime();
-                h.scan();
+                // Batch repeated changes until Home is visible again.
+                h.refresh.run();
             }
             h.surface.layoutScene(true);
         }

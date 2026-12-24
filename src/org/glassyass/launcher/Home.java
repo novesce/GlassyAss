@@ -743,9 +743,10 @@ public final class Home extends Activity {
             });
             return;
         }
-        // Returning from Android's special-access screens can trigger a
-        // package refresh. The permissions sheet has no catalog rows.
-        if (popup != null && popup != controlSetup && !apps.isEmpty())
+        // Neither the permissions sheet nor the glass preview owns catalog
+        // rows. A refresh (including an icon size change) can leave them open.
+        if (popup != null && popup != controlSetup && !apps.isEmpty()
+            && (glass.preview == null || glass.preview.getRootView() != popup.getWindow().getDecorView()))
             popup.dismiss();
         Set<String> previous = prefs.getStringSet("known", Collections.emptySet());
         HashSet<String> known = new HashSet<>();
