@@ -5,8 +5,10 @@ import static org.glassyass.launcher.Home.Item;
 import android.animation.ValueAnimator;
 import android.app.Dialog;
 import android.content.ClipData;
+import android.graphics.Bitmap;
+import android.graphics.PorterDuff;
 import android.graphics.RectF;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.BitmapDrawable;
 import android.os.Build;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -22,6 +24,7 @@ import android.view.animation.OvershootInterpolator;
 import android.widget.*;
 import java.nio.ByteBuffer;
 import java.util.*;
+import java.util.concurrent.RejectedExecutionException;
 
 // A bounded set of pages keeps large game folders from constructing an
 // Android view for every installed game. The data always lives in Home.
@@ -38,7 +41,8 @@ final class FolderPages extends HorizontalScrollView {
     private EditText editor;
     private static final Set<Item> shownDots = Collections.newSetFromMap(new WeakHashMap<>());
     private int selectedDot = -1;
-    private final GradientDrawable glass;
+    private final GlassPane glass;
+    private BitmapDrawable backdrop;
     private final Dialog window;
     private final RectF source;
     private ValueAnimator settle;
@@ -162,6 +166,7 @@ final class FolderPages extends HorizontalScrollView {
         name.setTypeface(h.art.font);
         name.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 34);
         name.setTextColor(0xffffffff);
+        name.setShadowLayer(h.dp(5), 0, h.dp(1), 0x99000000);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
         name.setGravity(Gravity.CENTER);
@@ -212,6 +217,7 @@ final class FolderPages extends HorizontalScrollView {
             h.edit(true);
         window = h.popup;
         ViewGroup root = (ViewGroup) box.getParent();
+        if (h.prefs.getBoolean("blur", true)) prepareBackdrop(root);
         // A stable full-window receiver survives page recycling and visual exit.
         if (editable) {
             box.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;
@@ -243,6 +249,43 @@ final class FolderPages extends HorizontalScrollView {
             box.setOnClickListener(v -> closeFolder());
             panel.setClickable(true);
         }
+    }
+    // Window blur is optional on Android and can disappear in power saving
+    // mode. Soften the Home artwork once and use the very same field both
+    // behind the dialog and as the input to the native refracting lens.
+    private void prepareBackdrop(ViewGroup root) {
+        int generation = h.surface.generation;
+        try {
+            Bitmap scene = h.surface.folderScene();
+            if (scene != null) {
+                float density = h.density * scene.getWidth() / h.surface.getWidth();
+                h.optics.execute(() -> {
+                    boolean ok = Home.blurBitmap(scene, density);
+                    if (ok) scene.prepareToDraw();
+                    h.ui.post(() -> {
+                        if (h.popup != window || !root.isAttachedToWindow() || h.ptr == 0) return;
+                        showBackdrop(root, ok && generation == h.surface.generation ? scene : h.surface.softened);
+                    });
+                });
+                return;
+            }
+        } catch (OutOfMemoryError | RejectedExecutionException ignored) {
+            // The cached, already blurred wallpaper needs no new pixel buffer.
+        }
+        showBackdrop(root, h.surface.softened);
+    }
+    private void showBackdrop(ViewGroup root, Bitmap image) {
+        if (image != null) {
+            backdrop = new BitmapDrawable(getResources(), image);
+            backdrop.setGravity(Gravity.FILL);
+            backdrop.setFilterBitmap(true);
+            // Match the .42 dim behind the dialog. The folder itself has
+            // its own material tint and samples the undimmed image.
+            backdrop.setColorFilter(0x6b000000, PorterDuff.Mode.SRC_ATOP);
+            backdrop.setAlpha(Math.round(255 * name.getAlpha()));
+            root.setBackground(backdrop);
+        }
+        glass.folderReady(image);
     }
     // The folder itself is centered. The name occupies the space above
     // it, and the drag-out strip must not displace either one.
@@ -360,6 +403,7 @@ final class FolderPages extends HorizontalScrollView {
             || source.isEmpty()) {
             panel.setAlpha(open ? 1 : 0);
             name.setAlpha(open ? 1 : 0);
+            if (backdrop != null) backdrop.setAlpha(open ? 255 : 0);
             if (closing && h.popup == window)
                 window.dismiss();
             return;
@@ -468,6 +512,8 @@ final class FolderPages extends HorizontalScrollView {
             .setInterpolator(curve)
             .setUpdateListener(a -> {
                 glass.setCornerRadius(radius(small, large, initial, open, a.getAnimatedFraction()));
+                if (backdrop != null)
+                    backdrop.setAlpha(Math.round(255 * (initial + ((open ? 1 : 0) - initial) * a.getAnimatedFraction())));
                 panel.invalidateOutline();
             })
             .withEndAction(() -> {

@@ -57,6 +57,7 @@ final class Surface extends View {
     final String[] widgetTitles = new String[2];
     float captionBaseline, searchWidth, searchBaseline;
     private float folderScale;
+    private int backdropWidth, backdropHeight;
     final PointF dateOrigin = new PointF(), weekdayOrigin = new PointF();
     final Paint monthType = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     final Paint weekType = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
@@ -432,9 +433,11 @@ final class Surface extends View {
         gridColumns = profile[17];
         // The background worker captures this layout's dimensions even when
         // the next rotation arrives before the current bake finishes.
-        float[] layout = new float[15];
+        float[] layout = new float[17];
         layoutPlan(w, h, d, cellWidth, iconSize, profile[14], host.themed, layout);
         folderScale = layout[5];
+        backdropWidth = (int) layout[15];
+        backdropHeight = (int) layout[16];
         if (host.labels) {
             captions.setTextSize(profile[14]);
             captions.setLetterSpacing(layout[0]);
@@ -1055,6 +1058,42 @@ final class Surface extends View {
             drawTile(c, it, x, y, w, alpha);
         if (slot >= dockCount && !drag)
             caption(c, it.label, row);
+    }
+    // Replay only launcher-owned artwork from the last presented frame.
+    // No new framePlan, hosted widget callbacks or screen capture.
+    // The caller owns this small bitmap and must blur it before displaying it.
+    Bitmap folderScene() {
+        int w = getWidth(), h = getHeight();
+        if (w < 1 || h < 1 || backdropWidth < 1 || backdropHeight < 1 || wallpaper == null
+                || host.panels.overlayVisible()) return null;
+        Bitmap image = Bitmap.createBitmap(backdropWidth, backdropHeight, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(image);
+        c.scale((float) backdropWidth / w, (float) backdropHeight / h);
+        paint.setColor(Color.WHITE);
+        bounds.set(0, 0, w, h);
+        c.drawBitmap(glass != null ? glass : wallpaper, null, bounds, paint);
+        for (int i = 0; i < commandCount; ++i) {
+            int j = i * 8, kind = (int) list.get(j), slot = (int) list.get(j + 1);
+            float x = list.get(j + 2), y = list.get(j + 3), size = list.get(j + 4);
+            if (x + size <= 0 || x >= w || y + size <= 0 || y >= h || size <= 0) continue;
+            int row = i * STRIDE;
+            if (kind == 1 && slot >= 0 && slot < host.items.size()) {
+                // The scene uses screen coordinates even for retained pages.
+                c.save();
+                c.translate(x - plan.get(row + DATA), 0);
+                // Omit captions and avoid scheduling new miniature lenses.
+                drawApp(c, slot, row, 1, true);
+                c.restore();
+            } else if ((kind == 3 || kind == 4) && !host.slots.active(kind - 3)) {
+                float height = list.get(j + 5), side = Math.min(size, height);
+                float left = x + (size - side) * .5f, top = y + (height - side) * .5f;
+                paint.setColor(0xff1d1d1f);
+                c.drawRoundRect(x, y, x + size, y + height, side * .19f, side * .19f, paint);
+                if (kind == 3) clock(c, row, left, top, side, side);
+                else calendar(c, left, top, side, side);
+            }
+        }
+        return image;
     }
     // Home, the dock, folders, search and the app library share the same icon.
     void drawTile(Canvas c, Home.Item it, float x, float y, float w, float alpha) {

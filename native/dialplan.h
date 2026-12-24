@@ -11,7 +11,7 @@ void dial_date(float weekday, float day, float month, int offset, int today, flo
 struct dial_layout {
     float spacing, weight, baseline, caption_width, widget_width, folder_unit;
     float scale, width, height, small_width, small_height, control_width, control_height;
-    float shelf_width, shelf_height;
+    float shelf_width, shelf_height, backdrop_width, backdrop_height;
 };
 struct dial_layout dial_layout(int width, int height, float density, int pitch, int icon, int label,
                                bool themed);

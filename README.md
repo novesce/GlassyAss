@@ -204,6 +204,11 @@ priority for its matching apps, and a personal choice takes priority over
 both packs. **Browse WhiteSur** opens the full picker when an imported
 pack is active. The clock and calendar use the device's local time and date.
 
+An open folder uses a single softened image of the launcher grid for both
+the backdrop and the glass. It works when Android disables window blur.
+The image stays in memory for the dialog and excludes hosted third-party
+widget contents. Turn off **Blur effects** to leave Home sharp.
+
 ## Startup and rendering
 
 The package scanner runs alongside window setup. It prepares the alphabetic

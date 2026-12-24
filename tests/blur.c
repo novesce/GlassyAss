@@ -132,6 +132,31 @@ int main(int argc, char **argv) {
         return 0;
     }
     uint32_t pixel = 0;
+    // One-pixel strokes must dissolve, but large fields still carry the
+    // local icon colors through the folder lens. No alpha holes at edges.
+    assert(!folder_blur(NULL, 1, 1, 1));
+    assert(!folder_blur(&pixel, 0, 1, 1));
+    assert(!folder_blur(&pixel, 1, 1, 0));
+    assert(!folder_blur(&pixel, 301, 300, .6f));
+    pixel = 0xff5731ff;
+    assert(folder_blur(&pixel, 1, 1, .5f) && pixel == 0xff5731ff);
+    enum { W = 97, H = 61 };
+    uint32_t field[W * H];
+    for (int i = 0; i < W * H; ++i) {
+        int x = i % W;
+        field[i] = (x < W / 2 ? 0xff0000ff : 0xffff0000) | ((i / W % 2) ? 0xff00 : 0);
+    }
+    assert(folder_blur(field, W, H, .5f));
+    for (int i = 0; i < W * H; ++i) {
+        int x = i % W, y = i / W;
+        assert(field[i] >> 24 == 255);
+        if (y >= 18 && y < H - 18)
+            assert(abs((int)((field[i] >> 8) & 255) - 128) < 3);
+        if (x == W / 2) assert((field[i] & 255) > 80 && (field[i] & 255) < 160);
+        if (x == 0) assert((field[i] & 255) == 255);
+        if (x == W - 1) assert((field[i] & 255) == 0);
+    }
+    puts("Folder backdrop preserves color and suppresses fine strokes.");
     assert(!panel_blur(NULL, 1, 1) && !panel_blur(&pixel, 0, 1) && !panel_blur(&pixel, 1, -1));
     assert(!panel_blur(&pixel, 8193, 1) && !panel_blur(&pixel, 1, 8193));
     assert(!panel_blur(&pixel, 2001, 2000));

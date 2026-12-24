@@ -33,6 +33,8 @@ final class GlassPane extends GradientDrawable
     private volatile int request;
     private float round;
     private boolean queued, recording, blurContainer;
+    private Bitmap folderBackdrop;
+    private boolean preparingFolder;
     private boolean navigation, inFlight, pending;
     private int panelScrim;
     private void cancelSample() {
@@ -47,12 +49,18 @@ final class GlassPane extends GradientDrawable
         return pane;
     }
 
-    static GradientDrawable folderPanel(Home h, View panel, int color, float radius, float depth) {
+    static GlassPane folderPanel(Home h, View panel, int color, float radius, float depth) {
         GlassPane pane = new GlassPane(h, panel, null, color, radius, depth);
         pane.blurContainer = true;
+        pane.preparingFolder = h.prefs.getBoolean("blur", true);
         if (pane.rim != null)
             pane.rim = new LauncherRim(true);
         return pane;
+    }
+    void folderReady(Bitmap image) {
+        preparingFolder = false;
+        folderBackdrop = image;
+        schedule(0);
     }
 
     static GradientDrawable wallpaper(Home h, View view, int color, float r, float depth) {
@@ -94,7 +102,7 @@ final class GlassPane extends GradientDrawable
     }
     @Override
     public void onViewAttachedToWindow(View v) {
-        if (panelScrim == 0)
+        if (panelScrim == 0 && !blurContainer)
             v.getViewTreeObserver().addOnScrollChangedListener(this);
         schedule(0);
     }
@@ -153,6 +161,7 @@ final class GlassPane extends GradientDrawable
         }
     }
     private Bitmap backdrop(Surface screen) {
+        if (folderBackdrop != null) return folderBackdrop;
         boolean soft = depth == 0 || (panelScrim != 0 && rim != null && h.prefs.getBoolean("blur", true));
         return soft ? screen.softened : screen.wallpaper;
     }
@@ -178,7 +187,7 @@ final class GlassPane extends GradientDrawable
         Surface screen = h.surface;
         int w = homeCell == null ? owner.getWidth() : homeCell.width(),
             height = homeCell == null ? owner.getHeight() : homeCell.height();
-        if (w < 2 || height < 2 || h.ptr == 0 || !owner.isAttachedToWindow() || !owner.isShown())
+        if (preparingFolder || w < 2 || height < 2 || h.ptr == 0 || !owner.isAttachedToWindow() || !owner.isShown())
             return;
         if (!h.glass.enabled || (!h.glass.launcher() && h.glass.values[1] == 0) || (depth == 0 && !h.prefs.getBoolean("blur", true))) {
             cancelSample();
@@ -186,7 +195,7 @@ final class GlassPane extends GradientDrawable
             revision = screen.generation;
             return;
         }
-        if (source == null && screen.wallpaper == null) {
+        if (source == null && folderBackdrop == null && screen.wallpaper == null) {
             if (homeCell == null)
                 schedule(120);
             return;
@@ -195,7 +204,15 @@ final class GlassPane extends GradientDrawable
         int x, y;
         // App Picks can also own an independent task. In that window the
         // header is not a child of PanelHost and uses screen coordinates.
-        if (panelScrim != 0 && owner.getWindowToken()==h.panels.getWindowToken()) {
+        if (blurContainer && owner.getParent() instanceof View) {
+            // The panel expands from the miniature in a separate window.
+            // Its transformed screen position is not the lens's final crop.
+            View parent = (View)owner.getParent();
+            parent.getLocationOnScreen(position);
+            origin.getLocationOnScreen(base);
+            x = position[0] - base[0] + owner.getLeft() - parent.getScrollX();
+            y = position[1] - base[1] + owner.getTop() - parent.getScrollY();
+        } else if (panelScrim != 0 && owner.getWindowToken()==h.panels.getWindowToken()) {
             // The fixed header and its shaded wallpaper move as one. Use
             // layout coordinates even while the panel is still off screen.
             // Screen coordinates clamp the first sample to a wallpaper edge
@@ -343,7 +360,9 @@ final class GlassPane extends GradientDrawable
         shaderMatrix.postScale((float) w / ww, (float) height / hh);
         shader.setLocalMatrix(shaderMatrix);
         paint.setShader(shader);
-        paint.setAlpha(source == null && rim == null ? 200 : 255);
+        // The opened folder already contains the refracted scene. A second
+        // unfiltered copy below it would put a sharp ghost over the lens.
+        paint.setAlpha(source == null && rim == null && !blurContainer ? 200 : 255);
         int alpha = Math.min(245, Color.alpha(fill) * tint / 45);
         setColor((fill & 0xffffff) | (alpha << 24));
         if (homeCell != null) {

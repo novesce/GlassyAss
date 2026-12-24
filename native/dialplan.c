@@ -44,6 +44,9 @@ struct dial_layout dial_layout(int width, int height, float d, int pitch, int ic
     float k = downscale(width, height, 1250000);
     float w = fmaxf(1, pixel(width * k)), h = fmaxf(1, pixel(height * k));
     float shelf = downscale(w, h, 480000);
+    // One backdrop for the entire folder session. Limit samples per dp
+    // as well as total memory, including on high density displays.
+    float backdrop = fminf(downscale(width, height, 90000), .6f / d);
     int divisor = (int)fmaxf(1, pixel(14 * d));
     return (struct dial_layout){
         .spacing = small ? .018f : .011f, .weight = small ? .018f : .012f,
@@ -55,7 +58,9 @@ struct dial_layout dial_layout(int width, int height, float d, int pitch, int ic
         .scale = k, .width = w, .height = h,
         .small_width = fmaxf(1, width / divisor), .small_height = fmaxf(1, height / divisor),
         .control_width = fmaxf(1, pixel(width * .2f)), .control_height = fmaxf(1, pixel(height * .2f)),
-        .shelf_width = fmaxf(1, pixel(w * shelf)), .shelf_height = fmaxf(1, pixel(h * shelf))
+        .shelf_width = fmaxf(1, pixel(w * shelf)), .shelf_height = fmaxf(1, pixel(h * shelf)),
+        .backdrop_width = fmaxf(1, floorf(width * backdrop)),
+        .backdrop_height = fmaxf(1, floorf(height * backdrop))
     };
 }
 

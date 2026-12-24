@@ -3,6 +3,7 @@
 #include "glass/software_glass.h"
 #include "home.h"
 #include "launcher_glass.h"
+#include "box.h"
 #include <math.h>
 #ifdef COMPARE_GLASS
 #include <assert.h>
@@ -496,6 +497,20 @@ static void blur_columns(void *data, int first, int end) {
             }
         }
     }
+}
+
+// Three boxes give sigma sqrt(r*(r+1)). Blur the reduced Home field
+// before applying the lens, so its edge highlights stay sharp. This pass
+// must not operate on shared wallpaper or widget bitmaps.
+bool folder_blur(uint32_t *pixels, int w, int h, float density) {
+    if (!pixels || w < 1 || h < 1 || w > 8192 || h > 8192 || (size_t)w * h > 90000 ||
+        !(density > 0 && density <= 1)) return false;
+    int radius = (int)fmaxf(1, floorf(12.f * density));
+    struct area work = scratch_dense((size_t)w * h * sizeof *pixels);
+    if (!work.base) return false;
+    box_rgba(pixels, (uint32_t *)work.base, w, h, radius);
+    scratch_free(&work);
+    return true;
 }
 
 bool panel_blur(uint32_t *pixels, int w, int h) {

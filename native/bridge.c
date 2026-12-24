@@ -271,13 +271,14 @@ JNIEXPORT jboolean JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobje
     AndroidBitmap_unlockPixels(env, base);
     return ok;
 }
-JNIEXPORT jboolean JNICALL API(blurPanel)(JNIEnv *env, jclass cl, jobject base) {
+JNIEXPORT jboolean JNICALL API(blurBitmap)(JNIEnv *env, jclass cl, jobject base, jfloat density) {
     AndroidBitmapInfo a;
     uint32_t *pixels;
     if (AndroidBitmap_getInfo(env, base, &a) || a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
         a.stride != a.width * 4 || AndroidBitmap_lockPixels(env, base, (void **)&pixels))
         return JNI_FALSE;
-    bool ok = panel_blur(pixels, a.width, a.height);
+    bool ok = density == 0 ? panel_blur(pixels, a.width, a.height)
+                           : folder_blur(pixels, a.width, a.height, density);
     AndroidBitmap_unlockPixels(env, base);
     return ok;
 }

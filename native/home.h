@@ -116,6 +116,7 @@ bool paint_scene(const struct grid *, uint32_t *, uint32_t *, int, const int *);
 bool paint_lens(const uint32_t *bg, uint32_t *dst, int w, int h, int pad, float radius, float depth,
                 float density, const int *settings);
 bool panel_blur(uint32_t *pixels, int w, int h);
+bool folder_blur(uint32_t *pixels, int w, int h, float density);
 bool paint_glass(const struct grid *, const uint32_t *, uint32_t *, const int *options, bool widgets);
 
 int wait_ms(const struct home *, int64_t);

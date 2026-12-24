@@ -39,7 +39,8 @@ public final class Home extends Activity {
     static native int launchPlan(ByteBuffer scene, int count, int slot, int w, int h,
         boolean reduced, boolean animate, int[] box);
     static native int badgeAt(long ptr, ByteBuffer scene, int count, float x, float y);
-    static native boolean blurPanel(Bitmap base);
+    static native boolean blurBitmap(Bitmap base, float folderDensity);
+    static boolean blurPanel(Bitmap base) { return blurBitmap(base, 0); }
     static native boolean iconRim(Bitmap output, float density, int[] tuning);
     static native boolean rim(Bitmap output, float radius, float density, int color, boolean control);
     static native boolean lens(
@@ -1084,12 +1085,6 @@ public final class Home extends Activity {
         win.setBackgroundDrawable(new ColorDrawable(0));
         win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         win.setDimAmount(floating ? .42f : .26f);
-        if (floating && Build.VERSION.SDK_INT >= 31 && prefs.getBoolean("blur", true)) {
-            WindowManager.LayoutParams attrs = win.getAttributes();
-            attrs.flags |= WindowManager.LayoutParams.FLAG_BLUR_BEHIND;
-            attrs.setBlurBehindRadius(dp(20));
-            win.setAttributes(attrs);
-        }
         win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             | (focus == null ? WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                              : WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE));

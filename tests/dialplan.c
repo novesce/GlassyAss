@@ -62,6 +62,7 @@ static void layout(void) {
     assert(l.spacing == .018f && l.weight == .018f && l.baseline == 9);
     assert(l.caption_width == 125 && l.widget_width == 322 && l.folder_unit == 201.f / 120);
     assert(l.scale == 1 && l.small_width == 1 && l.control_height == 1 && l.shelf_width == 1);
+    assert(l.backdrop_width == 1 && l.backdrop_height == 1);
     l = dial_layout(1080, 2412, 2.5f, 201, 90, 25, false);
     assert(l.spacing == .011f && l.weight == .012f && l.caption_width == 181);
     assert(l.folder_unit == 2 && l.small_width == 30 && l.small_height == 68);
@@ -70,6 +71,16 @@ static void layout(void) {
     assert(l.width == roundf(1080 * l.scale) && l.height == roundf(2412 * l.scale));
     float k = (float)sqrt(480000. / l.width / l.height);
     assert(l.shelf_width == roundf(l.width * k) && l.shelf_height == roundf(l.height * k));
+    const int screens[][2] = {{480, 854}, {720, 1560}, {1080, 2340}, {2560, 1600}, {3840, 2160}};
+    for (unsigned i = 0; i < sizeof screens / sizeof *screens; i++) {
+        int w = screens[i][0], h = screens[i][1];
+        l = dial_layout(w, h, 2.75f, 251, 165, 30, false);
+        assert(l.backdrop_width * l.backdrop_height <= 90000);
+        assert(fabsf(l.backdrop_width * h - l.backdrop_height * w) <= fmaxf(w, h));
+        assert(l.backdrop_width <= w && l.backdrop_height <= h);
+        struct dial_layout turned = dial_layout(h, w, 2.75f, 251, 165, 30, false);
+        assert(l.backdrop_width == turned.backdrop_height && l.backdrop_height == turned.backdrop_width);
+    }
     l = dial_layout(128, 64, 4, 8, 0, 10, true);
     assert(l.caption_width == 1 && l.folder_unit == 2);
 }
