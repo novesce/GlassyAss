@@ -295,6 +295,48 @@ static void widget_layouts(void) {
     input(&s, DOWN, g.month.x, g.month.y, 700000001);
     assert(input(&s, LONG_PRESS, g.month.x, g.month.y, 1200000001) == WIDGET_MENU && s.src == 1);
 
+    // A full first page and a populated second page. Grab above or below
+    // the icon center: only the finger crossing the dock can swap a pin.
+    for (int enter = 0; enter <= 1; ++enter) {
+        home_resize(&s, g, g.dock_count + g.first + g.capacity, true);
+        assert(s.pages == 2);
+        float grab = y + (enter ? 60 : -60), drop = g.dock.y + (enter ? 10 : -10);
+        input(&s, DOWN, x, grab, 1);
+        assert(input(&s, LONG_PRESS, x, grab, 400000001) == EDIT && s.src == 8);
+        assert(input(&s, MOVE, x, drop, 500000001) == PICKUP);
+        assert(s.over == (enter ? 0 : NONE));
+        assert(input(&s, UP, x, drop, 1300000001) == (enter ? SWAP : NONE));
+        assert(s.src == 8 && s.dst == (enter ? 0 : NONE));
+    }
+
+    // Edit mode picks a pin up immediately. Empty dock cells must never
+    // hit a page app, even when that app has the same flat list index.
+    for (int pins = 0; pins <= 4; ++pins) {
+        struct home dock = {.dock_limit = pins + 1};
+        home_resize(&dock, g, 10, true);
+        assert(dock.dock_capacity == 4 && dock.g.dock_count == pins);
+        float dx = g.dock.x + .5f * g.cell_w, dy = g.dock.y + .5f * g.cell_h;
+        for (int i = 0; i < 4; ++i)
+            assert(hit(&dock, dx + i * g.cell_w, dy) == (i < pins ? i : NONE));
+        if (pins < 4) {
+            input(&dock, DOWN, x, y, 1);
+            assert(input(&dock, LONG_PRESS, x, y, 400000001) == EDIT);
+            float end = dx + 3 * g.cell_w;
+            assert(input(&dock, MOVE, end, dy, 500000001) == PICKUP);
+            assert(dock.over == PIN);
+            assert(input(&dock, UP, end, dy, 600000001) == PIN && dock.dst == pins);
+        }
+        if (pins == 4) {
+            input(&dock, START_EDIT, 0, 0, 1);
+            input(&dock, DOWN, dx, dy, 2);
+            assert(input(&dock, MOVE, dx + g.cell_w, dy, 30000002) == PICKUP);
+            assert(input(&dock, UP, dx + g.cell_w, dy, 50000002) == SWAP && dock.dst == 1);
+            input(&dock, DOWN, dx, dy, 60000002);
+            assert(input(&dock, MOVE, dest_x, y + 2 * g.cell_h, 80000002) == PICKUP);
+            assert(input(&dock, UP, dest_x, y + 2 * g.cell_h, 100000002) == UNPIN);
+        }
+    }
+
     // Both custom requests collide. The edit hint pins the second one.
     g.requested[0] = (struct widget_cells){0, 1, 4, 1};
     g.requested[1] = (struct widget_cells){1, 1, 1, 1};
@@ -330,6 +372,18 @@ static void widget_layouts(void) {
     struct display d = {.top = 54, .bottom = 32, .left = 21, .right = 9, .rtl = true};
     struct grid rail = grid_profile(1800, 940, 2, d, false, 100);
     assert(rail.vertical && rail.side > rail.dock.x + rail.dock.w);
+    struct home side = {.dock_limit = 2};
+    home_resize(&side, rail, 50, true);
+    float rx = rail.dock.x + .5f * rail.cell_w, ry = rail.dock.y + 1.5f * rail.cell_h;
+    assert(hit(&side, rx, ry) == NONE);
+    float px = rail.side + .5f * rail.cell_w, py = grid_origin_y(&rail) + .5f * rail.cell_h;
+    assert(hit(&side, px, py) == 1);
+    input(&side, DOWN, px, py, 1);
+    assert(input(&side, LONG_PRESS, px, py, 400000001) == EDIT);
+    assert(input(&side, MOVE, rx, ry, 500000001) == PICKUP && !side.edge);
+    assert(input(&side, UP, rx, ry, 1200000001) == PIN && side.dst == 1);
+    home_resize(&side, g, 50, true);
+    assert(side.g.dock_count == 1 && side.dock_capacity == 4);
     rail.requested[0] = (struct widget_cells){0, 5, 4, 1};
     rail.requested[1] = (struct widget_cells){INT32_MAX, INT32_MIN, INT32_MAX, INT32_MAX};
     grid_widgets(&rail, BOTH_WIDGETS);

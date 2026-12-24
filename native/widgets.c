@@ -5,6 +5,20 @@
 
 static const double pi = 3.14159265358979323846;
 
+struct photo_size widget_photo_size(int width, int height) {
+    // One decoded ARGB tile occupies at most 6.25 MiB, even if both slots
+    // hold photos. Keep the aspect ratio so resizing can recrop the source.
+    if (width <= 0 || height <= 0) return (struct photo_size){0};
+    const int edge = 1280;
+    int longest = ga_max(width, height), sample = 1;
+    while ((int64_t)sample * edge < longest) sample *= 2;
+    if (longest > edge) {
+        width = ga_max(1, ((int64_t)width * edge + longest / 2) / longest);
+        height = ga_max(1, ((int64_t)height * edge + longest / 2) / longest);
+    }
+    return (struct photo_size){width, height, sample};
+}
+
 int widget_grip(float x, float y, float width, float height, float reach) {
     // The center competes with the four dots. Even a tiny 1x1 tile keeps
     // a move target, and overlapping touch regions choose the nearest dot.

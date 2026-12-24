@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.glassyass.launcher;
 
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.*;
 import android.view.*;
@@ -25,6 +26,13 @@ final class ControlPosition {
     }
 
     static boolean enabled(Home h) { return h.prefs.getBoolean("cc_enabled", true); }
+
+    enum Entry { DISABLED, SETUP, PANEL }
+    static Entry entry(SharedPreferences prefs) {
+        // Having completed setup is not permission to reopen a disabled panel.
+        if (!prefs.getBoolean("cc_enabled", true)) return Entry.DISABLED;
+        return prefs.getBoolean("cc_setup_done", prefs.contains("cc_enabled")) ? Entry.PANEL : Entry.SETUP;
+    }
 
     static String hint(Home h) {
         switch (h.prefs.getInt("cc_side", 1)) {

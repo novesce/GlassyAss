@@ -442,6 +442,12 @@ final class PanelHost extends FrameLayout {
                 step(SWITCH, e.getX(other), e.getY(other), e.getEventTime(), 0, false);
                 pointer = e.getPointerId(other);
             } else if (action == MotionEvent.ACTION_MOVE && i >= 0) {
+                // Search runs before child dispatch. Yield the entire stream
+                // once a vertical drag starts inside an actual widget view.
+                if (!captured && panel == null && h.slots.keepScroll(e, slop)) {
+                    pointer = -1;
+                    return super.dispatchTouchEvent(e);
+                }
                 int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), 0, false);
                 if (result == SETTLE) {
                     pointer = -1;

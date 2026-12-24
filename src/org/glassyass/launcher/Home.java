@@ -33,6 +33,8 @@ public final class Home extends Activity {
     static native long create();
     private static native void trimOptics();
     static native void destroy(long ptr);
+    private static native int dockPins(long ptr, int pins);
+    int dockCapacity() { return dockPins(ptr, -1); }
     static native void size(
         long ptr, int[] profile, float density, int count, boolean reduced, byte[] folders);
     static native int touch(long ptr, int action, float x, float y, long time, int velocity, int[] pair);
@@ -63,6 +65,8 @@ public final class Home extends Activity {
         Bitmap image;
         boolean game, live, whiteSurLive;
         boolean mini, miniDefault, miniHidden;
+        String miniIcon;
+        int iconVersion;
         final ArrayList<Item> members;
         String label;
         private Object slotOwner;
@@ -140,6 +144,7 @@ public final class Home extends Activity {
         surface.layoutScene(true);
     }
     volatile int revision;
+    private int boundRevision;
     Artwork art;
     GlassOptions glass;
     boolean themed, whiteSur;
@@ -172,7 +177,7 @@ public final class Home extends Activity {
     // Only the live handle can arm an open. An outside intent to the
     // exported Home activity must never be enough to trigger the panel.
     void openEdgeControls() {
-        if (active || isFinishing() || isDestroyed()) return;
+        if (active || isFinishing() || isDestroyed() || !ControlPosition.enabled(this)) return;
         edgeRequested = SystemClock.uptimeMillis();
         safe(new Intent(this, Home.class).setAction(getPackageName() + ".EDGE")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
@@ -452,21 +457,60 @@ public final class Home extends Activity {
     private static native int[] roleLayout(long[] placement, boolean[] games, int columns, int dock);
 
     private void shortcut(IconCache cache, ArrayList<Item> list, Artwork.Roles roles,
-        int index, int row, int edge, boolean usePack) {
+        int index, int row, int edge, boolean usePack, Map<String, ?> settings) {
         String[] data = Artwork.Roles.shortcuts;
         String id = data[index * 3], name = data[index * 3 + 1], key = data[index * 3 + 2];
         ComponentName cn = new ComponentName(getPackageName(), id);
         if (!usePack) key = roles.image(row, key);
-        if (roles.whiteSur != null) key = prefs.getString("ws." + cn.flattenToString(), key);
+        String defaultIcon = key;
+        key = Artwork.chosenIcon(settings, cn.flattenToString(), key, usePack, roles.whiteSur != null);
         Bitmap icon = cache.get(id, key);
         if (icon == null) {
             icon = art.render(key, getDrawable(R.drawable.launcher), edge, usePack);
             cache.put(id, key, icon);
         }
         Item shortcut = new Item(cn, name, icon, null, roles, row);
+        shortcut.miniIcon = defaultIcon;
         shortcut.mini = true;
         shortcut.miniDefault = (roles.include & (1 << index)) != 0;
         list.add(shortcut);
+    }
+    // Home, folders and search refer to the same item. Editing a built-in
+    // must not run the placement planner or add it back to Home.
+    void iconChanged(Item item) {
+        close();
+        if (!item.mini || revision != boundRevision || !apps.contains(item)) {
+            scan();
+            return;
+        }
+        int version = ++item.iconVersion;
+        int edge = item.image.getWidth();
+        boolean usePack = themed;
+        String key = Artwork.chosenIcon(prefs.getAll(), item.key, item.miniIcon, usePack, whiteSur);
+        icons.execute(() -> {
+            Bitmap image = art.render(key, getDrawable(R.drawable.launcher), edge, usePack);
+            ui.post(() -> {
+                if (ptr == 0 || item.iconVersion != version || !apps.contains(item)) return;
+                item.image = image;
+                surface.layoutScene(false);
+                MiniTask.refresh(item);
+            });
+        });
+    }
+    void nameChanged(Item item, String name) {
+        close();
+        if (revision != boundRevision || !apps.contains(item)) {
+            scan();
+            return;
+        }
+        item.name = name;
+        item.filter = fold(name);
+        // Only the alphabetical index changes. Preserve the workspace and
+        // its nested member lists, including an explicitly empty dock.
+        Catalog.sort(this, apps);
+        homeOrder = new HomeOrder(apps);
+        surface.layoutScene(false);
+        if (item.mini) MiniTask.refresh(item);
     }
     // Only the icons worker accesses ResolveInfo. It publishes immutable
     // bitmaps to the UI in batches, tagged with the inventory generation.
@@ -546,10 +590,7 @@ public final class Home extends Activity {
             if (theme == Artwork.Roles.PHOTOS)
                 label = "Photos";
             Item entry = new Item(key, label, null, null, roles, row);
-            if (usePack)
-                type = prefs.getString("icon." + entry.key, type);
-            if (roles.whiteSur != null)
-                type = prefs.getString("ws." + entry.key, type);
+            type = Artwork.chosenIcon(settings, entry.key, type, usePack, roles.whiteSur != null);
             PackageInfo pkg = packages.computeIfAbsent(info.packageName, name -> {
                 try {
                     return pm.getPackageInfo(name, 0);
@@ -573,7 +614,7 @@ public final class Home extends Activity {
         cache.finishReads(miss);
         int hits = result.size() - pending.size();
         for (int i = 0; i < Artwork.Roles.shortcuts.length / 3; i++)
-            shortcut(cache, result, roles, i, visible.size() + i, edge, usePack);
+            shortcut(cache, result, roles, i, visible.size() + i, edge, usePack, settings);
         for (Item item : result) {
             Object custom = settings.get("name." + item.key);
             if (custom instanceof String) {
@@ -676,6 +717,7 @@ public final class Home extends Activity {
             prefs.edit().putStringSet("known", known).apply();
         if (version != 1 && !panels.editing())
             panels.reset();
+        boundRevision = version;
         apps.clear();
         apps.addAll(result);
         catalog.scanned(discovered);
@@ -722,7 +764,7 @@ public final class Home extends Activity {
             games[i] = app.game;
         }
         // Two member counts, their indices, then the final page order.
-        int[] plan = roleLayout(placement, games, surface.gridColumns, surface.dockCount);
+        int[] plan = roleLayout(placement, games, surface.gridColumns, dockCapacity());
         int cursor = 2;
         ArrayList<Item> google = new ArrayList<>(plan[0]), picks = new ArrayList<>(plan[1]);
         for (int i = 0; i < plan[0]; i++) google.add(rest.get(plan[cursor++]));
@@ -747,6 +789,7 @@ public final class Home extends Activity {
                 (d, w) -> {
                     prefs.edit()
                         .remove("order")
+                        .remove("dockPins")
                         .putBoolean("arrange", false)
                         .putInt("columns", 0)
                         .remove("gridRows").remove("gridOffset")
@@ -767,9 +810,9 @@ public final class Home extends Activity {
             .show();
     }
     void save() {
-        save(false);
+        save(false, surface.dockCount);
     }
-    void save(boolean preserveOrder) {
+    void save(boolean preserveOrder, int pins) {
         // Every workspace edit, including folder changes, passes through save.
         // A fresh identity invalidates detached apps and replaced folders in O(1).
         slotOwner = new Object();
@@ -797,8 +840,10 @@ public final class Home extends Activity {
             throw new IllegalStateException(e);
         }
         SharedPreferences.Editor editor = prefs.edit().putStringSet("hidden", new HashSet<>(hidden));
+        pins = Math.min(pins, items.size());
+        dockPins(ptr, pins);
         if (!preserveOrder)
-            editor.putString("order", order.toString());
+            editor.putString("order", order.toString()).putInt("dockPins", pins);
         editor.apply();
         surface.layoutScene(false);
     }
@@ -906,6 +951,10 @@ public final class Home extends Activity {
             library(false, it);
         else if (it.component.getPackageName().equals(getPackageName())) {
             Class<? extends Activity> task=MiniTask.component(it.component.getClassName());
+            if (task == MiniTask.Controls.class && !ControlPosition.enabled(this)) {
+                Toast.makeText(this, "Control Center is off. Enable it in launcher settings.", Toast.LENGTH_SHORT).show();
+                return;
+            }
             if (task!=null) safe(new Intent(this,task),icon);
         } else {
             // A launcher entry point must start or resume the app's own task.
@@ -926,9 +975,18 @@ public final class Home extends Activity {
         }
     }
     private Runnable controlReturn;
+    void disableControls() {
+        prefs.edit().putBoolean("cc_enabled", false).apply();
+        edgeRequested = 0;
+        controlReturn = null;
+        edgeWindow.hide();
+        panels.updateControlEdge();
+        MiniTask.closeControls(this);
+    }
     void controls() { showControls(null); }
     void previewControls() { showControls(() -> ControlSettings.show(this)); }
     void showControls(Runnable back) {
+        if (!ControlPosition.enabled(this)) return;
         controlReturn = back;
         controlBackground.prepare(this);
         new ControlPanel(this).show();
@@ -989,6 +1047,8 @@ public final class Home extends Activity {
                     menu(items.get(a));
                 break;
             case -15:
+            case HomeOrder.PIN:
+            case HomeOrder.UNPIN:
             case -8:
             case -9:
             case -11:
@@ -1362,7 +1422,7 @@ public final class Home extends Activity {
                 close();
                 arrange();
             });
-            if ((themed && !it.mini) || whiteSur)
+            if (themed || whiteSur)
                 row(box, "Change icon", () -> art.choose(this, it));
             if (it.mini) {
                 row(box, "Hide mini app", () -> {
@@ -1381,8 +1441,22 @@ public final class Home extends Activity {
                     Uri.fromParts("package", it.component.getPackageName(), null)));
             });
         }
+        if (pos >= 0 && pos < surface.dockCount)
+            row(box, "Move out of dock", () -> {
+                close();
+                if (homeSlot(it) == pos) {
+                    homeOrder.move(this, HomeOrder.UNPIN, pos, 0, false);
+                    surface.locate(homeSlot(it));
+                }
+            });
         if (pos >= surface.dockCount)
             row(box, "Move to dock", () -> {
+                if (surface.dockCount < dockCapacity()) {
+                    close();
+                    if (homeSlot(it) == pos)
+                        homeOrder.move(this, HomeOrder.PIN, pos, surface.dockCount, false);
+                    return;
+                }
                 LinearLayout dock = column();
                 header(dock, "Replace in dock", null, null);
                 for (int i = 0; i < surface.dockCount; i++) {

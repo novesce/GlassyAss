@@ -21,7 +21,9 @@ enum {
     WIDGET_MENU = -12,
     EXIT_EDIT = -13,
     PICKUP = -14,
-    REORDER = -15
+    REORDER = -15,
+    PIN = -16,
+    UNPIN = -17
 };
 enum { DOWN, MOVE, UP, CANCEL, LONG_PRESS, HOME, PAGE, LOCATE, START_EDIT, END_EDIT, POINTER_CHANGE };
 struct rect {
@@ -70,6 +72,7 @@ struct home {
     int panel_inset;
     float travel, last_x, residue;
     const unsigned char *folders;
+    int dock_capacity, dock_limit; // limit is pins + 1, zero until the first restore
 };
 // The settings preview uses the same constrained icon and caption sizes
 // and page effects as the full-size workspace.

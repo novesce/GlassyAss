@@ -334,16 +334,23 @@ final class Artwork {
         p.cubicTo(0, k, k, 0, r, 0);
         p.close();
     }
+    // Mini apps share a package but have different component keys. Resolve
+    // the same per-component selection before either kind of cache lookup.
+    static String chosenIcon(Map<String, ?> settings, String component, String fallback,
+                             boolean imported, boolean whiteSur) {
+        Object choice = whiteSur ? settings.get("ws." + component) : null;
+        if (choice == null && imported) choice = settings.get("icon." + component);
+        return choice instanceof String ? (String) choice : fallback;
+    }
     void choose(Home h, Home.Item item) {
-        if (!h.themed || item.mini) {
+        if (!h.themed) {
             WhiteSur.choose(h, item);
             return;
         }
         LinearLayout outer = h.column();
         h.header(outer, "Change icon", "Reset", () -> {
             h.prefs.edit().remove("icon." + item.key).remove("ws." + item.key).apply();
-            h.close();
-            h.scan();
+            h.iconChanged(item);
         });
         // The native table starts with no override and ends with the live calendar.
         if (h.whiteSur)
@@ -362,8 +369,7 @@ final class Artwork {
             icon.setContentDescription(name.replace('_', ' '));
             icon.setOnClickListener(v -> {
                 h.prefs.edit().remove("ws." + item.key).putString("icon." + item.key, name).apply();
-                h.close();
-                h.scan();
+                h.iconChanged(item);
             });
             grid.addView(icon, Math.max(32, edge), Math.max(32, edge));
             h.icons.execute(() -> {

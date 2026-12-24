@@ -256,6 +256,7 @@ final class ControlSettings {
         content.addView(title, -1, -2);
         LinearLayout access = group(content, null);
         boolean enabled = ControlPosition.enabled(h);
+        preview.setVisibility(enabled ? View.VISIBLE : View.GONE);
         LinearLayout enable = row(access, null, words.enable);
         Slide master = addSwitch(enable, enabled, words.enable);
         TextView hint = text(ControlPosition.hint(h), 14, dark ? 0xffbebec5 : 0xff595961);
@@ -266,10 +267,10 @@ final class ControlSettings {
                 permissions(true, false);
                 return;
             }
-            h.prefs.edit().putBoolean("cc_enabled", false).apply();
+            h.disableControls();
             master.flip();
             hint.setVisibility(View.GONE);
-            h.panels.updateControlEdge();
+            preview.setVisibility(View.GONE);
         });
         link(access, null, "Permissions", () -> permissions(false, false));
         content.addView(hint, -1, -2);

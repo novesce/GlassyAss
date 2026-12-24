@@ -24,6 +24,17 @@ public final class WidgetEditorTest {
             });
         int[] p = new int[41];
         p[13] = 3;
+        assert WidgetSlots.verticalDrag(0, 70, 22);
+        assert WidgetSlots.verticalDrag(12, -22, 22);
+        assert !WidgetSlots.verticalDrag(0, 21, 22);
+        assert !WidgetSlots.verticalDrag(80, 38, 22);
+        data.put("slot1", 0); // Android's invalid widget ID.
+        WidgetEditor.requests(prefs, null, p);
+        assert p[32] == 0 && p[36] == 0;
+        data.put("slot1", PhotoWidget.ID);
+        WidgetEditor.requests(prefs, null, p);
+        assert p[34] == 2 && p[36] == 2 && p[37] == 2;
+        data.remove("slot1");
         data.put("slot0", 42);
         WidgetEditor.requests(prefs, null, p);
         assert p[32] == 2 && p[33] == 2 && p[36] == 0;

@@ -99,6 +99,11 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_SettingsPreview_grid(
     return (g.cols << 24) | (g.rows << 16) | k;
 }
 
+JNIEXPORT jint JNICALL API(dockPins)(JNIEnv *env, jclass cl, jlong ptr, jint pins) {
+    if (!ptr) return 0;
+    if (pins >= 0 && pins <= GRID_MAX_ROWS) STATE->dock_limit = pins + 1;
+    return STATE->dock_capacity;
+}
 JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray layout, jfloat density,
                                  jint n, jboolean reduced, jbyteArray folderFlags) {
     jint v[PROFILE_WORDS];
@@ -123,7 +128,7 @@ JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray la
     // Return the resolved cells for this viewport, followed by the grid
     // height in rows and the unpadded origin (y, x) used by cell().
     struct widget_cells a = g.slots[0], b = g.slots[1];
-    jint result[] = {g.label, g.icon, g.dock_count, g.cols, g.cell_w, v[19], v[20],
+    jint result[] = {g.label, g.icon, STATE->g.dock_count, g.cols, g.cell_w, v[19], v[20],
                      shelf.cols, shelf.side, shelf.gap, shelf.span, shelf.icon, shelf.mini, g.cell_h,
                      v[28], v[29], a.col, a.row, a.w, a.h, b.col, b.row, b.w, b.h,
                      g.rows, grid_origin_y(&g), g.side};
@@ -389,6 +394,29 @@ JNIEXPORT jfloatArray JNICALL API(monthLayout)(JNIEnv *env, jclass cls, jint fir
     if (result)
         (*env)->SetFloatArrayRegion(env, result, 0, MONTH_FLOATS, values);
     return result;
+}
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_PhotoWidget_size(JNIEnv *env, jclass cls,
+        jint width, jint height, jintArray out) {
+    struct photo_size s = widget_photo_size(width, height);
+    jint dims[] = {s.width, s.height, s.sample};
+    (*env)->SetIntArrayRegion(env, out, 0, 3, dims);
+}
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_WidgetSlots_bindSize(JNIEnv *env, jclass cls,
+        jlong ptr, jint slot, jint mask, jintArray out) {
+    if (!ptr || slot < 0 || slot > 1) return;
+    // A provider can build its image crop during configuration, before
+    // createView. Simulate enabling a hidden slot without moving live icons.
+    struct grid g = STATE->g;
+    if (!g.capacity || !(g.scale > 0)) return;
+    mask |= 1 << slot;
+    if (g.rows < 3 && !g.requested[slot].w && (!(mask & (1 << (1-slot))) || !g.requested[1-slot].w))
+        g.requested[slot] = (struct widget_cells){2 * slot, 0, 2, 2};
+    grid_widgets(&g, mask);
+    struct rect r = slot ? g.month : g.clock;
+    jint dims[] = {roundf(r.w / g.scale), roundf(r.h / g.scale)};
+    (*env)->SetIntArrayRegion(env, out, 0, 2, dims);
 }
 
 JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_WidgetSlots_pageDrag(JNIEnv *env, jclass cls,

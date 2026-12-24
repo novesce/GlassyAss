@@ -37,6 +37,16 @@ static void examples(void) {
     assert(desk_plan(data, 12, pairs, LEN(pairs), false, true, true) == 8);
     assert(data[12] == 12345);
     assert(!memcmp(data + 4, (int32_t[]){~0, 2, 3, 2, ~1, 2, 1, 0}, 8 * sizeof *data));
+
+    // A removed pin, a collapsed folder and a stale duplicate precede
+    // the workspace. None may pull a replacement from the next page.
+    int pins = 4;
+    int32_t arranged[] = {2, 0, ~2, 1, 3, 2, 4, 5}, apps[18] = {DESK_HIDDEN, DESK_CONCEALED};
+    assert(desk_plan_pins(apps, LEN(apps), arranged, LEN(arranged), false, true, true, &pins) == 4);
+    assert(pins == 2 && !memcmp(apps + 6, (int32_t[]){2, 3, 4, 5}, 4 * sizeof *apps));
+    pins = 0;
+    assert(desk_plan_pins(apps, LEN(apps), arranged, LEN(arranged), false, true, true, &pins) == 4);
+    assert(pins == 0);
 }
 
 enum { APPS = 83, SLOTS = 60, MEMBERS = 14 };
@@ -108,6 +118,17 @@ static void compare(void) {
 static void drops(void) {
     int actions[] = {NONE, SWAP, MERGE, REORDER, APPEND, PICKUP, 1};
     int32_t edit[DESK_WORDS];
+    for (int arrange = 0; arrange <= 1; ++arrange) {
+        assert(desk_drop(UNPIN, 52, 4, arrange, 1, 0, -1, -1, edit) == DESK_MOVE);
+        assert(edit[DESK_FROM] == 1 && edit[DESK_TO] == 3);
+        assert(desk_drop(UNPIN, 52, 4, arrange, 1, NONE, -1, -1, edit) == DESK_MOVE);
+        assert(edit[DESK_TO] == 51);
+        assert(desk_drop(PIN, 52, 3, arrange, 29, 3, -1, -1, edit) == DESK_MOVE);
+        assert(edit[DESK_FROM] == 29 && edit[DESK_TO] == 3);
+        assert(desk_drop(PIN, 52, 0, arrange, 0, 0, -1, -1, edit) == DESK_MOVE);
+        assert(!desk_drop(PIN, 52, 4, arrange, 2, 4, -1, -1, edit));
+        assert(!desk_drop(UNPIN, 52, 4, arrange, 4, 0, -1, -1, edit));
+    }
     for (int n = 0; n <= 12; ++n)
         for (int dock = 0; dock <= 7; ++dock)
             for (int a = -1; a <= n; ++a)
@@ -120,8 +141,8 @@ static void drops(void) {
                             if (code == APPEND) {
                                 if (a >= dock && a < n - 1) expected = DESK_MOVE;
                             } else if (a >= 0 && a < n && b >= 0 && b < n && a != b) {
-                                if (code == MERGE) expected = DESK_GROUP;
-                                if (code == REORDER) expected = DESK_MOVE;
+                                if (code == MERGE && a >= dock && b >= dock) expected = DESK_GROUP;
+                                if (code == REORDER && a >= dock && b >= dock) expected = DESK_MOVE;
                                 if (code == SWAP)
                                     expected = arrange && a >= dock && b >= dock ? DESK_MOVE : DESK_SWAP;
                             }

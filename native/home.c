@@ -260,7 +260,10 @@ static int page_of(const struct home *s, int slot) {
 }
 void home_resize(struct home *s, struct grid g, int count, bool reduced) {
     int page = s->goal;
-    *s = (struct home){.g = g, .count = count, .reduced = reduced, .press = NONE, .over = NONE};
+    int capacity = g.dock_count, limit = s->dock_limit;
+    if (limit > 0 && limit - 1 < capacity) g.dock_count = limit - 1;
+    *s = (struct home){.g = g, .count = count, .reduced = reduced, .press = NONE, .over = NONE,
+                       .dock_capacity = capacity, .dock_limit = limit};
     int extra = count - g.dock_count - g.first;
     s->pages = 1 + (extra > 0 ? (extra + g.capacity - 1) / g.capacity : 0);
     s->slop = dp(16, g.scale);
@@ -268,12 +271,13 @@ void home_resize(struct home *s, struct grid g, int count, bool reduced) {
     s->page = s->goal = page >= s->pages ? s->pages - 1 : page;
     s->raw = s->goal * g.pager.stride;
 }
+static struct rect dock_cell(const struct grid *g, int slot) {
+    return (struct rect){g->dock.x + (g->vertical ? 0 : slot * g->cell_w),
+                         g->dock.y + (g->vertical ? slot * g->cell_h : 0), g->cell_w, g->cell_h};
+}
 static struct rect cell(const struct home *s, int slot, int page) {
     const struct grid *g = &s->g;
-    if (slot < g->dock_count) {
-        return (struct rect){g->dock.x + (g->vertical ? 0 : slot * g->cell_w),
-                             g->dock.y + (g->vertical ? slot * g->cell_h : 0), g->cell_w, g->cell_h};
-    }
+    if (slot < g->dock_count) return dock_cell(g, slot);
     int k = slot - first(s, page);
     if (!page && g->widgets)
         k = g->first_cells[k];
@@ -284,7 +288,7 @@ int hit(struct home *s, float x, float y) {
     const struct grid *g = &s->g;
     if (inside(g->dock, x, y)) {
         int slot = g->vertical ? (int)((y - g->dock.y) / g->cell_h) : (int)((x - g->dock.x) / g->cell_w);
-        return slot < s->count ? slot : NONE;
+        return slot < g->dock_count && slot < s->count ? slot : NONE;
     }
     // The caption belongs to its own row even where it extends beyond
     // the cell's default lower inset. Preserve the rendered icon origins.
@@ -420,7 +424,22 @@ static int drag_target(struct home *s, float x, float y, float *distance) {
     if (s->press >= s->g.dock_count)
         src.x += (s->page - s->base) * s->g.pager.stride;
     float cx = src.x + src.w * .5f + x - s->grabx, cy = src.y + src.h * .5f + y - s->graby;
+    // The pointer chooses the container. Only then use the dragged center
+    // to choose the nearest cell in that container. Grabbing a shortcut near
+    // its top edge must never turn a workspace drop into a dock replacement.
+    const struct grid *g = &s->g;
+    if (inside(g->dock, x, y)) {
+        // Empty space is a pin target, never an alias for the first page app.
+        if (s->press >= g->dock_count && g->dock_count < s->dock_capacity &&
+            (g->vertical ? y - g->dock.y >= g->dock_count * g->cell_h
+                         : x - g->dock.x >= g->dock_count * g->cell_w))
+            return PIN;
+        float position = g->vertical ? (cy - g->dock.y) / g->cell_h : (cx - g->dock.x) / g->cell_w;
+        int slot = (int)limit(position, 0, g->dock_count - 1);
+        return slot < s->count ? slot : NONE;
+    }
     int dest = hit(s, cx, cy);
+    if (dest >= 0 && dest < g->dock_count) return NONE;
     if (dest >= 0 && distance) {
         struct rect r = cell(s, dest, page_of(s, dest));
         *distance = hypotf(cx - r.x - r.w * .5f, cy - r.y - r.h * .5f);
@@ -447,6 +466,7 @@ static void advance(struct home *s, int64_t now) {
         settle(s, s->goal + s->edge, 750, now);
         s->on_edge = now;
         s->over = NONE;
+        s->reorder = false;
     }
     if ((s->mode != REST && s->mode != DRAG) || !s->duration || now <= s->step)
         return;
@@ -611,8 +631,18 @@ int input(struct home *s, int action, float x, float y, int64_t t) {
         s->graby = s->y0;
         return EDIT;
     case MOVE:
+        // In edit mode a dock icon can be picked up directly. A horizontal
+        // move here must not turn into a page swipe while waiting for a hold.
+        if (s->mode == PRESS && s->editing && s->press >= 0 && s->press < s->g.dock_count &&
+            hypotf(dx, dy) > s->touch_slop) {
+            s->mode = DRAG;
+            s->grabx = s->x0;
+            s->graby = s->y0;
+            s->edge = 0;
+            pickup = true;
+        }
         if (s->mode == DRAG) {
-            int edge = x < 50 ? -1 : x > s->g.width - 50 ? 1 : 0;
+            int edge = inside(s->g.dock, x, y) ? 0 : x < 50 ? -1 : x > s->g.width - 50 ? 1 : 0;
             if (edge != s->edge) {
                 s->on_edge = t;
                 s->edge = edge;
@@ -654,14 +684,18 @@ int input(struct home *s, int action, float x, float y, int64_t t) {
         if (mode == PRE_DRAG)
             return from == dest ? CONTEXT : NONE;
         if (mode == DRAG) {
+            if (dest == PIN) {
+                s->dst = s->g.dock_count;
+                return PIN;
+            }
             if (from == dest && fabsf(dx) + fabsf(dy) < slop * 2)
                 return CONTEXT;
             // A drop in a vacant cell on the final page appends the
             // shortcut, preserving the relative order of occupied cells.
-            if (dest == NONE && s->goal == s->pages - 1 && from >= s->g.dock_count) {
+            if (dest == NONE && s->goal == s->pages - 1) {
                 for (int slot = s->count; slot < first(s, s->pages); ++slot)
                     if (inside(cell(s, slot, s->goal), x, y))
-                        return APPEND;
+                        return from < s->g.dock_count ? UNPIN : APPEND;
             }
             if (dest >= 0 && dest != from) {
                 if (merge_target(s, from, dest, distance))
@@ -821,6 +855,13 @@ int render(struct home *s, struct command *c, int64_t t) {
     emit(c, &n, DOCK, NONE, g->dock, 1, 0);
     for (int i = 0; i < s->count && i < g->dock_count; i++)
         item(s, c, &n, i, 0);
+    if (s->mode == DRAG && s->over == PIN) {
+        struct rect r = dock_cell(g, g->dock_count);
+        r.x += inset(r.w, g->icon);
+        r.y += inset(r.h, g->icon);
+        r.w = r.h = g->icon;
+        emit(c, &n, DROP, g->dock_count, r, 1, 0);
+    }
     emit(c, &n, SEARCH, OPEN_SEARCH, g->search, pebble.search_alpha, 0);
     for (int i = 0; i < pebble.count; i++) {
         struct indicator_dot dot = pebble.dots[i];

@@ -58,6 +58,19 @@ public abstract class MiniTask extends Activity {
         for (MiniTask t:new ArrayList<>(tasks.keySet()))
             if (t.home==h) t.release();
     }
+    static void closeControls(Home h) {
+        // A singleTask panel can still own a parked dialog in Recents.
+        for (MiniTask t:new ArrayList<>(tasks.keySet()))
+            if (t instanceof Controls && t.home==h) {
+                t.release();
+                t.finishAndRemoveTask();
+            }
+    }
+    static void refresh(Home.Item item) {
+        Class<? extends Activity> target=component(item.component.getClassName());
+        for (MiniTask t:new ArrayList<>(tasks.keySet()))
+            if (t.getClass()==target && !t.isFinishing() && !t.isDestroyed()) describe(t);
+    }
     static void describe(Activity page) {
         Home h=live.get();
         if (h==null) return;
@@ -112,6 +125,20 @@ public abstract class MiniTask extends Activity {
             finish();
             return;
         }
+        if (this instanceof Controls) {
+            ControlPosition.Entry entry=ControlPosition.entry(home.prefs);
+            if (entry==ControlPosition.Entry.DISABLED) {
+                release();
+                finishAndRemoveTask();
+                return;
+            }
+            if (!opened) {
+                opened=true;
+                if (entry==ControlPosition.Entry.SETUP) ControlSettings.setup(home);
+                else home.controls();
+            }
+            return;
+        }
         if (!opened) {
             opened=true;
             if (this instanceof Settings) {
@@ -127,11 +154,6 @@ public abstract class MiniTask extends Activity {
                     if (item.game && home.visible(item)) games.add(item);
                 Mini.games(home,games);
             } else if (this instanceof Apps) Mini.apps(home);
-            else if (this instanceof Controls) {
-                if (home.prefs.getBoolean("cc_setup_done",home.prefs.contains("cc_enabled")))
-                    home.controls();
-                else ControlSettings.setup(home);
-            }
         }
     }
     // Keep a stopped task's window separate from whichever task now owns the

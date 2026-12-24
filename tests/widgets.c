@@ -57,6 +57,14 @@ static void widget_edits(void) {
 }
 
 int main(void) {
+    struct photo_size landscape = widget_photo_size(4032, 3024), portrait = widget_photo_size(3024, 4032);
+    assert(landscape.width == 1280 && landscape.height == 960 && landscape.sample == 4);
+    assert(portrait.width == 960 && portrait.height == 1280 && portrait.sample == 4);
+    assert(widget_photo_size(0, 200).sample == 0 && widget_photo_size(-1, -1).width == 0);
+    assert(widget_photo_size(200, 17).width == 200 && widget_photo_size(200, 17).height == 17);
+    assert(widget_photo_size(1280, 1280).sample == 1 && widget_photo_size(1281, 1280).sample == 2);
+    assert(widget_photo_size(1, INT32_MAX).width == 1);
+    assert(widget_photo_size(INT32_MAX, INT32_MAX).height == 1280);
     widget_edits();
     float dial[DIAL_FLOATS], month[MONTH_FLOATS], pose[3];
     for (int icon = 0; icon < 2; ++icon) {
@@ -94,5 +102,5 @@ int main(void) {
         edit_pose(i, i < 0, INT64_MAX, pose);
         assert(fabsf(pose[0]) <= 1.2f && fabsf(pose[1]) <= 1.2f && fabsf(pose[2]) <= 1.5f);
     }
-    puts("Widget dragging, resize grips, clock faces, calendar alignment and edit animation passed.");
+    puts("Widget photos, dragging, resize grips, clock faces, calendar alignment and edit animation passed.");
 }

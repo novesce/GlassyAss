@@ -300,6 +300,13 @@ public final class Gallery extends Activity {
         if (code == READ && resumed) refresh();
     }
 
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // Gallery is singleTask. The next resume must use the newly tapped
+        // widget (or the regular library when launched from its icon).
+        setIntent(intent);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
@@ -357,6 +364,20 @@ public final class Gallery extends Activity {
 
     private void refresh() {
         clear();
+        // A Home picture is independent of library access. Do not request
+        // media permissions or query other pictures when opening the widget.
+        int widget = getIntent().getIntExtra(PhotoWidget.EXTRA, -1);
+        if (widget == 0 || widget == 1) {
+            if (getSharedPreferences("home", MODE_PRIVATE).getInt("slot" + widget, -1) != PhotoWidget.ID) {
+                finish();
+                return;
+            }
+            reopen = -1;
+            session = new CancellationSignal();
+            photos = new Photo[]{new Photo(widget)};
+            open(0);
+            return;
+        }
         boolean optedIn = getPreferences(MODE_PRIVATE).getBoolean("optIn", false);
         boolean full = granted(PHOTOS);
         boolean partial = !full && SDK_INT >= 34 && granted(READ_MEDIA_VISUAL_USER_SELECTED);
@@ -403,9 +424,16 @@ public final class Gallery extends Activity {
 
     private static final class Photo {
         final long id, date;
-        final int rotation, bucket;
+        final int rotation, bucket, widgetSlot;
         final String folder, name;
+        Photo(int widget) {
+            widgetSlot = widget;
+            id = -1;
+            date = rotation = bucket = 0;
+            folder = name = "Photos";
+        }
         Photo(Cursor c) {
+            widgetSlot = -1;
             id = c.getLong(0);
             rotation = c.getInt(1);
             bucket=c.getInt(4);
@@ -634,6 +662,7 @@ public final class Gallery extends Activity {
     }
 
     private Bitmap decode(Photo photo, boolean small, CancellationSignal signal) {
+        if (photo.widgetSlot >= 0) return PhotoWidget.read(this, photo.widgetSlot);
         Uri uri = ContentUris.withAppendedId(IMAGES, photo.id);
         ContentResolver resolver = getContentResolver();
         int edge = small ? tile : 2048;
@@ -712,7 +741,8 @@ public final class Gallery extends Activity {
             frame.addView(status);
             frame.addView(controls);
             Mini.insets(dialog.getWindow(), controls, false);
-            addControl(arrow(false, GLASS, "Back to Gallery", dialog::dismiss), Gravity.TOP | Gravity.START);
+            addControl(arrow(false, GLASS, photos[0].widgetSlot >= 0 ? "Back to Home" : "Back to Gallery",
+                dialog::dismiss), Gravity.TOP | Gravity.START);
             zoom = button("2×", GLASS, () -> toggleZoom(getWidth() / 2f, getHeight() / 2f));
             addControl(zoom, Gravity.TOP | Gravity.END);
             LinearLayout heading = new LinearLayout(Gallery.this);
@@ -751,6 +781,10 @@ public final class Gallery extends Activity {
                 for (Cell cell : strip) cell.clear();
                 if (viewer != this) return;
                 viewer = null;
+                if (photos[0].widgetSlot >= 0) {
+                    finish();
+                    return;
+                }
                 if (index < grid.getFirstVisiblePosition() || index > grid.getLastVisiblePosition())
                     grid.setSelection(index);
             });
@@ -814,7 +848,7 @@ public final class Gallery extends Activity {
             date.setText(item.date > 0 ? DateUtils.formatDateTime(Gallery.this, item.date,
                 DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_YEAR | DateUtils.FORMAT_ABBREV_MONTH) : "");
             date.setVisibility(item.date > 0 ? VISIBLE : GONE);
-            count.setText((i + 1) + " of " + photos.length);
+            count.setText(item.widgetSlot >= 0 ? "Photos" : (i + 1) + " of " + photos.length);
             previous.setVisibility(i == 0 ? INVISIBLE : VISIBLE);
             next.setVisibility(i + 1 == photos.length ? INVISIBLE : VISIBLE);
             zoom.setText("2×");

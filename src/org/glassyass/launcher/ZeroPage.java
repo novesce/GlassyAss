@@ -274,10 +274,22 @@ final class ZeroPage {
             time.setTextColor(Home.INK);
             time.setTypeface(h.art.bold);
             time.setTextSize(TypedValue.COMPLEX_UNIT_PX, clockText);
+            time.setMaxLines(1);
+            if (clockText > 1)
+                time.setAutoSizeTextTypeUniformWithConfiguration(1, (int) Math.ceil(clockText), 1,
+                    TypedValue.COMPLEX_UNIT_PX);
             time.setGravity(Gravity.CENTER);
-            time.setOnClickListener(v -> search());
+            time.setOnClickListener(v -> {
+                if (editing) return;
+                h.close();
+                h.safe(new android.content.Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS));
+            });
             for (Home.Item app : h.apps)
-                if ("ic_clock_adaptive".equals(app.style) && h.visible(app) && !h.hidden.contains(app.key)) {
+                if ("ic_clock_adaptive".equals(app.style)) {
+                    if (!h.visible(app) || h.hidden.contains(app.key)) {
+                        time.setOnClickListener(v -> search());
+                        continue;
+                    }
                     time.setOnClickListener(v -> launch(app, v));
                     break;
                 }
@@ -341,8 +353,11 @@ final class ZeroPage {
             if (++index == span.count)
                 break;
         }
-        if (index == 0)
-            grid.addView(control("Search", this::search), new FrameLayout.LayoutParams(-1, -1));
+        if (index == 0) {
+            TextView empty = control("Search", this::search);
+            empty.setOnLongClickListener(this::edit);
+            grid.addView(empty, new FrameLayout.LayoutParams(-1, -1));
+        }
         return grid;
     }
 

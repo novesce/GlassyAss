@@ -2,6 +2,7 @@
 #include "desk.h"
 #include "home.h"
 #include <limits.h>
+#include <stddef.h>
 
 enum { FRONT_SLOTS = 28, MINIATURES = 4, INITIAL_ICONS = 24, USED = 16 };
 
@@ -13,9 +14,15 @@ static bool take(int32_t *flags, int count, int index) {
 
 int desk_plan(int32_t *batch, int words, const int32_t *saved, int length,
               bool preload, bool add, bool has_order) {
+    return desk_plan_pins(batch, words, saved, length, preload, add, has_order, NULL);
+}
+
+int desk_plan_pins(int32_t *batch, int words, const int32_t *saved, int length,
+                   bool preload, bool add, bool has_order, int *pins) {
     if (words < 0 || words % 3 || (words && !batch) || length < 0 || (length && !saved))
         return -1;
-    int count = words / 3;
+    int count = words / 3, dock = pins ? *pins : 0;
+    if (pins) *pins = 0;
     if (!count) return 0;
     int32_t *out = batch + count;
     for (int i = 0; i < count; ++i) {
@@ -32,7 +39,10 @@ int desk_plan(int32_t *batch, int words, const int32_t *saved, int length,
         int id = saved[pos++];
         if (id >= 0) {
             saved_keys = true;
-            if (take(batch, count, id)) out[size++] = id;
+            if (take(batch, count, id)) {
+                out[size++] = id;
+                if (slot < dock) ++*pins;
+            }
             continue;
         }
         int members = ~id;
@@ -52,6 +62,7 @@ int desk_plan(int32_t *batch, int words, const int32_t *saved, int length,
             }
             out[size++] = app;
         }
+        if (size > start && slot < dock) ++*pins;
         if (!preload && size > start + 1) out[start + 1] = size - start - 2;
         pos += members;
     }
@@ -70,11 +81,24 @@ int desk_plan(int32_t *batch, int words, const int32_t *saved, int length,
 int desk_drop(int action, int count, int dock, bool arrange, int from, int to,
               int from_members, int to_members, int32_t edit[DESK_WORDS]) {
     if (!edit || from < 0 || from >= count || dock < 0) return DESK_IGNORE;
+    // Moving across an empty boundary changes membership even if the first
+    // page item already occupies the desired index in the flat order.
+    if (action == PIN || action == UNPIN) {
+        if (dock > count || (action == PIN ? from < dock : from >= dock)) return DESK_IGNORE;
+        edit[DESK_FROM] = from;
+        edit[DESK_TO] = action == PIN ? dock : (to < 0 ? count - 1 : dock - 1);
+        edit[DESK_TICK] = 1;
+        return DESK_MOVE;
+    }
     if (action == APPEND) {
         if (from < dock) return DESK_IGNORE;
         to = count - 1;
     }
     if (to < 0 || to >= count || from == to) return DESK_IGNORE;
+    // Only an explicit swap can cross the dock boundary. A compacting
+    // insert or folder removal here would promote a page item into the dock.
+    if ((action == REORDER || action == MERGE) && (from < dock || to < dock))
+        return DESK_IGNORE;
     edit[DESK_FROM] = from;
     edit[DESK_TO] = to;
     edit[DESK_TICK] = action != APPEND;

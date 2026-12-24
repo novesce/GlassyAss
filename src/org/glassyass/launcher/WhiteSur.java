@@ -48,9 +48,8 @@ final class WhiteSur extends BaseAdapter {
     static void choose(Home h, Home.Item app) {
         LinearLayout box = h.column();
         h.header(box, "WhiteSur", "Reset", () -> {
-            h.prefs.edit().remove("ws." + app.key).apply();
-            h.close();
-            h.scan();
+            h.prefs.edit().remove("ws." + app.key).remove("icon." + app.key).apply();
+            h.iconChanged(app);
         });
         EditText text = h.field("Search icons");
         box.addView(text);
@@ -60,9 +59,9 @@ final class WhiteSur extends BaseAdapter {
         grid.setNumColumns(GridView.AUTO_FIT);
         grid.setAdapter(catalog);
         grid.setOnItemClickListener((parent, view, position, id) -> {
-            h.prefs.edit().putString("ws." + app.key, "ws:" + catalog.getItem(position)).apply();
-            h.close();
-            h.scan();
+            h.prefs.edit().remove("icon." + app.key)
+                .putString("ws." + app.key, "ws:" + catalog.getItem(position)).apply();
+            h.iconChanged(app);
         });
         TextView empty = h.title("Loading icons…", 16);
         empty.setGravity(Gravity.CENTER);

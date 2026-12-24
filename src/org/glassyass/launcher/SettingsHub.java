@@ -374,7 +374,7 @@ final class SettingsHub {
         function(first, "Wallpaper", "Make screens uniquely yours", "ic_appearance", h::appearance);
         function(h.themed ? second : first, "Calculator", "Easy to use for daily math tasks",
             "calculator_icon", () -> h.safe(new Intent(h, Calculator.class)));
-        if (h.themed)
+        if (h.themed || h.whiteSur)
             function(first, "Change App Icon", "Choose icons for your apps",
                 "ic_change_app_icon_settings", () -> choose(true));
         function(second, "App Lock", "Use your device lock to protect apps", "ic_app_lock", h.guard::panel);
@@ -841,7 +841,7 @@ final class SettingsHub {
         open(icons ? "Change App Icon" : "Change App Name", icons ? Page.ICON : Page.NAME);
         section("Apps");
         for (Home.Item app : h.apps)
-            if (h.visible(app) && (!icons || h.whiteSur || !app.component.getPackageName().equals(h.getPackageName()))) {
+            if (h.visible(app)) {
                 divider(false);
                 LinearLayout row = new LinearLayout(h);
                 row.setGravity(Gravity.CENTER_VERTICAL);

@@ -40,6 +40,9 @@ final class WidgetEditor extends View {
     private static int stock(int slot) {
         return (2 << 24) | (2 << 16) | (2 * slot);
     }
+    private static boolean bound(int id) {
+        return id > 0 || id == PhotoWidget.ID;
+    }
     static void requests(SharedPreferences prefs, int[] preview, int[] profile) {
         if (preview != null) {
             System.arraycopy(preview, 0, profile, 30, preview.length);
@@ -51,8 +54,8 @@ final class WidgetEditor extends View {
         // Keep a bound widget visible on short windows that suppress the
         // stock row. Never give it priority over an explicit placement.
         if (((mask & 1) == 0 || a == 0) && ((mask & 2) == 0 || b == 0)) {
-            if (a == 0 && prefs.getInt("slot0", -1) > 0) a = stock(0);
-            if (b == 0 && prefs.getInt("slot1", -1) > 0) b = stock(1);
+            if (a == 0 && bound(prefs.getInt("slot0", -1))) a = stock(0);
+            if (b == 0 && bound(prefs.getInt("slot1", -1))) b = stock(1);
         }
         unpack(a, profile, 30);
         unpack(b, profile, 34);

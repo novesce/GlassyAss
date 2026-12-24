@@ -9,7 +9,9 @@ import org.json.*;
 // with that scan. Only Java touches component keys, titles and preferences.
 final class HomeOrder {
     private static final int PRIORITY = 1, HIDDEN = 2, CONCEALED = 4, NEW = 8;
-    private static native int plan(int[] batch, int[] saved, boolean preload, boolean add, boolean hasOrder);
+    static final int PIN = -16, UNPIN = -17;
+    private static native int plan(int[] batch, int[] saved, boolean preload, boolean add, boolean hasOrder,
+        int[] pins);
     private static native int drop(int action, int count, int dock, boolean arrange, int from, int to,
         int fromMembers, int toMembers, int[] edit);
 
@@ -75,7 +77,7 @@ final class HomeOrder {
     int preload(List<Item> apps) {
         for (int i = 0; i < apps.size(); i++)
             batch[i] = apps.get(i).preload ? PRIORITY : 0;
-        int size = plan(batch, saved, true, false, false);
+        int size = plan(batch, saved, true, false, false, null);
         if (size < 0) throw new IllegalStateException("Invalid preload plan");
         return size;
     }
@@ -100,7 +102,10 @@ final class HomeOrder {
                 preserveOrder = true;
                 break;
             }
-        int size = plan(batch, saved, false, h.prefs.getBoolean("add", true), h.prefs.contains("order"));
+        int capacity = h.dockCapacity();
+        int[] pins = {h.prefs.getInt("dockPins", capacity)};
+        boolean hasOrder = h.prefs.contains("order");
+        int size = plan(batch, saved, false, h.prefs.getBoolean("add", true), hasOrder, pins);
         if (size < 0) throw new IllegalStateException("Invalid restore plan");
         if (previous != null)
             for (int i = 0; i < n; i++)
@@ -108,10 +113,11 @@ final class HomeOrder {
                     h.hidden.add(h.apps.get(i).key);
 
         h.items.clear();
-        if (slots.length() == 0) {
+        if (slots.length() == 0 && !hasOrder) {
             ArrayList<Item> rest = new ArrayList<>(size);
             for (int i = 0; i < size; i++) rest.add(h.apps.get(appAt(i)));
             h.defaults(rest);
+            pins[0] = Math.min(capacity, h.items.size());
         } else {
             for (int i = 0; i < size;) {
                 int index = appAt(i++);
@@ -129,7 +135,7 @@ final class HomeOrder {
         slots = null;
         saved = null;
         source = null;
-        h.save(preserveOrder);
+        h.save(preserveOrder, pins[0]);
     }
 
     private static final int SWAP = 1, MOVE = 2, GROUP = 3;
@@ -153,7 +159,9 @@ final class HomeOrder {
 
     void move(Home h, int action, int from, int to, boolean gesture) {
         ArrayList<Item> items = h.items;
-        int kind = drop(action, items.size(), h.surface.dockCount, h.prefs.getBoolean("arrange", false),
+        int pins = h.surface.dockCount;
+        if (action == PIN && pins >= h.dockCapacity()) return;
+        int kind = drop(action, items.size(), pins, h.prefs.getBoolean("arrange", false),
             from, to, members(items, from), members(items, to), edit);
         switch (kind) {
             case SWAP:
@@ -175,6 +183,6 @@ final class HomeOrder {
         }
         if (gesture && edit[TICK] != 0)
             h.surface.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-        h.save();
+        h.save(false, pins + (action == PIN ? 1 : action == UNPIN ? -1 : 0));
     }
 }

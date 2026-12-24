@@ -82,19 +82,13 @@ final class Catalog {
         h.sheet(box, false, text);
     }
     void renameApp(Item item) {
-        String key = "name." + item.key;
-        edit("Change app name", item.name,
-            ()
-                -> {
-                h.prefs.edit().remove(key).apply();
-                h.close();
-                h.scan();
-            },
-            name -> {
-                h.prefs.edit().putString(key, name).apply();
-                h.close();
-                h.scan();
-            });
+        edit("Change app name", item.name, () -> rename(item, null), name -> rename(item, name));
+    }
+    private void rename(Item item, String name) {
+        // SharedPreferences treats a null string as removing the override.
+        h.prefs.edit().putString("name." + item.key, name).apply();
+        inventory = null;
+        h.nameChanged(item, name == null ? item.original : name);
     }
     private boolean removable(String pkg) {
         if (pkg.equals(h.getPackageName()))
