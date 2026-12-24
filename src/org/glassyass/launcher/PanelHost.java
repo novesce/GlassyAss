@@ -24,10 +24,11 @@ final class PanelHost extends FrameLayout {
     private static final int KIND = 0, PROGRESS = 1, VISIBLE = 2, PANEL_X = 3, PANEL_Y = 4,
         HOME_X = 5, SCALE = 6, HOME_ALPHA = 7, OPEN = 8, DURATION = 9;
     private static native int stateBytes();
-    private static native int panelStep(ByteBuffer state, long home, float[] frame, int event, int slop,
+    private static native int panelStep(ByteBuffer state, long home, int event, int slop,
                                    int target, boolean veto, float x, float y, long ms, boolean reduced);
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
-    private final float[] frame = new float[10];
+    private final java.nio.FloatBuffer frame = state.order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+    private final ControlPosition edge;
     private final Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint dimmed = new Paint(Paint.FILTER_BITMAP_FLAG);
     private boolean obscured;
@@ -58,6 +59,7 @@ final class PanelHost extends FrameLayout {
     PanelHost(Home home) {
         super(home);
         h = home;
+        edge = new ControlPosition(home);
         slop = ViewConfiguration.get(home).getScaledTouchSlop();
         addView(h.slots);
         setWillNotDraw(false);
@@ -86,6 +88,16 @@ final class PanelHost extends FrameLayout {
             }
         }
     };
+
+    @Override protected void dispatchDraw(Canvas c) {
+        super.dispatchDraw(c);
+        if (panel == null && editBar == null)
+            edge.draw(c);
+    }
+    void updateControlEdge() {
+        edge.update();
+        invalidate();
+    }
 
     void backgroundChanged() {
         // Once the opaque panel backdrop covers Home, omit the full-size
@@ -161,25 +173,25 @@ final class PanelHost extends FrameLayout {
         invalidate();
     }
     private int step(int event, float x, float y, long ms, int target, boolean veto) {
-        return panelStep(state, h.ptr, frame, event, slop, target, veto, x, y, ms, h.reduced);
+        return panelStep(state, h.ptr, event, slop, target, veto, x, y, ms, h.reduced);
     }
     private void step(int event) {
         step(event, 0, 0, 0, 0, false);
     }
     private void display() {
-        float value = frame[VISIBLE];
-        progress = frame[PROGRESS];
+        float value = frame.get(VISIBLE);
+        progress = frame.get(PROGRESS);
         if (!h.reduced) {
-            panel.setTranslationX(frame[PANEL_X]);
-            h.slots.setTranslationX(frame[HOME_X]);
+            panel.setTranslationX(frame.get(PANEL_X));
+            h.slots.setTranslationX(frame.get(HOME_X));
             if (kind == SEARCH)
-                panel.setTranslationY(frame[PANEL_Y]);
+                panel.setTranslationY(frame.get(PANEL_Y));
         }
-        h.slots.setScaleX(frame[SCALE]);
-        h.slots.setScaleY(frame[SCALE]);
+        h.slots.setScaleX(frame.get(SCALE));
+        h.slots.setScaleY(frame.get(SCALE));
         if (h.slots.getAlpha() == 0 && value < 1)
             h.surface.invalidate();
-        h.slots.setAlpha(frame[HOME_ALPHA]);
+        h.slots.setAlpha(frame.get(HOME_ALPHA));
         backdrop.setAlpha(closing ? 1 - tintOut.getInterpolation(1 - value) : tintIn.getInterpolation(value));
         boolean covered = blur && h.surface.softened != null && backdrop.getAlpha() == 1;
         if (shelf != null)
@@ -233,8 +245,8 @@ final class PanelHost extends FrameLayout {
     }
     private void settle() {
         stop();
-        boolean open = frame[OPEN] != 0;
-        int ms = (int) frame[DURATION];
+        boolean open = frame.get(OPEN) != 0;
+        int ms = (int) frame.get(DURATION);
         closing = !open;
         if (closing)
             hideKeyboard();
@@ -376,7 +388,8 @@ final class PanelHost extends FrameLayout {
             boolean veto = animation == null &&
                 ((shelf != null && shelf.isCategoryOpen()) || (zero != null && !zero.canDismissLeft())
                  || (search != null && (search.length() > 0 || panel.getChildAt(0).canScrollVertically(1))));
-            int result = step(DOWN, e.getX(), e.getY(), 0, 0, veto);
+            int side = panel == null && editBar == null ? edge.hit(e.getX(), e.getY()) : 0;
+            int result = step(DOWN, e.getX(), e.getY(), 0, side, veto);
             pointer = result == BLOCK ? -1 : e.getPointerId(0);
             captured = result == RESUME;
             if (captured)
@@ -395,11 +408,17 @@ final class PanelHost extends FrameLayout {
                 pointer = e.getPointerId(other);
             } else if (action == MotionEvent.ACTION_MOVE && i >= 0) {
                 int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), 0, false);
+                if (result == 6) {
+                    pointer = -1;
+                    cancelChildren(e);
+                    h.controls();
+                    return true;
+                }
                 if (result == CAPTURE) {
                     cancelChildren(e);
                     captured = true;
                     closing = kind != 0;
-                    mount((int) frame[KIND]);
+                    mount((int) frame.get(KIND));
                 }
                 if (result == CAPTURE || result == DRAW)
                     display();

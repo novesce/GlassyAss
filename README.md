@@ -57,10 +57,38 @@ for confirmation. Choose your previous Home app in Android settings to switch ba
 - App Lock requests the Android device credential on launches through
   GlassyAss. Other launch paths, notifications, Recents, and other launchers
   remain outside its scope. Weather opens the browser if no weather app is
-  present. Open the Control Center tile on Home or in launcher settings.
-  It has media keys, volume and shortcuts to Android settings. Game Picks lists installed
+  present. Game Picks lists installed
   games, and App Picks opens the app library. No remote games, paid packs,
   subscription services or advertisements are included.
+
+## Control Center
+
+Tap the Control Center icon on Home. Swipe vertically between the controls,
+music and connectivity pages, or use the three icons on the right. Long-press
+the brightness or volume slider to enlarge it. The media buttons send Android
+media keys. Playback status comes from Android audio activity. The launcher
+does not read notifications or other apps’ song metadata.
+
+Open **Home Settings → Functions → Control Center** to preview the panel,
+choose a background, select a screen recorder app or edit shortcuts. The plus
+on the panel also opens the editor. Drag to swap shortcuts, tap a minus to
+remove one, and save with the check mark. There are 12 slots. A shortcut
+still respects the launcher's hidden apps and App Lock.
+
+Turn on **Enable Feature** for an inward swipe on Home. It starts at the top
+right by default. **Position** changes the edge, color, dimensions, opacity
+and vertical position. **Hide Edge** hides the indicator without disabling
+the gesture. Android owns the system bars. The launcher has no overlay service
+and cannot intercept a swipe inside another app.
+
+- The flashlight requests camera permission on first use. It uses torch mode.
+- Brightness is local to the panel by default. Android's optional **Modify
+  system settings** access enables system brightness, timeout and rotation
+  changes. The access prompt is available from the display controls.
+- Wi-Fi and sync access supply the current tile state. Network changes open
+  Android settings. Android can also restrict silent mode.
+- **Change Image** uses the Android document picker. The panel keeps its
+  own local copy independent of the Home wallpaper.
 
 ## First launch and layout
 
@@ -211,6 +239,14 @@ and allowed fonts. The sanitizer test also compares the no-overlay CPU
 glass output pixel by pixel with Pear's transparent overlay path.
 Timing numbers printed by the tests are for host C functions only.
 
+### Optional ahead-of-time compilation
+
+Android normally manages compilation of the DEX code with ART. For local
+testing after installing an APK, run `tools/compile-android.sh SERIAL` with
+a specific ADB serial. This asks ART for the speed compiler filter on just
+GlassyAss. It costs extra install time and storage, and updating the APK
+can replace the compiled code. The C11 libraries are already native.
+
 ### Optional private artwork
 
 The standard APK and source distribution include no artwork from the
@@ -222,8 +258,9 @@ compares the selected images with their originals. These third-party
 images are separate from the GPL project. Private installs default to starter wallpaper 4, preserving saved wallpaper choices. Keep this variant private.
 For the matching launcher settings graphics, also point
 `GLASSYASS_SETTINGS_ART` at the matching local `decompiled/base/resources/res`
-directory. This optional step compiles eleven vector and three bitmap
-resources. There is no import of third-party code, user data or fonts.
+directory. The optional step compiles a fixed list of settings and Control
+Center drawables. Choose **Home Settings → Homescreen Style → Original icon
+pack** to use the local theme. There is no import of third-party code, user data or fonts.
 
 ## Implementation and notices
 
@@ -255,6 +292,12 @@ resources. There is no import of third-party code, user data or fonts.
   Settings previews share the workspace's icon sizing and page effects.
   Android normalizes app names and provides locale order. App Library keeps
   that order within exact, prefix and substring matches.
+- Home, search and Control Center use native-order shared buffers. Search
+  prepares labels, usage and reusable scratch once per open view. One ranked
+  query crosses JNI once. Icon cache reads batch up to 12 activity keys and
+  hold one bitmap lock at a time. A single layout call returns the full
+  Control Center grid. C11 also computes handle bounds, swipe decisions,
+  page settling, switch motion and shortcut edits.
 - Java handles Android activities, the widget host, touch delivery, text
   measurement, settings and Canvas drawing. System dialogs and third-party
   widgets control their own fonts.

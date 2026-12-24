@@ -1,225 +1,725 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.glassyass.launcher;
 
+import android.animation.ValueAnimator;
 import android.app.Dialog;
-import android.content.Intent;
 import android.content.res.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.media.AudioManager;
-import android.os.Build;
+import android.os.*;
 import android.provider.Settings;
+import android.telephony.TelephonyManager;
 import android.util.LongSparseArray;
 import android.util.TypedValue;
 import android.view.*;
+import android.view.animation.*;
 import android.widget.*;
+import java.util.ArrayList;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 
-// Local shortcut surface. No notification listener, overlay service or settings writes.
 final class ControlPanel {
+    private static final int MUSIC = AudioManager.STREAM_MUSIC;
+    private static final int STATUS=0, EDIT=1, NETWORK=2, PLAYER=3, ROTATION=4, SILENT=5,
+        TIMEOUT=6, LIGHT=7, AUDIO=8, FIRST=9;
+    private static final String[] RADIOS = {"airplane","wifi","data","bluetooth","hotspot","sync"};
+    private static final String[] LABELS = {"Airplane Mode","Wi-Fi","Cellular Data","Bluetooth","Personal Hotspot","Sync"};
+    private static native int layout(ByteBuffer bounds, int width, int height, boolean tablet);
+    private static native int timeout(int seconds);
+    private static native int level(int start, float dy, int height);
+    private static native long drag(float start, float dy, int width);
+    private static native int snap(float page, int start, float dy, int velocity, int width, float density);
+
     private final Home h;
     private final AudioManager audio;
-    private final boolean blur;
     private final TileArt art;
-    private static final int MUSIC = AudioManager.STREAM_MUSIC;
-    private int base, small, gap, big;
-    private FrameLayout grid;
-    private SeekBar mediaVolume;
+    private final ArrayList<Runnable> refresh = new ArrayList<>();
+    private final ArrayList<Meter> meters = new ArrayList<>();
+    private final boolean[] radios = new boolean[6];
+    private Dialog dialog;
+    private FrameLayout root;
+    private Pager pager;
+    private View expanded;
+    private int base, width, height, gap, small, big, battery;
+    private boolean landscape, playing, locked, silent;
+    private IntBuffer bounds;
+    private SeekBar musicVolume;
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            if (!dialog.isShowing()) return;
+            update();
+            root.postDelayed(this, 1000);
+        }
+    };
 
     ControlPanel(Home home) {
         h = home;
         audio = h.getSystemService(AudioManager.class);
-        blur = h.prefs.getBoolean("blur", true);
         boolean dark = (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
-        art = blur && h.glass.controls() ? new TileArt(h.density, dark, h.glass.launcher()) : null;
-    }
-
-    private void settings(String action) {
-        h.close();
-        Runnable open = () -> {
-            try {
-                h.startActivity(new Intent(action));
-            } catch (android.content.ActivityNotFoundException | SecurityException e) {
-                h.safe(new Intent(Settings.ACTION_SETTINGS));
-            }
-        };
-        if (h.guard.locked.contains("com.android.settings"))
-            h.guard.authenticate(open);
-        else
-            open.run();
-    }
-    private void key(int code) {
-        if (audio == null)
-            return;
-        try {
-            audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
-            audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
-        } catch (SecurityException denied) {
-            settings(Settings.ACTION_SOUND_SETTINGS);
-        }
+        art = ControlBackground.blurred(h) && h.glass.controls() ? new TileArt(h.density, dark, h.glass.launcher()) : null;
     }
 
     void show() {
         h.close();
-        Dialog dialog = new Dialog(h, android.R.style.Theme_Material_NoActionBar);
+        dialog = new Dialog(h, android.R.style.Theme_Material_NoActionBar) {
+            @Override public void onBackPressed() {
+                if (expanded != null) collapse();
+                else if (landscape && pager != null && pager.selected != 0) pager.go(0);
+                else cancel();
+            }
+        };
         h.popup = dialog;
         Window w = dialog.getWindow();
         w.setWindowAnimations(0);
         w.setBackgroundDrawable(new ColorDrawable(0xff172039));
-        w.setStatusBarColor(Color.TRANSPARENT);
         w.setNavigationBarColor(Color.TRANSPARENT);
-        FrameLayout root = new FrameLayout(h) {
-            final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
-            final RectF area = new RectF();
-            @Override
-            protected void dispatchDraw(Canvas c) {
-                Bitmap background = blur ? h.surface.controlBlur : null;
-                if (background == null || background.isRecycled())
-                    background = h.surface.wallpaper;
-                if (background != null && !background.isRecycled()) {
-                    float width = getWidth(), height = getHeight();
-                    float scale = Math.max(width / background.getWidth(), height / background.getHeight());
-                    float dx = (width - background.getWidth() * scale) * .5f;
-                    float dy = (height - background.getHeight() * scale) * .5f;
-                    area.set(dx, dy, width - dx, height - dy);
-                    c.drawBitmap(background, null, area, paint);
-                }
-                c.drawColor(0x70000000);
+        w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
+        root = new FrameLayout(h) {
+            @Override protected void dispatchDraw(Canvas c) {
+                ControlBackground.paint(h, c, getWidth(), getHeight());
                 super.dispatchDraw(c);
             }
+            @Override protected void onMeasure(int ws, int hs) {
+                int w = MeasureSpec.getSize(ws) - getPaddingLeft() - getPaddingRight();
+                int h = MeasureSpec.getSize(hs) - getPaddingTop() - getPaddingBottom();
+                if (w > 0 && h > 0 && (w != width || h != height)) populate(w,h);
+                super.onMeasure(ws,hs);
+            }
         };
-        if (Build.VERSION.SDK_INT >= 30) {
-            w.setDecorFitsSystemWindows(false);
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                Insets safe =
-                    insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-                v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-                return insets;
-            });
-        }
-        Configuration config = h.getResources().getConfiguration();
-        int width = h.surface.getWidth(), height = h.surface.getHeight();
-        base = Math.min(width, height);
-        if (base <= 0)
-            base = h.dp(config.screenWidthDp);
-        if (config.smallestScreenWidthDp >= 500 || config.screenWidthDp >= 600)
-            base /= 2;
-        // Retain touch targets on short and split windows.
-        base = Math.min(Math.max(base, h.dp(300)), width > 0 ? width : h.dp(360));
-        small = base * 18 / 100;
-        big = base * 2 / 5;
-        gap = base / 25;
-        int span = big * 2 + gap;
-        ScrollView scroll = new ScrollView(h);
-        scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout content = h.column();
-        content.setGravity(Gravity.CENTER_HORIZONTAL);
-        content.setPadding(0, gap, 0, gap * 2);
-        LinearLayout top = new LinearLayout(h);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = h.title("Control Center", 22);
-        top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(button("×", "Close", 25, h::close), h.dp(44), h.dp(44));
-        content.addView(top, span, -2);
-        grid = new FrameLayout(h);
-        grid.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
-        grid.setClipChildren(false);
-        int step = small + gap;
-        put(network(), 0, 0, big, big);
-        put(media(), big + gap, 0, big, big);
-        put(tile("↻", "Rotation", () -> settings(Settings.ACTION_DISPLAY_SETTINGS)), 0, big + gap, small,
-            small);
-        put(tile("♪", "Sound", () -> settings(Settings.ACTION_SOUND_SETTINGS)), step, big + gap, small,
-            small);
-        int seconds =
-            Settings.System.getInt(h.getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, -1) / 1000;
-        String timeout = seconds <= 0 || seconds > 86400 ? ""
-            : seconds % 60 == 0 ? seconds / 60 + " min · " : seconds + "s · ";
-        put(button(timeout + "Screen timeout", "Screen timeout", 13,
-                   () -> settings(Settings.ACTION_DISPLAY_SETTINGS)),
-            0, big + gap + step, big, small);
-        int brightness =
-            Settings.System.getInt(h.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1);
-        put(meter(false, brightness), big + gap, big + gap, small, big);
-        put(meter(true, 0), big + gap + step, big + gap, small, big);
-
-        int next = 0;
-        next = addApp(next, "ic_clock_adaptive", "◷", "Alarms");
-        shortcut(next++, "±", "Calculator", () -> Calculator.show(h));
-        next = addApp(next, "camera_icon", "◉", "Camera");
-        shortcut(next++, "◐", "Display", () -> settings(Settings.ACTION_DISPLAY_SETTINGS));
-        shortcut(next++, "▰", "Battery", () -> settings(Settings.ACTION_BATTERY_SAVER_SETTINGS));
-        next = addApp(next, "voice_icon", "≋", "Recorder");
-        shortcut(next++, "⚙", "Settings", () -> settings(Settings.ACTION_SETTINGS));
-        shortcut(next++, "⊖", "Focus", () -> settings("android.settings.ZEN_MODE_SETTINGS"));
-        shortcut(next++, "≡", "Volume",
-                 ()
-                     -> settings(Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_VOLUME
-                                                             : Settings.ACTION_SOUND_SETTINGS));
-        content.addView(grid, span, span + gap + ((next + 3) / 4) * step);
-        scroll.addView(content, -1, -2);
-        root.addView(scroll, -1, -1);
+        h.controlBackground.attach(root);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        if (Build.VERSION.SDK_INT >= 28) root.setAccessibilityPaneTitle("Control Center");
+        if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener((v, in) -> {
+            Insets safe = in.getInsets(WindowInsets.Type.navigationBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return in;
+        });
         dialog.setContentView(root);
+        dialog.setOnCancelListener(d -> h.controlBack());
         dialog.setOnDismissListener(d -> {
-            if (h.popup == dialog)
-                h.popup = null;
+            root.removeCallbacks(tick);
+            if (pager != null) pager.stop();
+            if (h.popup == dialog) h.popup = null;
         });
         dialog.show();
-        w.setLayout(-1, -1);
+        w.setLayout(-1,-1);
+        root.postDelayed(tick, 1000);
     }
 
-    private void put(View v, int x, int y, int width, int height) {
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(width, height);
-        p.leftMargin = x;
-        p.topMargin = y + gap;
-        grid.addView(v, p);
+    private void populate(int w, int ht) {
+        width = w;
+        height = ht;
+        landscape = w > ht;
+        if (pager != null) pager.stop();
+        root.removeAllViews();
+        meters.clear();
+        refresh.clear();
+        expanded = null;
+        musicVolume = null;
+        Configuration cfg = h.getResources().getConfiguration();
+        String[] items = ControlEditor.items(h);
+        ByteBuffer slots = ByteBuffer.allocateDirect(4 + (FIRST + items.length)*16).order(ByteOrder.nativeOrder());
+        bounds = slots.asIntBuffer();
+        base = layout(slots, w, ht, cfg.smallestScreenWidthDp >= 600);
+        small = bounds.get(3+4*ROTATION);
+        big = bounds.get(3+4*NETWORK);
+        gap = base/25;
+        pager = new Pager();
+        root.addView(pager,-1,-1);
+        FrameLayout grid = new FrameLayout(h);
+        grid.setClipChildren(false);
+        grid.setOnClickListener(v -> dialog.cancel());
+        if (landscape) {
+            HorizontalScrollView scroll = new HorizontalScrollView(h);
+            scroll.setHorizontalScrollBarEnabled(false);
+            scroll.addView(grid,bounds.get(0),-1);
+            pager.pages[0].addView(scroll,-1,-1);
+        } else pager.pages[0].addView(grid,-1,-1);
+        slot(root, status(), STATUS);
+        View add = icon("plus",base*6/100);
+        bind(add,"Edit controls",glass(100), h::editControls);
+        slot(pager.pages[0],add,EDIT);
+        slot(grid,network(),NETWORK);
+        slot(grid,player(),PLAYER);
+        slot(grid,button("rotation","Portrait Orientation Lock"),ROTATION);
+        slot(grid,button("silent","Silent Mode"),SILENT);
+        slot(grid,timeoutTile(),TIMEOUT);
+        slot(grid,new Meter(false),LIGHT);
+        slot(grid,new Meter(true),AUDIO);
+        for (int i=0; i<items.length; ++i) slot(grid,shortcut(items[i]),FIRST+i);
+        musicPage(pager.pages[1]);
+        connections(pager.pages[2]);
+        if (!landscape) root.addView(pager.rail, new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.CENTER_VERTICAL));
+        pager.display(0,0);
+        update();
+    }
+
+    private void update() {
+        for (int i=0;i<6;i++) radios[i] = ControlActions.active(h,RADIOS[i]);
+        locked = ControlActions.active(h,"rotation");
+        silent = ControlActions.active(h,"silent");
+        playing = audio != null && audio.isMusicActive();
+        BatteryManager manager = h.getSystemService(BatteryManager.class);
+        battery = manager == null ? -1 : manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        for (Runnable task : refresh) task.run();
+        for (Meter meter : meters) meter.read();
+        if (musicVolume != null && !musicVolume.isPressed()) musicVolume.setProgress(volume());
+    }
+    private void run(String id) {
+        // The action handles dismissal after haptics and app visibility checks.
+        ControlActions.run(h,id);
+        if (dialog.isShowing()) update();
+    }
+    private int volume() {
+        return audio == null ? 0 : audio.getStreamVolume(MUSIC)*100/Math.max(1,audio.getStreamMaxVolume(MUSIC));
+    }
+    private void volume(int percent) {
+        if (audio == null || audio.isVolumeFixed()) { run("sound"); return; }
+        try { audio.setStreamVolume(MUSIC,audio.getStreamMaxVolume(MUSIC)*percent/100,0); }
+        catch (SecurityException e) { run("sound"); }
+    }
+    private void key(int code) {
+        if (audio == null) return;
+        try {
+            audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,code));
+            audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,code));
+        } catch (SecurityException denied) { run("sound"); }
+    }
+    private void slot(FrameLayout parent, View v, int slot) {
+        int i = 1 + slot*4;
+        put(parent,v,bounds.get(i),bounds.get(i+1),bounds.get(i+2),bounds.get(i+3));
         if (!h.reduced) {
-            v.setScaleX(.8f);
-            v.setScaleY(.8f);
-            v.setAlpha(0);
+            v.setScaleX(.8f); v.setScaleY(.8f); v.setAlpha(0);
             v.animate().scaleX(1).scaleY(1).alpha(1).setDuration(250).start();
         }
     }
-
-    private int addApp(int index, String style, String symbol, String label) {
-        for (Home.Item app : h.apps) {
-            if (!h.visible(app) || !style.equals(app.style))
-                continue;
-            if (style.equals("voice_icon") && !app.component.getPackageName().contains("record") &&
-                !app.component.getPackageName().contains("voicenote"))
-                continue;
-            View source = tile(symbol, label, null);
-            source.setOnClickListener(view -> {
-                Home.Launch origin = h.capture(view);
-                h.close();
-                if (style.equals("ic_clock_adaptive")) {
-                    Intent alarms = new Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
-                                        .setPackage(app.component.getPackageName());
-                    if (alarms.resolveActivity(h.getPackageManager()) != null) {
-                        Runnable open = () -> {
-                            if (h.visible(app))
-                                h.safe(alarms, origin);
-                        };
-                        if (h.guard.requires(app))
-                            h.guard.authenticate(open);
-                        else
-                            open.run();
-                        return;
-                    }
-                }
-                h.launch(app, origin);
-            });
-            placeShortcut(index, source);
-            return index + 1;
+    private static void put(FrameLayout parent, View child, int x, int y, int w, int h) {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w,h);
+        lp.leftMargin = x; lp.topMargin = y;
+        parent.addView(child,lp);
+    }
+    private void bind(View v, String label, Drawable bg, Runnable click) {
+        v.setContentDescription(label);
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40ffffff),bg,h.rounded(Color.WHITE,100)));
+        v.setOnClickListener(b -> click.run());
+        v.setFocusable(true);
+    }
+    private ImageView icon(String id, int size) {
+        ImageView v = new ImageView(h);
+        ControlGlyphs glyph = new ControlGlyphs(h,id,size);
+        glyph.setBounds(0,0,size,size);
+        v.setImageDrawable(glyph);
+        v.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        return v;
+    }
+    private static ControlGlyphs glyph(ImageView v) { return (ControlGlyphs)v.getDrawable(); }
+    private TextView text(String msg, float percent) {
+        TextView v = h.title(msg,14);
+        v.setIncludeFontPadding(false);
+        v.setSingleLine();
+        v.setTextColor(Color.WHITE);
+        v.setTypeface(h.art.font);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_PX,base*percent/100);
+        v.setGravity(Gravity.CENTER);
+        return v;
+    }
+    private static void pad(View v,int n) { v.setPadding(n,n,n,n); }
+    private ImageView button(String id, String name) {
+        ImageView v = icon(id,small);
+        pad(v,base/20);
+        bind(v,name,glass(100),() -> run(id));
+        refresh.add(() -> {
+            boolean active = id.equals("rotation") ? locked : id.equals("silent") ? silent : ControlActions.active(h,id);
+            if (id.equals("battery")) glyph(v).setLevel(Math.max(0,battery));
+            if (v.isSelected() == active) return;
+            v.setSelected(active);
+            glyph(v).ink(!active ? Color.WHITE : id.equals("rotation") ? 0xffec6b69 :
+                id.equals("silent") ? 0xff685cdc : 0xff1878fe);
+            bind(v,name,active ? h.rounded(0xc3ffffff,100) : glass(100),() -> run(id));
+        });
+        return v;
+    }
+    private View shortcut(String id) {
+        if (id.startsWith("app:")) {
+            String key = id.substring(4);
+            for (Home.Item app : h.apps) if (app.key.equals(key) && h.visible(app)) {
+                FrameLayout cell = new FrameLayout(h);
+                Home.Tile tile = h.new Tile();
+                tile.item = app;
+                pad(cell,base*24/1000);
+                cell.addView(tile,-1,-1);
+                bind(cell,app.name,glass(100),() -> run(id));
+                return cell;
+            }
         }
-        return index;
+        return button(id,ControlEditor.label(h,id));
     }
-    private void shortcut(int index, String symbol, String label, Runnable run) {
-        placeShortcut(index, tile(symbol, label, run));
+
+    private View timeoutTile() {
+        FrameLayout tile = new FrameLayout(h);
+        TextView value = text("",3.8f);
+        value.setBackground(h.rounded(0x33efefef,100));
+        int d=base*128/1000, m=base*32/1000;
+        put(tile,value,m,(small-d)/2,d,d);
+        TextView label=text("Screen Timeout",3.5f);
+        label.setSingleLine(false); label.setMaxLines(2); label.setGravity(Gravity.CENTER_VERTICAL);
+        put(tile,label,d+m+m/2,0,big-d-2*m-m/2,small);
+        bind(tile,"Screen Timeout",glass(100),() -> run("timeout"));
+        refresh.add(() -> {
+            int sec=timeout(Settings.System.getInt(h.getContentResolver(),Settings.System.SCREEN_OFF_TIMEOUT,30000)/1000);
+            String s=sec<60 ? sec+"s" : sec/60+"m";
+            if (!s.contentEquals(value.getText())) {
+                value.setText(s); tile.setContentDescription("Screen Timeout, "+s);
+            }
+        });
+        return tile;
     }
-    private void placeShortcut(int index, View source) {
-        int step = small + gap;
-        put(source, index % 4 * step, 2 * (big + gap) + index / 4 * step, small, small);
+
+    private View status() {
+        LinearLayout row = new LinearLayout(h);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(base/80,0,base/80,0);
+        TelephonyManager tel = h.getSystemService(TelephonyManager.class);
+        String carrier = "";
+        try {
+            if (tel != null) carrier = tel.getNetworkOperatorName();
+        } catch (SecurityException | UnsupportedOperationException ignored) {}
+        int signal = 0;
+        if (tel != null && Build.VERSION.SDK_INT >= 28) {
+            try {
+                android.telephony.SignalStrength strength = tel.getSignalStrength();
+                if (strength != null) signal = strength.getLevel();
+            } catch (SecurityException | UnsupportedOperationException ignored) {
+                // Do not request phone permissions for the status strip.
+            }
+        }
+        final int reception = signal;
+        TextView name = text(carrier,3.3f);
+        View bars = new View(h) {
+            final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas c) {
+                float w=getWidth()/4f;
+                for (int i=0;i<4;i++) {
+                    ink.setColor(!radios[0] && i<reception ? Color.WHITE : 0x55ffffff);
+                    c.drawRoundRect(i*w,getHeight()*(3-i)*.23f,i*w+.77f*w,getHeight(),2,2,ink);
+                }
+            }
+        };
+        row.addView(bars,base*44/1000,base*28/1000);
+        name.setMaxWidth(base/3);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        row.addView(name,-2,-2);
+        ImageView wifi=icon("wifi",base/23), lock=icon("rotation",base/27), mute=icon("silent",base/27);
+        row.addView(wifi,base/16,base/20);
+        row.addView(new Space(h),new LinearLayout.LayoutParams(0,1,1));
+        row.addView(lock,base/15,base/20);
+        row.addView(mute,base/15,base/20);
+        TextView pct=text("",3.3f);
+        pct.setPadding(0,0,base/90,0);
+        row.addView(pct,-2,-2);
+        ImageView cell=icon("saver",base/14);
+        row.addView(cell,base/14,base/14);
+        refresh.add(() -> {
+            bars.invalidate();
+            name.setVisibility(radios[0]?View.GONE:View.VISIBLE);
+            wifi.setVisibility(radios[1]?View.VISIBLE:View.GONE);
+            lock.setVisibility(locked?View.VISIBLE:View.GONE);
+            mute.setVisibility(silent?View.VISIBLE:View.GONE);
+            if (battery>=0) {
+                pct.setText(battery+"%");
+                glyph(cell).setLevel(battery);
+                glyph(cell).ink(battery<=15 ? 0xffff514b : Color.WHITE);
+            }
+        });
+        return row;
+    }
+    private ImageView radio(int i, int side, int padding, TextView detail) {
+        ImageView v=icon(RADIOS[i],side);
+        pad(v,padding);
+        int on = i==0 ? 0xd9ca4d02 : i==2 || i==4 || (i==5 && detail==null) ? 0xd9237d12 : 0xd90020d3;
+        GradientDrawable bg=h.rounded(0x30ffffff,100);
+        v.setBackground(bg);
+        refresh.add(() -> {
+            boolean enabled=radios[i];
+            if (v.getTag()!=null && v.isSelected()==enabled) return;
+            v.setTag(RADIOS[i]);
+            v.setSelected(enabled);
+            bg.setColor(enabled ? on : 0x30ffffff);
+            // Tethering settings are available without privileged state access.
+            String state = enabled ? "On" : RADIOS[i].equals("hotspot") ? "Settings" : "Off";
+            if(detail!=null) detail.setText(state);
+            else v.setContentDescription(LABELS[i]+", "+state);
+        });
+        return v;
+    }
+    private View network() {
+        FrameLayout box=new FrameLayout(h);
+        box.setBackground(glass(28));
+        int side=base*14/100;
+        int[] order={0,2,1,3,5,4};
+        for(int j=0;j<order.length;j++){
+            int i=order[j], d=j<3 ? side : (side-gap/8)/2;
+            int x=gap+(j<3?j%2:1)*(gap+side)+(j==4?side-d:0);
+            int y=gap+(j<2?0:gap+side)+(j==5?side-d:0);
+            ImageView v=radio(i,d,j<3?gap:gap/4,null);
+            if(j<3) {
+                v.setOnClickListener(t -> run(RADIOS[i]));
+                v.setOnLongClickListener(t -> { pager.go(2); return true; });
+            } else v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            put(box,v,x,y,d,d);
+        }
+        box.setContentDescription("Connectivity");
+        box.setOnClickListener(v -> pager.go(2));
+        box.setOnLongClickListener(v -> { pager.go(2); return true; });
+        return box;
+    }
+    private void connections(FrameLayout page) {
+        LinearLayout list=h.column();
+        int d=base*12/100, m=base/30;
+        for(int i=0;i<6;i++){
+            int k=i;
+            LinearLayout row=new LinearLayout(h);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            pad(row,m);
+            LinearLayout lines=h.column();
+            TextView state=text("",3.75f);
+            state.setTextColor(0xb3ffffff);
+            lines.addView(text(LABELS[i],3.75f),-2,-2);
+            lines.addView(state,-2,-2);
+            lines.setPadding(m/2,0,0,0);
+            row.addView(radio(i,d,m,state),d,d);
+            row.addView(lines,-2,-2);
+            row.setBackground(glass(100));
+            row.setOnClickListener(v -> run(RADIOS[k]));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+            if(i>0) lp.topMargin=base/24;
+            list.addView(row,lp);
+        }
+        if (landscape) {
+            ScrollView scroll=new ScrollView(h);
+            scroll.setVerticalScrollBarEnabled(false);
+            scroll.addView(list,-1,-2);
+            page.addView(scroll,new FrameLayout.LayoutParams(base*82/100,-1,Gravity.CENTER));
+        } else page.addView(list,new FrameLayout.LayoutParams(base*82/100,-2,Gravity.CENTER));
+    }
+    private LinearLayout keys(boolean large) {
+        LinearLayout keys=new LinearLayout(h);
+        keys.setGravity(Gravity.CENTER);
+        String[] ids={"previous","play","next"};
+        int[] codes={KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_NEXT};
+        for(int i=0;i<3;i++){
+            int code=codes[i];
+            ImageView v=icon(ids[i],large?base*8/100:base*6/100);
+            bind(v,i==0?"Previous":i==1?"Play":"Next",h.rounded(0,100),() -> key(code));
+            if(!large) v.setOnLongClickListener(t -> { pager.go(1); return true; });
+            if(i==1) refresh.add(() -> {
+                glyph(v).symbol(playing?"pause":"play"); v.setContentDescription(playing?"Pause":"Play");
+            });
+            keys.addView(v,new LinearLayout.LayoutParams(0,-1,1));
+        }
+        return keys;
+    }
+    private View player() {
+        FrameLayout box=new FrameLayout(h);
+        box.setBackground(glass(28));
+        TextView label=text("Not Playing",3.5f);
+        refresh.add(() -> label.setText(playing?"Playing":"Not Playing"));
+        put(box,label,0,base*12/100,big,base*6/100);
+        put(box,keys(false),0,big-gap-base*14/100,big,base*14/100);
+        box.setContentDescription("Now Playing");
+        box.setOnClickListener(v -> pager.go(1));
+        box.setOnLongClickListener(v -> { pager.go(1); return true; });
+        return box;
+    }
+    private void musicPage(FrameLayout page) {
+        int d=base*70/100;
+        LinearLayout card=h.column();
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        int edge=base*6/100;
+        pad(card,edge);
+        card.setBackground(glass(28));
+        ImageView art=icon("music",d/2);
+        art.setBackground(h.rounded(0x66000000,28));
+        glyph(art).ink(0x80ffffff);
+        card.addView(art,d,d);
+        TextView app=text(h.getApplicationInfo().loadLabel(h.getPackageManager()).toString(),3);
+        app.setTextColor(0xb3ffffff);
+        card.addView(app,-2,base/12);
+        TextView track=text("",4.2f);
+        refresh.add(() -> track.setText(playing?"Playing":"Not Playing"));
+        card.addView(track,-2,base/15);
+        View progress=new View(h);
+        progress.setBackground(h.rounded(0x60ffffff,6));
+        LinearLayout.LayoutParams line=new LinearLayout.LayoutParams(-1,Math.max(1,h.dp(4)));
+        line.topMargin=gap;
+        card.addView(progress,line);
+        LinearLayout times=new LinearLayout(h);
+        times.addView(text("0:00",2.6f),-2,-2);
+        times.addView(new Space(h),new LinearLayout.LayoutParams(0,1,1));
+        times.addView(text("-0:00",2.6f),-2,-2);
+        card.addView(times,-1,gap);
+        // AudioManager exposes transport and playback state, not track position.
+        refresh.add(() -> times.setVisibility(playing ? View.INVISIBLE : View.VISIBLE));
+        card.addView(keys(true),-1,base/5);
+        LinearLayout volume=new LinearLayout(h);
+        volume.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView low=icon("volume",base/20), high=icon("volume",base/20);
+        glyph(low).setLevel(10); glyph(high).setLevel(100);
+        volume.addView(low,base/20,base/20);
+        musicVolume=new SeekBar(h);
+        musicVolume.setMax(100);
+        musicVolume.setContentDescription("Media volume");
+        musicVolume.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        musicVolume.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
+        musicVolume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+            public void onProgressChanged(SeekBar bar,int n,boolean user){ if(user) volume(n); }
+        });
+        volume.addView(musicVolume,new LinearLayout.LayoutParams(0,-1,1));
+        volume.addView(high,base/20,base/20);
+        card.addView(volume,-1,base/10);
+        TextView device=text("Bluetooth",3.5f);
+        bind(device,"Bluetooth",h.rounded(0x1affffff,100),() -> run("bluetooth"));
+        card.addView(device,base/3,base/10);
+        if (landscape) {
+            ScrollView scroll=new ScrollView(h);
+            scroll.setVerticalScrollBarEnabled(false);
+            scroll.addView(card,-1,-2);
+            page.addView(scroll,new FrameLayout.LayoutParams(d+2*edge,-1,Gravity.CENTER));
+        } else page.addView(card,new FrameLayout.LayoutParams(d+2*edge,-2,Gravity.CENTER));
+    }
+
+    private final class Meter extends SeekBar {
+        final boolean sound;
+        final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        final ControlGlyphs mark;
+        final int slop = ViewConfiguration.get(h).getScaledTouchSlop();
+        int start;
+        float y;
+        boolean moving;
+        Meter(boolean sound) {
+            super(ControlPanel.this.h);
+            this.sound=sound;
+            mark=new ControlGlyphs(h,sound?"volume":"brightness");
+            mark.ink(sound?0xff64d2ff:0xffffd60a);
+            setMax(100);
+            setContentDescription(sound?"Media volume":"Brightness");
+            setBackground(glass(100));
+            setClipToOutline(true);
+            fill.setColor(0xe0ffffff);
+            setOnSeekBarChangeListener(new OnSeekBarChangeListener() {
+                public void onProgressChanged(SeekBar bar,int n,boolean user) {
+                    if(user) apply(n);
+                    invalidate();
+                }
+                public void onStartTrackingTouch(SeekBar bar) {}
+                public void onStopTrackingTouch(SeekBar bar) {}
+            });
+            setOnLongClickListener(v -> {
+                if(expanded!=null) return false;
+                setPressed(false);
+                enlarge(sound);
+                return true;
+            });
+            meters.add(this);
+            read();
+        }
+        void read() {
+            if (!isPressed()) setProgress(sound ? volume() : ControlActions.level(h));
+        }
+        void apply(int n) {
+            if(sound) volume(n);
+            else ControlActions.brightness(h,n*255/100);
+        }
+        @Override protected synchronized void onDraw(Canvas c) {
+            int n=getProgress(), w=getWidth(), ht=getHeight();
+            c.drawRect(0,(int)((1-n/100f)*ht),w,ht,fill);
+            mark.setBounds(w/4,ht-w/5-w/2,w-w/4,ht-w/5);
+            mark.setLevel(n);
+            mark.draw(c);
+        }
+        final Runnable hold=() -> { if(isPressed()&&!moving) performLongClick(); };
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            int a=e.getActionMasked();
+            if(a==MotionEvent.ACTION_DOWN) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+                y=e.getRawY(); start=getProgress(); moving=false;
+                setPressed(true);
+                if(expanded==null) postDelayed(hold,ViewConfiguration.getLongPressTimeout());
+            } else if(isPressed() && a==MotionEvent.ACTION_MOVE) {
+                float dy=e.getRawY()-y;
+                if(!moving && Math.abs(dy)<=slop) return true;
+                removeCallbacks(hold);
+                moving=true;
+                int n=level(start,dy,getHeight());
+                if(n!=getProgress()) {
+                    setProgress(n);
+                    if(!sound) apply(n);
+                }
+            } else if(a==MotionEvent.ACTION_UP || a==MotionEvent.ACTION_CANCEL || a==MotionEvent.ACTION_POINTER_DOWN) {
+                removeCallbacks(hold);
+                if(isPressed() && a==MotionEvent.ACTION_UP) {
+                    if(moving && sound) apply(getProgress());
+                    if(!moving) performClick();
+                }
+                setPressed(false);
+            }
+            return true;
+        }
+        @Override protected void onDetachedFromWindow() {
+            removeCallbacks(hold);
+            super.onDetachedFromWindow();
+        }
+    }
+    private void enlarge(boolean sound) {
+        FrameLayout shade=new FrameLayout(h);
+        expanded=shade;
+        shade.setBackgroundColor(0x77000000);
+        shade.setOnClickListener(v -> collapse());
+        int size=Math.min(base,height/2);
+        shade.addView(new Meter(sound),new FrameLayout.LayoutParams(size/3,size,Gravity.CENTER));
+        TextView title=text(sound?"Sound":"Brightness",4);
+        bind(title,sound?"Sound settings":"Display settings",glass(100),() -> run(sound?"sound":"brightness"));
+        put(shade,title,(width-size/2)/2,(height+size)/2+gap,size/2,size/7);
+        pager.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        root.addView(shade,-1,-1);
+    }
+    private void collapse() {
+        meters.remove(meters.size()-1);
+        root.removeView(expanded);
+        expanded=null;
+        pager.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        update();
+    }
+
+    private final class Pager extends FrameLayout {
+        final FrameLayout[] pages=new FrameLayout[3];
+        final LinearLayout rail=h.column();
+        final int slop=ViewConfiguration.get(h).getScaledPagingTouchSlop();
+        final int max=ViewConfiguration.get(h).getScaledMaximumFlingVelocity();
+        final VelocityTracker velocity=VelocityTracker.obtain();
+        ValueAnimator animation;
+        int selected;
+        float x,y,start,pos,pull;
+        boolean dismiss,tracking;
+        Pager() {
+            super(ControlPanel.this.h);
+            String[] icons={"favorites","page_music","page_network"};
+            String[] names={"Favorites","Now Playing","Connectivity"};
+            setClipChildren(false);
+            for(int i=0;i<3;i++){
+                final int index=i;
+                FrameLayout page=new FrameLayout(h);
+                pages[i]=page;
+                page.setOnClickListener(v -> dialog.cancel());
+                addView(page,-1,-1);
+                ImageView tag=icon(icons[i],h.dp(13));
+                tag.setContentDescription(names[i]);
+                tag.setOnClickListener(v -> go(index));
+                rail.addView(tag,h.dp(13)+base/20,h.dp(13)+2*gap);
+            }
+            select(0);
+        }
+        void select(int n) {
+            selected=n;
+            for(int i=0;i<3;i++){
+                View t=rail.getChildAt(i);
+                t.setAlpha(i==n?1:.5f);
+                t.setScaleX(i==n?1.5f:1); t.setScaleY(t.getScaleX());
+                t.setSelected(i==n);
+                pages[i].setImportantForAccessibility(i==n?IMPORTANT_FOR_ACCESSIBILITY_AUTO:
+                    IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            }
+        }
+        void display(float page,float over) {
+            pos=page; pull=over;
+            for(int i=0;i<3;i++){
+                View v=pages[i];
+                v.setTranslationY((i-page)*height+over);
+                v.setVisibility(Math.abs(i-page)<1?VISIBLE:INVISIBLE);
+            }
+        }
+        void stop() {
+            if(animation!=null) animation.cancel();
+            velocity.recycle();
+        }
+        void go(int n) { go(n,100+Math.round(Math.abs(n-pos)*100)); }
+        void go(int n,int duration) {
+            if(animation!=null) animation.cancel();
+            select(n);
+            if(h.reduced || duration==0 || (pos==n && pull==0)) {
+                display(n,0); return;
+            }
+            float from=pos, over=pull;
+            animation=ValueAnimator.ofFloat(0,1);
+            animation.setDuration(over!=0?Math.min(730,Math.max(150,(int)(Math.abs(over)*730/700))):duration);
+            animation.setInterpolator(over!=0?new PathInterpolator(.16f,.545f,.455f,1):new DecelerateInterpolator(2.5f));
+            animation.addUpdateListener(a -> {
+                float t=a.getAnimatedFraction();
+                display(from+(n-from)*t,over*(1-t));
+            });
+            animation.start();
+        }
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                velocity.clear(); velocity.addMovement(e);
+                x=e.getX(); y=e.getY(); tracking=true;
+                dismiss=y>height-h.dp(32);
+            } else if(action==MotionEvent.ACTION_POINTER_DOWN) tracking=false;
+            else if(action==MotionEvent.ACTION_MOVE && tracking) {
+                velocity.addMovement(e);
+                float dy=e.getY()-y, dx=e.getX()-x;
+                if(Math.abs(dy)>slop && Math.abs(dy)>Math.abs(dx)){
+                    dismiss=dismiss && dy<0;
+                    if(landscape && !dismiss) return false;
+                    if(animation!=null) animation.cancel();
+                    start=pos;
+                    y+=Math.copySign(slop,dy);
+                    // The intercepting MOVE cancels the child and is never
+                    // redelivered to this pager's onTouchEvent.
+                    move(e.getY()-y);
+                    return true;
+                }
+                if(Math.abs(dx)>slop) tracking=false;
+            }
+            return false;
+        }
+        private void move(float dy) {
+            if (dismiss) display(start,Math.min(0,dy)/3);
+            else {
+                long motion = drag(start,dy,width);
+                display(Float.intBitsToFloat((int)(motion >>> 32)), Float.intBitsToFloat((int)motion));
+            }
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if(!tracking) return true;
+            velocity.addMovement(e);
+            int action=e.getActionMasked();
+            float dy=e.getY()-y;
+            if(action==MotionEvent.ACTION_MOVE){
+                move(dy);
+            } else if(action==MotionEvent.ACTION_UP){
+                tracking=false;
+                velocity.computeCurrentVelocity(1000,max);
+                int speed=(int)velocity.getYVelocity();
+                if(dismiss){
+                    if(dy < -height*.12f || speed < -h.dp(400)) dialog.cancel();
+                    else go(selected);
+                } else {
+                    int target=snap(pos,selected,dy,speed,width,h.density);
+                    go(target & 3,target >>> 2);
+                }
+            } else if(action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_POINTER_DOWN){
+                tracking=false; go(selected);
+            }
+            return true;
+        }
     }
 
     // Per-dialog cache of transparent tile artwork only. A software canvas keeps the
@@ -326,175 +826,5 @@ final class ControlPanel {
         plain.setStroke(Math.max(1, h.dp(.7f)), 0x48ffffff);
         return plain;
     }
-    private void bind(View v, String label, Drawable d, Runnable run) {
-        v.setContentDescription(label);
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x50ffffff), d, null));
-        if (run != null)
-            v.setOnClickListener(b -> run.run());
-        v.setFocusable(true);
-    }
-    private TextView label(String s, int size) {
-        TextView v = h.title(s, size);
-        v.setGravity(Gravity.CENTER);
-        v.setIncludeFontPadding(false);
-        v.setTypeface(h.art.font);
-        v.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size);
-        return v;
-    }
-    private TextView button(String symbol, String name, int size, Runnable run) {
-        TextView v = label(symbol, size);
-        bind(v, name, glass(100), run);
-        return v;
-    }
-    private View tile(String symbol, String name, Runnable run) {
-        LinearLayout v = h.column();
-        v.setGravity(Gravity.CENTER);
-        v.addView(label(symbol, 23));
-        v.addView(label(name, 10));
-        bind(v, name, glass(100), run);
-        return v;
-    }
 
-    private TextView networkButton(String symbol, String name, int size, Runnable run) {
-        TextView v = label(symbol, size);
-        bind(v, name, h.rounded(0x30ffffff, 100), run);
-        return v;
-    }
-
-    private View network() {
-        LinearLayout v = h.column();
-        v.setBackground(glass(28));
-        v.setGravity(Gravity.CENTER);
-        int side = base * 14 / 100;
-        LinearLayout a = new LinearLayout(h), b = new LinearLayout(h);
-        a.addView(networkButton("✈", "Airplane mode", 21, () -> settings(Settings.ACTION_AIRPLANE_MODE_SETTINGS)),
-                  side, side);
-        a.addView(new Space(h), gap, 1);
-        a.addView(networkButton("⇅", "Mobile data", 23, () -> settings(Settings.ACTION_DATA_ROAMING_SETTINGS)), side,
-                  side);
-        b.addView(
-            networkButton("Wi-Fi", "Internet", 13,
-                   ()
-                       -> settings(Build.VERSION.SDK_INT >= 29 ? Settings.Panel.ACTION_INTERNET_CONNECTIVITY
-                                                               : Settings.ACTION_WIFI_SETTINGS)),
-            side, side);
-        b.addView(new Space(h), gap, 1);
-        b.addView(networkButton("BT", "Bluetooth", 14, () -> settings(Settings.ACTION_BLUETOOTH_SETTINGS)), side,
-                  side);
-        v.addView(a, -2, -2);
-        v.addView(new Space(h), 1, gap);
-        v.addView(b, -2, -2);
-        return v;
-    }
-
-    private View media() {
-        LinearLayout v = h.column();
-        v.setGravity(Gravity.CENTER);
-        v.setBackground(glass(28));
-        TextView title = label("Media", 14);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * .0378f);
-        v.addView(title);
-        TextView state = label("", 13);
-        state.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * .035f);
-        state.setTextColor(Home.DIM);
-        v.addView(state);
-        LinearLayout keys = new LinearLayout(h);
-        v.addView(keys, -1, base * 14 / 100);
-        String[] names = {"Previous", "Play or pause", "Next"};
-        String[] symbols = {"◀◀", "▶", "▶▶"};
-        int[] codes = {KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-                       KeyEvent.KEYCODE_MEDIA_NEXT};
-        for (int i = 0; i < 3; i++) {
-            int code = codes[i];
-            TextView key = label(symbols[i], i == 1 ? 22 : 13);
-            bind(key, names[i], h.rounded(0, 30), () -> key(code));
-            key.setEnabled(audio != null);
-            keys.addView(key, new LinearLayout.LayoutParams(0, -1, 1));
-        }
-        Runnable update = new Runnable() {
-            public void run() {
-                if (!v.isAttachedToWindow())
-                    return;
-                boolean playing = audio != null && audio.isMusicActive();
-                if (mediaVolume != null && !mediaVolume.isPressed())
-                    mediaVolume.setProgress(audio.getStreamVolume(MUSIC));
-                state.setText(playing ? "Playing" : "Not playing");
-                ((TextView)keys.getChildAt(1)).setText(playing ? "Ⅱ" : "▶");
-                v.postDelayed(this, 1000);
-            }
-        };
-        v.post(update);
-        return v;
-    }
-
-    private View meter(boolean volume, int brightness) {
-        boolean adjustable = volume && audio != null && !audio.isVolumeFixed();
-        FrameLayout box = new FrameLayout(h);
-        box.setBackground(glass(100));
-        box.setClipToOutline(true);
-        int max = volume && audio != null ? audio.getStreamMaxVolume(MUSIC) : 255;
-        int level =
-            volume && audio != null ? audio.getStreamVolume(MUSIC) : Math.max(0, Math.min(max, brightness));
-        View fill = new View(h);
-        fill.setBackgroundColor(0xe0ffffff);
-        box.addView(fill, new FrameLayout.LayoutParams(-1, Math.round(big * level / (float)Math.max(1, max)),
-                                                       Gravity.BOTTOM));
-        TextView icon = label(volume ? "♫" : "☀", 24);
-        icon.setTextColor(volume ? 0xff207baf : 0xffc88700);
-        box.addView(icon, new FrameLayout.LayoutParams(-1, small, Gravity.BOTTOM));
-        if (!adjustable) {
-            box.setContentDescription(volume ? "Sound settings" : "Brightness · Display settings");
-            box.setOnClickListener(
-                v -> settings(volume ? Settings.ACTION_SOUND_SETTINGS : Settings.ACTION_DISPLAY_SETTINGS));
-            return box;
-        }
-        SeekBar slider = new SeekBar(h) {
-            @Override
-            protected synchronized void onDraw(Canvas c) {}
-            @Override
-            public boolean onTouchEvent(MotionEvent e) {
-                int a = e.getActionMasked();
-                if (a == MotionEvent.ACTION_CANCEL) {
-                    setPressed(false);
-                    return true;
-                }
-                if (a == MotionEvent.ACTION_DOWN) {
-                    getParent().requestDisallowInterceptTouchEvent(true);
-                    setPressed(true);
-                }
-                if (!isPressed())
-                    return true;
-                int value = Math.round(getMax() * (1 - e.getY() / Math.max(1, getHeight())));
-                setProgress(value);
-                if (a == MotionEvent.ACTION_UP) {
-                    setPressed(false);
-                    performClick();
-                }
-                return true;
-            }
-        };
-        mediaVolume = slider;
-        slider.setBackground(null);
-        slider.setContentDescription("Media volume");
-        slider.setMax(max);
-        slider.setProgress(level);
-        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onStartTrackingTouch(SeekBar bar) {}
-            public void onStopTrackingTouch(SeekBar bar) {}
-            public void onProgressChanged(SeekBar bar, int value, boolean user) {
-                try {
-                    // Touch uses setProgress. Key and accessibility changes carry fromUser.
-                    if (user || bar.isPressed())
-                        audio.setStreamVolume(MUSIC, value, 0);
-                    fill.getLayoutParams().height =
-                        Math.round(big * audio.getStreamVolume(MUSIC) / (float)Math.max(1, max));
-                    fill.requestLayout();
-                } catch (SecurityException denied) {
-                    settings(Settings.ACTION_SOUND_SETTINGS);
-                }
-            }
-        });
-        box.addView(slider, -1, -1);
-        return box;
-    }
 }

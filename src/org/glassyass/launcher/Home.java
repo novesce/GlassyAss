@@ -35,8 +35,7 @@ public final class Home extends Activity {
     static native void destroy(long ptr);
     static native void size(
         long ptr, int[] profile, float density, int count, boolean reduced, byte[] folders);
-    static native void releaseVelocity(long ptr, int speed);
-    static native int touch(long ptr, int action, float x, float y, long time, int[] pair);
+    static native int touch(long ptr, int action, float x, float y, long time, int velocity, int[] pair);
     static native int scene(long ptr, ByteBuffer out);
     static native int launchPlan(ByteBuffer scene, int count, int slot, int w, int h,
         boolean reduced, boolean animate, int[] box);
@@ -127,6 +126,8 @@ public final class Home extends Activity {
     boolean themed;
     boolean widgets, labels, reduced;
     Dialog popup;
+    final ControlBackground controlBackground = new ControlBackground();
+    final ControlActions controlActions = new ControlActions();
     private long resumeUntil;
     private boolean screenOff;
     private final BroadcastReceiver presence = new BroadcastReceiver() {
@@ -267,6 +268,7 @@ public final class Home extends Activity {
             releaseWorkingSet();
     }
     private void releaseWorkingSet() {
+        if (popup == null) controlBackground.trim();
         surface.releasePages();
         LauncherRim.trim();
         if (!optics.isShutdown())
@@ -280,6 +282,7 @@ public final class Home extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        panels.updateControlEdge();
         SettingsHub.applyNavigation(this);
         boolean oldMotion = reduced;
         reduced = prefs.getBoolean("reduced", false)
@@ -313,6 +316,7 @@ public final class Home extends Activity {
     }
     @Override
     protected void onDestroy() {
+        controlActions.stop();
         guard.cancelPending();
         panels.reset();
         surface.generation++;
@@ -398,7 +402,9 @@ public final class Home extends Activity {
         Map<String, PackageInfo> packages = new HashMap<>();
         Set<ComponentName> found = new HashSet<>();
         Map<String, ?> settings = prefs.getAll();
-        int hits = 0, row = -1;
+        IconCache.Miss miss = (item, activity, style, stamp) ->
+            pending.put(item.key, new Pending(item, activity, style, stamp));
+        int row = -1;
         for (ResolveInfo ri : visible) {
             row++;
             if (version != revision || Thread.currentThread().isInterrupted())
@@ -430,17 +436,15 @@ public final class Home extends Activity {
                 }
             });
             long stamp = pkg == null ? 0 : pkg.lastUpdateTime;
-            entry.image = cache.get(ri, type, stamp);
             entry.live = type.equals(entry.style);
             entry.installed = pkg == null ? 0 : pkg.firstInstallTime;
             entry.category = info.applicationInfo.category;
             entry.game = entry.category == ApplicationInfo.CATEGORY_GAME;
-            if (entry.image == null)
-                pending.put(entry.key, new Pending(entry, ri, type, stamp));
-            else
-                hits++;
+            cache.queue(entry, ri, type, stamp, miss);
             result.add(entry);
         }
+        cache.finishReads(miss);
+        int hits = result.size() - pending.size();
         for (int i = 0; i < Artwork.Roles.shortcuts.length / 3; i++)
             if ((roles.include & (1 << i)) != 0)
                 shortcut(cache, result, roles, i, visible.size() + i, edge);
@@ -815,8 +819,23 @@ public final class Home extends Activity {
                 Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED), icon);
         }
     }
-    void controls() {
+    private Runnable controlReturn;
+    void controls() { showControls(null); }
+    void previewControls() { showControls(() -> ControlSettings.show(this)); }
+    void showControls(Runnable back) {
+        controlReturn = back;
+        controlBackground.prepare(this);
         new ControlPanel(this).show();
+    }
+    void editControls() {
+        Runnable back = controlReturn;
+        ControlEditor.show(this, () -> showControls(back));
+    }
+    void controlBack() {
+        Runnable back = controlReturn;
+        controlReturn = null;
+        close();
+        if (back != null && !isFinishing() && !isDestroyed()) back.run();
     }
     void action(int code, int[] match) {
         if (code >= 0) {
@@ -1427,12 +1446,18 @@ public final class Home extends Activity {
         safe(new Intent(Settings.ACTION_HOME_SETTINGS));
     }
     @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] result) {
+        super.onRequestPermissionsResult(code, permissions, result);
+        controlActions.permission(this, code, result);
+    }
+    @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
         if (slots.result(code, result, data) || guard.result(code, result))
             return;
-        if (code != 11 || result != RESULT_OK || data == null || data.getData() == null)
+        if ((code != 11 && code != 911) || result != RESULT_OK || data == null || data.getData() == null)
             return;
+        String destination = code == 911 ? "control-image" : "wallpaper";
         Uri uri = data.getData();
         optics.execute(() -> {
             try {
@@ -1452,19 +1477,23 @@ public final class Home extends Activity {
                 }
                 if (image == null)
                     throw new IOException();
-                File temp = new File(getFilesDir(), "new-wallpaper");
+                File temp = new File(getFilesDir(), "new-" + destination);
                 try (OutputStream out = new FileOutputStream(temp)) {
                     if (!image.compress(Bitmap.CompressFormat.JPEG, 93, out))
                         throw new IOException();
                 } finally {
                     image.recycle();
                 }
-                if (!temp.renameTo(new File(getFilesDir(), "wallpaper")))
+                if (!temp.renameTo(new File(getFilesDir(), destination)))
                     throw new IOException();
                 ui.post(() -> {
                     if (ptr != 0) {
-                        palette = -1;
-                        applyOptions();
+                        if (code == 911)
+                            controlBackground.changed(this);
+                        else {
+                            palette = -1;
+                            applyOptions();
+                        }
                     }
                 });
             } catch (IOException | RuntimeException | OutOfMemoryError ex) {

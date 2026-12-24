@@ -2,6 +2,8 @@
 #pragma once
 
 #include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
 
 // Java supplies only visible items, in locale order. Each end is an exclusive
 // UTF-16 offset into the concatenated folded labels. An empty query needs no
@@ -21,3 +23,10 @@ enum { SEARCH_INVALID = -1, SEARCH_NOMEM = -2 };
 // written, or a negative error above. No input is retained between calls.
 int32_t search_rank(struct search_batch batch, const uint16_t *query, int32_t length,
                     int64_t now, int32_t *order);
+
+// Native byte order, eight-byte aligned. Six int32 words: format, byte count,
+// item count, label units, query capacity, metrics flag. Then order and ends,
+// optional opened/hits/uses, KMP table, query, labels, and (without metrics)
+// one byte per item for stable buckets. All text lengths count UTF-16 units.
+enum { SEARCH_FORMAT = 0x53495801, SEARCH_HEADER = 24 };
+int32_t search_direct(void *buffer, size_t bytes, int32_t length, bool suggest, int64_t now);

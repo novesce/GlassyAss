@@ -29,7 +29,7 @@ gcc "${flags[@]}" native/mobile.c tests/scratch.c -pthread -o build/test-scratch
 build/test-scratch
 gcc "${flags[@]}" native/{scene_cache,icon_cache}.c tests/scene_cache.c -o build/test-scene-cache
 build/test-scene-cache
-for suite in cards find toggle panels search folder widgets icon_cache; do
+for suite in control_edge control_settings control_layout control_edit cards find toggle panels search folder widgets icon_cache; do
     gcc "${flags[@]}" "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
     "build/test-$suite"
 done

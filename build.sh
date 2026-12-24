@@ -21,6 +21,7 @@ if ! command -v aarch64-linux-gnu-gcc >/dev/null && [[ -x "$HOME/.cache/glassyas
   export PATH="$PATH:$HOME/.cache/glassyass/cross/usr/bin"
 fi
 sources=(native/{home,launch,panels,panels_jni,shelf,shelf_jni,indicator,icon,workspace,mobile,art,launcher_glass,bridge,glass/software_glass}.c
+         native/{control_edge,control_edge_jni,control_settings,control_settings_jni,control_edit,control_edit_jni,control_layout,control_layout_jni}.c
          native/{cards,cards_jni,toggle,toggle_jni,find,find_jni,preview,preview_jni,roles,roles_jni}.c
          native/{widgets,calculator,calculator_jni,folder,folder_jni,search,search_jni,icon_cache,icon_cache_jni,scene_cache,scene_cache_jni}.c)
 # Prevent a previous application ID or extra DEX from leaking into a rebuild.

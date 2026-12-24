@@ -308,6 +308,8 @@ final class Surface extends View {
         releaseTracker();
         releasePages();
         folderGlass.clear();
+        if (host.panels != null)
+            host.panels.updateControlEdge();
         final int cols = host.columns, palette = host.palette, percent = host.percent;
         final int[] style = host.glass.snapshot();
         final int widgets = host.slots.mask();
@@ -536,7 +538,10 @@ final class Surface extends View {
         postDelayed(clearLocation, 1800);
     }
     void event(int type, float x, float y, long time) {
-        int action = Home.touch(host.ptr, type, x, y, time, pair);
+        event(type,x,y,time,0);
+    }
+    private void event(int type, float x, float y, long time, int speed) {
+        int action = Home.touch(host.ptr, type, x, y, time, speed, pair);
         if (type == 2 && action == -7 && host.panels.editing() && pair[0] >= 0
             && pair[0] < host.items.size() && host.items.get(pair[0]).folder())
             action = pair[0];
@@ -600,9 +605,10 @@ final class Surface extends View {
                 event(1, x, y, e.getEventTime());
             } else if (action == MotionEvent.ACTION_UP) {
                 removeCallbacks(hold);
+                int release = 0;
                 if (velocity != null) {
                     velocity.computeCurrentVelocity(1000, maxVelocity);
-                    Home.releaseVelocity(host.ptr, (int) velocity.getXVelocity(pointer));
+                    release = (int) velocity.getXVelocity(pointer);
                     releaseTracker();
                 }
                 pointer = -1;
@@ -618,7 +624,7 @@ final class Surface extends View {
                     else if (inside && target >= 0 && host.items.get(target) == item)
                         host.catalog.removeFromHome(item);
                 } else
-                    event(2, x, y, e.getEventTime());
+                    event(2, x, y, e.getEventTime(), release);
             }
         }
         return true;

@@ -184,7 +184,7 @@ final class SettingsHub {
         TextView title = text("Functions", 28, true);
         stack.addView(title);
         section("Launcher Functions");
-        item("Control Center", "ic_settings_icon", h::controls);
+        item("Control Center", "ic_settings_icon", () -> ControlSettings.show(h));
         item("Wallpaper", "ic_appearance", h::appearance);
         if (h.art.local)
             item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true));
@@ -422,7 +422,7 @@ final class SettingsHub {
         item("Appearance", "ic_appearance", this::appearance);
         section("App Functions Settings");
         item("Search", "search", this::search);
-        item("Control Center", "ic_settings_icon", h::controls);
+        item("Control Center", "ic_settings_icon", () -> ControlSettings.show(h));
         item("App Lock", "ic_hidden_apps_settings", h.guard::panel);
         item("Liquid Ass", "ic_appearance", h.glass::panel);
         section("Launcher");

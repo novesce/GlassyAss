@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "control_edge.h"
+#include <math.h>
+
+static int bound(int n, int lo, int hi) { return n < lo ? lo : n > hi ? hi : n; }
+
+int cc_alpha(int percent) {
+    int a = bound(percent, 0, 100) * 256 / 100;
+    return a > 255 ? 255 : a;
+}
+
+// Inputs are percentages, with -1 preserving the original initial dimensions.
+// Use the short side as a ruler and constrain the handle to the safe window.
+void cc_edge(int *r, int w, int h, int side, int thickness, int length, int offset, int seven_dp) {
+    w = bound(w, 1, 65535);
+    h = bound(h, 1, 65535);
+    int unit = w < h ? w : h;
+    int thick = thickness < 0 ? seven_dp
+        : unit / 70 + (unit * 6 / 100) * bound(thickness, 0, 100) / 100;
+    int span = length < 0 ? unit / 3
+        : unit / 25 + (unit * 45 / 100) * bound(length, 0, 100) / 100;
+    thick = bound(thick, 1, unit);
+    span = bound(span, 1, unit);
+    int horizontal = side == CC_TOP || side == CC_BOTTOM;
+    int travel = bound(thick * 2 + 75, 1, horizontal ? h : w);
+    r[EDGE_W] = horizontal ? span : thick;
+    r[EDGE_H] = horizontal ? thick : span;
+    r[EDGE_HIT_W] = horizontal ? span : travel;
+    r[EDGE_HIT_H] = horizontal ? travel : span;
+    r[EDGE_X] = side == CC_LEFT ? 0 : w - r[EDGE_W];
+    r[EDGE_Y] = horizontal ? (side == CC_TOP ? 0 : h - thick)
+                           : bound(h * bound(offset, 0, 100) / 100, 0, h - span);
+    r[EDGE_RADIUS] = unit / 50;
+}
+
+// Decide once after Android's gesture slop. Reject outward or perpendicular
+// starts so a normal page turn or search keeps its original DOWN event.
+int cc_direction(int side, float dx, float dy, int slop) {
+    if (!isfinite(dx) || !isfinite(dy)) return -1;
+    float x = fabsf(dx), y = fabsf(dy);
+    if ((x <= 11 && y <= 11) || dx * dx + dy * dy <= (float)slop * slop) return 0;
+    if (y > x) return ((side == CC_TOP && dy > 0) || (side == CC_BOTTOM && dy < 0)) ? 1 : -1;
+    return ((side == CC_LEFT && dx > 0) || (side == CC_RIGHT && dx < 0)) ? 1 : -1;
+}

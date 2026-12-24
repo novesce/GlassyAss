@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "home.h"
+#include "control_edge.h"
+
+// The frame is the first ten native-order floats in the view-owned buffer.
+struct shared_panel {
+    jfloat frame[10];
+    int side;
+    struct panel_host host;
+};
+_Static_assert(sizeof(jfloat) == 4, "Android float layout");
 #include <jni.h>
 
 #define HOST(f) Java_org_glassyass_launcher_PanelHost_##f
@@ -15,15 +24,25 @@ static void *state(JNIEnv *env, jobject buffer, jlong bytes) {
 JNIEXPORT jint JNICALL HOST(stateBytes)(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;
-    return sizeof(struct panel_host);
+    return sizeof(struct shared_panel);
 }
 
-JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass cls, jobject buffer, jlong ptr, jfloatArray out,
+JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass cls, jobject buffer, jlong ptr,
         jint event, jint slop, jint target, jboolean veto, jfloat x, jfloat y, jlong ms, jboolean reduced) {
     (void)cls;
-    struct panel_host *p = state(env, buffer, sizeof *p);
-    if (!p)
+    struct shared_panel *shared = state(env, buffer, sizeof *shared);
+    if (!shared)
         return PANEL_BLOCK;
+    struct panel_host *p = &shared->host;
+    if (event == PANEL_DOWN)
+        shared->side = !p->kind && !veto ? target : 0;
+    else if (event == PANEL_MOVE && shared->side) {
+        int direction = cc_direction(shared->side, x - p->x0, y - p->y0, slop);
+        if (direction != 0) shared->side = 0;
+        if (direction > 0)
+            return 6; // Control Center owns this stream, before Search or pager capture.
+    } else if (event != PANEL_MOVE)
+        shared->side = 0;
     struct home *h = (struct home *)(intptr_t)ptr;
     struct panel_surface s = {.edges = -1};
     if ((event == PANEL_DOWN || event == PANEL_MOVE || event == PANEL_UP || event == PANEL_DIRECT)
@@ -46,7 +65,7 @@ JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass cls, jobject buffer, 
                                                event == PANEL_RESET ? span : p->span, p->visible, reduced);
         jfloat values[] = {p->kind, p->progress, p->visible, f.panel_x, f.panel_y, f.home_x, f.scale,
                            f.home_alpha, p->animation.open, p->animation.duration};
-        (*env)->SetFloatArrayRegion(env, out, 0, 10, values);
+        for (int i = 0; i < 10; ++i) shared->frame[i] = values[i];
     }
     return action;
 }

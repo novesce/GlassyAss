@@ -32,11 +32,10 @@ JNIEXPORT void JNICALL API(destroy)(JNIEnv *env, jclass cl, jlong ptr) {
 }
 // Copy the display inputs once per resize. The worker uses the same immutable
 // snapshot as the touch map, even if rotation happens during a glass bake.
-static bool profile(JNIEnv *env, jintArray layout, float density, struct grid *grid) {
+static bool profile(JNIEnv *env, jintArray layout, float density, struct grid *grid, jint *v) {
     if (!layout || (*env)->GetArrayLength(env, layout) != 28 || density <= 0)
         return false;
-    jint v[14];
-    (*env)->GetIntArrayRegion(env, layout, 0, 14, v);
+    (*env)->GetIntArrayRegion(env, layout, 0, 21, v);
     if (v[0] <= v[4] + v[5] || v[1] <= v[2] + v[3])
         return false;
     struct display display = {.top = v[2],
@@ -56,37 +55,29 @@ static bool profile(JNIEnv *env, jintArray layout, float density, struct grid *g
 }
 JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray layout, jfloat density,
                                  jint n, jboolean reduced, jbyteArray folderFlags) {
+    jint v[21];
     struct grid g;
-    if (!ptr || !profile(env, layout, density, &g))
+    if (!ptr || !profile(env, layout, density, &g, v))
         return;
     free((void *)STATE->folders);
     bool editing = STATE->editing;
     home_resize(STATE, g, n, reduced);
     STATE->editing = editing;
-    jint extra[2];
-    (*env)->GetIntArrayRegion(env, layout, 19, 2, extra);
-    STATE->effect = extra[0];
-    STATE->slop = extra[1];
-    (*env)->GetIntArrayRegion(env, layout, 8, 2, extra);
-    STATE->tablet = extra[0] && !extra[1];
+    STATE->effect = v[19];
+    STATE->slop = v[20];
+    STATE->tablet = v[8] && !v[9];
     if (n > 0 && folderFlags && (*env)->GetArrayLength(env, folderFlags) == n) {
         unsigned char *flags = malloc(n);
         if (flags)
             (*env)->GetByteArrayRegion(env, folderFlags, 0, n, (jbyte *)flags);
         STATE->folders = flags;
     }
-    jint insets[2];
-    (*env)->GetIntArrayRegion(env, layout, 4, 2, insets);
-    struct library_grid shelf = library_grid(g.width - insets[0] - insets[1], g.icon, density);
-    STATE->panel_inset = (g.width - insets[0] - insets[1] - shelf.span) / 2;
-    jint dimensions[] = {shelf.cols, shelf.side, shelf.gap, shelf.span, shelf.icon, shelf.mini, g.cell_h};
-    (*env)->SetIntArrayRegion(env, layout, 21, 7, dimensions);
-    jint out[] = {g.label, g.icon, g.dock_count, g.cols, g.cell_w};
-    (*env)->SetIntArrayRegion(env, layout, 14, 5, out);
-}
-JNIEXPORT void JNICALL API(releaseVelocity)(JNIEnv *env, jclass cl, jlong ptr, jint speed) {
-    if (ptr)
-        STATE->velocity = speed;
+    const int width = g.width - v[4] - v[5];
+    struct library_grid shelf = library_grid(width, g.icon, density);
+    STATE->panel_inset = (width - shelf.span) / 2;
+    jint result[] = {g.label, g.icon, g.dock_count, g.cols, g.cell_w, v[19], v[20],
+                     shelf.cols, shelf.side, shelf.gap, shelf.span, shelf.icon, shelf.mini, g.cell_h};
+    (*env)->SetIntArrayRegion(env, layout, 14, 14, result);
 }
 static int64_t tick(void) {
     struct timespec t;
@@ -94,9 +85,10 @@ static int64_t tick(void) {
     return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 JNIEXPORT jint JNICALL API(touch)(JNIEnv *env, jclass cl, jlong ptr, jint type, jfloat x, jfloat y,
-                                  jlong ms, jintArray pair) {
+                                  jlong ms, jint velocity, jintArray pair) {
     if (!ptr || STATE->pages == 0)
         return NONE;
+    if (type == UP) STATE->velocity = velocity;
     int r = input(STATE, type, x, y, ms ? ms * 1000000 : tick());
     if (type == DOWN) {
         // Schedule the short icon hold separately from empty-space editing.
@@ -145,8 +137,9 @@ JNIEXPORT jint JNICALL API(scene)(JNIEnv *env, jclass cl, jlong ptr, jobject buf
 }
 JNIEXPORT jboolean JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject glass, jfloat d,
                                      jintArray layout, jint palette, jintArray options) {
+    jint v[21];
     struct grid g;
-    if (!profile(env, layout, d, &g))
+    if (!profile(env, layout, d, &g, v))
         return JNI_FALSE;
     if (!options || (*env)->GetArrayLength(env, options) != 19)
         return JNI_FALSE;

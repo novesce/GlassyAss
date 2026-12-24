@@ -13,8 +13,11 @@ allowed = {
 }
 with ZipFile(sys.argv[1]) as apk:
     local = {}
+    private_art = 0
     for name in apk.namelist():
         path = Path(name)
+        if name.startswith('res/drawable') and path.name.startswith('local_'):
+            private_art += 1
         if name in allowed:
             if sha256(apk.read(name)).hexdigest() != allowed.pop(name):
                 raise SystemExit(f"Font checksum mismatch: {name}")
@@ -47,6 +50,6 @@ with ZipFile(sys.argv[1]) as apk:
                 raise SystemExit("Both launcher and system settings require their own adaptive layers")
             if len(local) != 69 or not starters.keys() <= local.keys() or any(source.read(originals[n]) != data for n, data in local.items()):
                 raise SystemExit("Local image pack verification failed")
-    elif local:
+    elif local or private_art:
         raise SystemExit("System artwork build included private images")
-    print(f"Verified GNU FreeSans Regular and Bold only. Verified {len(local)} local images.")
+    print(f"Verified GNU FreeSans Regular and Bold only. Verified {len(local)} local images and {private_art} private drawable resources.")

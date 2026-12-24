@@ -14,6 +14,8 @@ import android.text.*;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.text.Collator;
 import java.util.*;
 import java.util.function.Consumer;
@@ -484,63 +486,85 @@ final class Catalog {
             .putInt("usage." + item.key, Math.min(count + 1, 1000000))
             .apply();
     }
-    private static native int[] rank(int count, String labels, int[] ends, String query,
-        long[] opened, int[] uses, long now);
+    private static native int rank(ByteBuffer batch, int length, boolean suggest, long now);
 
     // A search overlay lives until the next launch or catalog refresh. Snapshot
     // the visible, locale-ordered items and usage once, not on every keystroke.
     final class SearchIndex {
+        // Native-order layout in search.h. Put both int vectors first so
+        // timestamps and the 16-byte hits stay aligned even for odd counts.
+        private static final int FORMAT = 0x53495801, HEADER = 24;
         private final ArrayList<Item> items;
-        private final long[] opened;
-        private final int[] uses;
-        private String labels;
-        private int[] ends;
+        private final ByteBuffer batch;
+        private final boolean metrics;
+        private final int query, longest;
 
         SearchIndex() {
             this(visibleApps(), true);
         }
         SearchIndex(ArrayList<Item> source, boolean personalize) {
+            this(source, personalize, true);
+        }
+        private SearchIndex(ArrayList<Item> source, boolean personalize, boolean includeText) {
             items = source;
-            if (!personalize || !h.prefs.getBoolean("suggest", true)) {
-                opened = null;
-                uses = null;
-                return;
+            metrics = personalize && h.prefs.getBoolean("suggest", true);
+            int n = items.size(), units = 0, max = 0;
+            if (includeText) {
+                for (Item item : items) {
+                    int size = item.filter.length();
+                    units = Math.addExact(units, size);
+                    max = Math.max(max, size);
+                }
             }
-            opened = new long[items.size()];
-            uses = new int[items.size()];
-            for (int i = 0; i < items.size(); i++) {
-                String key = items.get(i).key;
-                opened[i] = h.prefs.getLong("opened." + key, 0);
-                uses[i] = h.prefs.getInt("usage." + key, 0);
+            longest = max;
+            // order, ends, [opened, hits, uses], KMP, query, labels, [tiers].
+            // Check in long arithmetic before narrowing any byte offset.
+            int bytes = Math.toIntExact(HEADER + (metrics ? 36L : 9L) * n + 6L * max + 2L * units);
+            batch = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
+            batch.putInt(FORMAT).putInt(bytes).putInt(n).putInt(units).putInt(max).putInt(metrics ? 1 : 0);
+            int ends = HEADER + 4 * n, opened = ends + 4 * n;
+            int uses = metrics ? opened + 24 * n : opened;
+            query = uses + (metrics ? 4 * n : 0) + 4 * max;
+            int labels = query + 2 * max;
+            int end = 0;
+            for (int i = 0; i < n; ++i) {
+                Item item = items.get(i);
+                if (metrics) {
+                    batch.putLong(opened + 8 * i, h.prefs.getLong("opened." + item.key, 0));
+                    batch.putInt(uses + 4 * i, h.prefs.getInt("usage." + item.key, 0));
+                }
+                if (includeText) {
+                    putText(labels + 2 * end, item.filter);
+                    end += item.filter.length();
+                }
+                batch.putInt(ends + 4 * i, end);
             }
+        }
+
+        // Home.fold already handled normalization and case. Copy code units
+        // verbatim, including NUL and unpaired surrogates, without encoding.
+        private void putText(int offset, String text) {
+            for (int i = 0; i < text.length(); ++i)
+                batch.putChar(offset + 2 * i, text.charAt(i));
         }
 
         void find(String folded, ArrayList<Item> results) {
             results.clear();
-            if (items.isEmpty())
+            if (items.isEmpty() || folded.length() > longest)
                 return;
-            // Home.fold already handled Unicode normalization and case. Preserve
-            // UTF-16 offsets, including embedded NULs and supplementary letters.
-            if (!folded.isEmpty() && labels == null) {
-                StringBuilder text = new StringBuilder();
-                ends = new int[items.size()];
-                for (int i = 0; i < items.size(); i++) {
-                    text.append(items.get(i).filter);
-                    ends[i] = text.length();
-                }
-                labels = text.toString();
-            }
-            boolean suggest = opened != null && h.prefs.getBoolean("suggest", true);
+            boolean suggest = metrics && h.prefs.getBoolean("suggest", true);
             if (folded.isEmpty() && !suggest) {
                 for (Item item : items)
                     if (h.visible(item))
                         results.add(item);
                 return;
             }
-            int[] order = rank(items.size(), labels, ends, folded, suggest ? opened : null,
-                suggest ? uses : null, System.currentTimeMillis());
-            for (int index : order) {
-                Item item = items.get(index);
+            putText(query, folded);
+            int found = rank(batch, folded.length(), suggest, suggest ? System.currentTimeMillis() : 0);
+            if (found < 0 || found > items.size())
+                throw new IllegalStateException("Invalid native search batch");
+            for (int i = 0; i < found; ++i) {
+                Item item = items.get(batch.getInt(HEADER + 4 * i));
                 if (h.visible(item))
                     results.add(item);
             }
@@ -557,7 +581,7 @@ final class Catalog {
     ArrayList<Item> available(boolean suggest) {
         if (suggest) {
             ArrayList<Item> results = new ArrayList<>();
-            new SearchIndex().find("", results);
+            new SearchIndex(visibleApps(), true, false).find("", results);
             return results;
         }
         return visibleApps();

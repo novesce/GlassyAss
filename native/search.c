@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum tier { EXACT, PREFIX, CONTAINS, MISS };
 
@@ -12,14 +13,29 @@ struct match {
     enum tier tier;
 };
 
-static int compare(const void *left, const void *right) {
-    const struct match *a = left, *b = right;
+static int compare(const struct match *a, const struct match *b) {
     if (a->tier != b->tier)
         return a->tier < b->tier ? -1 : 1;
     if (a->score != b->score)
         return a->score > b->score ? -1 : 1;
-    // qsort need not be stable. Preserve the locale order even for duplicates.
+    // Preserve locale order even for duplicates.
     return (a->index > b->index) - (a->index < b->index);
+}
+
+// Keep the worst hit at the root. Unlike a library sort that may allocate
+// a merge buffer, this uses the caller's match space and one saved entry.
+static void sift(struct match *hits, int32_t root, int32_t count) {
+    struct match saved = hits[root];
+    while (root < count / 2) {
+        int32_t child = root * 2 + 1;
+        if (child + 1 < count && compare(hits + child, hits + child + 1) < 0)
+            ++child;
+        if (compare(&saved, hits + child) >= 0)
+            break;
+        hits[root] = hits[child];
+        root = child;
+    }
+    hits[root] = saved;
 }
 
 static double score(int64_t now, int64_t last, int32_t uses) {
@@ -50,11 +66,7 @@ static enum tier classify(const uint16_t *text, int32_t size, const uint16_t *qu
 // App Library never ranks by usage. Three stable buckets preserve Android's
 // locale order without sorting the matching labels on every keystroke.
 static int32_t library_matches(struct search_batch b, const uint16_t *query, int32_t length,
-                               const int32_t *failure, int32_t *order) {
-    uint8_t local[512];
-    uint8_t *tiers = b.count <= (int32_t)sizeof local ? local : malloc((size_t)b.count);
-    if (!tiers)
-        return SEARCH_NOMEM;
+                               const int32_t *failure, int32_t *order, uint8_t *tiers) {
     int32_t count[MISS + 1] = {0}, start = 0;
     for (int32_t i = 0; i < b.count; i++) {
         tiers[i] = classify(b.labels + start, b.ends[i] - start, query, length, failure);
@@ -65,21 +77,19 @@ static int32_t library_matches(struct search_batch b, const uint16_t *query, int
     for (int32_t i = 0; i < b.count; i++)
         if (tiers[i] < MISS)
             order[next[tiers[i]]++] = i;
-    if (tiers != local)
-        free(tiers);
     return b.count - count[MISS];
 }
 
-int32_t search_rank(struct search_batch b, const uint16_t *query, int32_t length,
-                    int64_t now, int32_t *order) {
+static int32_t rank_batch(struct search_batch b, const uint16_t *query, int32_t length,
+                          int64_t now, int32_t *order, int32_t *failure, void *work, int32_t limit) {
     if (b.count < 0 || b.length < 0 || length < 0 || (b.count && !order) ||
         ((b.opened == NULL) != (b.uses == NULL)) || (length && !query) ||
         (length && b.count && !b.ends) || (b.length && !b.labels))
         return SEARCH_INVALID;
-    if (length) {
+    if (length || work) {
         int32_t start = 0;
         for (int32_t i = 0; i < b.count; i++) {
-            if (b.ends[i] < start || b.ends[i] > b.length)
+            if (b.ends[i] < start || b.ends[i] > b.length || b.ends[i] - start > limit)
                 return SEARCH_INVALID;
             start = b.ends[i];
         }
@@ -94,11 +104,16 @@ int32_t search_rank(struct search_batch b, const uint16_t *query, int32_t length
         return b.count;
     }
 
+    // Only the standalone, unpacked API needs temporary storage. Direct
+    // batches always have their own KMP table and reusable match space.
     int32_t local[64];
-    int32_t *failure = length <= 64 ? local : calloc((size_t)length, sizeof *failure);
-    if (!failure)
-        return SEARCH_NOMEM;
-    failure[0] = 0;
+    if (!work) {
+        failure = length <= 64 ? local : calloc((size_t)length, sizeof *failure);
+        if (!failure)
+            return SEARCH_NOMEM;
+    }
+    if (length)
+        failure[0] = 0;
     for (int32_t i = 1, prefix = 0; i < length; i++) {
         while (prefix && query[i] != query[prefix])
             prefix = failure[prefix - 1];
@@ -107,12 +122,16 @@ int32_t search_rank(struct search_batch b, const uint16_t *query, int32_t length
         failure[i] = prefix;
     }
     if (!b.opened) {
-        int32_t found = library_matches(b, query, length, failure, order);
-        if (failure != local)
+        uint8_t small[512];
+        uint8_t *tiers = work ? work : b.count <= (int32_t)sizeof small ? small : malloc((size_t)b.count);
+        int32_t found = tiers ? library_matches(b, query, length, failure, order, tiers) : SEARCH_NOMEM;
+        if (!work && tiers != small)
+            free(tiers);
+        if (!work && failure != local)
             free(failure);
         return found;
     }
-    struct match *hits = calloc((size_t)b.count, sizeof *hits);
+    struct match *hits = work ? work : calloc((size_t)b.count, sizeof *hits);
     if (!hits) {
         if (failure != local)
             free(failure);
@@ -130,11 +149,60 @@ int32_t search_rank(struct search_batch b, const uint16_t *query, int32_t length
         double value = score(now, b.opened[i], b.uses[i]);
         hits[count++] = (struct match){value, i, tier};
     }
-    if (failure != local)
+    if (!work && failure != local)
         free(failure);
-    qsort(hits, (size_t)count, sizeof *hits, compare);
-    for (int32_t i = 0; i < count; i++)
-        order[i] = hits[i].index;
-    free(hits);
+    for (int32_t i = count / 2; i > 0; --i)
+        sift(hits, i - 1, count);
+    for (int32_t i = count; i > 0; --i) {
+        order[i - 1] = hits[0].index;
+        if (i > 1) {
+            hits[0] = hits[i - 1];
+            sift(hits, 0, i - 1);
+        }
+    }
+    if (!work)
+        free(hits);
     return count;
+}
+
+int32_t search_rank(struct search_batch b, const uint16_t *query, int32_t length,
+                    int64_t now, int32_t *order) {
+    return rank_batch(b, query, length, now, order, NULL, NULL, INT32_MAX);
+}
+
+int32_t search_direct(void *buffer, size_t bytes, int32_t length, bool suggest, int64_t now) {
+    _Static_assert(sizeof(struct match) == 16 && _Alignof(struct match) <= 8, "search hit layout");
+    int32_t header[6];
+    _Static_assert(sizeof header == SEARCH_HEADER, "search header layout");
+    if (!buffer || ((uintptr_t)buffer & 7) || bytes < sizeof header || bytes > INT32_MAX)
+        return SEARCH_INVALID;
+    memcpy(header, buffer, sizeof header);
+    int32_t n = header[2], units = header[3], limit = header[4], metrics = header[5];
+    if (header[0] != SEARCH_FORMAT || header[1] != (int32_t)bytes || n < 0 || units < 0 ||
+        limit < 0 || limit > units || length < 0 || length > limit ||
+        (metrics != 0 && metrics != 1) || (suggest && !metrics))
+        return SEARCH_INVALID;
+    // Widen before multiplying and prove the entire layout fits before
+    // deriving any addresses. Every section is aligned by construction.
+    uint64_t required = SEARCH_HEADER + (metrics ? 36ULL : 9ULL) * n + 6ULL * limit + 2ULL * units;
+    if (required != bytes)
+        return SEARCH_INVALID;
+    uint8_t *p = (uint8_t *)buffer + SEARCH_HEADER;
+    int32_t *order = (int32_t *)p;
+    const int32_t *ends = (const int32_t *)(p + 4 * n);
+    p += 8 * n;
+    const int64_t *opened = suggest ? (const int64_t *)p : NULL;
+    if (metrics) p += 8 * n;
+    void *work = p;
+    if (metrics) p += 16 * n;
+    const int32_t *uses = suggest ? (const int32_t *)p : NULL;
+    if (metrics) p += 4 * n;
+    int32_t *failure = (int32_t *)p;
+    p += 4 * limit;
+    const uint16_t *query = (const uint16_t *)p;
+    p += 2 * limit;
+    const uint16_t *labels = (const uint16_t *)p;
+    if (!metrics) work = p + 2 * units;
+    struct search_batch b = {n, labels, units, ends, opened, uses};
+    return rank_batch(b, query, length, now, order, failure, work, limit);
 }

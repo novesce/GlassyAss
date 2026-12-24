@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "control_settings.h"
+#include <math.h>
+
+// This switch interpolates unpremultiplied ARGB channels, including the
+// translucent off state. Truncate each channel before packing the result.
+static uint32_t mix(uint32_t off, uint32_t on, float progress) {
+    uint32_t result = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+        int a = (off >> shift) & 255, b = (on >> shift) & 255;
+        result |= (uint32_t)(a + (b - a) * progress) << shift;
+    }
+    return result;
+}
+
+struct control_switch control_switch_frame(int width, int height, float density,
+                                           bool dark, bool rtl, float start, bool on, float fraction) {
+    float progress = start + ((on ? 1.f : 0.f) - start) * fminf(1, fmaxf(0, fraction));
+    progress = fminf(1, fmaxf(0, progress));
+    uint32_t track = mix(dark ? 0x33ffffffu : 0x1a000000u,
+                         dark ? 0xff30d158u : 0xff34c759u, progress);
+    // Match individually rounded Android dimensions. The nominal thumb is
+    // 35 x 22 dp inside a 60 x 26 dp track, with two dp on every edge.
+    float w = fmaxf(0, width), h = fmaxf(0, height);
+    float pad = fminf(fminf(w, h) * .5f, fmaxf(0, roundf(2 * density)));
+    float size = fminf(w - 2 * pad, fmaxf(0, roundf(35 * density)));
+    float left = pad + (w - 2 * pad - size) * (rtl ? 1 - progress : progress);
+    return (struct control_switch){track, progress, left, pad, left + size, h - pad};
+}
