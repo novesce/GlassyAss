@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+struct area {
+    uint8_t *base;
+    size_t len, used;
+};
+struct area area_new(size_t bytes, bool prefault);
+void area_free(struct area *a);
+void *take(struct area *a, size_t bytes);
+typedef void raster_fn(void *, int, int);
+void raster_compute(raster_fn *f, void *ctx, int rows, size_t bytes);
+void start_tiles(void);
+void stop_tiles(void);

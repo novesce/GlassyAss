@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "glass/mobile.h"
+#include "glass/software_glass.h"
+#include "home.h"
+#include "launcher_glass.h"
+#include <math.h>
+#ifdef COMPARE_GLASS
+#include <assert.h>
+#include <string.h>
+#endif
+#include <stdlib.h>
+
+typedef struct {
+    float r, g, b;
+} rgb;
+static float cap(float v) { return fminf(1, fmaxf(0, v)); }
+static rgb lerp(rgb a, rgb b, float t) {
+    t = cap(t);
+    return (rgb){a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+static unsigned channel(float c) { return (unsigned)(cap(c / 255) * 255 + .5f); }
+static uint32_t pixel(rgb c, float grain) {
+    return 0xff000000u | channel(c.r + grain) | (channel(c.g + grain) << 8) | (channel(c.b + grain) << 16);
+}
+// Original layered silk wallpaper. Cache the one-dimensional folds once per
+// column. Their edges are kept in physical-pixel space for antialiasing.
+static const rgb colors[][7] = {{{9, 18, 56},
+                                 {56, 114, 187},
+                                 {140, 239, 245},
+                                 {17, 41, 112},
+                                 {43, 161, 200},
+                                 {10, 16, 50},
+                                 {75, 101, 248}},
+                                {{55, 20, 64},
+                                 {197, 75, 101},
+                                 {255, 195, 121},
+                                 {128, 44, 95},
+                                 {255, 111, 83},
+                                 {37, 16, 58},
+                                 {114, 67, 197}},
+                                {{6, 36, 42},
+                                 {21, 132, 128},
+                                 {176, 228, 139},
+                                 {13, 68, 71},
+                                 {54, 170, 126},
+                                 {6, 27, 44},
+                                 {33, 94, 122}},
+                                {{27, 17, 55},
+                                 {117, 80, 191},
+                                 {246, 158, 205},
+                                 {67, 35, 118},
+                                 {129, 105, 226},
+                                 {19, 15, 51},
+                                 {68, 62, 155}}};
+// The near-black wallpaper is a collection of lit folds in normalized space.
+// Cache curve heights per column, then raster in row order for linear writes.
+struct fold {
+    float edge[5];
+};
+// Jump to a band's first grain sample without generating or sharing the
+// preceding samples. Composition of affine maps modulo 2^32 is exact.
+static uint32_t skip_noise(uint32_t seed, uint32_t n) {
+    uint32_t mul = 1664525u, add = 1013904223u;
+    for (; n; n >>= 1) {
+        if (n & 1)
+            seed = seed * mul + add;
+        add *= mul + 1u;
+        mul *= mul;
+    }
+    return seed;
+}
+struct background {
+    uint32_t *dst;
+    int w, h, theme;
+    const struct fold *folds;
+};
+static void night_rows(void *, int, int);
+static void night(uint32_t *dst, int w, int h) {
+    struct fold *table = malloc(sizeof(*table) * w);
+    if (!table) {
+        for (int i = 0; i < w * h; i++)
+            dst[i] = 0xff231b18;
+        return;
+    }
+    for (int x = 0; x < w; x++) {
+        float u = (x + .5f) / w;
+        table[x] = (struct fold){{u < .493f ? .309f * sqrtf(1 - u / .493f) : -.3f,
+                                  .397f - .218f * u - .024f * sinf(2 * 3.1415926f * u),
+                                  .462f - .036f * cosf(3.83f * u - .45f) - .024f * powf(u, 12),
+                                  .829f - .285f * u - .045f * sinf(5.45f * u - .08f) - .061f * powf(u, 9),
+                                  u > .51f ? 1 - .395f * powf((u - .51f) / .49f, 1.14f) : 2.f}};
+    }
+    struct background job = {dst, w, h, 4, table};
+    raster_compute(night_rows, &job, h, (size_t)w * 4);
+    free(table);
+}
+static void night_rows(void *data, int first, int end) {
+    struct background *job = data;
+    uint32_t *dst = job->dst;
+    int w = job->w, h = job->h;
+    const struct fold *table = job->folds;
+    uint32_t seed = skip_noise(321, (uint32_t)first * w);
+    const rgb deep = {11, 11, 15}, mid = {29, 30, 42}, shine = {96, 101, 158}, pool = {62, 77, 114};
+    for (int y = first; y < end; y++)
+        for (int x = 0; x < w; x++) {
+            float u = (x + .5f) / w, v = (y + .5f) / h;
+            rgb base = lerp(deep, mid, .25f + .48f * u);
+            float light = 0;
+            for (int i = 0; i < 5; i++) {
+                float dist = (v - table[x].edge[i]) * 2340;
+                float q = dist * (dist < 0 ? .006f : .018f);
+                if (dist >= 0)
+                    base = lerp(deep, mid,
+                                i == 0   ? .04f
+                                : i == 1 ? .16f
+                                : i == 2 ? .45f
+                                : i == 3 ? .1f
+                                         : .84f);
+                if (i == 4 && dist >= 0)
+                    base = lerp(lerp(deep, pool, u * .9f), pool, cap(.15f + .67f / (1 + q * q)));
+                float ridge = (i == 2 ? .85f : i == 0 ? .46f : .72f) / (1 + dist * dist * .15f);
+                light += ridge;
+                base = lerp(base, shine, (dist < 0 ? .17f : .057f) / (1 + q * q));
+            }
+            seed = seed * 1664525 + 1013904223;
+            dst[(size_t)y * w + x] = pixel(lerp(base, shine, light), ((int)(seed >> 24) - 128) * .018f);
+        }
+}
+static void silk_cols(void *data, int first, int end) {
+    struct background *job = data;
+    uint32_t *dst = job->dst;
+    int w = job->w, h = job->h, theme = job->theme;
+    const rgb *p = colors[(unsigned)theme % 4];
+    uint32_t rng = skip_noise(8213, (uint32_t)first * h);
+    for (int x = first; x < end; x++) {
+        float u = (x + .5f) / w;
+        float k1 = .33f + .135f * sinf(3.9f * u + .6f);
+        float k2 = .50f + .13f * cosf(3.9f * u - .25f);
+        float k3 = .68f + .12f * cosf(4.01f * u - 1.5f);
+        float k4 = .83f + .105f * cosf(4.6f * u - 1.9f);
+        for (int y = 0; y < h; y++) {
+            float v = (y + .5f) / h, a = v - k1, b = v - k2, c = v - k3, d = v - k4;
+            rgb z = lerp(p[0], p[1], .18f + .85f * u + v * .37f);
+            z = lerp(z, p[2], .74f / (1 + 42 * a * a + 4 * (u - .8f) * (u - .8f)));
+            rgb f = lerp(p[3], p[4], .92f / (1 + 90 * a * a) + .21f * (1 - u));
+            f = lerp(f, p[2], .40f / (1 + 9000 * a * a));
+            z = lerp(z, f, a * h + .5f);
+            f = lerp(p[5], p[6], .75f / (1 + 95 * b * b) + .15f * u);
+            f = lerp(f, p[2], .50f / (1 + 900 * b * b));
+            z = lerp(z, f, b * h + .5f);
+            f = lerp(p[3], p[4], (.3f + .62f * u) / (1 + 140 * c * c));
+            f = lerp(f, p[2], .3f / (1 + 8000 * c * c));
+            z = lerp(z, f, c * h + .5f);
+            z = lerp(z, lerp(p[5], p[6], (.72f - .4f * u) / (1 + 120 * d * d)), d * h + .5f);
+            z = lerp(z, p[0], .15f + .24f * cap((.23f - v) * 6));
+            rng = 1664525u * rng + 1013904223u;
+            dst[(size_t)y * w + x] = pixel(z, ((int)(rng >> 24) - 128) * .013f);
+        }
+    }
+}
+void paint_art(uint32_t *dst, int w, int h, int theme) {
+    if (theme == 4) {
+        night(dst, w, h);
+        return;
+    }
+    struct background job = {dst, w, h, theme, NULL};
+    raster_compute(silk_cols, &job, w, (size_t)h * 4);
+}
+// Based on Pear Music native/vk.c's default material. Pear uses RGBA
+// memory order, which is also the AndroidBitmap RGBA_8888 byte order.
+static const struct glass_optics standard = {.refraction = .5f,
+                                             .dispersion = -1,
+                                             .specular = 1.45f,
+                                             .fresnel = 1.15f,
+                                             .key_x = -.48f,
+                                             .key_y = -.877f,
+                                             .saturation = 1.1f,
+                                             .outer_catch = -1,
+                                             .shadow = .55f,
+                                             .caustic = .46f,
+                                             .rim_width = 1,
+                                             .magnify = .056f,
+                                             .kf_m0 = {.97120714f, -.16421387f, -.016494242f, .12749985f},
+                                             .kf_m1 = {-.048786223f, .85587746f, -.016592238f, .12749985f},
+                                             .kf_m2 = {-.048844453f, -.1640854f, 1.0034289f, .12749985f},
+                                             .kf_lobe0 = {1, .17364818f, 0, .75f},
+                                             .kf_lobe1 = {1.15f, .6156615f, 11.333333f, 0}};
+static float curve(int amount, float high) {
+    return amount <= 50 ? amount * .02f : 1 + (amount - 50) * high;
+}
+static struct lens pane(struct rect r, float radius, float d, float bevel) {
+    return (struct lens){r.x + r.w * .5f,
+                         r.y + r.h * .5f,
+                         r.w * .5f,
+                         r.h * .5f,
+                         radius,
+                         fminf(d * 15, fminf(r.w, r.h) * .20f) * bevel,
+                         .95f,
+                         1};
+}
+struct composite {
+    struct software_glass *field;
+    uint32_t *dst;
+    const uint32_t *bg;
+    unsigned width;
+};
+static void composite_rows(void *data, int first, int end) {
+    struct composite *j = data;
+    glass_span(j->field, j->dst, NULL, j->bg, (size_t)first * j->width, (size_t)(end - first) * j->width,
+               false);
+}
+static void pear_options(const int *p, float d, struct glass_material *material, struct glass_optics *o) {
+    struct glass_material m = glass_material(p[0], p[2], p[1], (unsigned)fmaxf(1, roundf(d)));
+    if (p[2] < 0)
+        m.dock_softness = m.softness = 0;
+    struct glass_optics optics = standard;
+    optics.refraction = curve(p[4], .036f);
+    optics.dispersion = p[6] * .0095f;
+    // The mobile rim is already stroked inside the rounded outline. Confine
+    // the reflected lobe to the same band even on high-intensity presets.
+    optics.specular = .20f * curve(p[7], .036f);
+    optics.rim_width = .5f + p[8] * .01f;
+    optics.caustic = p[9] * .0004f;
+    optics.fresnel = .35f * curve(p[10], .04f);
+    optics.outer_catch = p[11] * .01f;
+    optics.shadow = p[12] * .01f;
+    optics.saturation = curve(p[14], .032f);
+    optics.magnify = p[15] * .0014f;
+    float theta = p[16] * .062831853f;
+    optics.key_x = cosf(theta);
+    optics.key_y = sinf(theta);
+    *material = m;
+    *o = optics;
+}
+
+// Cosine-spaced samples keep most vertices in the curved band at the
+// perimeter. All cards in a shelf share the same screen-space geometry.
+float library_mesh(int side, float radius, float density, const int *p, int divisions,
+                   float *xy, float *uv, int16_t *triangles) {
+    if (!p || !xy || !uv || !triangles || side < 2 || side > 8192 || !(density > 0 && density <= 16)
+        || !(radius >= 0 && radius <= 8192) || divisions < 2 || divisions > 64
+        || p[0] < 1 || p[0] > LAUNCHER_GLASS || p[1] <= 0)
+        return -1;
+    float grid[65];
+    int pitch = divisions + 1, n = 0;
+    // Preserve mirror symmetry at the steepest part of the fillet.
+    for (int i = 0; i <= divisions / 2; ++i) {
+        float x = i * 2 == divisions ? 0 : side * .5f * cosf(3.14159265f * i / divisions);
+        grid[i] = -x;
+        grid[divisions - i] = x;
+    }
+    for (int j = 0; j < pitch; ++j) {
+        for (int i = 0; i < pitch; ++i) {
+            int k = pitch * j + i;
+            // Round the mesh itself. Map each corner square to a quarter
+            // disk along its rays, leaving the rest of the grid unchanged.
+            // This avoids eight hardware path clips on every scroll frame.
+            float half = side * .5f, r = fminf(radius, half);
+            float x = grid[i], y = grid[j];
+            float ax = fabsf(x) - (half - r), ay = fabsf(y) - (half - r);
+            if (ax > 0 && ay > 0) {
+                float shrink = 1 - fmaxf(ax, ay) / sqrtf(ax * ax + ay * ay);
+                x -= copysignf(ax * shrink, x);
+                y -= copysignf(ay * shrink, y);
+            }
+            xy[2*k] = x + half;
+            xy[2*k+1] = y + half;
+            if (p[0] == LAUNCHER_GLASS && k <= (pitch * pitch - 1) / 2)
+                launcher_ray(side, radius, x + half, y + half, &uv[2*k], &uv[2*k+1]);
+            if (i && j) {
+                triangles[n++] = k - pitch - 1;
+                triangles[n++] = k - pitch;
+                triangles[n++] = k;
+                triangles[n++] = k;
+                triangles[n++] = k - 1;
+                triangles[n++] = k - pitch - 1;
+            }
+        }
+    }
+    if (p[0] == LAUNCHER_GLASS) {
+        // Mirror the samples as well. A subpixel rounding error at the
+        // outer boundary is amplified by the near-vertical arc there.
+        for (int i = 0; i < pitch * pitch / 2; i++) {
+            int k = pitch * pitch - 1 - i;
+            uv[2*k] = side - uv[2*i];
+            uv[2*k+1] = side - uv[2*i+1];
+        }
+        return 0;
+    }
+    struct glass_material material;
+    struct glass_optics optics;
+    pear_options(p, density, &material, &optics);
+    struct lens l = pane((struct rect){0, 0, side, side}, radius * (.30f + p[3] * .014f),
+                         density, .35f + p[5] * .014f);
+    glass_rays(&material, &optics, l, xy, uv, pitch * pitch);
+    return material.softness * material.strength;
+}
+
+static bool compose_glass(const struct grid *g, const uint32_t *bg, uint32_t *dst, const int *p,
+                          bool widgets, float radius, float depth) {
+    unsigned w = g->width, h = g->height;
+    if (!w || !h || w > 8192 || h > 8192 || (size_t)w * h > 4000000)
+        return false;
+    float d = g->scale;
+    if (p[0] == 0 || p[1] == 0)
+        return false;
+    if (p[0] == LAUNCHER_GLASS)
+        return launcher_glass(g, bg, dst, radius, depth, p[2]);
+    struct glass_material m;
+    struct glass_optics optics;
+    pear_options(p, d, &m, &optics);
+    float bevel = .35f + p[5] * .014f;
+    float roundness = .30f + p[3] * .014f;
+    struct lens panes[4] = {pane(g->dock, fminf(g->dock.h, g->dock.w) * .35f * roundness, d, bevel),
+                            pane(g->search, g->search.h * .5f * roundness, d, bevel)};
+    if (p[18])
+        panes[1].opacity = 0;
+    int count = 2;
+    if (widgets && (g->widgets & LEFT_WIDGET))
+        panes[count++] = pane(g->clock, g->clock.w * .19f * roundness, d, bevel);
+    if (widgets && (g->widgets & RIGHT_WIDGET))
+        panes[count++] = pane(g->month, g->month.w * .19f * roundness, d, bevel);
+    if (radius >= 0) {
+        count = 1;
+        panes[0] = pane(g->dock, radius * roundness, d, bevel);
+        panes[0].depth = fminf(d * 15, fminf(g->dock.w, g->dock.h) * depth) * bevel;
+    }
+    struct software_glass *cache = NULL;
+    struct software_glass *field = glass_prepare(&cache, bg, w, h, 1, &m, &optics, panes, count);
+    if (!field) {
+        glass_free(cache);
+        return false;
+    }
+    struct composite job = {field, dst, bg, w};
+    raster_compute(composite_rows, &job, h, w * 4);
+#ifdef COMPARE_GLASS
+    size_t pixels = (size_t)w * h;
+    // Host regression test against Pear's transparent-foreground composite.
+    uint32_t *overlay = calloc(pixels, sizeof *overlay), *reference = malloc(pixels * sizeof *reference);
+    assert(overlay && reference);
+    glass_span(field, reference, overlay, bg, 0, pixels, false);
+    assert(memcmp(reference, dst, pixels * sizeof *reference) == 0);
+    free(reference);
+    free(overlay);
+#endif
+    glass_free(cache);
+    return true;
+}
+
+bool paint_lens(const uint32_t *bg, uint32_t *dst, int w, int h, int pad, float radius, float depth,
+                float density, const int *settings) {
+    if (!bg || !dst || w < 3 || h < 3 || pad < 0 || pad >= (w + 1) / 2 || pad >= (h + 1) / 2 ||
+        !(density > 0) || !(radius >= 0) || !(depth > 0))
+        return false;
+    // Small independent surfaces run on the existing single optics executor.
+    struct grid g = {
+        .width = w, .height = h, .scale = density, .dock = {pad, pad, w - 2 * pad, h - 2 * pad}};
+    return compose_glass(&g, bg, dst, settings, false, radius, depth);
+}
+
+// Triangular radius 30 with replicated edge pixels. The second difference
+// of the triangle is [1, -2, 1], so each next output costs three samples.
+static void blur_line(const uint32_t *src, uint32_t *dst, int length, int stride) {
+    for (int k = 0; k < 3; k++) {
+        int shift = k * 8, sum = 0, change = 0;
+        for (int j = -30; j <= 30; j++) {
+            int v = (src[(j < 0 ? 0 : j >= length ? length - 1 : j) * stride] >> shift) & 255;
+            sum += (31 - abs(j)) * v;
+            change += j < 0 ? -v : v;
+        }
+        change -= (src[0] >> shift) & 255;
+        for (int x = 0; x < length; x++) {
+            uint32_t pixel = k ? dst[x * stride] : 0xff000000u;
+            dst[x * stride] = pixel | (uint32_t)(sum / 961) << shift;
+            int left = x < 31 ? 0 : x - 31, right = x + 31 < length ? x + 31 : length - 1;
+            int a = (src[left * stride] >> shift) & 255, b = (src[x * stride] >> shift) & 255,
+                c = (src[right * stride] >> shift) & 255;
+            change += a - 2 * b + c;
+            sum += change;
+        }
+    }
+}
+bool panel_blur(uint32_t *pixels, int w, int h) {
+    if (!pixels || w <= 0 || h <= 0 || w > 8192 || h > 8192 || (size_t)w * h > 4000000)
+        return false;
+    uint32_t *tmp = malloc((size_t)w * h * 4);
+    if (!tmp)
+        return false;
+    for (int y = 0; y < h; y++)
+        blur_line(pixels + y * w, tmp + y * w, w, 1);
+    for (int x = 0; x < w; x++)
+        blur_line(tmp + x, pixels + x, h, w);
+    free(tmp);
+    return true;
+}
+
+bool paint_glass(const struct grid *g, const uint32_t *bg, uint32_t *dst, const int *settings,
+                 bool widgets) {
+    if (!settings[0] || !settings[1])
+        return false;
+    start_tiles();
+    bool ok = compose_glass(g, bg, dst, settings, widgets, -1, 0);
+    stop_tiles();
+    return ok;
+}
+bool paint_scene(const struct grid *g, uint32_t *bg, uint32_t *dst, int palette, const int *settings) {
+    start_tiles();
+    if (palette >= 0)
+        paint_art(bg, g->width, g->height, palette);
+    bool ok = compose_glass(g, bg, dst, settings, g->widgets, -1, 0);
+    stop_tiles();
+    return ok;
+}
+
+// One transparent edge shared across all shortcuts. Sample Pear's own
+// material on a neutral card and extract just its edge lighting. Reusing the
+// reflection keeps the icon center, including live clock hands, untouched.
+bool paint_icon_rim(uint32_t *dst, int edge, float density, const int *style) {
+    if (!dst || !style || edge < 2 || edge > 512 || !(density > 0 && density <= 16)
+        || style[0] < 2 || style[0] > LAUNCHER_GLASS || style[1] <= 0)
+        return false;
+    float stroke = fmaxf(1, floorf(density));
+    float r = .25f * (edge + stroke);
+    if (style[0] == LAUNCHER_GLASS)
+        return launcher_rim(dst, edge, edge, r, stroke, 0, false);
+
+    int pad = (int)ceilf(5 * density), w = edge + 2 * pad;
+    size_t pixels = (size_t)w * w;
+    uint32_t *card = malloc(pixels * sizeof *card * 2);
+    if (!card)
+        return false;
+    uint32_t *lit = card + pixels;
+    for (size_t i = 0; i < pixels; i++)
+        card[i] = 0xff303030u;
+    // The artwork mask determines the corner shape even for a square dock.
+    int options[19];
+    for (int i = 0; i < 19; i++)
+        options[i] = style[i];
+    options[3] = 50;
+    bool ok = paint_lens(card, lit, w, w, pad, r, .2f, density, options);
+    if (ok) {
+        float base = lit[(w / 2) * w + w / 2] & 255;
+        float theta = style[16] * .062831853f, kx = cosf(theta), ky = sinf(theta);
+        float width = fmaxf(1, density * (.5f + .01f * style[8]));
+        float half = edge * .5f;
+        for (int y = 0; y < edge; y++) {
+            float v = y + .5f - half, dy = half - fabsf(v);
+            for (int x = 0; x < edge; x++) {
+                float u = x + .5f - half, dx = half - fabsf(u);
+                float d = dx < r && dy < r ? r - hypotf(r - dx, r - dy) : fminf(dx, dy);
+                unsigned alpha = 0;
+                if (d > -.5f && d < width + .5f) {
+                    float light = (lit[(y + pad) * w + x + pad] & 255) - base;
+                    float dot = (u * kx + v * ky) / fmaxf(1, hypotf(u, v));
+                    float shine = cap(fabsf(dot)) * (dot > 0 ? 1.f : .55f);
+                    float strength = (10 + shine * (42 + .55f * style[7]) + .65f * fmaxf(light, 0));
+                    alpha = (unsigned)lroundf(fminf(200, strength) * cap(style[1] * .01f) *
+                                             cap(d + .5f) * cap(width + .5f - d));
+                }
+                dst[y * edge + x] = alpha * 0x01010101u;
+            }
+        }
+    }
+    free(card);
+    return ok;
+}

@@ -1,0 +1,655 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "home.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+enum { REST, PRESS, SCROLL, DRAG, PRE_DRAG };
+static float limit(float v, float lo, float hi) { return fmaxf(lo, fminf(v, hi)); }
+static bool inside(struct rect r, float x, float y) {
+    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+// Android rounds dimensions to pixels separately. The profile then uses integer
+// division for the cell, the padding in each cell and the dock margins.
+static int dp(float units, float density) { return (int)(units * density + .5f); }
+static int inset(int cell, int icon) { return (cell - icon) / 2; }
+static int caption_height(float size) { return (int)ceilf(1.45f * size); }
+
+struct grid grid_profile(int w, int h, float d, struct display screen, bool widgets, int percent) {
+    int left = screen.left, right = screen.right, top = screen.top, bottom = screen.bottom;
+    int width = w - left - right;
+    struct grid g = {.width = w, .height = h, .scale = d};
+    bool landscape = w > h, spread = landscape || screen.folded_out;
+    bool tablet = screen.tablet, rail = spread && !tablet;
+    int cols = screen.columns ? (int)limit(screen.columns, 4, 6) : tablet ? 5 : 4;
+    int base = (int)(fminf(w, h) * (tablet || spread ? .10f : .153f));
+    int requested = (int)(base * (limit(percent, 70, 120) / 100.f));
+    int edge = dp(8, d), pad = dp(5.5f, d), head = top + dp(rail ? 10 : 20, d);
+    int indicator = dp(22, d), gap = dp(8, d), pill = dp(24, d);
+    int dockGap = bottom + pad + (tablet ? 0 : edge);
+    int pitch, rows;
+    if (!spread) {
+        int space = width - 2 * (pad + (tablet ? 0 : edge));
+        pitch = (int)fmaxf(1, space / cols);
+        rows = (h - head - dockGap - pitch - edge - gap - indicator) / pitch;
+    } else if (rail) {
+        pitch = (h - head - indicator - 2 * gap) / 4;
+        pitch = (int)fmaxf(1, fminf(pitch, (h - head - bottom) / 4));
+        cols = (width - pitch - 3 * dp(16, d)) / pitch;
+        rows = 4;
+    } else {
+        // Initial measurement and the subsequent window-inset update each
+        // run two vertical fits, accounting for the previous dock height.
+        int available = h - head - indicator - 2 * gap - edge - pad;
+        pitch = 0;
+        for (int i = 0; i < 4; i++)
+            pitch = (available - (i >= 2 ? bottom : 0) - pitch) / 4;
+        pitch = (int)fmaxf(1, pitch);
+        cols = (width - 2 * pad) / pitch;
+        rows = 4;
+    }
+    // Safety for very short windows and extreme aspect ratios outside of
+    // the handset profiles. Keep the search control clear of the last row.
+    cols = (int)limit(cols, 4, 14);
+    rows = (int)limit(rows, 1, spread ? 4 : 10);
+    int maxWidth = rail ? (width - 3 * dp(16, d)) / (cols + 1) : width / cols;
+    int maxHeight = rail ? (h - head - bottom - gap - pill) / rows
+                         : (h - head - dockGap - edge - gap - pill) / (rows + 1);
+    pitch = (int)fmaxf(1, fminf(pitch, fminf(maxWidth, maxHeight)));
+    // The expanded workspace can fit more columns than its dock profile.
+    int dockCount = rail ? rows : (cols > 6 ? 6 : cols);
+    int side = rail ? dp(16, d) : (width - pitch * cols) / 2;
+    int gridX = left + side;
+    if (rail && screen.rtl)
+        gridX += pitch + dp(16, d);
+    // FreeSans needs a full baseline, descenders and a little clearance. The
+    // old four-pixel minimum left a one-pixel caption in a dense six-column grid.
+    int minLabel = (int)limit(dp(8.5f, d), 1, fmaxf(1, floorf(pitch * .15f)));
+    // Leave space below the descenders before the next icon begins.
+    const float lineHeight = 1.8f;
+    int reserved = screen.hide_labels ? 4 : (int)ceilf(lineHeight * minLabel);
+    int icon = (int)limit(requested, 1, fmaxf(1, pitch - reserved));
+    int padding = inset(pitch, icon);
+    int labelPad = screen.fixed_labels ? inset(pitch, base) : padding;
+    int maxLabel = (int)fminf(dp(12.5f, d), floorf((pitch - icon) / lineHeight));
+    int nominal = (int)(labelPad * (tablet || spread ? .5f : .7f));
+    g.label = screen.hide_labels ? 0 : limit(nominal, minLabel, fmaxf(minLabel, maxLabel));
+    g.cell_w = g.cell_h = pitch;
+    g.cols = cols;
+    g.rows = rows;
+    g.side = gridX;
+    g.top = head + padding;
+    g.icon = g.dock_icon = icon;
+    g.dock_count = dockCount;
+    g.vertical = rail;
+    if (rail) {
+        int x = screen.rtl ? left + dp(16, d) : w - right - dp(16, d) - pitch;
+        g.dock = (struct rect){x, head, pitch, pitch * dockCount};
+    } else
+        g.dock = (struct rect){left + (width - pitch * dockCount) / 2, h - dockGap - pitch,
+                               pitch * dockCount, pitch};
+    // Keep the reference minimum target if the alternative typeface is narrower.
+    int pillWidth = (int)fminf(width, fmaxf(screen.pill_width, dp(61.5f, d)));
+    int pillBottom = rail ? h - bottom - gap : (int)g.dock.y - edge - gap;
+    g.search = (struct rect){left + (width - pillWidth) / 2, pillBottom - pill, pillWidth, pill};
+    g.bottom = g.search.y;
+    // Borrow from the workspace top margin only when the last baseline
+    // would touch the page control. Keep the icon and touch origins in sync.
+    int lastBottom = g.top + (rows - 1) * pitch + icon + caption_height(g.label);
+    if (lastBottom > g.bottom)
+        g.top = fmaxf(top + padding, g.top - (lastBottom - g.bottom));
+    // Each widget occupies exactly four cells. Extra columns are usable.
+    int box = pitch * 2 - 2 * padding;
+    g.clock = (struct rect){gridX + padding, g.top, box, box};
+    g.month = g.clock;
+    g.month.x += 2 * pitch;
+    g.capacity = cols * rows;
+    grid_widgets(&g, widgets ? BOTH_WIDGETS : 0);
+    return g;
+}
+void grid_widgets(struct grid *g, unsigned mask) {
+    g->widgets = g->rows >= 3 ? mask & BOTH_WIDGETS : 0;
+    g->first = g->capacity - 4 * ((!!(g->widgets & LEFT_WIDGET)) + (!!(g->widgets & RIGHT_WIDGET)));
+}
+struct grid grid_make(float w, float h, float d, float top, float bottom, int columns, bool widgets,
+                      int percent) {
+    struct display screen = {
+        .top = top, .bottom = bottom, .columns = columns, .tablet = fminf(w, h) >= 500 * d || w >= 600 * d};
+    return grid_profile(w, h, d, screen, widgets, percent);
+}
+static int first(const struct home *s, int page) {
+    return s->g.dock_count + (page ? s->g.first + (page - 1) * s->g.capacity : 0);
+}
+static int page_of(const struct home *s, int slot) {
+    return slot < first(s, 1) ? 0 : 1 + (slot - first(s, 1)) / s->g.capacity;
+}
+void home_resize(struct home *s, struct grid g, int count, bool reduced) {
+    int page = s->goal;
+    *s = (struct home){.g = g, .count = count, .reduced = reduced, .press = NONE, .over = NONE};
+    int extra = count - g.dock_count - g.first;
+    s->pages = 1 + (extra > 0 ? (extra + g.capacity - 1) / g.capacity : 0);
+    s->slop = dp(16, g.scale);
+    s->touch_slop = dp(8, g.scale);
+    s->page = s->goal = page >= s->pages ? s->pages - 1 : page;
+    s->raw = s->goal * g.width;
+}
+static struct rect cell(const struct home *s, int slot, int page) {
+    const struct grid *g = &s->g;
+    if (slot < g->dock_count) {
+        return (struct rect){g->dock.x + (g->vertical ? 0 : slot * g->cell_w),
+                             g->dock.y + (g->vertical ? slot * g->cell_h : 0), g->cell_w, g->cell_h};
+    }
+    int k = slot - first(s, page);
+    if (!page && g->widgets) {
+        // Pack the first two rows around the 2x2 slots. A right widget
+        // leaves two usable cells before its reserved columns in each row.
+        int used = g->widgets == BOTH_WIDGETS ? 4 : 2;
+        int free = g->cols - used;
+        if (k >= 2 * free)
+            k += 2 * used;
+        else {
+            if (k >= free)
+                k += used;
+            if (g->widgets != RIGHT_WIDGET || k % g->cols >= 2)
+                k += used;
+        }
+    }
+    return (struct rect){g->side + (k % g->cols) * g->cell_w + (page - s->page) * g->width,
+                         g->top - inset(g->cell_h, g->icon) + k / g->cols * g->cell_h, g->cell_w,
+                         g->cell_h};
+}
+int hit(struct home *s, float x, float y) {
+    const struct grid *g = &s->g;
+    if (inside(g->dock, x, y)) {
+        int slot = g->vertical ? (int)((y - g->dock.y) / g->cell_h) : (int)((x - g->dock.x) / g->cell_w);
+        return slot < s->count ? slot : NONE;
+    }
+    // The caption belongs to its own row even where it extends beyond
+    // the cell's default lower inset. Preserve the rendered icon origins.
+    int tail = caption_height(g->label);
+    float shift = fmaxf(0, tail - inset(g->cell_h, g->icon));
+    if (inside(g->search, x, y))
+        return OPEN_SEARCH;
+    for (int p = (int)fmaxf(0, floorf(s->page)); p < s->pages && p <= s->page + 1; p++) {
+        if (fabsf(s->page - p) >= 1)
+            continue;
+        if (!p && g->widgets) {
+            float local = x + s->page * g->width;
+            struct rect clock = g->clock, month = g->month;
+            clock.h += tail;
+            month.h += tail;
+            if ((g->widgets & LEFT_WIDGET) && inside(clock, local, y))
+                return OPEN_CLOCK;
+            if ((g->widgets & RIGHT_WIDGET) && inside(month, local, y))
+                return OPEN_MONTH;
+        }
+        for (int i = first(s, p); i < first(s, p + 1) && i < s->count; i++)
+            if (inside(cell(s, i, p), x, y - shift))
+                return i;
+    }
+    return NONE;
+}
+// Two large tiles plus three gutters. Keep the reference integer division
+// sequence, including a second column-count pass after calculating padding.
+struct library_grid library_grid(int width, int icon, float scale) {
+    int pad = dp(12, scale), minpad = dp(4, scale);
+    int side = 2 * icon + 3 * pad, estimate = (int)limit(width / side, 1, 4);
+    int half = (int)fmaxf(minpad, (width - side * estimate) / (4 * estimate));
+    int cols = (int)limit(width / (2 * half + side), 2, 4);
+    if (cols * side + (cols - 1) * 2 * half > width) {
+        half = minpad;
+        side = (width - (cols - 1) * 2 * half) / cols;
+        icon = (int)fmaxf(1, (side - 3 * pad) / 2);
+    }
+    return (struct library_grid){cols,     side,
+                                 2 * half, side * cols + (cols - 1) * 2 * half,
+                                 icon,     (int)fmaxf(1, icon / 2 - 2 * (pad / 2 / 2))};
+}
+// The 201-entry pull interpolator is zero through sample 99, then
+// increments by .01 per sample, saturating at the upper end.
+float library_pull(float ratio) { return limit(2.f * ratio - .99f, 0, 1); }
+// Unit mass, stiffness 200, critical damping, released from rest.
+// Evaluate at the frame time, so missed callbacks cannot stretch the spring.
+float library_return(float seconds) {
+    float t = fmaxf(0, seconds) * sqrtf(200.f);
+    return (1 + t) * expf(-t);
+}
+// Use device pixels throughout. The page being tracked can go beyond
+// the strip, while the visible displacement is capped at 7 percent.
+int page_pixel(int raw, int width, int pages) {
+    int bound = (int)limit(raw, 0, (pages - 1) * width);
+    if (bound == raw)
+        return raw;
+    float x = fabsf((float)(raw - bound) / width) - 1.f;
+    float fraction = copysignf(fminf(1.f, 1.f + x * x * x), raw - bound);
+    return bound + (int)floorf(.5f + fraction * .07f * width);
+}
+bool page_capture(float dx, float dy, int slop) {
+    if (!dx)
+        return false;
+    float angle = atanf(fabsf(dy / dx)), unit = .5235988f;
+    if (angle > 2 * unit)
+        return false;
+    float multiplier = angle <= unit ? 1.f : 1.f + 4 * sqrtf((angle - unit) / unit);
+    return (int)fabsf(dx) > (int)roundf(slop * multiplier);
+}
+struct release page_release(int start, int pages, int width, int raw, float dx, float travel, int velocity,
+                            float density, int slop, bool tablet) {
+    int delta = (int)dx, speed = abs(velocity);
+    bool fling = travel > slop && speed > (int)(500 * density);
+    int direction = fling ? velocity : delta;
+    int target = start + (direction < 0 ? 1 : -1);
+    if ((!fling && abs(delta) <= .4f * width) || target < 0 || target >= pages) {
+        int nearest = (int)limit(ceilf((float)raw / width - .5f), 0, pages - 1);
+        return (struct release){nearest, raw < 0 || raw > (pages - 1) * width ? 270 : 750};
+    }
+    if (fling && abs(delta) > .33f * width && (delta < 0) != (velocity < 0))
+        target = start;
+    int half = width / 2, remaining = abs(target * width - raw);
+    int duration = 750;
+    if (half && speed >= (int)(250 * density) && speed) {
+        float distance = fminf(1, remaining / (2.f * half));
+        float arc = sinf((float)((distance - .5f) * .4712389167638204));
+        float ms = 1000.f * ((half * arc + half) / fmaxf(speed, (int)(1500 * density)));
+        duration = (int)((tablet ? 2.5f : 4.f) * roundf(ms));
+    }
+    return (struct release){target, duration ? duration : remaining};
+}
+// The pager tests integer touch coordinates against a half-page extension.
+static bool page_contains(const struct grid *g, float x, float y) {
+    int w = (int)g->width;
+    return (int)x >= -w / 2 && (int)x < 3 * w / 2 && (int)y >= 0 && (int)y < g->height;
+}
+static void settle(struct home *s, int target, int duration, int64_t now) {
+    s->goal = (int)limit(target, 0, s->pages - 1);
+    s->origin = s->raw;
+    s->step = now;
+    s->duration = duration;
+    if (s->reduced || !duration || s->page == s->goal) {
+        s->page = s->goal;
+        s->raw = s->goal * s->g.width;
+        s->duration = 0;
+    }
+}
+static int drag_target(struct home *s, float x, float y, float *distance) {
+    struct rect src = cell(s, s->press, page_of(s, s->press));
+    if (s->press >= s->g.dock_count)
+        src.x += (s->page - s->base) * s->g.width;
+    float cx = src.x + src.w * .5f + x - s->grabx, cy = src.y + src.h * .5f + y - s->graby;
+    int dest = hit(s, cx, cy);
+    if (dest >= 0 && distance) {
+        struct rect r = cell(s, dest, page_of(s, dest));
+        *distance = hypotf(cx - r.x - r.w * .5f, cy - r.y - r.h * .5f);
+    }
+    return dest;
+}
+static bool merge_target(struct home *s, int from, int dest, float distance) {
+    return from >= s->g.dock_count && dest >= s->g.dock_count && from != dest &&
+           distance <= s->g.icon * (s->folders && s->folders[dest] ? .71f : .55f);
+}
+enum { REORDER_NS = 650000000 };
+static void hover(struct home *s, int64_t now) {
+    float distance = 0;
+    int over = drag_target(s, s->x, s->y, &distance);
+    bool reorder = s->press >= s->g.dock_count && over >= s->g.dock_count && over != s->press && !s->edge &&
+                   !merge_target(s, s->press, over, distance);
+    if (over != s->over || reorder != s->reorder)
+        s->hover = now;
+    s->over = over;
+    s->reorder = reorder;
+}
+static void advance(struct home *s, int64_t now) {
+    if (s->mode == DRAG && s->edge && now - s->on_edge >= 500000000) {
+        settle(s, s->goal + s->edge, 750, now);
+        s->on_edge = now;
+        s->over = NONE;
+    }
+    if ((s->mode != REST && s->mode != DRAG) || !s->duration || now <= s->step)
+        return;
+    // Match the integer animation clock. Rounding to the last pixel does
+    // not finish the scroller or start the indicator's idle countdown.
+    int64_t elapsed = now / 1000000 - s->step / 1000000;
+    float u = elapsed >= s->duration ? 0 : 1.f - elapsed * (1.f / s->duration);
+    float left = u * u * u;
+    if (!s->tablet)
+        left = left * u * u;
+    int width = s->g.width;
+    int goal = s->goal * width;
+    s->raw = s->origin + (int)floorf((goal - s->origin) * (1.f - left) + .5f);
+    s->page = (float)page_pixel(s->raw, width, s->pages) / width;
+    if (elapsed >= s->duration)
+        s->duration = 0;
+    if (s->mode == DRAG)
+        hover(s, now);
+}
+int home_edges(const struct home *s) {
+    if (s->editing || s->mode == PRE_DRAG || s->mode == DRAG || s->mode == SCROLL || s->pages < 1)
+        return -1;
+    int nearest = (int)ceilf(s->page - .5f);
+    return (nearest <= 0 ? 1 : 0) | (nearest >= s->pages - 1 ? 2 : 0);
+}
+static struct indicator_frame update_pebble(struct home *s, int event, float x, float y, int64_t t) {
+    struct rect r = s->g.search;
+    struct indicator_input in = {.now_ns = t,
+                                 .x = r.x,
+                                 .y = r.y,
+                                 .w = r.w,
+                                 .h = r.h,
+                                 .density = s->g.scale,
+                                 .pages = s->pages,
+                                 .page = s->page,
+                                 .paging = s->mode == SCROLL || s->duration > 0,
+                                 .editing = s->editing,
+                                 .reduced = s->reduced,
+                                 .event = event,
+                                 .touch_x = x,
+                                 .touch_y = y,
+                                 .slop = s->touch_slop};
+    struct indicator_frame f = indicator_update(&s->indicator, in);
+    if (f.target >= 0 && f.target != s->goal) {
+        settle(s, f.target, 750, t);
+        s->haptic = true;
+    }
+    s->dot_animation = f.animating;
+    s->dot_delay = f.wait_ms;
+    return f;
+}
+int input(struct home *s, int action, float x, float y, int64_t t) {
+    advance(s, t);
+    if (action == START_EDIT || action == END_EDIT) {
+        s->editing = action == START_EDIT;
+        update_pebble(s, INDICATOR_CANCEL, x, y, t);
+        s->indicator_down = false;
+        return NONE;
+    }
+    if (action == DOWN || s->indicator_down) {
+        if (action == LONG_PRESS)
+            return NONE;
+        static const int map[] = {INDICATOR_DOWN, INDICATOR_MOVE, INDICATOR_UP, INDICATOR_CANCEL};
+        struct indicator_frame f =
+            update_pebble(s, action >= DOWN && action <= CANCEL ? map[action] : INDICATOR_CANCEL, x, y, t);
+        s->indicator_down = f.consumed && (action == DOWN || action == MOVE);
+        if (f.consumed && action <= CANCEL)
+            return f.search ? OPEN_SEARCH : NONE;
+    }
+    float dx = x - s->x0, dy = y - s->y0;
+    int slop = s->slop;
+    // The shortcut preview keeps the icon in place until cumulative path
+    // length passes 16 dp, or a new move arrives after one second.
+    if (s->mode == PRE_DRAG && action == MOVE) {
+        s->travel += (int)hypotf(x - s->x, y - s->y);
+        if (s->travel > dp(16, s->g.scale) || t - s->hover > INT64_C(1000000000)) {
+            s->mode = DRAG;
+            s->hover = t;
+        }
+    }
+    s->x = x;
+    s->y = y;
+    switch (action) {
+    case LOCATE:
+        if (!(x >= 0 && x < s->count))
+            break;
+        x = x < s->g.dock_count ? 0 : page_of(s, (int)x) - s->goal;
+        // fall through
+    case HOME:
+    case PAGE:
+        s->mode = REST;
+        s->press = NONE;
+        if (!s->duration)
+            s->raw = (int)roundf(s->page * s->g.width);
+        settle(s, action == HOME ? 0 : s->goal + (int)x, 750, t);
+        break;
+    case DOWN:
+        // Re-grab the unbounded scroller, including any edge excursion.
+        // Converting the damped screen offset back to raw here would apply
+        // the rubber band twice on the very next MOVE.
+        s->mode = s->duration && abs(s->raw - s->goal * (int)s->g.width) >= slop / 3 &&
+                          page_contains(&s->g, x, y)
+                      ? SCROLL
+                      : PRESS;
+        if (s->mode == PRESS) {
+            s->page = s->goal;
+            s->raw = s->goal * s->g.width;
+        }
+        s->duration = 0;
+        s->base = s->page;
+        s->velocity = 0;
+        s->last_x = x;
+        s->travel = s->residue = 0;
+        s->moved = false;
+        s->x0 = x;
+        s->y0 = y;
+        s->press = hit(s, x, y);
+        if (s->press == OPEN_SEARCH)
+            s->press = NONE;
+
+        break;
+    case LONG_PRESS:
+        if (s->mode != PRESS || s->moved)
+            break;
+        if (s->press == OPEN_CLOCK || s->press == OPEN_MONTH) {
+            s->src = s->press == OPEN_CLOCK ? 0 : 1;
+            s->mode = REST;
+            return WIDGET_MENU;
+        }
+        if (s->press < 0) {
+            s->mode = REST;
+            return s->editing ? NONE : SETTINGS;
+        }
+        s->mode = PRE_DRAG;
+        s->travel = 0;
+        s->hover = t;
+        s->over = s->press;
+        s->reorder = false;
+        s->edge = 0;
+        s->grabx = s->x0;
+        s->graby = s->y0;
+        return EDIT;
+    case MOVE:
+        if (s->mode == DRAG) {
+            int edge = x < 50 ? -1 : x > s->g.width - 50 ? 1 : 0;
+            if (edge != s->edge) {
+                s->on_edge = t;
+                s->edge = edge;
+            }
+            hover(s, t);
+            break;
+        }
+        if (s->mode == PRESS && (fabsf(dx) > slop || fabsf(dy) > slop)) {
+            s->moved = true;
+            // A steep initial sample only rejects this MOVE. An unclaimed
+            // upward gesture can still curve into a horizontal page swipe.
+            if (page_contains(&s->g, x, y) && page_capture(dx, dy, slop)) {
+                s->mode = SCROLL;
+                s->travel = fabsf(dx);
+                s->last_x = x;
+            }
+        } else if (s->mode == SCROLL) {
+            float delta = s->last_x + s->residue - x;
+            s->travel += fabsf(delta);
+            if (fabsf(delta) >= 1.f) {
+                s->last_x = x;
+                s->residue = delta - (int)delta;
+                s->raw += (int)delta;
+                s->page = page_pixel(s->raw, s->g.width, s->pages) / s->g.width;
+            }
+        }
+        break;
+    case UP: {
+        int mode = s->mode, from = s->press, dest = hit(s, x, y);
+        float distance = 0;
+        if (mode == DRAG)
+            dest = drag_target(s, x, y, &distance);
+        s->mode = REST;
+        s->press = NONE;
+        s->edge = 0;
+        s->src = from;
+        s->dst = dest;
+        if (mode == PRE_DRAG)
+            return from == dest ? CONTEXT : NONE;
+        if (mode == DRAG) {
+            if (from == dest && fabsf(dx) + fabsf(dy) < slop * 2)
+                return CONTEXT;
+            // A drop in a vacant cell on the final page appends the
+            // shortcut, preserving the relative order of occupied cells.
+            if (dest == NONE && s->goal == s->pages - 1 && from >= s->g.dock_count) {
+                for (int slot = s->count; slot < first(s, s->pages); ++slot)
+                    if (inside(cell(s, slot, s->goal), x, y))
+                        return APPEND;
+            }
+            if (dest >= 0 && dest != from) {
+                if (merge_target(s, from, dest, distance))
+                    return MERGE;
+                if (dest == s->over && s->reorder && t - s->hover >= REORDER_NS)
+                    return REORDER;
+                return SWAP;
+            }
+        }
+        if (mode == PRESS && !s->moved && from == dest && fabsf(dx) <= slop && fabsf(dy) <= slop) {
+            if (s->editing)
+                return from >= 0 ? CONTEXT : EXIT_EDIT;
+            return dest;
+        }
+        // The parent handles Search and both side panels. An unclaimed
+        // vertical drag (in particular, swipe-up) never opens a surface.
+        if (mode == SCROLL) {
+            float travel = s->travel + fabsf(s->last_x + s->residue - x);
+            struct release result = page_release(s->goal, s->pages, s->g.width, s->raw, dx, travel,
+                                                 s->velocity, s->g.scale, slop, s->tablet);
+            settle(s, result.target, result.ms, t);
+        }
+        break;
+    }
+    case CANCEL: {
+        bool paging = s->mode == SCROLL;
+        s->mode = REST;
+        s->edge = 0;
+        s->press = NONE;
+        if (paging) {
+            struct release r =
+                page_release(s->goal, s->pages, s->g.width, s->raw, 0, 0, 0, s->g.scale, slop, s->tablet);
+            settle(s, r.target, r.ms, t);
+        } else if (!s->duration)
+            settle(s, s->goal, 270, t);
+        break;
+    }
+    }
+    return NONE;
+}
+bool animating(const struct home *s) {
+    return s->dot_animation || ((s->mode == DRAG || s->mode == REST) && s->duration > 0);
+}
+static int drag_delay(const struct home *s, int64_t now) {
+    if (s->mode != DRAG)
+        return 0;
+    int64_t delay = s->reorder ? s->hover + REORDER_NS - now : 0;
+    if ((s->edge < 0 && s->goal > 0) || (s->edge > 0 && s->goal + 1 < s->pages))
+        delay = s->on_edge + 500000000 - now;
+    return delay > 0 ? (int)((delay + 999999) / 1000000) : 0;
+}
+int wait_ms(const struct home *s, int64_t now) {
+    int drag = drag_delay(s, now);
+    return drag > 0 && (!s->dot_delay || drag < s->dot_delay) ? drag : s->dot_delay;
+}
+static void emit(struct command *cmd, int *n, int kind, int slot, struct rect r, float a, int flags) {
+    if (*n < MAX_COMMANDS - 1)
+        cmd[(*n)++] = (struct command){kind, slot, r.x, r.y, r.w, r.h, a, flags};
+}
+static struct rect icon(const struct home *s, int i, int p) {
+    struct rect r = cell(s, i, p);
+    int a = s->g.icon;
+    return (struct rect){r.x + inset(r.w, a), r.y + inset(r.h, a), a, a};
+}
+static void item(struct home *s, struct command *c, int *n, int i, int p) {
+    if (i == s->press && s->mode == DRAG)
+        return;
+    struct rect r = icon(s, i, p);
+    if (s->mode == DRAG && s->over == i) {
+        float distance = 0;
+        int target = drag_target(s, s->x, s->y, &distance);
+        bool group = target == i && merge_target(s, s->press, i, distance);
+        emit(c, n, DROP, i, r, 1, group);
+    }
+    emit(c, n, ICON, i, r, s->mode == PRESS && s->press == i ? .58f : 1, 0);
+}
+int render(struct home *s, struct command *c, int64_t t) {
+    advance(s, t);
+    struct indicator_frame pebble = update_pebble(s, INDICATOR_FRAME, 0, 0, t);
+    int n = 0;
+    struct grid g = s->g;
+    for (int p = (int)fmaxf(0, floorf(s->page)); p < s->pages && p <= s->page + 1; p++) {
+        if (fabsf(s->page - p) >= 1)
+            continue;
+        // Describe a transform once per visible page. The dock, indicator
+        // and picked-up item keep device coordinates. No offscreen bitmap.
+        float phase = s->page - p;
+        bool overscroll = s->page < 0 || s->page > s->pages - 1;
+        bool effect = s->effect >= 2 && s->effect <= 5 && !s->reduced && phase != 0 && !overscroll &&
+                      s->mode != DRAG;
+        if (effect) {
+            float scale = s->effect == 4 ? 1.f - .5f * fabsf(phase) : 1.f;
+            float alpha = s->effect == 5 ? 1.f - fabsf(phase) : scale;
+            float angle = s->effect == 2 ? 20.f * phase : s->effect == 3 ? 40.f * phase : 0;
+            float top = g.top - inset(g.cell_h, g.icon);
+            float x = -phase * g.width + (s->effect == 2 ? 0.f : g.width * .5f);
+            float y = s->effect == 2 ? top : (top + g.bottom) * .5f;
+            emit(c, &n, PAGE_START, p, (struct rect){x, y, scale, angle}, alpha, s->effect);
+        }
+        if (!p && (g.widgets & LEFT_WIDGET)) {
+            struct rect r = g.clock;
+            r.x -= s->page * g.width;
+            emit(c, &n, CLOCK, OPEN_CLOCK, r, 1, (int)roundf(g.clock.x));
+        }
+        if (!p && (g.widgets & RIGHT_WIDGET)) {
+            struct rect r = g.month;
+            r.x -= s->page * g.width;
+            emit(c, &n, MONTH, OPEN_MONTH, r, 1, (int)roundf(g.month.x));
+        }
+        int start = first(s, p), end = first(s, p + 1);
+        if (end > s->count)
+            end = s->count;
+        // Retain the drawing commands for a complete unpressed page. Widgets,
+        // the dock, drag overlays and touch feedback always stay live.
+        if (end > start && !s->editing && s->mode != DRAG &&
+            !(s->mode == PRESS && s->press >= start && s->press < end))
+            emit(c, &n, GRID_RUN, p, (struct rect){0, 0, g.width, g.height}, -phase * g.width, end - start);
+        // Preview the insertion without mutating saved order until release.
+        bool insert = s->mode == DRAG && s->reorder && t - s->hover >= REORDER_NS;
+        for (int i = start; i < end; i++) {
+            if (!insert) {
+                item(s, c, &n, i, p);
+                continue;
+            }
+            if (i == s->over) {
+                emit(c, &n, DROP, i, icon(s, i, p), 1, 0);
+                continue;
+            }
+            int slot = i;
+            if (i >= s->press && i < s->over)
+                ++slot;
+            if (i <= s->press && i > s->over)
+                --slot;
+            emit(c, &n, ICON, slot, icon(s, i, p), 1, 0);
+        }
+        if (effect)
+            emit(c, &n, PAGE_END, p, (struct rect){0}, 1, 0);
+    }
+    emit(c, &n, DOCK, NONE, g.dock, 1, 0);
+    for (int i = 0; i < s->count && i < s->g.dock_count; i++)
+        item(s, c, &n, i, 0);
+    emit(c, &n, SEARCH, OPEN_SEARCH, g.search, pebble.search_alpha, 0);
+    for (int i = 0; i < pebble.count; i++) {
+        struct indicator_dot dot = pebble.dots[i];
+        float r = dot.diameter * .5f;
+        emit(c, &n, DOT, dot.page, (struct rect){dot.cx - r, dot.cy - r, 2 * r, 2 * r}, dot.alpha, 0);
+    }
+    if (s->mode == DRAG) {
+        int i = s->press, p = page_of(s, i);
+        struct rect r = icon(s, i, p);
+        if (i >= s->g.dock_count)
+            r.x += (s->page - s->base) * g.width;
+        r.x += s->x - s->grabx;
+        r.y += s->y - s->graby;
+        emit(c, &n, ICON, i, r, 1, 1);
+    }
+    return n;
+}

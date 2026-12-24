@@ -1,0 +1,196 @@
+# GlassyAss
+
+[![Android on CachyOS](https://github.com/novesce/GlassyAss/actions/workflows/android.yml/badge.svg)](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
+
+An Android home screen with a C11 layout, gesture and glass engine. It targets
+Android 8 or newer on ARM64 and x86-64. The launcher package is
+`org.glassyass.launcher`. Open it as an app to try it. To make it Home, open
+the launcher settings tile and choose **Select Default Launcher**. Android asks
+for confirmation. Choose your previous Home app in Android settings to switch back.
+
+## Using the launcher
+
+- Swipe down or tap **Search** above the dock. The capsule shows dots while
+  paging and returns to Search after about two seconds. A vertical swipe up
+  from Home has no default action. Swipe right from the first page for
+  widgets, or swipe left past the last page for App Library.
+  Pull down at the top of the grouped library or tap its search field for the
+  alphabetical list. Tap the small preview icons to open a group.
+  On supported devices the **Scan QR code** button opens the installed
+  scanner. GlassyAss does not need camera access.
+- Hold a blank area to enter edit mode. Tap **−** on an app to remove its
+  Home shortcut or request an uninstall. Android confirms uninstall requests.
+  System apps and launcher shortcuts offer Home removal only. Select **Done**
+  to stop editing. Tap **−** on either widget to free its four cells.
+  Use **Edit → Add Widget** to restore a clock or calendar. Removing a
+  third-party widget releases its Android binding. To use it again, select
+  it in the widget picker. The **Edit** menu also offers themes and wallpaper.
+- Long-press and release an icon to open its menu. Drop it on the center of
+  another Home icon to make a folder. Drop near the edge of the destination
+  cell to swap, or pause there for 650 ms to preview an insertion. Hold near
+  the screen edge to change pages. Inside a folder, swipe sideways for more
+  apps or drag an icon to reorder. Tap the folder title to rename it, or
+  hold the title for membership options. In edit mode, open a folder and
+  tap the minus badge on a member to review its removal options.
+- **Settings** has wallpaper, icon size, columns, app names, widget slots,
+  automatic placement, local search suggestions and five page effects.
+  Restoring the layout replaces the manual order after confirmation. The
+  launcher settings tile and Android's Settings app are separate.
+- **Themes** or **Settings → Liquid Ass** opens the dock preview, glass
+  styles, presets and optics controls. Keep **Launcher glass** off to use your
+  Pear presets. Switch it on to try a separate directional rim and wallpaper
+  refraction profile. Turning it off restores the previous custom values.
+  **App icon rims** has its own saved switch for each of the two modes.
+  Both start on. An explicit off choice survives upgrades. **Reset** enables both.
+  The CPU computes a cached wallpaper
+  layer, an edge-clamped blur and separate glass surfaces under folders,
+  category previews, search fields, menus and floating controls. Android
+  Canvas handles final display composition.
+- The two built-in widgets show the local time and month. An Android widget
+  can replace either slot with the user's approval. Android app shortcuts
+  are available when GlassyAss has permission as the Home app.
+- App Lock requests the Android device credential on launches through
+  GlassyAss. Other launch paths, notifications, Recents, and other launchers
+  remain outside its scope. Weather opens the browser if no weather app is
+  present. Open the Control Center tile on Home or in launcher settings.
+  It has media keys, volume and shortcuts to Android settings. Game Picks lists installed
+  games, and App Picks opens the app library. No remote games, paid packs,
+  subscription services or advertisements are included.
+
+## First launch and layout
+
+The standard phone dock resolves Phone, Messages, Browser and Play Store.
+The layout is based on installed activities, with the preferred app winning
+when several match. Missing entries are filled from unused launcher activities.
+Google and Games folders require at least two matching apps. Newly installed
+apps are added by default. Changes are saved locally. Removing an icon from
+Home leaves it in the app library.
+
+The reference measurements came from the supplied Super Launcher OS 1.0.1
+resources and methods inspected with REA and JADX. The device profile,
+cell sizing, workspace and dock insets, layouts for four, five and six
+columns, month text and clock resources informed the implementation.
+`native/home.c` owns both hit testing and render geometry. Android passes
+insets and measured text widths through `native/bridge.c`. A four-column
+phone uses 15.3% of the short edge for nominal icon size, rounding down,
+then integer cell division after separately rounding the 8 dp and 5.5 dp
+margins. The month template measures text on a 512 px canvas and positions
+4–6 weeks in a 402 px field.
+
+At 1080 × 2340 and 450 dpi, the reference fixture uses a top inset of 111 px
+and a bottom inset of 42 px inferred from the screenshot. The test checks
+165 px icons, 251 px spacing, two 416 px widgets, a 1004 × 251 px dock and
+all 20 first-page positions and all 28 later-page positions including the dock. The Android emulator has 68 px at each end, so its
+widgets begin at y = 167 and its dock at y = 1983. No fixed device offsets
+are applied. Tablet, landscape and folded-out layouts reserve the two 2×2
+widget slots and leave the other cells usable.
+
+This is an independent implementation. The standard wallpaper is generated, the
+font is GNU FreeSans, search has a minimum target width, and extreme window
+sizes have extra bounds checks. The expanded dock keeps at most six initial
+apps. These choices, installed apps, OEM insets, and Android font fallback
+can all change the result. The phone fixture checks geometry, not full-app
+pixel parity.
+
+Home captions use the available column width, with extra tracking and a
+slightly heavier stroke at small sizes. The launcher measures captions on
+layout and caches the calendar until the date changes. Dense grids limit
+icon size when names are visible, so ascenders and descenders stay clear
+of the next row. The private theme follows the icon width for captions.
+The standard theme uses the wider column when space permits. Typing in
+search switches to a list with room for longer names. The target beside a
+result reveals the icon or its folder on the correct Home page.
+
+Icons are loaded once on the worker. Adaptive layers are painted before
+Android masks them. The C fitter examines the alpha channel and checks
+coverage along the tile outline. Artwork that can fill the tile gets one
+mask. Transparent marks retain their proportions on a backing plate.
+When several apps serve one role, only one gets its default replacement.
+Users can still override a specific app in the icon picker.
+
+## Getting an APK
+
+Open [Android on CachyOS](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
+and select the run for a commit. Its artifact contains the standard
+`GlassyAss.apk` and a SHA-256 checksum. GitHub Actions prepares the Android
+SDK on the host, then tests and compiles each pushed commit offline in a
+[CachyOS container](https://github.com/CachyOS/docker). Multi-commit pushes
+include an APK for each successful revision.
+
+CI generates a temporary debug key per build. Android requires matching
+signatures for in-place upgrades. Build locally with a consistent key if you
+plan to update the app while keeping your layout.
+
+## Build and tests
+
+Use a Linux x86-64 host, JDK 17 or newer, Python 3.11+, Clang, Android SDK
+platform 36, Android Build Tools 35.0.1 or compatible and Android NDK r29.
+Set `ANDROID_SDK_ROOT` and `ANDROID_NDK_HOME` to the local SDK and NDK.
+`ANDROID_JAR` and `ANDROID_BUILD_TOOLS` can override the platform jar and
+build-tools directory. No Gradle daemon or network fetch is needed.
+
+```sh
+./test.sh
+./test.sh --sanitize
+./build.sh
+```
+
+The default output is `build/GlassyAss.apk`. Both builds use the same
+local debug signing key in `~/.local/share/glassyass/debug.jks`. Neither
+build is release-signed. The build checks the signature, 16 KiB alignment
+and allowed fonts. The sanitizer test also compares the no-overlay CPU
+glass output pixel by pixel with Pear's transparent overlay path.
+Timing numbers printed by the tests are for host C functions only.
+
+### Optional private artwork
+
+The standard APK and source distribution include no artwork from the
+reference APK. An optional local build can read the user's own verified
+1.0.1 base APK. Set `GLASSYASS_ICON_APK` to its file path when running
+`./build.sh` to create `build/GlassyAss-local-icons.apk`. This selects
+57 adaptive layers, four clock images and eight starter wallpapers. The APK checker
+compares the selected images with their originals. These third-party
+images are separate from the GPL project. Private installs default to starter wallpaper 4, preserving saved wallpaper choices. Keep this variant private.
+For the matching launcher settings graphics, also point
+`GLASSYASS_SETTINGS_ART` at the matching local `decompiled/base/resources/res`
+directory. This optional step compiles eleven vector and three bitmap
+resources. There is no import of third-party code, user data or fonts.
+
+## Implementation and notices
+
+- The C core computes visible commands into a direct buffer. Swipes use a
+  monotonic clock, event history and frame callbacks. The glass pass uses
+  anonymous memory mappings, optional huge-page hints and a sleeping pthread
+  helper for large jobs. It runs on changes to geometry or optics, outside
+  the swipe loop. The worker reads the process CPU mask and skips the helper
+  on fewer than three available CPUs. The touch state uses a prefaulted page
+  when supported. No root privileges, CPU affinity changes or Vulkan are needed.
+- On hardware-accelerated Android 10+ devices, static icon rows reuse a
+  recorded page during swipes. Clock hands, the dock and gesture feedback
+  are drawn separately. Other devices use the same layout directly on Canvas.
+- `native/launcher_glass.c` computes curvature, sampling, sliding blur passes,
+  tint, premultiplied highlights and Control Center plates. The icon layer
+  is generated once per material or size change in `native/art.c` and shared
+  across the grid. Pear rims use the active recipe and the optical renderer
+  on a neutral surface. Launcher rims use the 180-unit icon outline.
+  Three running means approximate the Android blur. Hardware composition,
+  wallpaper scaling and pixel rounding can produce visible differences.
+- App Library shares one C-generated refraction mesh and wallpaper texture
+  across the moving cards. Each frame uses the current screen coordinates.
+  Android 8 and 9 hardware canvases use a screen-aligned rounded texture
+  during motion. After 90 ms at rest the full optical pass resolves visible
+  cards. Results from a previous position or wallpaper are discarded.
+- C also handles folder drag and reorder decisions, search ranking, calculator
+  state, clock ticks, calendar positions and edit motion. The clock batches
+  its 60 marks into two sets of lines. Search sends a batch of visible labels
+  to C after Android has normalized them.
+- Java handles Android activities, the widget host, touch delivery, text
+  measurement, settings and Canvas drawing. System dialogs and third-party
+  widgets control their own fonts.
+- The launcher code is GPL-3.0-only. See [LICENSE](LICENSE).
+  The CPU glass renderer and optical presets are adapted from
+  [Pear Music](https://github.com/novesce/pear-music/tree/bb75c654b3f062258171ae9edb7a3351943f4a32/native).
+- [GNU FreeFont](third_party/freefont/ORIGIN.md) supplies FreeSans Regular
+  and Bold. The original notices, license, font exception and FontForge
+  sources are in `third_party/freefont`. Only these two verified fonts
+  are allowed in either APK.

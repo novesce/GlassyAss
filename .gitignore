@@ -1,0 +1,12 @@
+/build/
+*.apk
+*.idsig
+*.jks
+*.keystore
+*.class
+*.dex
+*.so
+*.log
+/core
+/local.properties
+__pycache__/

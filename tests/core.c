@@ -1,0 +1,582 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "home.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static int64_t ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+static void icon_bounds(void) {
+    enum { side = 128, stride = 4 * side + 16 };
+    uint8_t src[side][stride] = {0};
+    assert(!icon_fit(NULL, 0, side).fill);
+    struct icon_fit b = icon_fit(&src[0][0], stride, side);
+    assert(!b.fill && b.right == 0);
+    // No secondary matte on full-bleed, padded, or pre-rounded artwork.
+    for (int pad = 0; pad <= 16; pad += 8) {
+        memset(src, 0, sizeof src);
+        for (int y = pad; y < side - pad; y++)
+            for (int x = pad; x < side - pad; x++)
+                src[y][x * 4 + 3] = 255;
+        b = icon_fit(&src[0][0], stride, side);
+        assert(b.fill && b.left == pad && b.right == side - pad && b.top == pad && b.bottom == side - pad);
+    }
+    for (int r = 21; r <= 48; r += 27) {
+        for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++) {
+                float dx = fmaxf(0, fabsf(x - 63.5f) - 48 + r);
+                float dy = fmaxf(0, fabsf(y - 63.5f) - 48 + r);
+                src[y][x * 4 + 3] = dx * dx + dy * dy <= r * r ? 255 : 0;
+            }
+        b = icon_fit(&src[0][0], stride, side);
+        assert(b.fill == (r == 21));
+    }
+    // Narrow and disconnected marks must keep all their visible content.
+    memset(src, 0, sizeof src);
+    for (int y = 10; y < 100; y++)
+        for (int x = 50; x < 74; x++)
+            src[y][4 * x + 3] = 255;
+    src[2][3] = 255;
+    b = icon_fit(&src[0][0], stride, side);
+    assert(!b.fill && !b.left && b.top == 2 && b.bottom == 100 && b.right == 74);
+    // Probe real-world odd widths and arbitrarily sparse alpha.
+    uint32_t seed = 3;
+    for (int n = 1; n <= side; n++) {
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++) {
+                seed = seed * 1664525u + 1013904223u;
+                src[y][4 * x + 3] = seed >> 24;
+            }
+        b = icon_fit(&src[0][0], stride, n);
+        assert(b.left >= 0 && b.top >= 0 && b.right <= n && b.bottom <= n);
+        if (b.fill)
+            assert(b.right - b.left == b.bottom - b.top && b.right > b.left);
+    }
+}
+static void layouts(void) {
+    struct grid g = grid_make(1080, 2340, 450 / 160.f, 111, 42, 4, true, 100);
+    struct library_grid lib = library_grid(1080, g.icon, g.scale);
+    assert(lib.cols == 2 && lib.side == 432 && lib.gap == 54 && lib.span == 918);
+    assert(lib.mini == 66 && lib.icon == 165);
+    assert(library_return(0) == 1.f && library_return(-1) == 1.f);
+    assert(fabsf(library_return(1.f / sqrtf(200.f)) - 2.f / expf(1.f)) < 1e-6f);
+    assert(library_return(.5f) < .01f && library_return(.1f) > library_return(.2f));
+    assert(library_pull(.495f) == 0 && fabsf(library_pull(.75f) - .51f) < .00001f && library_pull(1) == 1);
+    assert(g.icon == 165 && g.label == 30 && g.cell_w == 251 && g.cell_h == 251);
+    assert(g.clock.x == 81 && g.clock.y == 210 && g.clock.w == 416 && g.clock.h == 416);
+    assert(g.month.x == 583 && g.month.w == 416 && g.month.y == 210);
+    assert(g.dock.x == 38 && g.dock.y == 2009 && g.dock.h == 251 && g.dock.w == 1004);
+    assert(g.search.y == 1895 && g.search.h == 68 && g.search.w == 173);
+    assert(g.first == 16 && g.dock_count == 4);
+    struct home reference = {0};
+    struct command cmds[MAX_COMMANDS];
+    home_resize(&reference, g, 140, false);
+    int count = render(&reference, cmds, 1000);
+    int matched = 0;
+    for (int i = 0; i < count; i++)
+        if (cmds[i].kind == ICON) {
+            int slot = cmds[i].slot;
+            assert(cmds[i].x == 81 + 251 * (slot % 4));
+            assert(cmds[i].y == (slot < 4 ? 2052 : 712 + ((slot - 4) / 4) * 251));
+            assert(cmds[i].w == 165 && cmds[i].h == 165);
+            matched++;
+        }
+    assert(matched == 20);
+    // A removed widget returns exactly four cells to page zero. Both
+    // command positions and hit tests must still agree across wider grids.
+    for (int cols = 4; cols <= 6; ++cols)
+        for (unsigned mask = 0; mask <= BOTH_WIDGETS; ++mask) {
+            struct grid one = grid_make(1080, 2340, 450 / 160.f, 111, 42, cols, true, 100);
+            grid_widgets(&one, mask);
+            struct home h = {0};
+            home_resize(&h, one, one.dock_count + one.first + 1, false);
+            assert(h.pages == 2);
+            int n = render(&h, cmds, 1000), apps = 0;
+            unsigned visible = 0;
+            for (int i = 0; i < n; ++i) {
+                struct command q = cmds[i];
+                if (q.kind == CLOCK)
+                    visible |= LEFT_WIDGET;
+                else if (q.kind == MONTH)
+                    visible |= RIGHT_WIDGET;
+                else if (q.kind == ICON)
+                    apps++;
+                else
+                    continue;
+                assert(hit(&h, q.x + q.w * .5f, q.y + q.h * .5f) == q.slot);
+            }
+            assert(visible == mask && apps == one.first + one.dock_count);
+            int occupied = mask == BOTH_WIDGETS ? 8 : mask ? 4 : 0;
+            assert(one.first == one.capacity - occupied);
+        }
+    // The supplied later page has no widgets and six complete rows.
+    home_resize(&reference, g, 140, true);
+    input(&reference, LOCATE, 44, 0, 4000);
+    assert(reference.page == 2);
+    count = render(&reference, cmds, 5000);
+    int grid_count = 0, dock_count = 0;
+    for (int i = 0; i < count; i++) {
+        assert(cmds[i].kind != MONTH && cmds[i].kind != CLOCK);
+        if (cmds[i].kind != ICON)
+            continue;
+        int slot = cmds[i].slot;
+        assert(cmds[i].x == 81 + 251 * (slot % 4));
+        assert(cmds[i].w == 165 && cmds[i].h == 165);
+        if (slot < 4) {
+            dock_count++;
+            assert(cmds[i].y == 2052);
+        } else {
+            assert(slot == 44 + grid_count++);
+            assert(cmds[i].y == 210 + ((slot - 44) / 4) * 251);
+        }
+    }
+    assert(grid_count == 24 && dock_count == 4);
+    input(&reference, LOCATE, 2, 0, 6000);
+    assert(reference.page == 2);
+    input(&reference, LOCATE, 140, 0, 7000);
+    assert(reference.page == 2);
+    input(&reference, LOCATE, 19, 0, 8000);
+    assert(reference.page == 0);
+    input(&reference, LOCATE, 20, 0, 9000);
+    assert(reference.page == 1);
+    struct grid aosp = grid_make(1080, 2340, 450 / 160.f, 68, 68, 0, true, 100);
+    assert(aosp.clock.y == 167 && aosp.dock.y == 1983 && aosp.search.y == 1869);
+    struct grid tablet = grid_make(1600, 2560, 450 / 160.f, 68, 68, 0, true, 100);
+    assert(tablet.cols == 5 && tablet.dock_count == 5 && tablet.icon == 160);
+    assert(tablet.cell_w == 314 && tablet.first == tablet.capacity - 8);
+    struct grid dense = grid_make(1080, 2340, 450 / 160.f, 68, 68, 6, true, 100);
+    assert(dense.label >= 24 && dense.icon + 1.8f * dense.label <= dense.cell_h);
+    struct grid bare = grid_profile(
+        1080, 2340, 450 / 160.f,
+        (struct display){.top = 68, .bottom = 68, .columns = 6, .hide_labels = true}, true, 100);
+    assert(bare.label == 0 && bare.icon == 163);
+    struct grid wide = grid_make(1800, 935, 450 / 160.f, 68, 68, 0, true, 100);
+    assert(wide.cols > 6 && wide.dock_count == 6);
+    struct grid fold = grid_profile(
+        1768, 2208, 2.5f,
+        (struct display){
+            .tablet = true, .folded_out = true, .top = 70, .bottom = 45, .left = 10, .right = 15},
+        true, 100);
+    assert(fold.rows == 4 && fold.side >= 10 && fold.dock.x + fold.dock.w <= 1768 - 15);
+    static const int sizes[][3] = {{320, 540, 160},   {720, 1600, 320},  {1080, 2340, 450},
+                                   {1440, 3200, 540}, {2560, 1440, 320}, {800, 480, 240},
+                                   {1800, 1920, 480}, {2048, 2732, 320}, {1125, 2436, 480}};
+    for (unsigned j = 0; j < sizeof sizes / sizeof *sizes; j++)
+        for (int columns = 0; columns <= 6; columns = columns ? columns + 1 : 4)
+            for (int w = 0; w <= 1; w++)
+                for (int pct = 80; pct <= 120; pct += 10) {
+                    float d = sizes[j][2] / 160.f;
+                    struct grid grid =
+                        grid_make(sizes[j][0], sizes[j][1], d, 36 * d, 24 * d, columns, w, pct);
+                    assert(grid.label >= 1 && grid.icon + grid.label * 1.4f < grid.cell_h);
+                    struct home s = {0};
+                    home_resize(&s, grid, 1200, false);
+                    struct command c[MAX_COMMANDS];
+                    assert(grid.dock.y + grid.dock.h <= grid.height - 24 * d &&
+                           (grid.vertical || grid.search.y + grid.search.h <= grid.dock.y));
+                    for (int p = 0; p < s.pages; p += 1 + s.pages / 4) {
+                        s.page = s.goal = p;
+                        int n = render(&s, c, 1000000);
+                        assert(n < MAX_COMMANDS - 1);
+                        for (int a = 0; a < n; a++) {
+                            struct command q = c[a];
+                            assert(q.x >= 0 && q.w >= 1 && q.x + q.w <= grid.width + 1);
+                            assert(q.y >= 0 && q.y + q.h <= grid.height);
+                            if (q.kind == ICON && q.slot >= grid.dock_count)
+                                assert(q.y + q.h + 1.4 * grid.label < grid.search.y);
+                            if ((q.kind == ICON && q.slot >= grid.dock_count) || q.kind == MONTH ||
+                                q.kind == CLOCK) {
+                                assert(hit(&s, q.x + q.w / 2, q.y + q.h + grid.label * 1.32f) == q.slot);
+                                assert(hit(&s, q.x + q.w / 2, q.y + 1) == q.slot);
+                            }
+                            if (q.kind == ICON || q.kind == MONTH || q.kind == CLOCK || q.kind == SEARCH)
+                                assert(hit(&s, q.x + q.w / 2, q.y + q.h / 2) == q.slot);
+                        }
+                    }
+                }
+}
+static void placement(void) {
+    assert(workspace_slot(0, 4, 4) == 4 && workspace_slot(7, 4, 4) == 11);
+    assert(workspace_slot(12, 5, 5) == 5 && workspace_slot(3, 5, 5) == 6);
+    assert(workspace_slot(0, 6, 6) == 6 && workspace_slot(19, 6, 6) == 14);
+    // Role resolution gives the selected browser a better priority than alternatives.
+    int apps[] = {5400, 203, 200, 1100, 100, 300, 0, 400, 5500};
+    int expected[] = {6, 4, 2, 5, 7, 0, 1, 8, 3};
+    int out[1024];
+    workspace_order(apps, 9, out);
+    assert(!memcmp(out, expected, sizeof expected));
+    workspace_order(NULL, 0, NULL);
+    // Missing browser and store, duplicates, ordinary apps and large inventories.
+    unsigned seed = 314159;
+    int choices[1024], again[1024];
+    for (int n = 1; n <= 1024; n++) {
+        seed = 1664525u * seed + 1013904223u;
+        choices[n - 1] = seed % 5000;
+        bool seen[1024] = {false};
+        memset(out, 0xff, sizeof out);
+        workspace_order(choices, n, out);
+        workspace_order(choices, n, again);
+        for (int j = 0; j < n; j++) {
+            assert(out[j] >= 0 && out[j] < n && !seen[out[j]] && again[j] == out[j]);
+            seen[out[j]] = true;
+        }
+    }
+    assert(google_rank("com.google.android.gm") == 1);
+    assert(google_rank("com.google.android.apps.maps") == 7);
+    assert(google_rank("com.google.android.dialer") == -1);
+    assert(calculate(3, 4, '+') == 7 && calculate(6, 2, '/') == 3 && isnan(calculate(3, 0, '/')));
+}
+static void glass_tiles(void) {
+    enum { w = 193, h = 85 };
+    uint32_t *src = malloc(w * h * 4), *dst = malloc(w * h * 4);
+    assert(src && dst);
+    for (int i = 0; i < w * h; i++)
+        src[i] = 0xff000000u | (i * 6765049u & 0xffffffu);
+    int style[19] = {2, 72, 58, 50, 25, 46, 13, 40, 46, 12, 43, 36, 30, 45, 50, 0, 63, 0, 0};
+    assert(!paint_lens(src, dst, w, h, 60, 25, .2, 1, style));
+    assert(paint_lens(src, dst, w, h, 5, 25, .2, 1, style));
+    assert(memcmp(src, dst, w * h * 4));
+    memcpy(dst, src, w * h * 4);
+    assert(panel_blur(dst, w, h));
+    for (int y = 0; y < h; y += 7)
+        for (int x = 0; x < w; x += 6)
+            for (unsigned shift = 0; shift < 24; shift += 8) {
+                int sum = 0;
+                for (int dy = -30; dy <= 30; dy++) {
+                    int sy = y + dy < 0 ? 0 : y + dy >= h ? h - 1 : y + dy;
+                    int line = 0;
+                    for (int dx = -30; dx <= 30; dx++) {
+                        int sx = x + dx < 0 ? 0 : x + dx >= w ? w - 1 : x + dx;
+                        line += ((src[sy * w + sx] >> shift) & 255) * (31 - abs(dx));
+                    }
+                    sum += line / 961 * (31 - abs(dy));
+                }
+                assert((int)((dst[y * w + x] >> shift) & 255) == sum / 961);
+            }
+    assert(panel_blur(dst, 1, 1));
+    free(src);
+    free(dst);
+}
+static void panels(void) {
+    glass_tiles();
+    int S = 23;
+    assert(panel_pick(0, -1050, S, 1, 1, 0, 0) == PANEL_NONE);
+    assert(panel_pick(-22, 22, S, 1, 1, 0, 0) == PANEL_NONE);
+    assert(panel_pick(-23, 23, S, 1, 1, 0, 0) == PANEL_LIBRARY);
+    assert(panel_pick(23, 23, S, 1, 1, 0, 0) == PANEL_SEARCH);
+    assert(panel_pick(23, 22, S, 1, 1, 0, 0) == PANEL_ZERO);
+    assert(panel_pick(-910, 0, S, 1, 0, 0, 0) == PANEL_NONE);
+    assert(panel_pick(910, 0, S, 0, 1, 0, 0) == PANEL_NONE);
+    assert(panel_pick(0, 350, S, 0, 0, 0, 0) == PANEL_SEARCH);
+    assert(panel_pick(0, -350, S, 0, 0, PANEL_SEARCH, 1) == PANEL_SEARCH);
+    assert(panel_pick(0, 350, S, 0, 0, PANEL_SEARCH, 1) == PANEL_NONE);
+    assert(panel_pick(900, 0, S, 0, 1, PANEL_LIBRARY, 1) == PANEL_LIBRARY);
+    assert(panel_span(PANEL_LIBRARY, 1080, 2340, 54, 251) == 1026);
+    assert(panel_span(PANEL_ZERO, 1080, 2340, 54, 251) == 1042);
+    float height = panel_span(PANEL_SEARCH, 1080, 2340, 54, 251);
+    assert(height == 468);
+    struct panel_motion drag = {.kind = PANEL_SEARCH, .span = height, .slop = S};
+    assert(panel_move(&drag, 0, S + 234, 999999) == .5f);
+    assert(!panel_end(&drag).open && panel_end(&drag).duration == 300);
+    panel_move(&drag, 0, S + 235, 1000099);
+    assert(panel_end(&drag).open && panel_end(&drag).duration == 298);
+    drag.velocity = -1;
+    assert(panel_end(&drag).open);
+    drag.velocity = -1.01f;
+    assert(!panel_end(&drag).open);
+    drag.position = .25f;
+    drag.velocity = 1.1f;
+    struct panel_release r = panel_end(&drag);
+    assert(r.open && !r.fast && r.duration == 450 && fabsf(r.projected - (.25f + 17.6f / 468)) < .00001f);
+    drag.velocity = 10.1f;
+    assert(panel_end(&drag).fast);
+    struct panel_motion back = {.kind = PANEL_LIBRARY, .span = 1000, .origin = 1, .slop = -23};
+    assert(panel_move(&back, 523, 0, 9999999) == .5f);
+    assert(panel_end(&back).open && panel_end(&back).duration == 300);
+    panel_move(&back, 522, 0, 10000000);
+    panel_move(&back, 500, 0, 10000010);
+    assert(fabsf(back.velocity - (1 + 10.f / 25.915494f * 1.2f)) < 1e-5f);
+    assert(panel_end(&back).open);
+
+    // A closing timeline truncates elapsed time from the open end.
+    struct panel_motion close = {.kind = PANEL_ZERO, .origin = 1, .span = 1000, .slop = -23};
+    assert(panel_move(&close, -523.25f, 0, 1000000) == .5f);
+    assert(!panel_end(&close).open);
+    // Samples below slop contribute to a short fling. Lift adds no sample.
+    struct panel_motion quick = {.kind = PANEL_SEARCH, .span = height, .slop = S};
+    assert(panel_move(&quick, 0, 13, 1000000) == 0);
+    panel_move(&quick, 0, 33, 1000010);
+    assert(quick.velocity == 2 && panel_end(&quick).open);
+    // Re-grab at 70 percent and fling back before crossing halfway.
+    struct panel_motion reverse = {.kind = PANEL_LIBRARY, .span = 1000};
+    assert(panel_move(&reverse, -700, 0, 0) == .7f);
+    panel_move(&reverse, -700, 0, 1000000);
+    panel_move(&reverse, -660, 0, 1000010);
+    r = panel_end(&reverse);
+    assert(!r.open && r.duration == 396 && fabsf(r.projected - .596f) < 1e-6f);
+    reverse.position = 1;
+    reverse.velocity = -.5f;
+    r = panel_end(&reverse);
+    assert(r.open && !r.duration && r.projected == 1);
+}
+static void interruptions(struct home s) {
+    struct command c[MAX_COMMANDS];
+    // t1c.k rejects only the out-of-bounds sample, and Workspace.i
+    // recalculates the angle on each move until the pager captures.
+    input(&s, DOWN, 810, 1300, 0);
+    input(&s, MOVE, 790, 1180, 10000000);
+    input(&s, MOVE, -540, -1, 20000000);
+    assert(home_edges(&s) == 1);
+    input(&s, MOVE, 480, 1180, 30000000);
+    assert(home_edges(&s) == -1 && s.raw == 0);
+    input(&s, MOVE, 200, 1180, 40000000);
+    assert(s.raw == 280);
+    input(&s, UP, 200, 1180, 50000000);
+    assert(s.goal == 1 && s.duration == 750);
+    render(&s, c, 720000000);
+    assert(s.page == 1 && s.duration == 750);
+    render(&s, c, 800000000);
+    assert(s.page == 1 && !s.duration);
+
+    s.effect = 3;
+    input(&s, PAGE, 1, 0, 900000000);
+    render(&s, c, 1700000000);
+    assert(s.page == 2);
+    input(&s, DOWN, 860, 1300, 1800000000);
+    input(&s, MOVE, 760, 1300, 1810000000);
+    input(&s, MOVE, 260, 1300, 1820000000);
+    input(&s, UP, 260, 1300, 1830000000);
+    assert(s.duration == 270 && s.raw == 2660);
+    int n = render(&s, c, 1850000000);
+    for (int i = 0; i < n; i++)
+        assert(c[i].kind != PAGE_START);
+    int raw = s.raw;
+    assert(raw > 2160 + 100);
+    input(&s, DOWN, 400, 1300, 1850000000);
+    input(&s, MOVE, 410, 1300, 1860000000);
+    assert(s.raw == raw - 10 && s.page == page_pixel(raw - 10, 1080, 3) / 1080.f);
+    input(&s, CANCEL, 0, 0, 1870000000);
+    assert(s.duration == 270 && s.goal == 2);
+}
+static void actions(void) {
+    panels();
+    struct home s = {0};
+    struct command c[MAX_COMMANDS];
+    struct grid g = grid_make(1080, 2340, 450 / 160.f, 111, 42, 4, true, 100);
+    home_resize(&s, g, 54, false);
+    assert(s.pages == 3);
+    interruptions(s);
+    assert(!page_capture(45, 0, 45) && page_capture(46, 0, 45));
+    assert(!page_capture(110, 110, 45) && page_capture(200, 200, 45));
+    assert(!page_capture(300, 600, 45));
+    assert(page_pixel(-500, 1000, 2) == -61 && page_pixel(2000, 1000, 2) == 1070);
+    assert(page_release(1, 3, 1000, 1400, -400, 400, 0, 2, 32, false).target == 1);
+    assert(page_release(1, 3, 1000, 1400, -401, 401, 0, 2, 32, false).target == 2);
+    assert(page_release(1, 3, 1000, 1032, -32, 32, -4000, 2, 32, false).target == 1);
+    assert(page_release(1, 3, 1000, 1032, -32, 33, -1000, 2, 32, false).target == 1);
+    assert(page_release(1, 3, 1000, 1032, -32, 33, -1001, 2, 32, false).target == 2);
+    assert(page_release(1, 3, 1000, 1330, -330, 800, 2000, 2, 32, false).target == 0);
+    assert(page_release(1, 3, 1000, 1331, -331, 800, 2000, 2, 32, false).target == 1);
+    assert(page_release(1, 3, 1000, 1500, -500, 500, -5000, 2, 32, false).ms == 400);
+    assert(page_release(1, 3, 1000, 1500, -500, 500, -5000, 2, 32, true).ms == 250);
+    assert(page_release(0, 3, 1000, -160, 160, 160, 0, 2, 32, false).ms == 270);
+    for (int offset = 540; offset <= 648; offset += 108) {
+        struct home cancel = s;
+        input(&cancel, DOWN, 1010, 1300, 1);
+        input(&cancel, MOVE, 900, 1300, 100000001);
+        input(&cancel, MOVE, 900 - offset, 1300, 200000001);
+        input(&cancel, CANCEL, 0, 0, 240000001);
+        assert(cancel.duration == 750 && cancel.goal == (offset > 540));
+    }
+    struct home preview = s;
+    input(&preview, DOWN, 164, 810, 1);
+    assert(input(&preview, LONG_PRESS, 164, 810, 300000001) == EDIT);
+    assert(home_edges(&preview) == -1);
+    input(&preview, MOVE, 184, 810, 330000001);
+    input(&preview, MOVE, 164, 810, 345000001);
+    assert(preview.travel == 40);
+    assert(input(&preview, UP, 164, 810, 350000001) == CONTEXT);
+    input(&preview, DOWN, 164, 810, 400000001);
+    input(&preview, LONG_PRESS, 164, 810, 700000001);
+    input(&preview, MOVE, 177, 810, 1700000002);
+    assert(input(&preview, CANCEL, 177, 810, 1800000002) == NONE);
+    assert(home_edges(&preview) == 1);
+    struct home edge = s;
+    input(&edge, DOWN, 164, 810, 0);
+    input(&edge, LONG_PRESS, 164, 810, 600000000);
+    input(&edge, MOVE, 1060, 810, 700000000);
+    assert(wait_ms(&edge, 701000000) == 499);
+    render(&edge, c, 1199999999);
+    assert(edge.goal == 0);
+    render(&edge, c, 1200000000);
+    assert(edge.goal == 1);
+    render(&edge, c, 1575000000);
+    assert(fabsf(edge.page - 1046 / 1080.f) < .001f);
+    for (int effect = 1; effect <= 5; effect++) {
+        struct home check = s;
+        check.effect = effect;
+        check.page = .5f;
+        check.step = 100;
+        int n = render(&check, c, 100);
+        int starts = 0, ends = 0;
+        for (int j = 0; j < n; j++) {
+            if (c[j].kind == PAGE_START) {
+                starts++;
+                assert(c[j].flags == effect);
+                if (effect == 2)
+                    assert(fabsf(c[j].h) == 10);
+                if (effect == 3)
+                    assert(fabsf(c[j].h) == 20);
+                if (effect == 4)
+                    assert(c[j].w == .75f && c[j].alpha == .75f);
+                if (effect == 5)
+                    assert(c[j].alpha == .5f);
+            }
+            if (c[j].kind == PAGE_END)
+                ends++;
+            if (c[j].kind == DOCK)
+                assert(starts == ends);
+        }
+        assert(starts == (effect == 1 ? 0 : 2) && starts == ends);
+        check.reduced = true;
+        n = render(&check, c, 100);
+        for (int j = 0; j < n; j++)
+            assert(c[j].kind != PAGE_START);
+    }
+    struct home probe = {0};
+    home_resize(&probe, g, 10, false);
+    input(&probe, DOWN, 120, 330, 100);
+    assert(input(&probe, LONG_PRESS, 120, 330, 600000100) == WIDGET_MENU && probe.src == 0);
+    input(&probe, DOWN, 955, 160, 700000000);
+    input(&probe, MOVE, 955, 461, 800000000);
+    assert(input(&probe, UP, 955, 600, 900000000) == NONE);
+    input(&probe, DOWN, 160, 791, 1000000000);
+    assert(input(&probe, LONG_PRESS, 160, 791, 1600000000) == EDIT);
+    input(&probe, MOVE, 920, 1560, 1700000000);
+    assert(input(&probe, UP, 920, 1560, 1850000000) == APPEND);
+    assert(hit(&s, 164, 818) == 4 && hit(&s, 415, 810) == 5);
+    assert(hit(&s, 450, 500) == OPEN_CLOCK && hit(&s, 801, 550) == OPEN_MONTH);
+    int64_t start = 2000000000;
+    for (int i = 0; i < 2; i++) {
+        input(&s, DOWN, 164, 810, start);
+        assert(input(&s, LONG_PRESS, 164, 810, start + 520000000) == EDIT);
+        int x = i ? 415 : 522;
+        input(&s, MOVE, x, 810, start + 550000000);
+        assert(!animating(&s));
+        assert(input(&s, UP, x, 810, start + 660000000) == (i ? MERGE : SWAP));
+        assert(s.src == 4 && s.dst == 5);
+        start += 2000000000;
+    }
+    for (int i = 0; i < 3; i++) {
+        input(&s, DOWN, 164, 810, start);
+        assert(input(&s, LONG_PRESS, 164, 810, start + 520000000) == EDIT);
+        input(&s, MOVE, 773, 810, start + 550000000);
+        assert(wait_ms(&s, start + 550000000) == 650);
+        assert(wait_ms(&s, start + 1199999999) == 1);
+        render(&s, c, start + 1200000000);
+        assert(wait_ms(&s, start + 1200000000) == 0);
+        if (i == 0)
+            assert(input(&s, UP, 773, 810, start + 1200000000) == REORDER && s.src == 4 && s.dst == 6);
+        if (i == 1)
+            assert(input(&s, CANCEL, 773, 810, start + 1200000000) == NONE);
+        if (i == 2) {
+            input(&s, MOVE, 665, 810, start + 1200000000);
+            assert(wait_ms(&s, start + 1200000000) == 0);
+            assert(input(&s, UP, 665, 810, start + 1250000000) == MERGE);
+        }
+        start += 2000000000;
+    }
+    input(&s, DOWN, 800, 1250, start);
+    input(&s, MOVE, 346, 1250, start + 160000000);
+    input(&s, UP, 200, 1250, start + 220000000);
+    assert(s.goal == 1 && animating(&s));
+    for (int i = 0; i < 120; i++)
+        render(&s, c, start + 220000000 + 8333333 * i);
+    assert(!animating(&s) && s.page == 1);
+    input(&s, DOWN, 360, 1150, start + 1400000000);
+    input(&s, MOVE, 360, 600, start + 1490000000);
+    assert(input(&s, UP, 360, 580, start + 1500000000) == NONE);
+    home_resize(&s, g, 1200, true);
+    input(&s, HOME, 0, 0, start + 1510000000);
+    assert(s.page == 0);
+    input(&s, PAGE, 1, 0, start + 1520000000);
+    assert(s.page == 1 && !animating(&s));
+    home_resize(&s, g, 0, false);
+    assert(s.pages == 1 && s.page == 0);
+}
+static int compare(const void *a, const void *b) {
+    int64_t x = *(const int64_t *)a, y = *(const int64_t *)b;
+    return (x > y) - (x < y);
+}
+static void measure(void) {
+    struct home s = {0};
+    struct command c[MAX_COMMANDS];
+    struct grid g = grid_make(1080, 2340, 2.8125f, 111, 42, 4, true, 100);
+    home_resize(&s, g, 10000, false);
+    enum { samples = 10000 };
+    int64_t timings[samples], now = ns();
+    for (int i = 0; i < samples; i++) {
+        if (i % 100 == 0)
+            input(&s, PAGE, i % 200 ? 1 : -1, 0, now);
+        int64_t mark = ns();
+        int n = render(&s, c, now);
+        timings[i] = ns() - mark;
+        assert(n < MAX_COMMANDS - 1);
+        now += 8333333;
+    }
+    qsort(timings, samples, sizeof(*timings), compare);
+    printf("C scene only, 10000 apps, p50 %lld ns p99 %lld ns\n", (long long)timings[5000],
+           (long long)timings[9900]);
+    int w = 747, h = 1619;
+    g = grid_make(w, h, 1.95, 77, 29, 4, true, 100);
+    uint32_t *bg = calloc(w * h, 4), *fg = calloc(w * h, 4), *second = calloc(w * h, 4);
+    assert(bg && fg && second);
+    now = ns();
+    paint_art(bg, w, h, 4);
+    double wallpaper = (ns() - now) * 1e-6;
+    int p[] = {2, 72, 58, 50, 25, 46, 13, 40, 46, 12, 43, 36, 30, 45, 50, 0, 63, 0, 0};
+    now = ns();
+    assert(paint_glass(&g, bg, fg, p, true));
+    printf("Host %dx%d wallpaper %.2f ms, one CPU glass bake %.2f ms\n", w, h, wallpaper,
+           (ns() - now) * 1e-6);
+    assert(memcmp(bg, fg, w * h * 4));
+    uint32_t *parallel = malloc(w * h * 4);
+    assert(parallel);
+    now = ns();
+    assert(paint_scene(&g, parallel, second, 4, p));
+    printf("Combined wallpaper and glass %.2f ms\n", (ns() - now) * 1e-6);
+    assert(!memcmp(parallel, bg, w * h * 4) && !memcmp(second, fg, w * h * 4));
+    for (int theme = 0; theme < 4; theme++) {
+        struct grid test = grid_make(451, 655, 1.4, 0, 0, 4, false, 100);
+        paint_art(second, 451, 655, theme);
+        int off[19] = {0};
+        assert(!paint_scene(&test, parallel, NULL, theme, off));
+        assert(!memcmp(second, parallel, 451 * 655 * 4));
+    }
+    free(parallel);
+    assert(paint_glass(&g, bg, second, p, true) && !memcmp(fg, second, w * h * 4));
+    for (int i = 3; i <= 6; i++) {
+        p[0] = i;
+        assert(paint_glass(&g, bg, second, p, true) && memcmp(fg, second, w * h * 4));
+    }
+    p[0] = 0;
+    assert(!paint_glass(&g, bg, second, p, true));
+    free(bg);
+    free(fg);
+    free(second);
+}
+int main(void) {
+    icon_bounds();
+    layouts();
+    placement();
+    actions();
+    measure();
+    puts("Icon fitting, first-run placement, layout, gestures, paging, glass and cache tests passed.");
+    return 0;
+}

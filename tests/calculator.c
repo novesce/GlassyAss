@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "calculator.h"
+#include <assert.h>
+#include <float.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static void sequence(struct calculator *c, const char *keys, const char *expected) {
+    for (const char *p = keys; *p; ++p)
+        assert(calculator_press(c, *p));
+    if (strcmp(c->display, expected)) {
+        fprintf(stderr, "Keys %s gave %s, expected %s\n", keys, c->display, expected);
+        assert(0);
+    }
+}
+
+static void entry(void) {
+    struct calculator c;
+    calculator_reset(&c);
+    sequence(&c, "", "0");
+    sequence(&c, "00ZZ", "0");
+    sequence(&c, "..Z7.", "0.007");
+    sequence(&c, "=", "0.007");
+    sequence(&c, ".6", "0.6");
+    sequence(&c, "C~", "0");
+    sequence(&c, "12.00~4", "-124");
+    sequence(&c, "~", "124");
+    sequence(&c, "C123456789012345", "123456789012");
+    sequence(&c, ".7", "123456789012.");
+    sequence(&c, "C12345678901Z8", "1234567890100");
+    sequence(&c, "C100~23.", "-1E+2");
+    sequence(&c, "=7", "7");
+}
+
+static void arithmetic(void) {
+    struct calculator a, b;
+    calculator_reset(&a);
+    calculator_reset(&b);
+    sequence(&a, "9+", "9");
+    sequence(&b, "1/3*", "0.333333333333");
+    sequence(&a, "-*4==", "36");
+    sequence(&b, "3=", "1"); // The chained total was not rounded to the display.
+    sequence(&a, "8+2*3=", "3E+1");
+    sequence(&a, "7+=", "7");
+    sequence(&a, "9+~=", "9");
+    sequence(&a, "1-7=", "-6");
+    sequence(&a, "C.1+.2=", "0.3");
+    sequence(&a, "55+2C=", "0");
+    sequence(&a, "25%", "0.25");
+    sequence(&a, "C200+10%", "2E+1");
+    sequence(&a, "=", "2.2E+2");
+    sequence(&a, "200-10%=", "1.8E+2");
+    sequence(&a, "200*10%=", "2E+1");
+    sequence(&a, "200/10%=", "2E+3");
+}
+
+static void formatting(void) {
+    struct calculator c;
+    calculator_reset(&c);
+    sequence(&c, "120=", "1.2E+2");
+    sequence(&c, "1/1000000=", "0.000001");
+    sequence(&c, "1/10000000=", "1E-7");
+    sequence(&c, "2/3=", "0.666666666667");
+    sequence(&c, "1/300=", "0.003333333");
+    sequence(&c, "1/3=~", "-0.3333333");
+    sequence(&c, "899999999997/2=", "449999999999"); // HALF_UP at an even digit.
+    sequence(&c, "999999999999/2=", "5E+11");
+    sequence(&c, "999999999999*999999999999=", "1.000000E+24");
+    sequence(&c, "246913578025*5=", "1.234568E+12");
+    sequence(&c, "1/7=~", "-0.1428571");
+}
+
+static void errors(void) {
+    struct calculator c;
+    calculator_reset(&c);
+    sequence(&c, "1/0=", "Error");
+    assert(!c.entering && !c.operation && c.total == 0);
+    sequence(&c, ".5+2=", "2.5");
+    sequence(&c, "0/0+", "Error");
+    sequence(&c, "7=", "7");
+    sequence(&c, "5/0=C", "0");
+    sequence(&c, "1*2", "2");
+    c.total = DBL_MAX;
+    sequence(&c, "=", "Error");
+    sequence(&c, "1*2", "2");
+    c.total = DBL_TRUE_MIN;
+    sequence(&c, "=", "9.9E-324"); // Smallest subnormal doubled.
+    sequence(&c, "/100=", "0");
+}
+
+static void malformed(void) {
+    struct calculator c;
+    calculator_reset(&c);
+    sequence(&c, "12+4", "4");
+    struct calculator saved;
+    memcpy(&saved, &c, sizeof c);
+    assert(!calculator_press(NULL, '0'));
+    assert(!calculator_press(&c, 0));
+    assert(!calculator_press(&c, INT_MAX));
+    assert(!calculator_press(&c, INT_MIN));
+    assert(!calculator_press(&c, '1' + 256));
+    assert(!calculator_press(&c, ' '));
+    assert(!memcmp(&c, &saved, sizeof c));
+    memset(c.display, '9', sizeof c.display);
+    assert(!calculator_press(&c, '.'));
+    memcpy(c.display, "NaN", 4);
+    assert(!calculator_press(&c, '+'));
+    memcpy(c.display, "1E+999", 7);
+    assert(!calculator_press(&c, '='));
+    memcpy(c.display, "2e!", 4);
+    assert(!calculator_press(&c, '='));
+    sequence(&c, "C1", "1");
+    c.operation = '!';
+    assert(!calculator_press(&c, '='));
+    c.operation = '+';
+    c.total = NAN;
+    assert(!calculator_press(&c, '1'));
+    sequence(&c, "C", "0");
+}
+
+int main(void) {
+    entry();
+    arithmetic();
+    formatting();
+    errors();
+    malformed();
+    return 0;
+}

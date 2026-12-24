@@ -1,0 +1,597 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package org.glassyass.launcher;
+import static org.glassyass.launcher.Home.Item;
+
+import android.content.*;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.UserManager;
+import android.text.*;
+import android.view.*;
+import android.view.inputmethod.EditorInfo;
+import android.widget.*;
+import java.text.Collator;
+import java.util.*;
+import java.util.function.Consumer;
+import org.json.*;
+
+final class Catalog {
+    private final Home h;
+    Catalog(Home home) {
+        h = home;
+    }
+    private LinearLayout page(String title, String button, Runnable action) {
+        LinearLayout box = h.column(), rows = h.column();
+        h.header(box, title, button, action);
+        ScrollView scroll = new ScrollView(h);
+        scroll.addView(rows);
+        box.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        h.sheet(box, true, null);
+        return rows;
+    }
+    void confirm(String title, String description, String yes, Runnable action) {
+        LinearLayout box = h.column();
+        TextView header = h.title(title, 18);
+        header.setGravity(Gravity.CENTER);
+        box.addView(header, -1, -2);
+        TextView text = h.title(description, 14);
+        text.setGravity(Gravity.CENTER);
+        text.setPadding(h.dp(6), h.dp(8), h.dp(6), h.dp(18));
+        box.addView(text, -1, -2);
+        LinearLayout buttons = new LinearLayout(h);
+        buttons.addView(h.button("Cancel", h::close), new LinearLayout.LayoutParams(0, -2, 1));
+        buttons.addView(h.button(yes, () -> {
+            h.close();
+            action.run();
+        }), new LinearLayout.LayoutParams(0, -2, 1));
+        box.addView(buttons, -1, -2);
+        h.sheet(box, false, null);
+        GradientDrawable material = GlassPane.wallpaper(h, box, 0xc8242429, h.dp(36), .2f);
+        material.setStroke(Math.max(1, h.dp(.5f)), 0x50ffffff);
+        box.setBackground(material);
+    }
+    private void edit(String heading, String initial, Runnable reset, Consumer<String> save) {
+        LinearLayout box = h.column();
+        h.header(box, heading, reset == null ? null : "Reset", reset);
+        EditText text = h.field(heading);
+        text.setFilters(new InputFilter[] {new InputFilter.LengthFilter(30)});
+        text.setText(initial);
+        text.selectAll();
+        text.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        box.addView(text);
+        Runnable apply = () -> {
+            String name = text.getText().toString().trim();
+            if (name.isEmpty()) {
+                text.setError("Enter a name");
+                return;
+            }
+            save.accept(name);
+        };
+        text.setOnEditorActionListener((v, id, event) -> {
+            apply.run();
+            return true;
+        });
+        h.row(box, "Save", apply);
+        h.sheet(box, false, text);
+    }
+    void renameApp(Item item) {
+        String key = "name." + item.key;
+        edit("Change app name", item.name,
+            ()
+                -> {
+                h.prefs.edit().remove(key).apply();
+                h.close();
+                h.scan();
+            },
+            name -> {
+                h.prefs.edit().putInt(key, idFor(name)).apply();
+                h.close();
+                h.scan();
+            });
+    }
+    private boolean removable(String pkg) {
+        if (pkg.equals(h.getPackageName()))
+            return false;
+        UserManager users = h.getSystemService(UserManager.class);
+        if (users == null || users.hasUserRestriction(UserManager.DISALLOW_UNINSTALL_APPS)
+            || users.hasUserRestriction(UserManager.DISALLOW_APPS_CONTROL))
+            return false;
+        try {
+            int flags = h.getPackageManager().getApplicationInfo(pkg, 0).flags;
+            return (flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0;
+        } catch (PackageManager.NameNotFoundException ex) {
+            return false;
+        }
+    }
+    void removeFromHome(Item item) {
+        if (item.folder()) {
+            removeFolder(item);
+            return;
+        }
+        String pkg = item.component.getPackageName();
+        LinearLayout box = h.column();
+        TextView title = h.title("Remove “" + item.name + "”?", 18);
+        title.setGravity(Gravity.CENTER);
+        box.addView(title, -1, -2);
+        TextView text = h.title("Removing from Home keeps the app in App Library.", 14);
+        text.setGravity(Gravity.CENTER);
+        text.setPadding(h.dp(6), h.dp(8), h.dp(6), h.dp(16));
+        box.addView(text, -1, -2);
+        if (removable(pkg)) {
+            TextView uninstall = h.button("Uninstall", () -> {
+                h.close();
+                if (h.homeSlot(item) < 0 || !removable(pkg))
+                    return;
+                // Only Android may confirm an uninstall. Leave the workspace
+                // unchanged until PackageManager broadcasts a real removal.
+                Runnable request =
+                    () -> h.safe(new Intent(Intent.ACTION_DELETE, Uri.fromParts("package", pkg, null)));
+                if (h.guard.requires(item))
+                    h.guard.authenticate(request);
+                else
+                    request.run();
+            });
+            uninstall.setTextColor(0xffff837c);
+            box.addView(uninstall, -1, -2);
+            box.addView(new Space(h), -1, h.dp(6));
+        }
+        box.addView(h.button("Remove from Home Screen", () -> {
+            h.close();
+            if (h.homeSlot(item) < 0)
+                return;
+            h.hidden.add(item.key);
+            h.arrange();
+        }), -1, -2);
+        box.addView(new Space(h), -1, h.dp(6));
+        box.addView(h.button("Cancel", () -> {
+            h.close();
+            h.edit(true);
+        }), -1, -2);
+        h.sheet(box, false, null);
+        GradientDrawable plate = GlassPane.wallpaper(h, box, 0xd1212126, h.dp(36), .2f);
+        plate.setStroke(Math.max(1, h.dp(.5f)), 0x50ffffff);
+        box.setBackground(plate);
+    }
+    void removeFolder(Item folder) {
+        confirm("Remove " + folder.name + "?", "All apps in the folder will remain in App Library.", "Remove",
+            () -> {
+                if (!h.items.contains(folder))
+                    return;
+                for (Item app : folder.members) h.hidden.add(app.key);
+                h.close();
+                h.arrange();
+            });
+    }
+    void editFolder(Item folder) {
+        LinkedHashSet<Item> selected = new LinkedHashSet<>(folder.members);
+        LinearLayout rows = page("Folder contents", "Save", () -> {
+            int index = h.items.indexOf(folder);
+            if (index < 0)
+                return;
+            if (selected.size() < 2) {
+                Toast.makeText(h, "Keep two apps or choose Ungroup apps.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            ArrayList<Item> removed = new ArrayList<>(folder.members);
+            removed.removeAll(selected);
+            // Only loose apps outside the dock are offered for addition.
+            h.items.removeAll(selected);
+            folder.members.clear();
+            folder.members.addAll(selected);
+            h.items.addAll(
+                Math.max(h.items.indexOf(folder) + 1, Math.min(h.items.size(), h.surface.dockCount)),
+                removed);
+            h.save();
+            h.close();
+            FolderPages.show(h, folder);
+        });
+        ArrayList<Item> candidates = new ArrayList<>(folder.members);
+        for (int i = h.surface.dockCount; i < h.items.size(); i++) {
+            Item item = h.items.get(i);
+            if (!item.folder())
+                candidates.add(item);
+        }
+        rows.addView(h.title("Select apps from Home. Unchecked apps return to Home.", 14));
+        for (Item item : candidates) {
+            CheckBox b = new CheckBox(h);
+            b.setText(item.name);
+            b.setTypeface(h.art.font);
+            b.setTextColor(Home.INK);
+            b.setMinHeight(h.dp(48));
+            b.setChecked(selected.contains(item));
+            b.setOnCheckedChangeListener((v, on) -> {
+                if (on)
+                    selected.add(item);
+                else
+                    selected.remove(item);
+            });
+            rows.addView(b);
+        }
+    }
+    private void protect(Runnable r) {
+        if (h.prefs.getBoolean("secureHidden", false))
+            h.guard.authenticate(r);
+        else
+            r.run();
+    }
+    void hide(Item item) {
+        confirm("Hide " + item.name + "?",
+            "Remove it from Home, App Library and search. Other launchers and Android settings can still "
+                + "show it.",
+            "Hide", () -> {
+                h.concealed.add(item.key);
+                h.hidden.add(item.key);
+                h.prefs.edit()
+                    .putStringSet("concealed", new HashSet<>(h.concealed))
+                    .putString("history", historyExcept(item.key).toString())
+                    .remove("opened." + item.key)
+                    .remove("usage." + item.key)
+                    .apply();
+                h.close();
+                h.arrange();
+            });
+    }
+    void privatePanel() {
+        protect(this::hiddenList);
+    }
+    private void hiddenList() {
+        LinearLayout rows = page("Hidden apps", null, null);
+        boolean secure = h.prefs.getBoolean("secureHidden", false);
+        h.row(rows, secure ? "Turn off device unlock" : "Require device unlock",
+            () -> h.guard.authenticate(() -> {
+                h.prefs.edit().putBoolean("secureHidden", !secure).apply();
+                hiddenList();
+            }));
+        TextView info =
+            h.title("Restoring an app returns it to App Library. This setting only affects GlassyAss.", 14);
+        info.setPadding(0, h.dp(14), 0, h.dp(12));
+        rows.addView(info);
+        int count = 0;
+        for (Item item : h.apps)
+            if (!h.visible(item)) {
+                count++;
+                h.row(rows, item.name + "    ·    Unhide", () -> {
+                    h.concealed.remove(item.key);
+                    h.hidden.add(item.key);
+                    h.prefs.edit().putStringSet("concealed", new HashSet<>(h.concealed)).apply();
+                    h.arrange();
+                    hiddenList();
+                });
+            }
+        if (count == 0)
+            rows.addView(h.title("No hidden apps", 16));
+    }
+    private final ArrayList<Item> discovery = new ArrayList<>();
+    // Retain category identity when labels change or Android changes locale.
+    // A separate namespace keeps pre-upgrade string values readable.
+    private static final int CUSTOM = 100, OTHER = -1, TOOLS = -2, MINI = -3;
+    private final LinkedHashMap<Integer, String> labels = new LinkedHashMap<>();
+    void scanned(List<Item> unsorted) {
+        discovery.clear();
+        discovery.addAll(unsorted);
+        labels.clear();
+        labels.put(TOOLS, "Utilities");
+        labels.put(OTHER, "Other");
+        labels.put(MINI, "Mini Apps");
+        for (int i = 0; i <= 8; i++) {
+            CharSequence title = ApplicationInfo.getCategoryTitle(h, i);
+            if (title != null)
+                labels.put(i, title.toString());
+        }
+        // Restore saved creation order. Old versions only persisted a set.
+        TreeSet<String> legacy = new TreeSet<>(h.prefs.getStringSet("groups", Collections.emptySet()));
+        TreeMap<Integer, String> saved = new TreeMap<>();
+        Map<String, ?> values = h.prefs.getAll();
+        for (Map.Entry<String, ?> e : values.entrySet())
+            if (e.getKey().startsWith("groupName.") && e.getValue() instanceof String)
+                try {
+                    int id = Integer.parseInt(e.getKey().substring(10));
+                    if (id >= CUSTOM)
+                        saved.put(id, (String)e.getValue());
+                } catch (NumberFormatException ignored) { }
+        labels.putAll(saved);
+        legacy.removeAll(saved.values());
+        SharedPreferences.Editor editor = h.prefs.edit();
+        for (String name : legacy)
+            addCustom(editor, name);
+        editor.remove("groups");
+        for (Map.Entry<String, ?> e : values.entrySet())
+            if (e.getKey().startsWith("category.") && e.getValue() instanceof String) {
+                String name = (String)e.getValue();
+                int id = labels.containsValue(name) ? idFor(name) : addCustom(editor, name);
+                editor.putInt(e.getKey(), id);
+            }
+        editor.apply();
+    }
+    private int addCustom(SharedPreferences.Editor editor, String name) {
+        int id = Math.max(CUSTOM, Collections.max(labels.keySet()) + 1);
+        labels.put(id, name);
+        editor.putString("groupName." + id, name);
+        return id;
+    }
+    private int idFor(String name) {
+        for (Map.Entry<Integer, String> entry : labels.entrySet())
+            if (entry.getValue().equals(name))
+                return entry.getKey();
+        return OTHER;
+    }
+    String category(Item app) {
+        int automatic = app.category;
+        if (internal(app)) {
+            String type = app.component.getClassName();
+            automatic = type.equals("Library") || type.equals("GamePicks") ? MINI : TOOLS;
+        }
+        return labels.getOrDefault(h.prefs.getInt(groupKey(app), automatic), "Other");
+    }
+    ArrayList<String> groups() {
+        LinkedHashSet<String> names = new LinkedHashSet<>();
+        for (Map.Entry<Integer, String> e : labels.entrySet())
+            if (e.getKey() >= CUSTOM)
+                names.add(e.getValue());
+        for (Item app : discovery)
+            if (h.visible(app))
+                names.add(category(app));
+        return new ArrayList<>(names);
+    }
+    private boolean internal(Item item) {
+        return h.getPackageName().equals(item.component.getPackageName());
+    }
+    private String groupKey(Item app) {
+        return "category." + (internal(app) ? app.key : app.component.getPackageName());
+    }
+    private void changeGroup(String old, String name) {
+        if (name != null && !name.equals(old)) {
+            ArrayList<String> reserved = groups();
+            reserved.addAll(labels.values());
+            Collections.addAll(
+                reserved, "All", "Other", "Mini Apps", "Hidden", "Recently Added", "Suggestions");
+            for (String existing : reserved)
+                if (existing.equalsIgnoreCase(name)) {
+                    Toast.makeText(h, "Choose a different category name", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+        }
+        SharedPreferences.Editor editor = h.prefs.edit();
+        if (old == null)
+            addCustom(editor, name);
+        else {
+            int id = idFor(old);
+            if (id < CUSTOM)
+                return;
+            if (name == null) {
+                labels.remove(id);
+                editor.remove("groupName." + id);
+                for (Map.Entry<String, ?> e : h.prefs.getAll().entrySet())
+                    if (e.getKey().startsWith("category.") && Integer.valueOf(id).equals(e.getValue()))
+                        editor.remove(e.getKey());
+            } else {
+                labels.put(id, name);
+                editor.putString("groupName." + id, name);
+            }
+        }
+        editor.apply();
+        manage();
+    }
+    void manage() {
+        LinearLayout rows =
+            page("App Library", "New", () -> edit("New category", "", null, v -> changeGroup(null, v)));
+        h.row(rows, "Hidden apps", this::privatePanel);
+        h.row(rows, "Search settings", this::searchOptions);
+        rows.addView(h.title("Categories", 18));
+        for (String name : groups()) {
+            int count = 0;
+            for (Item item : h.apps)
+                if (h.visible(item) && category(item).equals(name))
+                    count++;
+            h.row(rows, name + "    ·    " + count, () -> {
+                LinearLayout box = page(name, "Add apps", () -> members(name));
+                if (idFor(name) >= CUSTOM) {
+                    h.row(box, "Rename category",
+                        () -> edit("Rename category", name, null, v -> changeGroup(name, v)));
+                    h.row(box, "Delete category",
+                        ()
+                            -> confirm("Delete " + name + "?", "Apps return to automatic categories.",
+                                "Delete", () -> changeGroup(name, null)));
+                }
+                for (Item app : h.apps)
+                    if (h.visible(app) && category(app).equals(name))
+                        h.row(box, app.name, () -> assign(app));
+            });
+        }
+        h.row(rows, "All apps", () -> h.library(false, null));
+    }
+    private void members(String name) {
+        HashSet<String> add = new HashSet<>();
+        LinearLayout rows = page("Add to " + name, "Save", () -> {
+            SharedPreferences.Editor ed = h.prefs.edit();
+            for (String key : add) ed.putInt(key, idFor(name));
+            ed.apply();
+            manage();
+        });
+        HashSet<String> offered = new HashSet<>();
+        for (Item item : h.apps)
+            if (h.visible(item) && !category(item).equals(name) && offered.add(groupKey(item))) {
+                CheckBox b = new CheckBox(h);
+                b.setText(item.name);
+                b.setTextColor(Home.INK);
+                b.setTypeface(h.art.font);
+                b.setMinHeight(h.dp(48));
+                b.setOnCheckedChangeListener((v, on) -> {
+                    if (on)
+                        add.add(groupKey(item));
+                    else
+                        add.remove(groupKey(item));
+                });
+                rows.addView(b);
+            }
+    }
+    void assign(Item app) {
+        String key = groupKey(app);
+        LinearLayout box = page(app.name, null, null);
+        h.row(box, "Automatic", () -> {
+            h.prefs.edit().remove(key).apply();
+            h.library(false, null);
+        });
+        LinkedHashSet<String> names = new LinkedHashSet<>(groups());
+        names.addAll(labels.values());
+        for (String name : names)
+            h.row(box, name + (category(app).equals(name) ? "    ✓" : ""), () -> {
+                h.prefs.edit().putString(key, name).apply();
+                h.library(false, null);
+            });
+    }
+
+    void opened(Item item) {
+        int count = h.prefs.getInt("usage." + item.key, 0);
+        h.prefs.edit()
+            .putLong("opened." + item.key, System.currentTimeMillis())
+            .putInt("usage." + item.key, Math.min(count + 1, 1000000))
+            .apply();
+    }
+    private static native int[] rank(int count, String labels, int[] ends, String query,
+        long[] opened, int[] uses, long now);
+
+    // A search overlay lives until the next launch or catalog refresh. Snapshot
+    // the visible, locale-ordered items and usage once, not on every keystroke.
+    final class SearchIndex {
+        private final ArrayList<Item> items = visibleApps();
+        private final long[] opened;
+        private final int[] uses;
+        private String labels;
+        private int[] ends;
+
+        SearchIndex() {
+            if (!h.prefs.getBoolean("suggest", true)) {
+                opened = null;
+                uses = null;
+                return;
+            }
+            opened = new long[items.size()];
+            uses = new int[items.size()];
+            for (int i = 0; i < items.size(); i++) {
+                String key = items.get(i).key;
+                opened[i] = h.prefs.getLong("opened." + key, 0);
+                uses[i] = h.prefs.getInt("usage." + key, 0);
+            }
+        }
+
+        void find(String folded, ArrayList<Item> results) {
+            results.clear();
+            if (items.isEmpty())
+                return;
+            // Home.fold already handled Unicode normalization and case. Preserve
+            // UTF-16 offsets, including embedded NULs and supplementary letters.
+            if (!folded.isEmpty() && labels == null) {
+                StringBuilder text = new StringBuilder();
+                ends = new int[items.size()];
+                for (int i = 0; i < items.size(); i++) {
+                    text.append(items.get(i).filter);
+                    ends[i] = text.length();
+                }
+                labels = text.toString();
+            }
+            boolean suggest = opened != null && h.prefs.getBoolean("suggest", true);
+            int[] order = rank(items.size(), labels, ends, folded, suggest ? opened : null,
+                suggest ? uses : null, System.currentTimeMillis());
+            for (int index : order) {
+                Item item = items.get(index);
+                if (h.visible(item))
+                    results.add(item);
+            }
+        }
+    }
+
+    private ArrayList<Item> visibleApps() {
+        ArrayList<Item> list = new ArrayList<>();
+        for (Item it : h.apps)
+            if (h.visible(it))
+                list.add(it);
+        return list;
+    }
+    ArrayList<Item> available(boolean suggest) {
+        if (suggest) {
+            ArrayList<Item> results = new ArrayList<>();
+            new SearchIndex().find("", results);
+            return results;
+        }
+        ArrayList<Item> list = visibleApps();
+        // Keep non-letter titles in the final # section. Resolve equal labels
+        // by component so that previews and the list agree after a rescan.
+        Collator collator = Collator.getInstance();
+        list.sort(Comparator
+                .comparing((Item it) -> it.name.isEmpty() || !Character.isLetter(it.name.codePointAt(0)))
+                .thenComparing(it -> it.name, collator)
+                .thenComparing(it -> it.component));
+        return list;
+    }
+    void searchOptions() {
+        LinearLayout rows = page("Search settings", null, null);
+        h.toggle(rows, "Suggest apps", "suggest", h.prefs.getBoolean("suggest", true));
+        h.toggle(rows, "Recent results", "recents", h.prefs.getBoolean("recents", true));
+        h.row(rows, "Clear recent results", () -> {
+            h.prefs.edit().remove("history").apply();
+            searchOptions();
+        });
+        TextView note =
+            h.title("Only apps opened from search are remembered here. Search text stays private.", 14);
+        note.setPadding(0, h.dp(12), 0, 0);
+        rows.addView(note);
+    }
+    private JSONArray historyExcept(String key) {
+        JSONArray keep = new JSONArray();
+        try {
+            JSONArray history = new JSONArray(h.prefs.getString("history", "[]"));
+            for (int i = 0; i < history.length() && i < 6; i++) {
+                String old = history.optString(i);
+                if (!old.isEmpty() && !old.equals(key))
+                    keep.put(old);
+            }
+        } catch (JSONException ignored) {
+        }
+        return keep;
+    }
+    void remember(Item item) {
+        // Library taps and IME submissions reach here before device authentication.
+        if (!h.prefs.getBoolean("recents", true) || !h.visible(item) || h.guard.requires(item))
+            return;
+        JSONArray history = historyExcept(item.key);
+        JSONArray list = new JSONArray().put(item.key);
+        for (int i = 0; i < Math.min(5, history.length()); i++) list.put(history.optString(i));
+        h.prefs.edit().putString("history", list.toString()).apply();
+    }
+    void recent(LinearLayout box, EditText field) {
+        if (!h.prefs.getBoolean("recents", true))
+            return;
+        HorizontalScrollView tray = new HorizontalScrollView(h);
+        LinearLayout row = new LinearLayout(h);
+        tray.setHorizontalScrollBarEnabled(false);
+        tray.addView(row);
+        JSONArray keys = historyExcept("");
+        for (int i = 0; i < keys.length(); i++) {
+            for (Item item : h.apps)
+                if (item.key.equals(keys.optString(i)) && h.visible(item) && !h.guard.requires(item)) {
+                    TextView chip = h.button(item.name, () -> {
+                        remember(item);
+                        h.close();
+                        h.launch(item);
+                    });
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                    lp.setMarginEnd(h.dp(6));
+                    row.addView(chip, lp);
+                    break;
+                }
+        }
+        if (row.getChildCount() == 0)
+            return;
+        box.addView(tray);
+        field.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int i, int n, int m) {}
+            public void onTextChanged(CharSequence s, int i, int n, int m) {
+                tray.setVisibility(s.length() == 0 ? View.VISIBLE : View.GONE);
+            }
+            public void afterTextChanged(Editable s) {}
+        });
+    }
+}

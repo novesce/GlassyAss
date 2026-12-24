@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Android on CachyOS
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.commits.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: commits
+        run: python3 .github/ci/revisions.py
+
+  apk:
+    needs: plan
+    name: Android ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      BUILD_TOOLS: 35.0.1
+      PLATFORM: android-36
+      NDK: 29.0.14206865
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare the runner Android SDK
+        run: |
+          set -euo pipefail
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$manager" --sdk_root="$ANDROID_HOME" --install \
+            "platforms;$PLATFORM" "build-tools;$BUILD_TOOLS" "ndk;$NDK" </dev/null
+          test -s "$ANDROID_HOME/platforms/$PLATFORM/android.jar"
+          for tool in aapt2 d8 apksigner zipalign; do
+            test -x "$ANDROID_HOME/build-tools/$BUILD_TOOLS/$tool"
+          done
+          llvm="$ANDROID_HOME/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for tool in aarch64-linux-android26-clang x86_64-linux-android26-clang llvm-strip; do
+            test -x "$llvm/$tool"
+          done
+
+      - name: Prepare the generic x86-64 CachyOS image
+        run: |
+          set -euo pipefail
+          # No source tree or runner credentials in the Docker build context.
+          docker build --pull --tag glassyass-ci - <<'DOCKERFILE'
+          FROM docker.io/cachyos/cachyos:latest
+          RUN pacman -Syu --needed --noconfirm base-devel clang compiler-rt jdk17-openjdk python zlib tar
+          ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk
+          ENV PATH="$JAVA_HOME/bin:$PATH" LANG=C.UTF-8
+          RUN clang --version && javac -version && python3 --version
+          DOCKERFILE
+
+      - name: Test and build each revision offline
+        id: compile
+        env:
+          REVISIONS: ${{ matrix.revisions }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for sha in $REVISIONS; do
+            [[ $sha =~ ^[0-9a-f]{40}$ ]]
+            echo "::group::Test and build $sha"
+            out=$(mktemp -d "$RUNNER_TEMP/android.XXXXXXXX")
+            # Each commit gets a fresh tree, build directory and debug key.
+            # Only the SDK and a new output directory are visible to the build.
+            if git archive --format=tar "$sha" | docker run --rm -i \
+              --network none --cap-drop ALL --security-opt no-new-privileges \
+              --user "$(id -u):$(id -g)" --workdir /tmp --env HOME=/tmp/home \
+              --mount "type=bind,src=$ANDROID_HOME,dst=/sdk,readonly" \
+              --mount "type=bind,src=$out,dst=/export" \
+              --env ANDROID_HOME=/sdk --env ANDROID_SDK_ROOT=/sdk \
+              --env "ANDROID_JAR=/sdk/platforms/$PLATFORM/android.jar" \
+              --env "ANDROID_BUILD_TOOLS=/sdk/build-tools/$BUILD_TOOLS" \
+              --env "ANDROID_NDK_HOME=/sdk/ndk/$NDK" \
+              glassyass-ci bash -euo pipefail -c '
+                unset GLASSYASS_ICON_APK GLASSYASS_SETTINGS_ART
+                mkdir -p "$HOME" /tmp/source
+                cd /tmp/source
+                tar -xf -
+                status=0
+                bash test.sh || status=1
+                bash test.sh --sanitize || status=1
+                bash build.sh || status=1
+                (( status == 0 )) || exit 1
+                install -m 0644 build/GlassyAss.apk /export/GlassyAss.apk
+              ' && [[ -f "$out/GlassyAss.apk" && -s "$out/GlassyAss.apk" && ! -L "$out/GlassyAss.apk" ]]; then
+              dest="$RUNNER_TEMP/public-apks/$sha"
+              mkdir -p "$dest"
+              install -m 0644 "$out/GlassyAss.apk" "$dest/GlassyAss.apk"
+              (cd "$dest" && sha256sum GlassyAss.apk > GlassyAss.apk.sha256)
+              echo "produced=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::Android checks failed for $sha"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+      - name: Upload standard APK and checksum only
+        if: ${{ !cancelled() && steps.compile.outputs.produced == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: GlassyAss-${{ matrix.name }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/public-apks/*/GlassyAss.apk
+            ${{ runner.temp }}/public-apks/*/GlassyAss.apk.sha256

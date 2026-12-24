@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "indicator.h"
+#include "panels.h"
+#include <stdbool.h>
+#include <stdint.h>
+enum { MAX_COMMANDS = 192 };
+enum { ICON = 1, DOCK, CLOCK, MONTH, SEARCH, DOT, DROP, PAGE_START, PAGE_END, GRID_RUN };
+enum {
+    NONE = -1,
+    OPEN_CLOCK = -2,
+    OPEN_MONTH = -3,
+    OPEN_SEARCH = -4,
+    OPEN_LIBRARY = -5,
+    SETTINGS = -6,
+    CONTEXT = -7,
+    SWAP = -8,
+    MERGE = -9,
+    EDIT = -10,
+    APPEND = -11,
+    WIDGET_MENU = -12,
+    EXIT_EDIT = -13,
+    REORDER = -15
+};
+enum { DOWN, MOVE, UP, CANCEL, LONG_PRESS, HOME, PAGE, LOCATE, START_EDIT, END_EDIT };
+struct rect {
+    float x, y, w, h;
+};
+struct command {
+    float kind, slot, x, y, w, h, alpha, flags;
+};
+enum { LEFT_WIDGET = 1, RIGHT_WIDGET = 2, BOTH_WIDGETS = 3 };
+struct grid {
+    float width, height, top, bottom, scale, cell_w, cell_h, side, icon, label, dock_icon;
+    int cols, rows, first, capacity, dock_count;
+    bool vertical;
+    struct rect dock, search, clock, month;
+    unsigned widgets;
+};
+struct home {
+    struct grid g;
+    int effect;
+    int count, pages, goal, press, over, mode, edge, src, dst;
+    float page, x0, y0, x, y, base, grabx, graby;
+    int64_t step, on_edge, hover;
+    bool reduced, tablet, moved, reorder;
+    int slop, velocity, raw, origin, duration;
+    bool editing, haptic, dot_animation, indicator_down;
+    int dot_delay, touch_slop;
+    struct indicator indicator;
+    struct panel_motion panel;
+    int panel_inset;
+    float travel, last_x, residue;
+    const unsigned char *folders;
+};
+struct library_grid {
+    int cols, side, gap, span, icon, mini;
+};
+struct library_grid library_grid(int available, int icon, float scale);
+float library_pull(float ratio);
+float library_return(float seconds);
+struct release {
+    int target, ms;
+};
+struct release page_release(int start, int pages, int width, int raw, float dx, float travel, int velocity,
+                            float density, int slop, bool tablet);
+int page_pixel(int raw, int width, int pages);
+bool page_capture(float dx, float dy, int slop);
+struct display {
+    int top, bottom, left, right, columns, pill_width;
+    bool tablet, folded_out, rtl, fixed_labels, hide_labels;
+};
+void grid_widgets(struct grid *g, unsigned mask);
+struct grid grid_profile(int w, int h, float density, struct display screen, bool widgets, int percent);
+struct grid grid_make(float w, float h, float scale, float top, float bottom, int columns, bool widgets,
+                      int percent);
+void home_resize(struct home *, struct grid, int, bool);
+int input(struct home *, int, float, float, int64_t);
+int render(struct home *, struct command *, int64_t);
+int hit(struct home *, float, float);
+int home_edges(const struct home *);
+bool animating(const struct home *);
+void paint_art(uint32_t *pixels, int width, int height, int palette);
+bool paint_scene(const struct grid *, uint32_t *, uint32_t *, int, const int *);
+bool paint_lens(const uint32_t *bg, uint32_t *dst, int w, int h, int pad, float radius, float depth,
+                float density, const int *settings);
+bool panel_blur(uint32_t *pixels, int w, int h);
+bool paint_glass(const struct grid *, const uint32_t *, uint32_t *, const int *options, bool widgets);
+
+int wait_ms(const struct home *, int64_t);
+int workspace_slot(int kind, int columns, int dock);
+void workspace_order(const int *codes, int count, int *out);
+int google_rank(const char *name);
+double calculate(double x, double y, int op);
+
+struct icon_fit {
+    int left, top, right, bottom;
+    bool fill;
+};
+struct icon_fit icon_fit(const uint8_t *rgba, int stride, int size);
