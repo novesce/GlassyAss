@@ -72,7 +72,7 @@ jobs:
           if /lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v4 (supported'; then
             image=cachyos-v4
             host=v4
-            if grep -qw sse4a /proc/cpuinfo && grep -qw avx512vbmi2 /proc/cpuinfo; then
+            if grep -qw sse4a /proc/cpuinfo && grep -Eqw 'avx512_?vbmi2' /proc/cpuinfo; then
               host=znver4
             fi
           fi
