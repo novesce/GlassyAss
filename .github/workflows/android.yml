@@ -55,40 +55,45 @@ jobs:
           for tool in aapt2 d8 apksigner zipalign; do
             test -x "$ANDROID_HOME/build-tools/$BUILD_TOOLS/$tool"
           done
-          llvm="$ANDROID_HOME/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          for tool in aarch64-linux-android26-clang x86_64-linux-android26-clang llvm-strip; do
-            test -x "$llvm/$tool"
+          sysroot="$ANDROID_HOME/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          test -f "$sysroot/usr/include/jni.h"
+          for target in aarch64 x86_64; do
+            test -f "$sysroot/usr/lib/$target-linux-android/26/libc.so"
           done
 
       - name: Build the CachyOS toolchain for the runner CPU
         run: |
           set -euo pipefail
-          # Hosted runner CPUs vary. Probe exposed instructions, including OS
-          # support, before executing a single v4 program.
+          # x86-64-v4 alone is insufficient. The Zen 4 packages can use
+          # AMD SSE4a instructions (e.g. INSERTQ) even on the compiler path.
           host=portable
           image=cachyos
           grep -m1 'model name' /proc/cpuinfo
           if /lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v4 (supported'; then
-            host=znver4
             image=cachyos-v4
-          else
-            echo "::warning::No AVX-512 on this runner. Using portable CachyOS with Zen 4 host tuning."
+            host=v4
+            if grep -qw sse4a /proc/cpuinfo && grep -qw avx512vbmi2 /proc/cpuinfo; then
+              host=znver4
+            fi
+          fi
+          if [[ $host != znver4 ]]; then
+            echo "::warning::Runner lacks Zen 4 instructions. Using $image with Zen 4 tuning in GCC host tests."
           fi
           echo "CachyOS host profile $host" >> "$GITHUB_STEP_SUMMARY"
           docker build --pull --build-arg "IMAGE=$image" --build-arg "HOST=$host" --tag glassyass-ci - <<'DOCKERFILE'
-          ARG IMAGE
+          ARG IMAGE=cachyos
           FROM docker.io/cachyos/${IMAGE}:latest
           ARG HOST
           RUN if [ "$HOST" = znver4 ]; then \
                 sed -i '/^\[cachyos.*-v4\]$/s/-v4\]/-znver4]/' /etc/pacman.conf && \
                 test "$(grep -c -- '-znver4\]' /etc/pacman.conf)" = 3 || exit 1; \
               fi
-          RUN pacman -Syu --noconfirm base-devel clang compiler-rt jdk17-openjdk python tar && \
-              pacman -Sl | grep -E '^[^ ]+ clang ' && pacman -Q clang
+          RUN pacman -Syu --noconfirm base-devel gcc aarch64-linux-gnu-gcc aarch64-linux-gnu-binutils jdk17-openjdk python tar && \
+              pacman -Sl | grep -E '^[^ ]+ (aarch64-linux-gnu-)?gcc ' && pacman -Q gcc aarch64-linux-gnu-gcc
           ENV GLASSYASS_HOST_TUNE=znver4
           ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk
           ENV PATH="$JAVA_HOME/bin:$PATH" LANG=C.UTF-8
-          RUN clang --version && javac -version && python3 --version
+          RUN gcc --version && aarch64-linux-gnu-gcc --version && javac -version && python3 --version
           DOCKERFILE
 
       - name: Test and build each revision offline
@@ -170,6 +175,13 @@ jobs:
           BUILD_RESULT: ${{ needs.apk.result }}
         run: |
           set -euo pipefail
+          if [[ "$BUILD_RESULT" != success ]]; then
+            count=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts" --jq .total_count)
+            if [[ "$count" == 0 ]]; then
+              echo "::warning::No passing APKs to publish"
+              exit 0
+            fi
+          fi
           gh run download "$GITHUB_RUN_ID" --pattern 'GlassyAss-*' --dir artifacts
           mapfile -t revisions < <(jq -r '.include[].revisions | split(" ")[]' <<< "$PLAN")
           (( ${#revisions[@]} > 0 ))
@@ -197,7 +209,7 @@ jobs:
             url="$GITHUB_SERVER_URL/$GH_REPO"
             gh release create "$tag" --target "$sha" --latest="$latest" \
               --title "GlassyAss · ${sha:0:12}" \
-              --notes "Standard APK for arm64-v8a and x86_64. [Source]($url/commit/$sha) · [CachyOS build]($url/actions/runs/$GITHUB_RUN_ID). This test build uses a temporary signature. In-place upgrades across CI builds are unavailable." \
+              --notes "Standard APK with GCC-built native libraries for arm64-v8a and x86_64. [Source]($url/commit/$sha) · [CachyOS build]($url/actions/runs/$GITHUB_RUN_ID). This test build uses a temporary signature. In-place upgrades across CI builds are unavailable." \
               "$dir/GlassyAss.apk" "$dir/GlassyAss.apk.sha256"
             echo "[Download ${sha:0:12}]($url/releases/download/$tag/GlassyAss.apk)" >> "$GITHUB_STEP_SUMMARY"
           done

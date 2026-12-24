@@ -12,7 +12,7 @@ sources=(native/{home,art,launcher_glass,mobile,glass/software_glass}.c tools/be
 for path in reference fused; do
     extra=()
     if [[ $path == reference ]]; then extra=(-DGLASS_BENCH_REFERENCE); fi
-    "${CC:-clang}" "${flags[@]}" "${extra[@]}" "${sources[@]}" -pthread -lm -o "$tmp/$path"
+    "${CC:-gcc}" "${flags[@]}" "${extra[@]}" "${sources[@]}" -pthread -lm -o "$tmp/$path"
 done
 for path in reference fused; do
     echo "$path"

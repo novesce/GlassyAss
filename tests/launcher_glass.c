@@ -18,7 +18,7 @@ static void optics(void) {
                 (i >= 40 && i <= 80 && j >= 35 && j <= 75))
                 assert(dst[j*w+i] == src[j*w+i]);
     double t = .5 / 20.2;
-    int shift = lround(50.5 * (1 - sqrt(t * (2 - t))));
+    unsigned shift = (unsigned)lround(50.5 * (1 - sqrt(t * (2 - t))));
     assert((dst[center - 50] & 255) == 10 + shift);
     assert((dst[center + 50] & 255) == 110 - shift);
     assert(((dst[center - w * 50] >> 8) & 255) == 5 + shift);

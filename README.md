@@ -141,7 +141,7 @@ Drawing a view precedes display presentation. Restore the log level with
 Run `./test.sh` first. Use `build/test-blur --bench` for scalar versus packed
 blur timing and `tools/bench-glass.sh` to compare CPU time, Linux minor page
 faults and output hashes for cached and fused glass. The desktop-only CUDA
-checks require Clang, nvcc and a compatible GPU. They use synthetic inputs.
+checks require GCC, nvcc and a compatible GPU. They use synthetic inputs.
 
 ```sh
 tools/bench-icons.sh
@@ -163,9 +163,10 @@ preserve the published files.
 
 The [CachyOS container](https://github.com/CachyOS/docker) uses the
 [Zen 4 repositories](https://wiki.cachyos.org/features/optimized_repos/)
-on runners with x86-64-v4 support. On other CPUs the workflow logs the
-fallback and uses portable CachyOS with Zen 4 scheduling in the host
-test compiler. Android libraries target arm64-v8a and x86_64 in both cases.
+on compatible runners. The check includes AMD SSE4a because an Intel
+runner can support x86-64-v4 and still lack instructions used by Zen 4
+packages. Other hosts use CachyOS v4 or portable CachyOS. In every case
+GCC tunes host tests for Zen 4. The APK targets Android CPUs independently.
 
 CI generates a temporary debug key per build. Android requires matching
 signatures for in-place upgrades. Build locally with a consistent key if you
@@ -173,8 +174,17 @@ plan to update the app while keeping your layout.
 
 ## Build and tests
 
-Use a Linux x86-64 host, JDK 17 or newer, Python 3.11+, Clang, Android SDK
+Use a Linux x86-64 host, JDK 17 or newer, Python 3.11+, Android SDK
 platform 36, Android Build Tools 35.0.1 or compatible and Android NDK r29.
+Install GCC and GNU binutils for x86-64 and AArch64. On CachyOS the
+packages are `gcc`, `binutils`, `aarch64-linux-gnu-gcc` and
+`aarch64-linux-gnu-binutils`. GCC 16 builds all launcher C code with
+link-time optimization. GNU binutils link and strip the two libraries.
+The NDK supplies Android headers, API 26 system library stubs and startup
+objects. Its prebuilt startup objects retain Google's compiler metadata.
+The build checks both libraries for matching JNI exports, Android runtime
+dependencies and 16 KiB load segment alignment before signing.
+
 Set `ANDROID_SDK_ROOT` and `ANDROID_NDK_HOME` to the local SDK and NDK.
 `ANDROID_JAR` and `ANDROID_BUILD_TOOLS` can override the platform jar and
 build-tools directory. No Gradle daemon or network fetch is needed.

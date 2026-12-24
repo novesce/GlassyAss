@@ -29,6 +29,26 @@ void area_free(struct area *a) {
         munmap(a->base, a->len);
     *a = (struct area){0};
 }
+// A worker exists only for a wallpaper bake. Both halves finish before the
+// next pyramid level can sample the previous one. No spinning or affinity.
+struct worker {
+    pthread_mutex_t m;
+    pthread_cond_t c;
+    pthread_t id;
+    raster_fn *task;
+    void *ctx;
+    int mid, rows;
+    bool stop, ready;
+};
+
+// Keep both resources in one POSIX thread key. Android 8 and 9 cannot
+// load shared libraries using native ELF thread-local storage.
+struct optics {
+    struct area cached;
+    struct worker job;
+};
+static void finish(struct worker *job);
+
 // Reuse one bounded mapping across adjacent glass passes on the optics
 // worker. Return it to Linux on memory pressure, while hidden or at thread
 // exit. Live allocations never alias, including nested renders.
@@ -37,21 +57,34 @@ static pthread_once_t scratch_once = PTHREAD_ONCE_INIT;
 static pthread_key_t scratch_key;
 static bool scratch_ready;
 static void discard(void *value) {
-    area_free(value);
+    struct optics *o = value;
+    finish(&o->job);
+    area_free(&o->cached);
     free(value);
 }
 static void scratch_init(void) {
     scratch_ready = !pthread_key_create(&scratch_key, discard);
 }
-static struct area *spare(void) {
+static struct optics *optics(bool create) {
     pthread_once(&scratch_once, scratch_init);
-    return scratch_ready ? pthread_getspecific(scratch_key) : NULL;
+    if (!scratch_ready)
+        return NULL;
+    struct optics *o = pthread_getspecific(scratch_key);
+    if (!o && create) {
+        o = calloc(1, sizeof *o);
+        if (o && pthread_setspecific(scratch_key, o)) {
+            free(o);
+            return NULL;
+        }
+    }
+    return o;
 }
 struct area scratch_new(size_t bytes) {
     if (!bytes)
         return (struct area){0};
     if (bytes <= MAX_SPARE) {
-        struct area *a = spare();
+        struct optics *o = optics(false);
+        struct area *a = o ? &o->cached : NULL;
         if (a && a->len >= bytes) {
             struct area result = *a;
             *a = (struct area){0};
@@ -65,14 +98,8 @@ void scratch_free(struct area *a) {
         area_free(a);
         return;
     }
-    struct area *park = spare();
-    if (!park && scratch_ready) {
-        park = calloc(1, sizeof *park);
-        if (park && pthread_setspecific(scratch_key, park)) {
-            free(park);
-            park = NULL;
-        }
-    }
+    struct optics *o = optics(true);
+    struct area *park = o ? &o->cached : NULL;
     if (park && a->len > park->len) {
         area_free(park);
         *park = *a;
@@ -82,23 +109,11 @@ void scratch_free(struct area *a) {
         area_free(a);
 }
 void scratch_trim(void) {
-    struct area *park = spare();
-    if (park)
-        area_free(park);
+    struct optics *o = optics(false);
+    if (o)
+        area_free(&o->cached);
 }
 
-// A worker exists only for a wallpaper bake. Both halves finish before the
-// next pyramid level can sample the previous one. No spinning or affinity.
-struct worker {
-    pthread_mutex_t m;
-    pthread_cond_t c;
-    pthread_t id;
-    raster_fn *task;
-    void *ctx;
-    int mid, rows;
-    bool stop, ready;
-};
-static _Thread_local struct worker job;
 static void *work(void *arg) {
     struct worker *w = arg;
     pthread_mutex_lock(&w->m);
@@ -122,45 +137,56 @@ void start_tiles(void) {
     cpu_set_t allowed;
     int cpus = sched_getaffinity(0, sizeof allowed, &allowed) == 0 ? CPU_COUNT(&allowed)
                                                                    : (int)sysconf(_SC_NPROCESSORS_ONLN);
-    if (job.ready || cpus < 3)
+    struct optics *o = cpus >= 3 ? optics(true) : NULL;
+    if (!o || o->job.ready)
         return;
-    job = (struct worker){0};
-    pthread_mutex_init(&job.m, NULL);
-    pthread_cond_init(&job.c, NULL);
-    if (!pthread_create(&job.id, NULL, work, &job)) {
-        job.ready = true;
+    struct worker *job = &o->job;
+    *job = (struct worker){0};
+    if (pthread_mutex_init(&job->m, NULL))
         return;
+    if (!pthread_cond_init(&job->c, NULL)) {
+        if (!pthread_create(&job->id, NULL, work, job)) {
+            job->ready = true;
+            return;
+        }
+        pthread_cond_destroy(&job->c);
     }
-    pthread_cond_destroy(&job.c);
-    pthread_mutex_destroy(&job.m);
+    pthread_mutex_destroy(&job->m);
 }
 void raster_compute(raster_fn *f, void *ctx, int rows, size_t bytes) {
-    if (!job.ready || rows < 6 || bytes * rows < 196608) {
+    struct optics *o = rows >= 6 && bytes * rows >= 196608 ? optics(false) : NULL;
+    if (!o || !o->job.ready) {
         f(ctx, 0, rows);
         return;
     }
-    pthread_mutex_lock(&job.m);
-    job.ctx = ctx;
-    job.mid = rows / 2;
-    job.rows = rows;
-    job.task = f;
-    pthread_cond_signal(&job.c);
-    pthread_mutex_unlock(&job.m);
+    struct worker *job = &o->job;
+    pthread_mutex_lock(&job->m);
+    job->ctx = ctx;
+    job->mid = rows / 2;
+    job->rows = rows;
+    job->task = f;
+    pthread_cond_signal(&job->c);
+    pthread_mutex_unlock(&job->m);
     f(ctx, 0, rows / 2);
-    pthread_mutex_lock(&job.m);
-    while (job.task)
-        pthread_cond_wait(&job.c, &job.m);
-    pthread_mutex_unlock(&job.m);
+    pthread_mutex_lock(&job->m);
+    while (job->task)
+        pthread_cond_wait(&job->c, &job->m);
+    pthread_mutex_unlock(&job->m);
+}
+static void finish(struct worker *job) {
+    if (!job->ready)
+        return;
+    pthread_mutex_lock(&job->m);
+    job->stop = true;
+    pthread_cond_signal(&job->c);
+    pthread_mutex_unlock(&job->m);
+    pthread_join(job->id, NULL);
+    pthread_cond_destroy(&job->c);
+    pthread_mutex_destroy(&job->m);
+    job->ready = false;
 }
 void stop_tiles(void) {
-    if (!job.ready)
-        return;
-    pthread_mutex_lock(&job.m);
-    job.stop = true;
-    pthread_cond_signal(&job.c);
-    pthread_mutex_unlock(&job.m);
-    pthread_join(job.id, NULL);
-    pthread_cond_destroy(&job.c);
-    pthread_mutex_destroy(&job.m);
-    job.ready = false;
+    struct optics *o = optics(false);
+    if (o)
+        finish(&o->job);
 }

@@ -197,6 +197,28 @@ static void rendezvous(void) {
     assert(rc == 0 || rc == PTHREAD_BARRIER_SERIAL_THREAD);
 }
 
+static void count_rows(void *ctx, int begin, int end) {
+    unsigned *rows = ctx;
+    for (int i = begin; i < end; i++)
+        rows[i]++;
+}
+
+// Multiple owners can trim, restart and exit while another owner is baking.
+// The same coverage is required if the cpuset only allows serial rendering.
+static void tiles(unsigned id) {
+    unsigned rows[63] = {0};
+    for (unsigned cycle = 0; cycle < 3; cycle++) {
+        start_tiles();
+        raster_compute(count_rows, rows, 63, 4096);
+        scratch_trim();
+        raster_compute(count_rows, rows, 63, 4096);
+        for (int i = 0; i < 63; i++)
+            assert(rows[i] == (cycle + 1) * 2);
+        if (cycle != 2 || id % 2 == 0)
+            stop_tiles(); // Other threads exercise the key destructor.
+    }
+}
+
 static void *worker(void *arg) {
     unsigned id = *(unsigned *)arg;
     rendezvous(); // Race the first initialization of the thread-local cache.
@@ -235,6 +257,9 @@ static void *worker(void *arg) {
         check(a[1 - first], first ? tag : (uint8_t)~tag);
         release(&a[1 - first]);
     }
+    tiles(id);
+    struct area last = acquire(4096);
+    release(&last);
     // Exercise normal exit both with and without a parked allocation.
     if (id % 2)
         scratch_trim();

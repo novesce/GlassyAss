@@ -7,7 +7,7 @@ mkdir -p build
 tmp=$(mktemp -d "$PWD/build/bench-refraction.XXXXXXXX")
 trap 'find "$tmp" -depth -delete' EXIT
 export TMPDIR="$tmp" CUDA_CACHE_PATH="$tmp/cuda-cache"
-cc=${CC:-clang}
+cc=${CC:-gcc}
 nvcc=${NVCC:-/opt/cuda/bin/nvcc}
 if [[ ! -x $nvcc ]] && [[ -z ${NVCC:-} ]]; then nvcc=nvcc; fi
 # Match IEEE single-precision operations across CPU and GPU.

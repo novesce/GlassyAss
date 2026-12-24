@@ -8,23 +8,49 @@ tools=${ANDROID_BUILD_TOOLS:-$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -
 jar=${ANDROID_JAR:-"$sdk/platforms/android-36/android.jar"}
 if [[ ! -f "$jar" ]]; then jar="$cache/android-36/android.jar"; fi
 ndk=${ANDROID_NDK_HOME:-"$cache/android-ndk-r29"}
-llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+sysroot="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
 out=build
 mkdir -p "$out"/{classes,dex,gen,lib/{arm64-v8a,x86_64}}
-for tool in "$jar" "$tools/aapt2" "$llvm/aarch64-linux-android26-clang"; do
+for tool in "$jar" "$tools/aapt2" "$sysroot/usr/include/jni.h"; do
   [[ -f "$tool" ]] || { echo "Missing $tool. See README.md."; exit 1; }
 done
+# GCC provides only its intrinsic headers and compiler. Never search the
+# Linux target's libc, CRT or runtime libraries when linking against Bionic.
+api=26
+if ! command -v aarch64-linux-gnu-gcc >/dev/null && [[ -x "$HOME/.cache/glassyass/cross/usr/bin/aarch64-linux-gnu-gcc" ]]; then
+  export PATH="$PATH:$HOME/.cache/glassyass/cross/usr/bin"
+fi
+sources=(native/{home,panels,indicator,icon,workspace,mobile,art,launcher_glass,bridge,glass/software_glass}.c
+         native/{widgets,calculator,calculator_jni,folder,folder_jni,search,search_jni,icon_cache,icon_cache_jni,scene_cache,scene_cache_jni}.c)
 for abi in arm64-v8a x86_64; do
-  arch=aarch64
-  if [[ $abi = x86_64 ]]; then arch=x86_64; fi
-  "$llvm/${arch}-linux-android26-clang" -std=c11 -O3 -flto=thin -D_GNU_SOURCE -fvisibility=hidden \
+  if [[ $abi == arm64-v8a ]]; then
+    arch=aarch64
+    prefix=aarch64-linux-gnu-
+    # Android reserves x18. Avoid runtime dispatch helpers from Linux libgcc.
+    cpu=(-march=armv8-a -ffixed-x18 -mno-outline-atomics)
+  else
+    arch=x86_64
+    prefix=
+    cpu=(-march=x86-64 -mtune=generic -mstack-protector-guard=global)
+  fi
+  cc="${prefix}gcc"
+  target="$arch-linux-android"
+  lib="$sysroot/usr/lib/$target/$api"
+  so="$out/lib/$abi/libglassyass.so"
+  command -v "$cc" >/dev/null || { echo "Missing $cc. See README.md."; exit 1; }
+  echo "$abi Android API $api using $cc $("$cc" -dumpfullversion)"
+  "$cc" "${cpu[@]}" -std=c11 -O3 -flto=auto -ffp-contract=off -fPIC -shared \
+    --sysroot="$sysroot" -nostdinc -nostdlib -isystem "$("$cc" -print-file-name=include)" \
+    -isystem "$sysroot/usr/include/$target" -isystem "$sysroot/usr/include" \
+    -D__ANDROID__=1 -D__ANDROID_API__="$api" -D__ANDROID_MIN_SDK_VERSION__="$api" \
+    -include tools/android-gcc.h -D_GNU_SOURCE -fvisibility=hidden \
     -fstack-protector-strong -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter \
-    -Werror=implicit-function-declaration -fPIC -shared native/{home,panels,indicator,icon,workspace,mobile,art,launcher_glass,bridge,glass/software_glass}.c \
-    native/{widgets,calculator,calculator_jni,folder,folder_jni,search,search_jni,icon_cache,icon_cache_jni,scene_cache,scene_cache_jni}.c \
-    -Wl,-soname,libglassyass.so,--gc-sections,-z,relro,-z,now,-z,max-page-size=16384,--no-undefined \
-    -ljnigraphics -lm -o "$out/lib/$abi/libglassyass.so"
-  "$llvm/llvm-strip" --strip-unneeded "$out/lib/$abi/libglassyass.so"
+    -Werror=implicit-function-declaration "$lib/crtbegin_so.o" "${sources[@]}" \
+    -Wl,-soname,libglassyass.so,--gc-sections,-z,relro,-z,now,-z,noexecstack,-z,max-page-size=16384,--no-undefined,--hash-style=both \
+    "$lib/libjnigraphics.so" "$lib/libm.so" "$lib/libc.so" "$lib/crtend_so.o" -o "$so"
+  "${prefix}strip" --strip-unneeded "$so"
 done
+python3 tests/check_native.py "$out/lib"
 # Prevent a previous application ID or extra DEX from leaking into a rebuild.
 find "$out/gen" -type f -name 'R.java' -delete
 find "$out/dex" -type f -name 'classes*.dex' -delete
