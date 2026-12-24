@@ -2,7 +2,6 @@
 package org.glassyass.launcher;
 
 import android.animation.ValueAnimator;
-import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
@@ -20,6 +19,41 @@ final class SettingsPreview extends FrameLayout {
     private int[] profile;
     private int length;
     private static native int grid(int[] layout, float density, float[] rects);
+    private static native void gridChoices(int[] out, int shape, int rows, boolean changedColumn);
+    private static native boolean shrinks(int initial, int next);
+
+    // One batch per column choice. Row and offset edits only need the existing
+    // workspace preview call. Keep edits local until Done is confirmed.
+    final class Grid {
+        private static final int COLUMNS = 5, ROWS = COLUMNS + 4;
+        private final int[] tabs = new int[ROWS + 10];
+        int cols = h.columns;
+        int rows = h.prefs.getInt("gridRows", 0);
+        int offset = h.prefs.getInt("gridOffset", 0);
+        private final int initial = populate(false);
+
+        int columnCount() { return ROWS - COLUMNS; }
+        int column(int index) { return tabs[COLUMNS + index]; }
+        int effectiveColumns() { return tabs[1]; }
+        int firstRow() { return tabs[2]; }
+        int lastRow() { return tabs[3]; }
+        int currentRow() { return tabs[4]; }
+        int rowValue(int row) { return tabs[ROWS + row - firstRow()]; }
+        int adjust() { return layoutGrid(cols, rows, offset); }
+        boolean needsConfirmation() { return shrinks(initial, adjust()); }
+
+        void selectColumn(int count) {
+            cols = count;
+            populate(true);
+        }
+        private int populate(boolean changed) {
+            int natural = layoutGrid(cols, 0, 0);
+            gridChoices(tabs, natural, rows, changed);
+            rows = tabs[0];
+            return rows == 0 && offset == 0 ? natural : adjust();
+        }
+    }
+
     int layoutGrid(int cols, int rows, int offset) {
         int[] screen = h.surface.screenProfile;
         if (screen == null) return 0;

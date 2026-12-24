@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "glass/mobile.h"
+#include "power.h"
+#ifdef __ANDROID__
+atomic_uint render_flags;
+#endif
 #include <pthread.h>
 #include <sched.h>
 #include <stdlib.h>
@@ -12,7 +16,7 @@ struct area area_new(size_t n, bool prefault) {
     if (p == MAP_FAILED)
         return (struct area){0};
 #ifdef MADV_HUGEPAGE
-    if (n >= 2u << 20)
+    if (n >= 2u << 20 && current_budget().prefetch)
         madvise(p, n, MADV_HUGEPAGE);
 #endif
     return (struct area){p, n, 0};
@@ -52,7 +56,6 @@ static void finish(struct worker *job);
 // Reuse one bounded mapping across adjacent glass passes on the optics
 // worker. Return it to Linux on memory pressure, while hidden or at thread
 // exit. Live allocations never alias, including nested renders.
-enum { MAX_SPARE = 3 * 1024 * 1024 };
 static pthread_once_t scratch_once = PTHREAD_ONCE_INIT;
 static pthread_key_t scratch_key;
 static bool scratch_ready;
@@ -85,7 +88,7 @@ static struct optics *optics(bool create) {
 struct area scratch_new(size_t bytes) {
     if (!bytes)
         return (struct area){0};
-    if (bytes <= MAX_SPARE) {
+    if (bytes <= current_budget().spare) {
         struct optics *o = optics(false);
         struct area *a = o ? &o->cached : NULL;
         // Reuse the last partial page too, including on 16 KiB Android.
@@ -98,7 +101,7 @@ struct area scratch_new(size_t bytes) {
             void *p = mremap(a->base, a->len, bytes, MREMAP_MAYMOVE);
             if (p != MAP_FAILED) {
 #ifdef MADV_HUGEPAGE
-                if (a->len < (2u << 20) && bytes >= (2u << 20))
+                if (a->len < (2u << 20) && bytes >= (2u << 20) && current_budget().prefetch)
                     madvise(p, bytes, MADV_HUGEPAGE);
 #endif
                 *a = (struct area){p, bytes, 0};
@@ -114,7 +117,7 @@ struct area scratch_new(size_t bytes) {
     return area_new(bytes, false);
 }
 void scratch_free(struct area *a) {
-    if (!a->base || a->len > MAX_SPARE) {
+    if (!a->base || a->len > current_budget().spare) {
         area_free(a);
         return;
     }
@@ -152,6 +155,8 @@ static void *work(void *arg) {
     return NULL;
 }
 void start_tiles(void) {
+    if (!current_budget().parallel)
+        return;
     // Android cpusets can restrict background work to a subset of cores.
     // Honor the effective Linux mask, even when sysconf reports more CPUs.
     cpu_set_t allowed;

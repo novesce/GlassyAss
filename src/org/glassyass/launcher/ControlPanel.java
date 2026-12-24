@@ -29,8 +29,9 @@ final class ControlPanel {
     private static native int layout(ByteBuffer bounds, int width, int height, boolean tablet);
     private static native int timeout(int seconds);
     private static native int level(int start, float dy, int height);
-    private static native long drag(float start, float dy, int width);
-    private static native int snap(float page, int start, float dy, int velocity, int width, float density);
+    private static native int pagerBytes();
+    private static native void pagerInit(ByteBuffer state, int width, int height, int slop, float density);
+    private static native int pagerStep(ByteBuffer state, int event, float x, float y, int value, boolean reduced);
 
     private final Home h;
     private final AudioManager audio;
@@ -66,7 +67,7 @@ final class ControlPanel {
         dialog = new Dialog(h, android.R.style.Theme_Material_NoActionBar) {
             @Override public void onBackPressed() {
                 if (expanded != null) collapse();
-                else if (landscape && pager != null && pager.selected != 0) pager.go(0);
+                else if (landscape && pager != null && pager.selected() != 0) pager.go(0);
                 else cancel();
             }
         };
@@ -153,7 +154,7 @@ final class ControlPanel {
         musicPage(pager.pages[1]);
         connections(pager.pages[2]);
         if (!landscape) root.addView(pager.rail, new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.CENTER_VERTICAL));
-        pager.display(0,0);
+        pager.display();
         update();
     }
 
@@ -599,15 +600,17 @@ final class ControlPanel {
     private final class Pager extends FrameLayout {
         final FrameLayout[] pages=new FrameLayout[3];
         final LinearLayout rail=h.column();
-        final int slop=ViewConfiguration.get(h).getScaledPagingTouchSlop();
+        // Events, effects and native-order frame offsets match control_layout.h.
+        private static final int DOWN=0, PROBE=1, ABANDON=2, MOVE=3, UP=4, CANCEL=5, GO=6, FRAME=7;
+        private static final int CAPTURE=1, DISPLAY=2, SELECT=4, ANIMATE=8, SPRING=16, DISMISS=32;
+        private static final int VISIBLE_MASK=12, SELECTED=16, DURATION=20, TRACKING=24;
         final int max=ViewConfiguration.get(h).getScaledMaximumFlingVelocity();
         final VelocityTracker velocity=VelocityTracker.obtain();
+        private final ByteBuffer state=ByteBuffer.allocateDirect(pagerBytes()).order(ByteOrder.nativeOrder());
         ValueAnimator animation;
-        int selected;
-        float x,y,start,pos,pull;
-        boolean dismiss,tracking;
         Pager() {
             super(ControlPanel.this.h);
+            pagerInit(state,width,height,ViewConfiguration.get(h).getScaledPagingTouchSlop(),h.density);
             String[] icons={"favorites","page_music","page_network"};
             String[] names={"Favorites","Now Playing","Connectivity"};
             setClipChildren(false);
@@ -622,10 +625,10 @@ final class ControlPanel {
                 tag.setOnClickListener(v -> go(index));
                 rail.addView(tag,h.dp(13)+base/20,h.dp(13)+2*gap);
             }
-            select(0);
+            select(selected());
         }
+        int selected() { return state.getInt(SELECTED); }
         void select(int n) {
-            selected=n;
             for(int i=0;i<3;i++){
                 View t=rail.getChildAt(i);
                 t.setAlpha(i==n?1:.5f);
@@ -635,87 +638,62 @@ final class ControlPanel {
                     IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             }
         }
-        void display(float page,float over) {
-            pos=page; pull=over;
-            for(int i=0;i<3;i++){
-                View v=pages[i];
-                v.setTranslationY((i-page)*height+over);
-                v.setVisibility(Math.abs(i-page)<1?VISIBLE:INVISIBLE);
+        void display() {
+            int mask=state.getInt(VISIBLE_MASK);
+            for(int i=0;i<pages.length;i++){
+                pages[i].setTranslationY(state.getFloat(i*4));
+                pages[i].setVisibility((mask & (1<<i))!=0 ? VISIBLE : INVISIBLE);
             }
         }
         void stop() {
             if(animation!=null) animation.cancel();
             velocity.recycle();
         }
-        void go(int n) { go(n,100+Math.round(Math.abs(n-pos)*100)); }
-        void go(int n,int duration) {
-            if(animation!=null) animation.cancel();
-            select(n);
-            if(h.reduced || duration==0 || (pos==n && pull==0)) {
-                display(n,0); return;
+        void go(int n) { step(GO,0,0,n); }
+        private boolean step(int event, float x, float y, int value) {
+            int effects=pagerStep(state,event,x,y,value,h.reduced);
+            if((effects & DISMISS)!=0) {
+                dialog.cancel();
+                return false;
             }
-            float from=pos, over=pull;
-            animation=ValueAnimator.ofFloat(0,1);
-            animation.setDuration(over!=0?Math.min(730,Math.max(150,(int)(Math.abs(over)*730/700))):duration);
-            animation.setInterpolator(over!=0?new PathInterpolator(.16f,.545f,.455f,1):new DecelerateInterpolator(2.5f));
-            animation.addUpdateListener(a -> {
-                float t=a.getAnimatedFraction();
-                display(from+(n-from)*t,over*(1-t));
-            });
-            animation.start();
+            if((effects & (CAPTURE|SELECT))!=0 && animation!=null) animation.cancel();
+            if((effects & SELECT)!=0) select(selected());
+            if((effects & DISPLAY)!=0) display();
+            if((effects & ANIMATE)!=0) {
+                animation=ValueAnimator.ofFloat(0,1);
+                animation.setDuration(state.getInt(DURATION));
+                animation.setInterpolator((effects & SPRING)!=0
+                    ? new PathInterpolator(.16f,.545f,.455f,1) : new LinearInterpolator());
+                animation.addUpdateListener(a -> step(FRAME,a.getAnimatedFraction(),0,0));
+                animation.start();
+            }
+            return (effects & CAPTURE)!=0;
         }
         @Override public boolean onInterceptTouchEvent(MotionEvent e) {
             int action=e.getActionMasked();
-            if(action==MotionEvent.ACTION_DOWN){
-                velocity.clear(); velocity.addMovement(e);
-                x=e.getX(); y=e.getY(); tracking=true;
-                dismiss=y>height-h.dp(32);
-            } else if(action==MotionEvent.ACTION_POINTER_DOWN) tracking=false;
-            else if(action==MotionEvent.ACTION_MOVE && tracking) {
+            if(action==MotionEvent.ACTION_DOWN) {
+                velocity.clear();
                 velocity.addMovement(e);
-                float dy=e.getY()-y, dx=e.getX()-x;
-                if(Math.abs(dy)>slop && Math.abs(dy)>Math.abs(dx)){
-                    dismiss=dismiss && dy<0;
-                    if(landscape && !dismiss) return false;
-                    if(animation!=null) animation.cancel();
-                    start=pos;
-                    y+=Math.copySign(slop,dy);
-                    // The intercepting MOVE cancels the child and is never
-                    // redelivered to this pager's onTouchEvent.
-                    move(e.getY()-y);
-                    return true;
-                }
-                if(Math.abs(dx)>slop) tracking=false;
+                step(DOWN,e.getX(),e.getY(),0);
+            } else if(action==MotionEvent.ACTION_POINTER_DOWN) {
+                step(ABANDON,0,0,0);
+            } else if(action==MotionEvent.ACTION_MOVE && state.getInt(TRACKING)!=0) {
+                velocity.addMovement(e);
+                return step(PROBE,e.getX(),e.getY(),0);
             }
             return false;
         }
-        private void move(float dy) {
-            if (dismiss) display(start,Math.min(0,dy)/3);
-            else {
-                long motion = drag(start,dy,width);
-                display(Float.intBitsToFloat((int)(motion >>> 32)), Float.intBitsToFloat((int)motion));
-            }
-        }
         @Override public boolean onTouchEvent(MotionEvent e) {
-            if(!tracking) return true;
+            if(state.getInt(TRACKING)==0) return true;
             velocity.addMovement(e);
             int action=e.getActionMasked();
-            float dy=e.getY()-y;
-            if(action==MotionEvent.ACTION_MOVE){
-                move(dy);
-            } else if(action==MotionEvent.ACTION_UP){
-                tracking=false;
+            if(action==MotionEvent.ACTION_MOVE) {
+                step(MOVE,e.getX(),e.getY(),0);
+            } else if(action==MotionEvent.ACTION_UP) {
                 velocity.computeCurrentVelocity(1000,max);
-                int speed=(int)velocity.getYVelocity();
-                if(dismiss){
-                    if(dy < -height*.12f || speed < -h.dp(400)) dialog.cancel();
-                    else go(selected);
-                } else {
-                    int target=snap(pos,selected,dy,speed,width,h.density);
-                    go(target & 3,target >>> 2);
-                }
-            } else if(action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_POINTER_DOWN){
-                tracking=false; go(selected);
+                step(UP,e.getX(),e.getY(),(int)velocity.getYVelocity());
+            } else if(action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_POINTER_DOWN) {
+                step(CANCEL,0,0,0);
             }
             return true;
         }

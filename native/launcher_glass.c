@@ -73,19 +73,6 @@ void launcher_ray(int side, float r, float x, float y, float *u, float *v) {
     *v = fmaxf(0, fminf(side, y - dy));
 }
 
-static void refract(void *ctx, int first, int end) {
-    const struct field *p = ctx;
-    for (int j = first; j < end; ++j) {
-        float y = j + .5f - p->h * .5f;
-        uint32_t *to = p->out + j * p->dst_stride;
-        const uint32_t *from = p->src + (p->y + j) * p->stride + p->x;
-        for (int i = 0; i < p->w; ++i) {
-            float x = i + .5f - p->w * .5f, dx, dy;
-            to[i] = offset(p, x, y, &dx, &dy) ? sample(p, i - dx, j - dy) : from[i];
-        }
-    }
-}
-
 // The output already contains the source. On each half-row, distance
 // inside the rounded outline only increases toward the center. Once the
 // profile flattens the rest of that half-row can be left alone.
@@ -131,35 +118,41 @@ static bool panel(const struct grid *g, const uint32_t *src, uint32_t *out, stru
     int radiusPx = blur > 0 ? (int)fminf(48, floorf(blur * .57735f + .5f)) : 0;
     struct field field = {src, out + y * w + x, w, w, x, y, cols, rows, fminf(radius, side * .5f),
                           fmaxf(.001f, side * depth), side * (depth <= .1f ? .1f : .5f)};
-    if (!radiusPx) {
-        // The later panel replaces the earlier one, even in its stationary
-        // center. Restore just their intersection before skipping that center.
-        if (previous) {
-            int left = lroundf(previous->x), top = lroundf(previous->y);
-            int right = lroundf(previous->x + previous->w), bottom = lroundf(previous->y + previous->h);
-            if (left < x)
-                left = x;
-            if (right > x + cols)
-                right = x + cols;
-            if (left < right)
-                for (int j = top > y ? top : y; j < bottom && j < y + rows; ++j)
-                    memcpy(out + j * w + left, src + j * w + left, (size_t)(right - left) * sizeof *out);
-        }
-        raster_compute(refract_edges, &field, (rows + 1) / 2, cols * 8);
-        return true;
+    // A full-width panel is already contiguous. Keep it in the destination
+    // and use a single temporary plane for the horizontal box passes.
+    bool packed = radiusPx && cols != w;
+    struct area work = {0};
+    if (radiusPx) {
+        work = scratch_new(packed ? bytes * 2 : bytes);
+        if (!work.base)
+            return false;
     }
-
-    struct area work = scratch_new(bytes * 2);
-    uint32_t *buffer = (uint32_t *)work.base;
-    if (!buffer)
-        return false;
-    field.out = buffer;
-    field.dst_stride = cols;
-    raster_compute(refract, &field, rows, cols * 4);
-    uint32_t *tmp = buffer + (size_t)cols * rows;
-    box_rgba(buffer, tmp, cols, rows, radiusPx);
-    for (int j = 0; j < rows; j++)
-        memcpy(out + (y + j) * w + x, buffer + j * cols, (size_t)cols * sizeof *out);
+    if (packed) {
+        field.out = (uint32_t *)work.base;
+        field.dst_stride = cols;
+        for (int j = 0; j < rows; ++j)
+            memcpy(field.out + j * cols, src + (y + j) * w + x, (size_t)cols * sizeof *src);
+    } else if (previous) {
+        // The later panel replaces the earlier one, even in its stationary
+        // center. Restore their intersection before skipping that center.
+        int left = lroundf(previous->x), top = lroundf(previous->y);
+        int right = lroundf(previous->x + previous->w), bottom = lroundf(previous->y + previous->h);
+        if (left < x)
+            left = x;
+        if (right > x + cols)
+            right = x + cols;
+        if (left < right)
+            for (int j = top > y ? top : y; j < bottom && j < y + rows; ++j)
+                memcpy(out + j * w + left, src + j * w + left, (size_t)(right - left) * sizeof *out);
+    }
+    raster_compute(refract_edges, &field, (rows + 1) / 2, cols * 8);
+    if (!radiusPx)
+        return true;
+    uint32_t *tmp = (uint32_t *)(work.base + (packed ? bytes : 0));
+    box_rgba(field.out, tmp, cols, rows, radiusPx);
+    if (packed)
+        for (int j = 0; j < rows; j++)
+            memcpy(out + (y + j) * w + x, field.out + j * cols, (size_t)cols * sizeof *out);
     scratch_free(&work);
     return true;
 }
@@ -226,7 +219,7 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
     uint32_t fill = color(red, green, b, a);
     uint8_t *mask = NULL;
     int blur = (int)fminf(48, roundf(6 * density)), pad = 3 * blur;
-    int cols = w + 2 * pad, rows = h + 2 * pad;
+    int half = (w+1)/2, cols = half + pad, rows = (h+1)/2 + pad;
     struct area work = {0};
     if (control && blur > 0) {
         size_t area = (size_t)cols * rows;
@@ -234,16 +227,12 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
         mask = (uint8_t *)work.base;
         if (!mask)
             return false;
-        // A recycled mapping may contain old pixels. Only the input's
-        // border needs clearing. Both kernels overwrite their whole output.
+        // Each pass preserves both reflection axes of the coverage field.
         memset(mask, 0, (size_t)pad * cols);
-        memset(mask + (h + pad) * cols, 0, (size_t)pad * cols);
-        for (int j = pad; j < h + pad; ++j) {
-            memset(mask + j * cols, 0, pad);
-            memset(mask + j * cols + pad + w, 0, pad);
-        }
     }
     for (int j = 0; j < h; j++) {
+        uint8_t *coverage = mask && j+pad < rows ? mask + (j+pad)*cols : NULL;
+        if (coverage) memset(coverage, 0, pad);
         float y = j + .5f - my, dy = my - fabsf(y);
         for (int i = 0; i < w; i++) {
             float x = i + .5f - mx, dx = mx - fabsf(x);
@@ -253,16 +242,14 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
             // mirrors exactly. Fill the solid span with packed stores.
             if (d >= width + .5f && i < w - i) {
                 int end = w - i;
-                if (mask)
-                    memset(mask + (j + pad) * cols + i + pad, 255, end - i);
+                if (coverage) memset(coverage + i + pad, 255, half - i);
                 for (int k = i; k < end; ++k)
                     dst[j * w + k] = fill;
                 i = end - 1;
                 continue;
             }
             float cover = saturate(d + .5f);
-            if (mask)
-                mask[(j + pad) * cols + i + pad] = byte(cover);
+            if (coverage && i < half) coverage[i+pad] = byte(cover);
             if (!cover) {
                 dst[j * w + i] = 0;
                 continue;
@@ -278,12 +265,16 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
         }
     }
     if (mask) {
-        box_mask(mask, mask + (size_t)cols * rows, cols, rows, blur);
-        for (int j = 0; j < h; j++)
-            for (int i = 0; i < w; i++) {
-                unsigned coverage = mask[(j + pad) * cols + i + pad];
-                dst[j * w + i] = mix(dst[j * w + i], 0, (coverage + 1) / 2);
-            }
+        box_quadrant(mask, mask + (size_t)cols * rows, w + 2*pad, h + 2*pad, blur);
+        for (int j = 0; j < h; ++j) {
+            int y = j < (h+1)/2 ? j : h-1-j;
+            const uint8_t *row = mask + (y+pad)*cols + pad;
+            uint32_t *out = dst + j*w;
+            for (int i = 0; i < half; ++i)
+                out[i] = mix(out[i], 0, (row[i]+1)/2);
+            for (int i = half; i < w; ++i)
+                out[i] = mix(out[i], 0, (row[w-1-i]+1)/2);
+        }
         scratch_free(&work);
     }
     return true;

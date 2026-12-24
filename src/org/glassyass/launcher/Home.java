@@ -62,6 +62,8 @@ public final class Home extends Activity {
         boolean game, live;
         final ArrayList<Item> members;
         String label;
+        private Object slotOwner;
+        private int slot;
         Item(ComponentName activity, String name, Bitmap image, ArrayList<Item> members) {
             this(activity, name, image, members, activity == null ? null : new Artwork.Roles(activity), 0);
         }
@@ -87,6 +89,8 @@ public final class Home extends Activity {
     final ExecutorService icons = Executors.newSingleThreadExecutor();
     final ExecutorService optics = Executors.newSingleThreadExecutor();
     final ArrayList<Item> items = new ArrayList<>(), apps = new ArrayList<>();
+    private HomeOrder homeOrder = new HomeOrder(apps);
+    private Object slotOwner = new Object();
     final HashSet<String> hidden = new HashSet<>();
     // "hidden" is the existing set of library-only shortcuts. The separate
     // private set also excludes entries from discovery and search.
@@ -111,7 +115,12 @@ public final class Home extends Activity {
             ready.run();
         }
     }
-    final Runnable refresh = () -> scan();
+    private PowerBudget powerBudget;
+    private boolean active, scanPending;
+    final Runnable refresh = () -> {
+        if (active) scan();
+        else scanPending = true;
+    };
     SharedPreferences prefs;
     Surface surface;
     WidgetSlots slots;
@@ -197,14 +206,20 @@ public final class Home extends Activity {
             if (Intent.ACTION_PACKAGE_REMOVED.equals(i.getAction())
                 && i.getBooleanExtra(Intent.EXTRA_REPLACING, false))
                 return;
+            if (!active) {
+                scanPending = true;
+                return;
+            }
             ui.removeCallbacks(refresh);
             ui.postDelayed(refresh, 200);
         }
     };
     final BroadcastReceiver clock = new BroadcastReceiver() {
         public void onReceive(Context c, Intent i) {
-            surface.syncTime();
-            refreshMode();
+            if (active) {
+                surface.syncTime();
+                refreshMode();
+            }
         }
     };
     int dp(float v) {
@@ -247,6 +262,7 @@ public final class Home extends Activity {
         ptr = create();
         if (ptr == 0)
             throw new OutOfMemoryError("Cannot create home screen");
+        powerBudget = new PowerBudget(this);
         // Start package I/O while Android constructs the window and widget host.
         scan();
         surface = new Surface(this);
@@ -263,11 +279,6 @@ public final class Home extends Activity {
         changes.addAction(Intent.ACTION_PACKAGE_CHANGED);
         changes.addDataScheme("package");
         registerReceiver(packages, changes);
-        IntentFilter time = new IntentFilter(Intent.ACTION_TIME_TICK);
-        time.addAction(Intent.ACTION_TIME_CHANGED);
-        time.addAction(Intent.ACTION_TIMEZONE_CHANGED);
-        time.addAction(Intent.ACTION_DATE_CHANGED);
-        registerReceiver(clock, time);
         IntentFilter unlock = new IntentFilter(Intent.ACTION_USER_PRESENT);
         unlock.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(presence, unlock);
@@ -276,10 +287,25 @@ public final class Home extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        powerBudget.start();
+        active = true;
+        IntentFilter time = new IntentFilter(Intent.ACTION_TIME_TICK);
+        time.addAction(Intent.ACTION_TIME_CHANGED);
+        time.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+        time.addAction(Intent.ACTION_DATE_CHANGED);
+        registerReceiver(clock, time);
+        if (scanPending) {
+            scanPending = false;
+            ui.removeCallbacks(refresh);
+            scan();
+        }
         slots.start();
     }
     @Override
     protected void onStop() {
+        active = false;
+        unregisterReceiver(clock);
+        powerBudget.stop();
         slots.stop();
         releaseWorkingSet();
         super.onStop();
@@ -350,7 +376,6 @@ public final class Home extends Activity {
         panels.reset();
         surface.generation++;
         unregisterReceiver(presence);
-        unregisterReceiver(clock);
         unregisterReceiver(packages);
         if (popup != null)
             popup.dismiss();
@@ -488,13 +513,16 @@ public final class Home extends Activity {
             loaded("metadata hits=" + hits + " misses=" + pending.size(), scanning);
         ArrayList<Item> discovered = new ArrayList<>(result);
         Catalog.sort(this, result);
+        HomeOrder order = new HomeOrder(result);
+        order.read(result, prefs.getString("order", "[]"));
         // A hot launch doesn't render any new icons. On a cold launch,
         // finish only the dock and first page before publishing the inventory.
         if (!pending.isEmpty()) {
-            for (String key : frontKeys(result)) {
+            int front = order.preload(result);
+            for (int i = 0; i < front; i++) {
                 if (version != revision || Thread.currentThread().isInterrupted())
                     return;
-                Pending job = pending.remove(key);
+                Pending job = pending.remove(result.get(order.appAt(i)).key);
                 if (job != null) {
                     job.item.image = decode(job, pm, edge, cache);
                     job.item.image.prepareToDraw();
@@ -502,7 +530,7 @@ public final class Home extends Activity {
             }
         }
         loaded("front", scanning);
-        Runnable publish = () -> bind(version, result, discovered);
+        Runnable publish = () -> bind(version, result, discovered, order);
         if (version == 1) {
             firstCatalog = publish;
             ui.post(this::presentCatalog);
@@ -546,34 +574,7 @@ public final class Home extends Activity {
         }
         return art.render("", pm.getDefaultActivityIcon(), edge);
     }
-    private Set<String> frontKeys(List<Item> result) {
-        LinkedHashSet<String> front = new LinkedHashSet<>();
-        try {
-            JSONArray order = new JSONArray(prefs.getString("order", "[]"));
-            for (int i = 0; i < Math.min(28, order.length()); i++) {
-                JSONObject folder = order.optJSONObject(i);
-                JSONArray members = folder == null ? null : folder.optJSONArray("apps");
-                if (members == null)
-                    front.add(order.optString(i));
-                else
-                    for (int j = 0; j < Math.min(4, members.length()); j++)
-                        front.add(members.optString(j));
-            }
-        } catch (JSONException ignored) { }
-        if (front.isEmpty()) {
-            // Initial setup, before there is a saved placement.
-            for (Item item : result)
-                if (item.preload)
-                    front.add(item.key);
-            for (Item item : result) {
-                if (front.size() >= 24)
-                    break;
-                front.add(item.key);
-            }
-        }
-        return front;
-    }
-    private void bind(int version, ArrayList<Item> result, ArrayList<Item> discovered) {
+    private void bind(int version, ArrayList<Item> result, ArrayList<Item> discovered, HomeOrder order) {
         if (ptr == 0 || revision != version)
             return;
         if (surface.getWidth() == 0) {
@@ -582,7 +583,7 @@ public final class Home extends Activity {
                 @Override public void onLayoutChange(View v, int l, int t, int r, int b,
                     int oldL, int oldT, int oldR, int oldB) {
                     v.removeOnLayoutChangeListener(this);
-                    bind(version, result, discovered);
+                    bind(version, result, discovered, order);
                 }
             });
             return;
@@ -590,10 +591,6 @@ public final class Home extends Activity {
         if (popup != null && !apps.isEmpty())
             popup.dismiss();
         Set<String> previous = prefs.getStringSet("known", Collections.emptySet());
-        if (!prefs.getBoolean("add", true) && prefs.contains("order"))
-            for (Item it : result)
-                if (!previous.contains(it.key))
-                    hidden.add(it.key);
         HashSet<String> known = new HashSet<>();
         for (Item it : result) known.add(it.key);
         if (!previous.equals(known))
@@ -603,7 +600,8 @@ public final class Home extends Activity {
         apps.clear();
         apps.addAll(result);
         catalog.scanned(discovered);
-        arrange();
+        homeOrder = order;
+        homeOrder.restore(this, previous);
         loaded("arranged", launchNs);
         ArrayList<Bitmap> front = new ArrayList<>(24);
         for (Item app : items) {
@@ -622,44 +620,7 @@ public final class Home extends Activity {
         });
     }
     void arrange() {
-        items.clear();
-        LinkedHashMap<String, Item> map = new LinkedHashMap<>();
-        for (Item app : apps)
-            if (!hidden.contains(app.key) && !concealed.contains(app.key))
-                map.put(app.key, app);
-        JSONArray order;
-        try {
-            order = new JSONArray(prefs.getString("order", "[]"));
-        } catch (JSONException e) {
-            order = new JSONArray();
-        }
-        for (int i = 0; i < order.length(); i++) {
-            JSONObject folder = order.optJSONObject(i);
-            if (folder == null) {
-                Item app = map.remove(order.optString(i));
-                if (app != null)
-                    items.add(app);
-            } else {
-                ArrayList<Item> group = new ArrayList<>();
-                JSONArray content = folder.optJSONArray("apps");
-                if (content != null)
-                    for (int k = 0; k < content.length(); k++) {
-                        Item app = map.remove(content.optString(k));
-                        if (app != null)
-                            group.add(app);
-                    }
-                if (group.size() == 1)
-                    items.add(group.get(0));
-                if (group.size() > 1)
-                    items.add(new Item(null, folder.optString("name", "Folder"), null, group));
-            }
-        }
-        ArrayList<Item> rest = new ArrayList<>(map.values());
-        if (order.length() == 0)
-            defaults(rest);
-        else
-            items.addAll(rest);
-        save();
+        homeOrder.restore(this, null);
     }
     String resolved(Intent intent) {
         ResolveInfo info = getPackageManager().resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY);
@@ -718,15 +679,26 @@ public final class Home extends Activity {
             .show();
     }
     void save() {
+        // Every workspace edit, including folder changes, passes through save.
+        // A fresh identity invalidates detached apps and replaced folders in O(1).
+        slotOwner = new Object();
         JSONArray order = new JSONArray();
         try {
-            for (Item app : items) {
+            for (int slot = 0; slot < items.size(); slot++) {
+                Item app = items.get(slot);
+                app.slotOwner = slotOwner;
+                app.slot = slot;
                 if (!app.folder()) {
                     order.put(app.key);
                     continue;
                 }
                 JSONArray children = new JSONArray();
-                for (Item child : app.members) children.put(child.key);
+                for (int i = 0; i < app.members.size(); i++) {
+                    Item child = app.members.get(i);
+                    child.slotOwner = slotOwner;
+                    child.slot = slot;
+                    children.put(child.key);
+                }
                 order.put(new JSONObject().put("name", app.name).put("apps", children));
             }
         } catch (JSONException e) {
@@ -914,42 +886,14 @@ public final class Home extends Activity {
             case -15:
             case -8:
             case -9:
-                if (a < 0 || b < 0 || a >= items.size() || b >= items.size() || a == b)
-                    break;
-                if (code == -9) {
-                    ArrayList<Item> group = new ArrayList<>();
-                    Item from = items.get(a), to = items.get(b);
-                    if (to.folder())
-                        group.addAll(to.members);
-                    else
-                        group.add(to);
-                    if (from.folder())
-                        group.addAll(from.members);
-                    else
-                        group.add(from);
-                    items.set(b, new Item(null, to.folder() ? to.name : "Folder", null, group));
-                    items.remove(a);
-                } else if (code == -15 || (prefs.getBoolean("arrange", false)
-                    && a >= surface.dockCount && b >= surface.dockCount))
-                    // Dense grid slots already skip widgets. Fill the source vacancy
-                    // in reading order without sorting folders, apps or the dock.
-                    items.add(b, items.remove(a));
-                else
-                    Collections.swap(items, a, b);
-                surface.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-                save();
+            case -11:
+                homeOrder.move(this, code, a, b, true);
                 break;
             case -13:
                 edit(false);
                 break;
             case -12:
                 slots.change(a);
-                break;
-            case -11:
-                if (a >= surface.dockCount && a < items.size() - 1) {
-                    items.add(items.remove(a));
-                    save();
-                }
                 break;
             case -10:
                 surface.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
@@ -1170,12 +1114,7 @@ public final class Home extends Activity {
         }
     }
     int homeSlot(Item item) {
-        for (int i = 0; i < items.size(); i++) {
-            Item entry = items.get(i);
-            if (entry == item || (entry.folder() && entry.members.contains(item)))
-                return i;
-        }
-        return -1;
+        return item != null && item.slotOwner == slotOwner ? item.slot : -1;
     }
     void library(boolean keyboard, Item folder) {
         if (folder != null) {
@@ -1265,7 +1204,8 @@ public final class Home extends Activity {
     void menu(Item it) {
         LinearLayout box = column();
         header(box, it.name, null, null);
-        int pos = items.indexOf(it);
+        int owner = homeSlot(it);
+        int pos = owner >= 0 && items.get(owner) == it ? owner : -1;
         if (it.folder()) {
             if (pos < 0)
                 return;
@@ -1291,7 +1231,6 @@ public final class Home extends Activity {
             });
         } else {
             boolean remove = !hidden.contains(it.key);
-            int owner = homeSlot(it);
             if (owner >= 0 && items.get(owner).folder()) {
                 Item folder = items.get(owner);
                 row(box, "Move out of " + folder.name, () -> FolderPages.takeOut(this, folder, it));
@@ -1327,8 +1266,7 @@ public final class Home extends Activity {
                 for (int i = 0; i < surface.dockCount; i++) {
                     int target = i;
                     row(dock, items.get(i).name, () -> {
-                        Collections.swap(items, pos, target);
-                        save();
+                        homeOrder.move(this, -8, pos, target, false);
                         close();
                     });
                 }

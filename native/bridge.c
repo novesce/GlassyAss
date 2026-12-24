@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "glass/mobile.h"
+#include "power.h"
 #include "home.h"
 #include "launch.h"
 #include "widgets.h"
@@ -12,6 +13,13 @@
 
 #define API(f) Java_org_glassyass_launcher_Home_##f
 #define STATE ((struct home *)(intptr_t)ptr)
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_PowerBudget_configure(
+        JNIEnv *env, jclass cls, jboolean low_ram, jboolean thermal, jboolean hidden) {
+    unsigned flags = (low_ram ? LOW_MEMORY : 0) |
+                     (thermal ? HOT : 0) | (hidden ? OFFSCREEN : 0);
+    atomic_store_explicit(&render_flags, flags, memory_order_relaxed);
+    if (low_ram || hidden) scratch_trim();
+}
 JNIEXPORT void JNICALL API(trimOptics)(JNIEnv *env, jclass cl) {
     scratch_trim();
 }

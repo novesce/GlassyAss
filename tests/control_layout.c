@@ -57,8 +57,154 @@ static void gestures(void) {
     assert(control_timeout(39)==30 && control_timeout(40)==60);
     assert(control_timeout(650)==1800);
 }
+static void frame(const struct control_pager *p, float page, float pull, int visible) {
+    assert(fabsf(p->page - page) < 1e-6f && fabsf(p->pull - pull) < .001f);
+    assert(p->visible == visible);
+    for (int i = 0; i < 3; ++i)
+        assert(fabsf(p->shift[i] - ((i - page) * p->height + pull)) < .001f);
+}
+
+static void pager(void) {
+    struct control_pager p;
+    const int grab = CC_CAPTURE | CC_DISPLAY, instant = CC_SELECT | CC_DISPLAY;
+    const int animate = CC_SELECT | CC_ANIMATE, spring = animate | CC_SPRING;
+    control_pager_init(&p, 1000, 2000, 10, 2);
+    frame(&p, 0, 0, 1);
+    assert(!p.tracking && !p.selected);
+    assert(!control_pager_step(&p, CC_MOVE, 0, 300, 0, false));
+    assert(!control_pager_step(&p, CC_DOWN, 400, 1500, 0, false));
+    assert(p.tracking && !p.dismiss);
+    assert(!control_pager_step(&p, CC_PROBE, 400, 1490, 0, false)); // exact slop
+    assert(p.tracking);
+    assert(!control_pager_step(&p, CC_PROBE, 411, 1478, 0, false)); // 2:1 is still diagonal
+    assert(!p.tracking);
+    assert(!control_pager_step(&p, CC_PROBE, 410, 1200, 0, false));
+    control_pager_step(&p, CC_DOWN, 400, 1500, 0, false);
+    assert(control_pager_step(&p, CC_PROBE, 410, 1240, 0, false) == grab);
+    frame(&p, .25f, 0, 3);
+    assert(control_pager_step(&p, CC_MOVE, 410, 740, 0, false) == CC_DISPLAY);
+    frame(&p, .75f, 0, 3);
+    assert(control_pager_step(&p, CC_UP, 410, 740, 0, false) == animate);
+    assert(p.selected == 1 && p.ms == 125 && !p.tracking);
+    assert(control_pager_step(&p, CC_FRAME, .5f, 0, 0, false) == CC_DISPLAY);
+    frame(&p, .992f, 0, 3); // 750 + round(250 * 31/32) pixels
+
+    // Interrupt an in-flight animation. Use the current fraction for the
+    // next drag, but keep the previous target for cancel and accessibility.
+    control_pager_step(&p, CC_DOWN, 300, 500, 0, false);
+    assert(control_pager_step(&p, CC_PROBE, 300, 260, 0, false) == grab);
+    frame(&p, 1.222f, 0, 6);
+    assert(control_pager_step(&p, CC_CANCEL, 0, 0, 0, false) == animate);
+    assert(p.ms == 122 && p.selected == 1 && !p.tracking);
+    control_pager_step(&p, CC_FRAME, 1, 0, 0, false);
+    frame(&p, 1, 0, 2);
+    assert(control_pager_step(&p, CC_GO, 0, 0, 1, false) == instant);
+    assert(control_pager_step(&p, CC_GO, 0, 0, 2, true) == instant);
+    frame(&p, 2, 0, 4);
+    assert(!control_pager_step(&p, CC_GO, 0, 0, 3, false));
+    assert(control_pager_step(&p, CC_GO, 0, 0, 0, false) == animate);
+    assert(p.ms == 300);
+    for (int k = 0; k <= 100; ++k) {
+        float t = k / 100.f;
+        control_pager_step(&p, CC_FRAME, t, 0, 0, false);
+        float u = t - 1.f;
+        int pixel = 2000 + (int)floor((double)(-2000.f * (1.f + u*u*u*u*u)) + .5);
+        int mask = (pixel < 1000) | ((pixel > 0 && pixel < 2000) << 1) | ((pixel > 1000) << 2);
+        frame(&p, pixel / 1000.f, 0, mask);
+    }
+    // Overscroll uses spring duration and preserves signed translation.
+    control_pager_step(&p, CC_DOWN, 0, 500, 0, false);
+    assert(control_pager_step(&p, CC_PROBE, 0, 1560, 0, false) == grab);
+    frame(&p, 0, 350, 1);
+    assert(control_pager_step(&p, CC_CANCEL, 0, 0, 0, false) == spring);
+    assert(p.ms == 365);
+    control_pager_step(&p, CC_FRAME, .75f, 0, 0, false);
+    frame(&p, 0, 87.5f, 1);
+    control_pager_step(&p, CC_FRAME, 1, 0, 0, false);
+    frame(&p, 0, 0, 1);
+    control_pager_step(&p, CC_DOWN, 0, 100, 0, false);
+    control_pager_step(&p, CC_PROBE, 0, 2510, 0, false);
+    assert(control_pager_step(&p, CC_UP, 0, 2510, 0, false) == spring);
+    assert(p.ms == 730);
+}
+
+static void dismissal(void) {
+    struct control_pager p;
+    control_pager_init(&p, 2000, 1000, 8, 2);
+    control_pager_step(&p, CC_DOWN, 0, 936, 0, false);
+    assert(!p.dismiss && !control_pager_step(&p, CC_PROBE, 0, 700, 0, false));
+    assert(p.tracking); // ordinary landscape scroll stays with the child
+    assert(!control_pager_step(&p, CC_ABANDON, 0, 0, 0, false));
+    assert(!p.tracking && !control_pager_step(&p, CC_UP, 0, 0, -4000, false));
+    control_pager_step(&p, CC_DOWN, 0, 950, 0, false);
+    assert(!control_pager_step(&p, CC_PROBE, 0, 970, 0, false));
+    assert(!p.dismiss && !control_pager_step(&p, CC_PROBE, 0, 700, 0, false));
+    for (int i = 0; i < 3; ++i) {
+        control_pager_init(&p, 2000, 1000, 8, 2);
+        control_pager_step(&p, CC_DOWN, 0, 950, 0, false);
+        assert(control_pager_step(&p, CC_PROBE, 0, 882, 0, false) == (CC_CAPTURE | CC_DISPLAY));
+        frame(&p, 0, -20, 1);
+        control_pager_step(&p, CC_MOVE, 0, 960, 0, false);
+        frame(&p, 0, 0, 1);
+        control_pager_step(&p, CC_MOVE, 0, 822, 0, false);
+        frame(&p, 0, -40, 1);
+        int action = control_pager_step(&p, CC_UP, 0, i == 1 ? 821 : 822, i == 2 ? -801 : -800, false);
+        assert(!p.tracking);
+        if (i) assert(action == CC_DISMISS);
+        else assert(action == (CC_SELECT | CC_ANIMATE | CC_SPRING) && p.ms == 150);
+    }
+}
+
+static void widgets(void) {
+    struct zero_screen s = {.width = 1080, .height = 2200, .pitch = 250, .row = 290, .icon = 160,
+                            .inset = 81, .smallest_dp = 360, .width_dp = 360, .density = 3, .columns = 2};
+    struct zero_layout z = zero_layout(s);
+    assert(z.icon == 160 && z.pad == 45 && z.button_w == 198 && z.button_h == 82);
+    assert(z.top == 61 && z.edit_top == 106 && z.columns == 2);
+    assert(z.tail == 63 && z.alpha == 89 && z.text == 48);
+    assert(z.height == 580 && z.inner_height == 490 && z.remove == 64 && z.margin == 13);
+    assert(z.clock == 160 * .68f && z.radius == 160 * .474f);
+    assert(z.two.width == 500 && z.two.inner == 410 && z.two.tile_width == 205);
+    assert(z.four.width == 1000 && z.four.inner == 910 && z.four.tile_width == 227);
+    assert(z.four.tile_height == 245 && !z.four.offsets[0].top && z.four.offsets[4].top == 245);
+
+    s = (struct zero_screen){.fallback_width = 801, .density = 1.125f, .columns = -1, .landscape = true};
+    z = zero_layout(s);
+    assert(z.columns == 4 && z.icon == 65 && z.height == 400 && z.pad == 67);
+    assert(z.button_h == 40 && z.button_w == 96 && z.top == 63 && z.alpha == 204);
+    assert(z.four.tile_width == 166 && z.four.offsets[7].top == 133);
+    assert(z.four.offsets[3].top == 33 && z.four.tile_height == 100);
+    assert(z.four.count == 8 && z.two.count == 4);
+    for (int i = 0; i < 8; ++i) {
+        assert(z.four.offsets[i].start == i % 4 * 166);
+        assert(z.four.offsets[i].top == (i < 4 ? 33 : 133));
+    }
+    assert(z.two.offsets[3].start == 133 && z.two.offsets[3].top == 133);
+    s.width_dp = 600;
+    s.landscape = false;
+    s.columns = 0;
+    z = zero_layout(s);
+    assert(!z.columns && z.button_w == 88 && z.button_h == 32);
+    s.smallest_dp = 500;
+    s.width_dp = 599;
+    s.columns = 4;
+    s.height = 400;
+    s.row = 32;
+    s.icon = 64;
+    s.inset = 200;
+    z = zero_layout(s);
+    assert(z.button_w == 44 && z.button_h == 16 && z.top == 23 && z.columns == 4);
+    assert(z.icon == 32 && z.pad == 84 && z.text == 16 * .63f);
+    s.width = 2;
+    z = zero_layout(s);
+    assert(z.icon == 1 && z.four.width == 4 && !z.button_h && !z.button_w);
+}
+
 int main(void) {
     geometry();
     gestures();
+    pager();
+    dismissal();
+    widgets();
     puts("control layout tests passed");
 }

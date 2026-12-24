@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 cc=${CC:-gcc}
-flags=(-std=c11 -fno-math-errno -ffp-contract=off -D_GNU_SOURCE -I native -Wall -Wextra -Werror -O3)
+flags=(-std=c11 -fno-math-errno -ffp-contract=off -D_GNU_SOURCE -I native -Wall -Wextra -Werror -O2 -fvect-cost-model=dynamic)
 if [[ ${1:-} == --musl ]]; then
     cc=musl-gcc
     flags+=(-static)
@@ -22,6 +22,8 @@ for suite in shelf launch preview; do
 done
 "$cc" "${flags[@]}" tests/box.c -o build/test-box
 build/test-box
+"$cc" "${flags[@]}" tests/power.c -o build/test-power
+build/test-power
 "$cc" "${flags[@]}" native/indicator.c tests/indicator.c -lm -o build/test-indicator
 build/test-indicator
 "$cc" "${flags[@]}" native/{art,launcher_glass,mobile,glass/software_glass}.c tests/launcher_glass.c -pthread -lm -o build/test-glass
@@ -36,7 +38,9 @@ build/test-blur
 build/test-scratch
 "$cc" "${flags[@]}" native/{scene_cache,icon_cache}.c tests/scene_cache.c -o build/test-scene-cache
 build/test-scene-cache
-for suite in control_edge control_settings control_layout control_edit cards find toggle panels search folder widgets icon_cache; do
+"$cc" "${flags[@]}" native/{dialplan,widgets}.c tests/dialplan.c -lm -o build/test-dialplan
+build/test-dialplan
+for suite in desk memoryplan sections prefsmodel control_edge control_settings control_layout control_edit cards find toggle panels search folder widgets icon_cache; do
     "$cc" "${flags[@]}" "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
     "build/test-$suite"
 done

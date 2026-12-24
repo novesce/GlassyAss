@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "panels.h"
+#include "launcher_math.h"
 #include <math.h>
 static float unit(float p) { return fmaxf(0, fminf(1, p)); }
 static float along(int kind, float x, float y) {
@@ -151,12 +152,8 @@ static void advance(struct panel_host *p, float fraction) {
     struct panel_animation a = p->animation;
     // The release interpolators multiply in float. A one-ulp difference
     // can change the integer play time sent to every child animator.
-    if (a.curve != PANEL_LINEAR) {
-        float u = fraction - 1, power = u * u;
-        if (a.curve == PANEL_QUINTIC)
-            power = power * u * u;
-        fraction = 1 + power * u;
-    }
+    if (a.curve == PANEL_QUINTIC) fraction = ga_quintic(fraction);
+    if (a.curve == PANEL_CUBIC) fraction = ga_cubic(fraction);
     float start = p->from_panel ? 1 - a.start : a.start;
     float target = p->from_panel ? !a.open : a.open;
     float elapsed = start + fraction * (target - start);

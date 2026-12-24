@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_layout.h"
+#include "launcher_math.h"
 #include <math.h>
 
 static int max(int a, int b) { return a > b ? a : b; }
@@ -74,22 +75,160 @@ int control_timeout(int seconds) {
 // The vertical pager interchanges touch axes. Drag distance and velocity
 // are measured in widths, while page transforms cover a full height.
 struct control_motion control_drag(float start, float dy, int width) {
-    float page = start - dy / max(1, width);
+    width = max(1, width);
+    float page = (ga_round(start * width) - dy) / width;
     float bounded = fminf(2, fmaxf(0, page));
     return (struct control_motion){bounded, (bounded - page) * width / 3};
 }
 
 struct control_snap control_snap(float page, int start, float dy, int velocity, int width, float density) {
-    int target = (int)page;
+    width = max(1, width);
+    int pos = ga_round(page * width), target = pos / width;
     float speed = fabsf((float)velocity);
-    if (fabsf(dy) > (int)(25 * density) && speed > (int)(400 * density))
+    if ((int)fabsf(dy) > (int)(25 * density) && speed > (int)(400 * density))
         target += velocity < 0;
     else
-        target += page - target >= (target >= start ? .6f : .4f);
+        target += (int)(((float)pos / width - target) + (target >= start ? .4f : .6f));
     target = min(2, max(0, target));
-    float left = fabsf(target - page);
-    float arc = sinf((fminf(left, 1) - .5f) * .47123892f);
-    int duration = speed > 0 ? 4 * (int)roundf(1000 * (width / 2) * (1 + arc) / speed)
-                             : (int)((1 + left) * 100);
+    float remaining = (float)(target * width - pos) / width;
+    int duration = ga_pageTime(remaining);
+    if (speed > 0) {
+        float angle = (fminf(fabsf(remaining), 1) - .5f) * .47123894f;
+        float half = width / 2;
+        float distance = (float)sin((double)angle) * half + half;
+        duration = 4 * ga_round(fabsf(distance / speed) * 1000.f);
+    }
     return (struct control_snap){target, min(duration, 600)};
+}
+
+static int display(struct control_pager *p, float page, float pull) {
+    // Scroll positions are integral before the page transformer runs.
+    int pos = ga_round(page * p->width);
+    p->page = (float)pos / p->width;
+    p->pull = pull;
+    p->visible = 0;
+    for (int i = 0; i < 3; ++i) {
+        p->shift[i] = ga_shift(i*p->width - pos, p->width, p->height, pull);
+        if (ga_visible(i, p->page)) p->visible |= 1 << i;
+    }
+    return CC_DISPLAY;
+}
+
+void control_pager_init(struct control_pager *p, int width, int height, int slop, float density) {
+    *p = (struct control_pager){.width = max(1, width), .height = height, .slop = slop, .density = density};
+    display(p, 0, 0);
+}
+
+static int move(struct control_pager *p, float dy) {
+    if (p->dismiss) return display(p, p->start, ga_pull(dy));
+    struct control_motion m = control_drag(p->start, dy, p->width);
+    return display(p, m.page, m.pull);
+}
+
+static int settle(struct control_pager *p, int target, int duration, bool reduced) {
+    p->selected = target;
+    if (reduced || !duration || (p->page == target && !p->pull)) {
+        p->ms = 0;
+        return CC_SELECT | display(p, target, 0);
+    }
+    p->from = ga_round(p->page * p->width);
+    p->over = p->pull;
+    p->ms = p->over ? ga_pullTime(p->over) : duration;
+    return CC_SELECT | CC_ANIMATE | (p->over ? CC_SPRING : 0);
+}
+
+int control_pager_step(struct control_pager *p, enum control_event event, float x, float y,
+                       int value, bool reduced) {
+    switch (event) {
+    case CC_DOWN:
+        p->x = x;
+        p->down = p->y = y;
+        p->tracking = 1;
+        p->dismiss = y > p->height - ga_dp(32, p->density);
+        return 0;
+    case CC_ABANDON:
+        // A second pointer before capture leaves the gesture with the child.
+        p->tracking = 0;
+        return 0;
+    case CC_GO:
+        if (value < 0 || value > 2) return 0;
+        return settle(p, value, ga_pageTime(value - p->page), reduced);
+    case CC_FRAME:
+        if (p->over != 0)
+            return display(p, (float)p->selected, ga_settlePull(p->over, x));
+        return display(p, (float)ga_interpolate(p->from, p->selected * p->width,
+                                                ga_quintic(x)) / p->width, 0);
+    default:
+        break;
+    }
+    if (!p->tracking) return 0;
+    float dy = y - p->y;
+    switch (event) {
+    case CC_PROBE: {
+        float dx = x - p->x;
+        if (!ga_vertical(dx, dy, p->slop)) {
+            if (fabsf(dx) > p->slop) p->tracking = 0;
+            return 0;
+        }
+        p->dismiss = p->dismiss && dy < 0;
+        if (p->width > p->height && !p->dismiss) return 0;
+        p->start = p->page;
+        p->y += copysignf(p->slop, dy);
+        // The intercepting MOVE cancels the child and is never redelivered.
+        return CC_CAPTURE | move(p, y - p->y);
+    }
+    case CC_MOVE:
+        return move(p, dy);
+    case CC_UP:
+        p->tracking = 0;
+        if (!p->dismiss) {
+            struct control_snap snap = control_snap(p->page, p->selected, y - p->down, value, p->width, p->density);
+            return settle(p, snap.page, snap.ms, reduced);
+        }
+        if (ga_dismiss(p->height, dy, value, ga_dp(400, p->density))) return CC_DISMISS;
+        return settle(p, p->selected, ga_pageTime(p->selected - p->page), reduced);
+    case CC_CANCEL:
+        p->tracking = 0;
+        return settle(p, p->selected, ga_pageTime(p->selected - p->page), reduced);
+    default:
+        return 0;
+    }
+}
+
+static struct zero_span widget_span(int columns, int cell, int row, int pad) {
+    int width = columns * cell, inner = width - 2 * pad;
+    int pitch = inner / columns, half = row - pad, trim = max(0, pitch - half);
+    struct zero_span span = {.width = width, .inner = inner, .tile_width = pitch,
+                             .tile_height = half - trim, .count = columns * 2};
+    for (int i = 0; i < span.count; ++i) {
+        span.offsets[i].start = i % columns * pitch;
+        span.offsets[i].top = i < columns ? trim : half;
+    }
+    return span;
+}
+
+struct zero_layout zero_layout(struct zero_screen s) {
+    bool phone = s.smallest_dp < 500 && s.width_dp < 600;
+    int width = s.width > 0 ? s.width : s.fallback_width;
+    float d = s.density;
+    int cell = ga_cell(width, s.pitch);
+    int row = ga_row(s.row, cell);
+    int icon = ga_icon(row, cell, s.icon, ga_dp(58, d));
+    int pad = (cell - icon) / 2;
+    int base = ga_base(width, s.height, phone, s.landscape);
+    int button_h = ga_buttonHeight(base, phone);
+    // Round the two gaps separately, as in the original view.
+    int top = ga_barTop(ga_dp(phone && s.landscape ? 10 : 20, d),
+                        ga_dp(12, d) + ga_dp(8, d), button_h, s.inset);
+    int tail = ga_tail(top, row, icon);
+    int edge = (int)(.4f * icon);
+    return (struct zero_layout){
+        .icon = icon, .pad = pad, .button_w = ga_buttonWidth(base, phone), .button_h = button_h,
+        .top = top, .columns = ga_columns(s.columns), .tail = tail,
+        .alpha = 204 * tail / max(1, s.inset + tail), .edit_top = max(top, button_h + ga_dp(8, d)),
+        .height = 2 * row, .inner_height = 2 * row - 2 * pad,
+        .remove = edge, .margin = max(0, pad - edge / 2),
+        .text = fminf(ga_dp(16, d), button_h * .63f), .clock = icon * .68f, .radius = .474f * icon,
+        .two = widget_span(2, cell, row, pad), .four = widget_span(4, cell, row, pad)
+    };
 }

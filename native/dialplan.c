@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "dialplan.h"
+#include "widgets.h"
+#include <math.h>
+#include <stddef.h>
+
+// Java Math.round(float) breaks ties toward positive infinity. Promote before
+// adding the half so a float just below a tie cannot round up prematurely.
+static float pixel(float x) {
+    return (float)floor((double)x + .5);
+}
+
+void dial_minute(int hour, int minute, float out[DIAL_MINUTE]) {
+    float h = hour + minute / 60.f;
+    for (int s = 0; s < 60; ++s, out += DIAL_ANGLES) {
+        out[0] = h * 30;
+        out[1] = minute * 6;
+        out[2] = (h + s / 3600.f) * 30;
+        out[3] = minute * 6 + s * .1f;
+        out[4] = s * 6;
+    }
+}
+
+static float fit(float measured, float size, float limit) {
+    return measured > limit ? size * limit / measured : size;
+}
+
+void dial_date(float weekday, float day, float month, int offset, int today, float out[DIAL_DATE]) {
+    out[0] = fit(weekday, 38, 208);
+    out[1] = fit(day, 166, 222);
+    out[2] = fit(month, 36, 402);
+    for (int i = 1; i <= 31; ++i)
+        out[2 + i] = i == today ? 2 : (i - 1 + offset) % 7 >= 5;
+}
+
+static float downscale(float w, float h, double limit) {
+    return (float)fmin(1, sqrt(limit / w / h));
+}
+
+struct dial_layout dial_layout(int width, int height, float d, int pitch, int icon, int label,
+                               bool themed) {
+    bool small = label < 10 * d;
+    float available = fmaxf(1, pitch - 2 * pixel(4 * d));
+    float k = downscale(width, height, 1250000);
+    float w = fmaxf(1, pixel(width * k)), h = fmaxf(1, pixel(height * k));
+    float shelf = downscale(w, h, 480000);
+    int divisor = (int)fmaxf(1, pixel(14 * d));
+    return (struct dial_layout){
+        .spacing = small ? .018f : .011f, .weight = small ? .018f : .012f,
+        .baseline = pixel(label * .37f),
+        .caption_width = themed ? fminf(available, fmaxf(1, icon + pixel(2 * d))) : available,
+        // Both insets are integer divisions, including on odd cell pitches.
+        .widget_width = 2.f * pitch - 2.f * ((pitch - icon) / 2),
+        .folder_unit = fminf(2, pitch / fmaxf(1, icon)),
+        .scale = k, .width = w, .height = h,
+        .small_width = fmaxf(1, width / divisor), .small_height = fmaxf(1, height / divisor),
+        .control_width = fmaxf(1, pixel(width * .2f)), .control_height = fmaxf(1, pixel(height * .2f)),
+        .shelf_width = fmaxf(1, pixel(w * shelf)), .shelf_height = fmaxf(1, pixel(h * shelf))
+    };
+}
+
+static void app_plan(const struct dial_view *v, const struct command *c, float x, struct dial_row *p) {
+    float y = c->y, w = c->w;
+    p->app.spot_x = .24f * w;
+    p->app.spot_y = .24f * c->h;
+    if (c->flags || c->alpha < 1) {
+        float inset = w * (c->flags ? -.06f : .035f);
+        x += inset;
+        y += inset;
+        w -= 2 * inset;
+    }
+    p->app.x = x;
+    p->app.y = y;
+    p->app.size = w;
+    p->app.radius = w * .25f;
+    p->caption_x = x + w * .5f;
+    p->caption_y = y + w + v->baseline;
+    float unit = v->folder_unit * w;
+    float tile = (w - .20f * unit) / 3;
+    float cell = tile + unit * .025f;
+    for (int i = 0; i < 3; ++i) {
+        p->app.columns[i] = x + unit * .075f + i * cell;
+        p->app.rows[i] = y + unit * .075f + i * cell;
+    }
+    p->app.tile = tile;
+}
+
+static void widget_plan(const struct dial_view *v, const struct command *c,
+                        const struct command *page, struct dial_row *p) {
+    float d = v->density, w = c->w, h = c->h;
+    p->caption_x = p->cx;
+    p->caption_y = c->y + h + v->baseline;
+    p->widget.width = pixel(w);
+    p->widget.height = pixel(h);
+    p->widget.dp_width = pixel(p->widget.width / d);
+    p->widget.dp_height = pixel(p->widget.height / d);
+    p->widget.pivot_x = (page ? page->x : 0) - c->x;
+    p->widget.pivot_y = (page ? page->y : 0) - c->y;
+    p->widget.rotation = page && page->flags == 2 ? page->h : 0;
+    p->widget.rotation_y = page && page->flags == 3 ? page->h : 0;
+    p->widget.scale = page ? page->w : 1;
+    p->widget.alpha = page ? page->alpha : 1;
+    p->widget.corner = w * .19f;
+    p->widget.stroke = fmaxf(1, d * .5f);
+    float r = fminf(w, h) * .45f;
+    p->widget.radius = r;
+    p->widget.hand_width = .05f * r;
+    p->widget.hour_y = p->cy - r * .5f;
+    p->widget.minute_y = p->cy - r * .87f;
+    p->widget.second_width = .017f * r;
+    p->widget.tail_y = p->cy + .12f * r;
+    p->widget.tip_y = p->cy - .95f * r;
+    p->widget.minute_inset = pixel(3 * d);
+    p->widget.second_inset = pixel(5 * d);
+}
+
+static void pane_plan(const struct dial_view *v, const struct command *c, struct dial_row *p) {
+    float x = c->x, y = c->y, w = c->w, h = c->h, d = v->density;
+    float edge = fminf(w, h);
+    float r = c->kind == DOCK ? edge * .35f : h * .5f;
+    p->pane.radius = fminf(edge * .5f, r * (.30f + .014f * v->roundness));
+    p->pane.border = fmaxf(1, pixel(d));
+    p->pane.inner = fmaxf(0, p->pane.radius - p->pane.border * .5f);
+    p->pane.small = h < 35 * d;
+    float inset = v->launcher ? 0 : fminf(5 * d, fminf(y, v->height - y - h));
+    float sx = (float)v->glass_width / v->width, sy = (float)v->glass_height / v->height;
+    p->pane.target[0] = x - inset;
+    p->pane.target[1] = y - inset;
+    p->pane.target[2] = x + w + inset;
+    p->pane.target[3] = y + h + inset;
+    for (int i = 0; i < 4; ++i)
+        p->pane.crop[i] = pixel(p->pane.target[i] * (i % 2 ? sy : sx));
+    if (c->kind == SEARCH) {
+        float icon = pixel(10 * d), gap = pixel(2 * d);
+        float left = x + (w - v->search_width) * .5f;
+        float cx = left + icon * .405f, cy = p->cy - icon * .095f;
+        p->pane.alpha = pixel(c->alpha * 255);
+        p->pane.stroke = icon * .11f;
+        p->pane.x = cx;
+        p->pane.y = cy;
+        p->pane.lens = icon * .35f;
+        p->pane.x0 = cx + .255f * icon;
+        p->pane.y0 = cy + .255f * icon;
+        p->pane.x1 = cx + .535f * icon;
+        p->pane.y1 = cy + .535f * icon;
+        p->pane.text_x = left + icon + gap;
+        p->pane.text_y = p->cy + v->search_baseline;
+    }
+}
+
+bool dial_frame(const struct dial_view *v, const struct command *scene, int count, struct dial_row *rows) {
+    if (!v || !scene || !rows || count < 0 || count >= MAX_COMMANDS ||
+        v->width <= 0 || v->height <= 0 || !(v->density > 0))
+        return false;
+    const struct command *page = NULL;
+    int run_end = 0;
+    float offset = 0;
+    for (int i = 0; i < count; ++i) {
+        const struct command *c = scene + i;
+        struct dial_row *p = rows + i;
+        int kind = (int)c->kind;
+        if (kind == PAGE_START) {
+            page = c;
+            continue;
+        }
+        if (kind == PAGE_END) {
+            page = NULL;
+            continue;
+        }
+        if (kind == GRID_RUN) {
+            if (v->retained && c->flags > 0 && c->flags < count - i) {
+                run_end = i + 1 + (int)c->flags;
+                offset = c->alpha;
+            }
+            continue;
+        }
+        float x = c->x, y = c->y, w = c->w, h = c->h;
+        float pad = kind == ICON ? w * .5f : 0;
+        p->visible = page || i < run_end || !(x + w + pad < 0 || x - pad > v->width);
+        if (!p->visible)
+            continue;
+        p->cx = x + w * .5f;
+        p->cy = y + h * .5f;
+        bool widget = kind == CLOCK || kind == MONTH;
+        p->moving = v->elapsed >= 0 && (widget || (kind == ICON && !c->flags));
+        if (p->moving || widget)
+            edit_pose((int)c->slot ^ v->seed, widget, v->elapsed, p->pose);
+        if (kind == ICON)
+            app_plan(v, c, i < run_end ? pixel(x - offset) : x, p);
+        else if (widget)
+            widget_plan(v, c, page, p);
+        else if (kind == SEARCH || kind == DOCK)
+            pane_plan(v, c, p);
+        else if (kind == DOT) {
+            p->dot.radius = w * .5f;
+            p->dot.alpha = (int)(c->alpha * 255);
+        } else if (kind == DROP) {
+            float gap = 4 * v->density;
+            p->drop.left = x - gap;
+            p->drop.top = y - gap;
+            p->drop.right = x + w + gap;
+            p->drop.bottom = y + h + gap;
+            p->drop.radius = w * .26f;
+            p->drop.stroke = c->flags ? 3 * v->density : v->density;
+        }
+    }
+    return true;
+}

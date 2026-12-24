@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "power.h"
 #include "icon_cache.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -121,12 +122,12 @@ static bool load(struct icon_cache *c, int fd) {
     // Hint only after validating the complete index. Start at the page
     // containing the first icon (including on 16 KiB Android devices).
     // No prefaulting or waits for completion on the scan worker.
-    long page = sysconf(_SC_PAGESIZE);
+    const size_t limit = current_budget().prefetch;
+    long page = limit ? sysconf(_SC_PAGESIZE) : 0;
     if (page > 0) {
         size_t start = (size_t)(data - c->file);
         start -= start % (size_t)page;
         size_t length = c->mapped - start;
-        const size_t limit = 4u * 1024u * 1024u;
         (void)madvise((uint8_t *)map + start, length < limit ? length : limit, MADV_WILLNEED);
     }
 #endif

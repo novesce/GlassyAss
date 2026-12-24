@@ -24,6 +24,7 @@ final class LibraryShelf extends ScrollView {
     private final int cols, side, gap, span, icon, mini, slop;
     private final LinearLayout stack;
     private final LibraryGlass lenses;
+    private final int[] positions;
     private LinearLayout row;
     private int n;
     private TextView mode, hint;
@@ -58,47 +59,16 @@ final class LibraryShelf extends ScrollView {
         stack = lenses;
         stack.setGravity(Gravity.CENTER_HORIZONTAL);
         addView(stack, new FrameLayout.LayoutParams(span, -2, Gravity.CENTER_HORIZONTAL));
-        Map<String, ArrayList<Item>> groups = new LinkedHashMap<>();
-        ArrayList<Item> recent = new ArrayList<>(8);
-        for (Item item : all) {
-            if (!h.visible(item))
-                continue;
-            if (!item.component.getPackageName().equals(h.getPackageName()))
-                addRecent(recent, item);
-            String category = h.catalog.category(item);
-            ArrayList<Item> group = groups.computeIfAbsent(category, s -> new ArrayList<>());
-            if (category.equals("Mini Apps") && item.component.getClassName().equals("Library"))
-                group.add(0, item);
-            else
-                group.add(item);
-        }
-        if (h.prefs.getBoolean("suggest", true)) {
-            ArrayList<Item> top = h.catalog.available(true);
-            group("Suggestions", top.subList(0, Math.min(4, top.size())));
-        }
-        group("Recently Added", recent);
-        group("Mini Apps", groups.remove("Mini Apps"));
-        for (String name : h.catalog.groups())
-            group(name, groups.get(name));
-        if (!h.concealed.isEmpty())
-            group("Hidden", Collections.emptyList());
+        List<Item> suggestions = h.prefs.getBoolean("suggest", true)
+            ? h.catalog.suggestions(all) : Collections.emptyList();
+        Catalog.Sections sections = h.catalog.shelf(suggestions.size());
+        positions = sections.positions();
+        for (int i = 0; i < sections.size(); i++)
+            group(sections.name(i), sections.items(i, suggestions));
         stack.setOnLongClickListener(v -> {
             h.catalog.manage();
             return true;
         });
-    }
-
-    // Keep only the eight newest visible apps, preserving scan order on ties.
-    private static void addRecent(ArrayList<Item> recent, Item item) {
-        if (recent.size() == 8) {
-            if (item.installed <= recent.get(7).installed)
-                return;
-            recent.remove(7);
-        }
-        int pos = recent.size();
-        while (pos > 0 && recent.get(pos - 1).installed < item.installed)
-            --pos;
-        recent.add(pos, item);
     }
 
     private static TextView label(Home home, String name, int size) {
@@ -126,11 +96,7 @@ final class LibraryShelf extends ScrollView {
     }
 
     private void group(String name, List<Item> apps) {
-        if (apps == null)
-            return;
-        boolean hidden = apps.isEmpty() && name.equals("Hidden");
-        if (apps.isEmpty() && !hidden)
-            return;
+        boolean hidden = apps.isEmpty(); // Only the concealed-app card has no members.
         if (n % cols == 0) {
             row = new LinearLayout(h);
             stack.addView(row, -1, -2);
@@ -756,7 +722,7 @@ final class LibraryShelf extends ScrollView {
             Index index = (Index) results.getTag();
             if (index.getVisibility() == VISIBLE && x >= index.getLeft() && x < index.getRight()
                 && y >= index.getTop() + index.origin
-                && y < index.getTop() + index.origin + index.step * index.positions.size())
+                && y < index.getTop() + index.origin + index.step * positions.length)
                 return null;
             return results.isShown() ? results : null;
         }
@@ -874,13 +840,18 @@ final class LibraryShelf extends ScrollView {
         super.onDetachedFromWindow();
     }
 
+    private static final int RAIL_REJECT = -1, RAIL_RESET = -3;
+    private static native void measureRail(float[] out, int count, int available, int full, int pitch, int inset);
+    private static native int touchRail(int action, float y, float step, int count, int last, int ascent, int pitch);
+    private static native int jumpRail(int[] positions, int current, boolean next);
+
     // Keep one adapter position per app. A heading belongs to the first row
     // in its bucket, so selection, long press and IME actions still use Item.
     private final class Index extends View {
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         final GridView grid;
         final String[] headings;
-        final ArrayList<Integer> positions = new ArrayList<>();
+        final float[] rail = new float[2];
         final int ascent, pitch, gutter, screenTop;
         int widest, last = -1;
         float step, origin;
@@ -897,24 +868,18 @@ final class LibraryShelf extends ScrollView {
             pitch = h.dp(13.5f);
             ascent = pitch - h.dp(2);
             gutter = h.dp(6);
-            String previous = null;
-            for (int i = 0; i < apps.size(); i++) {
+            for (int i : positions) {
                 String section = apps.get(i).section;
-                if (section == null)
-                    section = "#";
-                if (section.equals(previous))
-                    continue;
-                previous = headings[i] = section;
-                positions.add(i);
-                widest = Math.max(widest, (int) paint.measureText(section));
+                headings[i] = section == null ? "#" : section;
+                widest = Math.max(widest, (int) paint.measureText(headings[i]));
             }
             setContentDescription("Jump to letter");
-            setFocusable(!positions.isEmpty());
+            setFocusable(positions.length != 0);
         }
         @Override
         public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
             super.onInitializeAccessibilityNodeInfo(info);
-            info.setScrollable(positions.size() > 1);
+            info.setScrollable(positions.length > 1);
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
             info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
         }
@@ -924,25 +889,21 @@ final class LibraryShelf extends ScrollView {
                 && action != AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
                 return super.performAccessibilityAction(action, args);
             boolean next = action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
-            int current = grid.getFirstVisiblePosition();
-            for (int i = next ? 0 : positions.size() - 1; i >= 0 && i < positions.size(); i += next ? 1 : -1) {
-                int row = positions.get(i);
-                if (next ? row > current : row < current) {
-                    grid.setSelectionFromTop(row, 0);
-                    setContentDescription("Jump to letter, " + headings[row]);
-                    return true;
-                }
-            }
-            return false;
+            int row = jumpRail(positions, grid.getFirstVisiblePosition(), next);
+            if (row < 0)
+                return false;
+            grid.setSelectionFromTop(row, 0);
+            setContentDescription("Jump to letter, " + headings[row]);
+            return true;
         }
         @Override
         protected void onMeasure(int w, int height) {
             // The IME clips the lower part of the rail. Its appearance must
             // not compress the alphabet, skip sections or remap touch targets.
             int available = MeasureSpec.getSize(height);
-            int full = Math.max(available, h.surface.getHeight() - screenTop);
-            step = Math.min(pitch, full / (float) Math.max(1, positions.size()));
-            origin = Math.max(0, (full - step * positions.size()) * .5f - h.dp(.7f));
+            measureRail(rail, positions.length, available, h.surface.getHeight() - screenTop, pitch, h.dp(.7f));
+            step = rail[0];
+            origin = rail[1];
             setMeasuredDimension(resolveSize(widest + gutter, w), available);
         }
         @Override
@@ -952,32 +913,24 @@ final class LibraryShelf extends ScrollView {
             c.translate(x, origin);
             float scale = step / pitch;
             c.scale(scale, scale);
-            for (int i = 0; i < positions.size(); i++)
-                c.drawText(headings[positions.get(i)], 0, i * pitch + ascent, paint);
+            for (int i = 0; i < positions.length; i++)
+                c.drawText(headings[positions[i]], 0, i * pitch + ascent, paint);
             c.restore();
         }
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            if (!listing || step == 0 || getVisibility() != VISIBLE)
+            if (!listing || getVisibility() != VISIBLE)
                 return false;
-            float y = e.getY() - origin;
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN && (y < 0 || y >= positions.size() * step))
+            int hit = touchRail(e.getActionMasked(), e.getY() - origin, step, positions.length, last, ascent, pitch);
+            if (hit == RAIL_REJECT)
                 return false;
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                case MotionEvent.ACTION_MOVE:
-                    int i = (int) (y / step);
-                    if (y >= 0 && i < positions.size() && i != last && y - i * step < step * ascent / pitch) {
-                        last = i;
-                        grid.smoothScrollBy(0, 0);
-                        grid.setSelectionFromTop(positions.get(i), 0);
-                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                    }
-                    break;
-                case MotionEvent.ACTION_CANCEL:
-                case MotionEvent.ACTION_UP:
-                    last = -1;
-                    break;
+            if (hit == RAIL_RESET)
+                last = -1;
+            if (hit >= 0) {
+                last = hit;
+                grid.smoothScrollBy(0, 0);
+                grid.setSelectionFromTop(positions[hit], 0);
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             }
             return true;
         }

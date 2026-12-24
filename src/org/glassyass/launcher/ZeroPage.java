@@ -15,12 +15,33 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextClock;
 import android.widget.TextView;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 // Contents only. The enclosing Home panel owns insets, scrolling and dismissal.
 final class ZeroPage {
     private final Home h;
     private final LinearLayout stack;
-    private final int cell, row, icon, pad, buttonW, buttonH, top;
+    private static native void measure(ByteBuffer out, int width, int fallback, int height,
+        int pitch, int row, int icon, int inset, int smallestDp, int widthDp, int columns,
+        boolean landscape, float density);
+
+    private final int icon, pad, buttonW, buttonH, top, editTop, height, innerHeight, edge, margin;
+    private final float buttonText, clockText, radius;
+    private final Span two, four;
+
+    private static final class Span {
+        final int width, inner, pitch, tileHeight, count;
+        final int[] offsets = new int[16];
+        Span(ByteBuffer layout) {
+            width = layout.getInt();
+            inner = layout.getInt();
+            pitch = layout.getInt();
+            tileHeight = layout.getInt();
+            count = layout.getInt();
+            for (int i = 0; i < offsets.length; i++) offsets[i] = layout.getInt();
+        }
+    }
     private final ScrollView viewport;
     private final View panel;
     private boolean editing, clock;
@@ -44,33 +65,37 @@ final class ZeroPage {
         panel = viewport != null && viewport.getParent() instanceof View ? (View) viewport.getParent() : box;
         Surface s = h.surface;
         Configuration config = h.getResources().getConfiguration();
-        boolean phone = config.smallestScreenWidthDp < 500 && config.screenWidthDp < 600;
-        boolean landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
-        int width = s.getWidth() - s.left - s.right;
-        if (width <= 0)
-            width = h.getResources().getDisplayMetrics().widthPixels;
-        cell = Math.max(1, Math.min(width / 4, s.cellWidth > 0 ? s.cellWidth : width / 4));
-        row = s.cellHeight > 0 ? s.cellHeight : cell;
-        icon = Math.min(Math.min(row, cell), s.iconSize > 0 ? s.iconSize : h.dp(58));
-        pad = (cell - icon) / 2;
-        int base = (int) (Math.min(width, s.getHeight() > 0 ? s.getHeight() : width)
-            * (phone && !landscape ? .153f : .10f));
-        buttonW = (int) (base * (phone ? 1.2f : 1.1f));
-        buttonH = (int) (base * (phone ? .5f : .4f));
-        top = Math.max(h.dp(phone && landscape ? 10 : 20), h.dp(12) + buttonH + h.dp(8) - s.top);
-        columns = h.prefs.getInt("zero.columns", 4);
-        if (columns != 0 && columns != 2 && columns != 4)
-            columns = 4;
+        // Read struct zero_layout once, including both spans for live edits.
+        ByteBuffer layout = ByteBuffer.allocateDirect(58 * 4).order(ByteOrder.nativeOrder());
+        measure(layout, s.getWidth() - s.left - s.right, h.getResources().getDisplayMetrics().widthPixels,
+            s.getHeight(), s.cellWidth, s.cellHeight, s.iconSize, s.top, config.smallestScreenWidthDp,
+            config.screenWidthDp, h.prefs.getInt("zero.columns", 4),
+            config.orientation == Configuration.ORIENTATION_LANDSCAPE, h.density);
+        icon = layout.getInt();
+        pad = layout.getInt();
+        buttonW = layout.getInt();
+        buttonH = layout.getInt();
+        top = layout.getInt();
+        columns = layout.getInt();
+        int tail = layout.getInt(), alpha = layout.getInt();
+        editTop = layout.getInt();
+        height = layout.getInt();
+        innerHeight = layout.getInt();
+        edge = layout.getInt();
+        margin = layout.getInt();
+        buttonText = layout.getFloat();
+        clockText = layout.getFloat();
+        radius = layout.getFloat();
+        two = new Span(layout);
+        four = new Span(layout);
         clock = h.prefs.getBoolean("zero.clock", false);
         stack = h.column();
         stack.setPadding(0, 0, 0, h.dp(60));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(4 * cell, -2);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(four.width, -2);
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         box.addView(stack, lp);
         if (viewport != null) {
             // Only the tail of the top gradient lies inside the inset viewport.
-            int tail = (top + (row - icon) / 2) / 2;
-            int alpha = 204 * tail / Math.max(1, s.top + tail);
             GradientDrawable shade = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM, new int[] {(alpha << 24) | 0x000c0c0c, 0});
             shade.setSize(-1, tail);
@@ -140,7 +165,7 @@ final class ZeroPage {
         b.setMinHeight(0);
         b.setPadding(0, 0, 0, 0);
         b.setSingleLine();
-        b.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.min(h.dp(16), buttonH * .63f));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_PX, buttonText);
         b.setBackground(GlassPane.frost(h, b, 0x42ffffff, h.dp(20)));
         return b;
     }
@@ -220,8 +245,7 @@ final class ZeroPage {
         this.bar = bar;
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(pad, 0, pad, 0);
-        int height = editing ? Math.max(top, buttonH + h.dp(8)) : top;
-        stack.addView(bar, -1, height);
+        stack.addView(bar, -1, editing ? editTop : top);
         if (editing) {
             TextView add = control("+", this::picker);
             add.setContentDescription("Add widget");
@@ -235,8 +259,10 @@ final class ZeroPage {
         }
         LinearLayout line = new LinearLayout(h);
         stack.addView(line, -1, -2);
-        if (columns > 0)
-            line.addView(widget(suggestions(), columns, false), columns * cell, 2 * row);
+        if (columns > 0) {
+            Span span = columns == 4 ? four : two;
+            line.addView(widget(suggestions(span), span, false), span.width, height);
+        }
         if (clock) {
             if (columns == 4) {
                 line = new LinearLayout(h);
@@ -247,7 +273,7 @@ final class ZeroPage {
             time.setFormat24Hour("HH:mm");
             time.setTextColor(Home.INK);
             time.setTypeface(h.art.bold);
-            time.setTextSize(TypedValue.COMPLEX_UNIT_PX, icon * .68f);
+            time.setTextSize(TypedValue.COMPLEX_UNIT_PX, clockText);
             time.setGravity(Gravity.CENTER);
             time.setOnClickListener(v -> search());
             for (Home.Item app : h.apps)
@@ -255,27 +281,26 @@ final class ZeroPage {
                     time.setOnClickListener(v -> launch(app, v));
                     break;
                 }
-            line.addView(widget(time, 2, true), 2 * cell, 2 * row);
+            line.addView(widget(time, two, true), two.width, height);
         }
         if (!editing && columns == 0 && !clock)
             stack.addView(control("Add widget", () -> edit(stack)), -1, h.dp(44));
     }
 
-    private FrameLayout widget(View content, int span, boolean isClock) {
+    private FrameLayout widget(View content, Span span, boolean isClock) {
         FrameLayout frame = new FrameLayout(h);
         int fill = h.night
             ? 0x40868587
             : 0x33efefef;
         GradientDrawable glass =
-            isClock ? h.rounded(fill, 0) : GlassPane.wallpaper(h, content, fill, .474f * icon, .2f);
-        glass.setCornerRadius(.474f * icon);
+            isClock ? h.rounded(fill, 0) : GlassPane.wallpaper(h, content, fill, radius, .2f);
+        glass.setCornerRadius(radius);
         content.setBackground(glass);
         content.setOnLongClickListener(this::edit);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(span * cell - 2 * pad, 2 * row - 2 * pad);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(span.inner, innerHeight);
         lp.setMargins(pad, pad, pad, pad);
         frame.addView(content, lp);
         if (editing) {
-            int edge = (int) (.4f * icon);
             TextView remove = control("−", () -> {
                 if (isClock)
                     clock = false;
@@ -288,22 +313,19 @@ final class ZeroPage {
             remove.setContentDescription(isClock ? "Remove clock" : "Remove app suggestions");
             FrameLayout.LayoutParams corner =
                 new FrameLayout.LayoutParams(edge, edge, Gravity.START | Gravity.TOP);
-            corner.topMargin = Math.max(0, pad - edge / 2);
+            corner.topMargin = margin;
             corner.setMarginStart(corner.topMargin);
             frame.addView(remove, corner);
         }
         return frame;
     }
 
-    private View suggestions() {
+    private View suggestions(Span span) {
         FrameLayout grid = new FrameLayout(h);
-        int w = (columns * cell - 2 * pad) / columns, half = row - pad;
-        int trim = Math.max(0, w - half);
         int index = 0;
         java.util.List<Home.Item> ranked = h.prefs.getBoolean("suggest", true)
             ? h.catalog.available(true) : java.util.Collections.emptyList();
         for (Home.Item item : ranked) {
-            int r = index / columns;
             FrameLayout slot = new FrameLayout(h);
             Home.Tile tile = h.new Tile();
             tile.item = item;
@@ -312,11 +334,11 @@ final class ZeroPage {
             slot.setOnClickListener(v -> launch(item, tile));
             slot.setOnLongClickListener(this::edit);
             FrameLayout.LayoutParams lp =
-                new FrameLayout.LayoutParams(w, half - trim, Gravity.TOP | Gravity.START);
-            lp.setMarginStart((index % columns) * w);
-            lp.topMargin = r == 0 ? trim : half;
+                new FrameLayout.LayoutParams(span.pitch, span.tileHeight, Gravity.TOP | Gravity.START);
+            lp.setMarginStart(span.offsets[2 * index]);
+            lp.topMargin = span.offsets[2 * index + 1];
             grid.addView(slot, lp);
-            if (++index == columns * 2)
+            if (++index == span.count)
                 break;
         }
         if (index == 0)

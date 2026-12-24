@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "home.h"
+#include "launcher_math.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -317,7 +318,7 @@ static struct release release_page(int start, int pages, int width, struct page_
     int duration = 750;
     if (half && speed >= (int)(250 * density) && speed) {
         float distance = fminf(1, remaining / (2.f * half));
-        float arc = sinf((float)((distance - .5f) * .4712389167638204));
+        float arc = (float)sin((float)((distance - .5f) * .4712389167638204));
         float ms = 1000.f * ((half * arc + half) / fmaxf(speed, (int)(1500 * density)));
         duration = (int)((page.tablet ? 2.5f : 4.f) * roundf(ms));
     }
@@ -384,12 +385,10 @@ static void advance(struct home *s, int64_t now) {
     // not finish the scroller or start the indicator's idle countdown.
     int64_t elapsed = now / 1000000 - s->step / 1000000;
     // i79.o is quintic on phones. i79.p is cubic on tablets, even unfolded.
-    float u = elapsed >= s->duration ? 0 : 1.f - elapsed * (1.f / s->duration);
-    float left = u * u * u;
-    if (!s->g.pager.tablet)
-        left = left * u * u;
+    float t = elapsed >= s->duration ? 1.f : elapsed * (1.f / s->duration);
+    float progress = s->g.pager.tablet ? ga_cubic(t) : ga_quintic(t);
     int goal = s->goal * s->g.pager.stride;
-    s->raw = s->origin + (int)floorf((goal - s->origin) * (1.f - left) + .5f);
+    s->raw = ga_interpolate(s->origin, goal, progress);
     position_page(s);
     if (elapsed >= s->duration)
         s->duration = 0;

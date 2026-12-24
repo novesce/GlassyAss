@@ -31,7 +31,12 @@ static void measure(int w, int h, int kind) {
         while (j && time[j-1] > elapsed) { time[j] = time[j-1]; --j; }
         time[j] = elapsed;
     }
+#ifdef DUMP_PIXELS
+    if (fwrite(dst, sizeof *dst, w*h, stdout) != (size_t)(w*h)) abort();
+    fprintf(stderr, "%s %dx%d %08x median %.3f ms\n", kind ? "glass" : "rim", w, h, signature, time[N/2]*1e-6);
+#else
     printf("%s %dx%d %08x median %.3f ms\n", kind ? "glass" : "rim", w, h, signature, time[N/2]*1e-6);
+#endif
 }
 int main(void) {
     for (unsigned i = 0; i < W * H; ++i) src[i] = i * 0xab341c03u;

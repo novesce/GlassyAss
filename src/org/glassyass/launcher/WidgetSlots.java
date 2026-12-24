@@ -9,6 +9,7 @@ import android.graphics.Outline;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
+import java.nio.FloatBuffer;
 
 // Two optional 2x2 slots. Widgets are always bound with Android approval.
 // Only the C grid knows which page is visible and where the slots should be.
@@ -237,47 +238,37 @@ final class WidgetSlots extends FrameLayout {
     String label(int index) {
         return labels[index];
     }
-    private int shown, effect;
-    private float px, py, scale = 1, angle, alpha = 1;
-    void transform(int type, float x, float y, float s, float deg, float opacity) {
-        effect = type;
-        px = x;
-        py = y;
-        scale = s;
-        angle = deg;
-        alpha = opacity;
-    }
+    private int shown;
     void begin() {
         shown = 0;
     }
-    void place(int index, float x, float y, float width, float height) {
-        place(index, x, y, width, height, -1L);
-    }
-    void place(int index, float x, float y, float width, float height, long elapsedMs) {
+    // Read the page pivot, child motion and provider dimensions from the
+    // same plan as the painted widget, including the idle reset pose.
+    void place(int index, float x, float y, FloatBuffer plan, int at, int pose) {
         FrameLayout v = children[index];
         if (v == null)
             return;
         AppWidgetHostView widget = (AppWidgetHostView) v.getChildAt(0);
         shown |= 1 << index;
-        int w = Math.round(width), h = Math.round(height);
+        int w = (int) plan.get(at), h = (int) plan.get(at + 1);
         LayoutParams lp = (LayoutParams) v.getLayoutParams();
         if (lp.width != w || lp.height != h) {
             lp.width = w;
             lp.height = h;
             v.setLayoutParams(lp);
-            int dw = Math.round(w / home.density), dh = Math.round(h / home.density);
+            int dw = (int) plan.get(at + 2), dh = (int) plan.get(at + 3);
             widget.updateAppWidgetSize(null, dw, dh, dw, dh);
         }
-        EditMotion.place(widget, -2 - index, home.reduced ? -1L : elapsedMs);
+        EditMotion.place(widget, plan, pose);
         v.setTranslationX(x);
         v.setTranslationY(y);
-        v.setPivotX(px - x);
-        v.setPivotY(py - y);
-        v.setRotation(effect == 2 ? angle : 0);
-        v.setRotationY(effect == 3 ? angle : 0);
-        v.setScaleX(scale);
-        v.setScaleY(scale);
-        v.setAlpha(alpha);
+        v.setPivotX(plan.get(at + 4));
+        v.setPivotY(plan.get(at + 5));
+        v.setRotation(plan.get(at + 6));
+        v.setRotationY(plan.get(at + 7));
+        v.setScaleX(plan.get(at + 8));
+        v.setScaleY(plan.get(at + 8));
+        v.setAlpha(plan.get(at + 9));
         v.setVisibility(VISIBLE);
     }
     void finish() {

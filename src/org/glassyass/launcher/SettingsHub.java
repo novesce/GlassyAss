@@ -30,30 +30,49 @@ final class SettingsHub {
     private FrameLayout toolbar;
     private static final int INITIAL = -1, SYSTEM = 0, LIGHT = 1, DARK = 2, AUTO = 3;
 
+    private static final int LIGHT_START = 420, DARK_START = 1080;
+    private static final int FADE = 5, TINT = 6, PANE = 7, STROKE = 8, SELECTED = 9,
+        TRACK_ON = 10, TRACK_OFF = 11, DETAIL = 12, BADGE = 13, PREVIEW = 14, TABS = 15,
+        TAB = 16, MANUAL_MODE = 17;
+    private static final int MARGIN = 0, FUNCTION_WIDTH = 1, GRID_WIDTH = 2, GRID_HEIGHT = 3,
+        PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7;
+    private final int[] theme = new int[18], layout = new int[8];
+    private static native boolean resolveMode(int mode, boolean systemDark, int now, int light,
+        int night, int[] theme);
+    private static native int scheduleTime(int hour, int minute, int other);
+    private static native void measurePage(int[] out, int width, int height, int horizontalInsets,
+        int verticalInsets, float density, int pitch, int smallestDp, int widthDp);
+
     SettingsHub(Home home) {
         h = home;
     }
     static boolean isDark(Home h) {
+        return readMode(h, null);
+    }
+    private static boolean readMode(Home h, int[] theme) {
         int mode = h.prefs.getInt("settingsMode", INITIAL);
-        if (mode == LIGHT || mode == DARK)
-            return mode == DARK;
+        int now = 0, light = LIGHT_START, night = DARK_START;
         if (mode == AUTO) {
             Calendar c = Calendar.getInstance();
-            int now = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
-            int light = h.prefs.getInt("settingsLight", 420);
-            int night = h.prefs.getInt("settingsDark", 1080);
-            return light < night ? now < light || now >= night : now >= night && now < light;
+            now = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+            light = h.prefs.getInt("settingsLight", light);
+            night = h.prefs.getInt("settingsDark", night);
         }
-        return (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+        boolean systemDark = (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
+        return resolveMode(mode, systemDark, now, light, night, theme);
     }
-    private void colors() {
-        dark = isDark(h);
-        ink = dark ? 0xfffbf9f9 : Color.BLACK;
-        background = dark ? 0xff0e0e0e : 0xfff2f2f7;
-        fill = dark ? 0xff202020 : Color.WHITE;
-        muted = 0xff8b8b8b;
-        rule = dark ? 0x0dffffff : 0x5c3c3c43;
+    private void preparePage() {
+        dark = readMode(h, theme);
+        ink = theme[0];
+        background = theme[1];
+        fill = theme[2];
+        muted = theme[3];
+        rule = theme[4];
+        Configuration c = h.getResources().getConfiguration();
+        measurePage(layout, h.surface.getWidth(), h.surface.getHeight(), h.surface.left + h.surface.right,
+            h.surface.top + h.surface.bottom, h.density, h.surface.cellWidth, c.smallestScreenWidthDp,
+            c.screenWidthDp);
     }
     int dp(float n) {
         return h.dp(n);
@@ -70,7 +89,7 @@ final class SettingsHub {
     }
     private void open(String name, boolean root, Runnable backAction) {
         h.close();
-        colors();
+        preparePage();
         Dialog dialog = new Dialog(h, android.R.style.Theme_Material_NoActionBar);
         h.popup = dialog;
         Window w = dialog.getWindow();
@@ -137,8 +156,7 @@ final class SettingsHub {
         ScrollView scroll = new ScrollView(h);
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
-        int margin =
-            Math.max(dp(16), (h.surface.getWidth() - h.surface.left - h.surface.right - dp(640)) / 2);
+        int margin = layout[MARGIN];
         scroll.setPadding(margin, root ? dp(44) : dp(8), margin, dp(root ? 96 : 36));
         stack = h.column();
         scroll.addView(stack);
@@ -165,7 +183,7 @@ final class SettingsHub {
         frame.addView(scroll, -1, -1);
         View shade = new View(h);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[] {background, dark ? 0 : 0x00ffffff}));
+            new int[] {background, theme[FADE]}));
         frame.addView(shade, -1, dp(44));
         TextView compact = text(functionsSelected ? "Functions" : "Settings", 14, true);
         compact.setGravity(Gravity.CENTER);
@@ -174,7 +192,7 @@ final class SettingsHub {
         frame.addView(compact, -1, dp(44));
         View fade = new View(h);
         fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[] {dark ? 0 : 0x00ffffff, background}));
+            new int[] {theme[FADE], background}));
         frame.addView(fade, new FrameLayout.LayoutParams(-1, dp(56), Gravity.BOTTOM));
 
         LinearLayout nav = new LinearLayout(h);
@@ -185,11 +203,11 @@ final class SettingsHub {
         nav.setPadding(pad, pad, pad, pad);
         nav.setElevation(dp(8));
         nav.setClickable(true);
-        int tint = dark ? 0x99212121 : 0x99ffffff;
+        int tint = theme[TINT];
         boolean glass = h.glass.enabled && h.prefs.getBoolean("blur", true) && h.glass.controls();
         GradientDrawable pane = glass ? GlassPane.overContent(h, nav, scroll, tint, height / 2f)
-                                      : h.rounded(dark ? 0xff1d1d1d : 0xfffbf9f9, 32);
-        pane.setStroke(Math.max(1, dp(.5f)), dark ? 0x38ffffff : 0x99ffffff);
+                                      : h.rounded(theme[PANE], 32);
+        pane.setStroke(Math.max(1, dp(.5f)), theme[STROKE]);
         nav.setBackground(pane);
         frame.addView(nav, dock);
 
@@ -279,8 +297,7 @@ final class SettingsHub {
         strip.setOnScrollChangeListener((v, x, y, oldX, oldY) -> functionColumn = x);
         if (functionsSelected)
             strip.post(() -> strip.scrollTo(functionColumn, 0));
-        int width = Math.max(dp(224), Math.min(dp(640),
-            h.surface.getWidth() - h.surface.left - h.surface.right - dp(32)) - dp(42));
+        int width = layout[FUNCTION_WIDTH];
         LinearLayout first = h.column(), second = h.column();
         columns.addView(first, width, -2);
         columns.addView(second, width, -2);
@@ -352,7 +369,7 @@ final class SettingsHub {
         button.setContentDescription(label);
         StateListDrawable pill = new StateListDrawable();
         pill.addState(new int[] {android.R.attr.state_selected},
-            h.rounded(dark ? 0x0effffff : 0x0d000000, 28));
+            h.rounded(theme[SELECTED], 28));
         pill.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
         button.setBackground(pill);
         View icon = new View(h) {
@@ -506,7 +523,7 @@ final class SettingsHub {
         GradientDrawable track = h.rounded(Color.WHITE, 16);
         track.setSize(dp(60), dp(26));
         track.setColor(new ColorStateList(states, new int[] {
-            dark ? 0xff30d158 : 0xff34c759, dark ? 0x33ffffff : 0x1a000000}));
+            theme[TRACK_ON], theme[TRACK_OFF]}));
         GradientDrawable thumb = h.rounded(Color.WHITE, 14);
         thumb.setSize(dp(35), dp(22));
         s.setTrackTintList(null);
@@ -538,7 +555,7 @@ final class SettingsHub {
         title.setPadding(dp(16), dp(16), dp(16), 0);
         block.addView(title);
         TextView description = text("Set GlassyAss as your default Home app to use all launcher features.", 14, false);
-        description.setTextColor(dark ? 0xffc6c6c6 : 0xff5e5e5e);
+        description.setTextColor(theme[DETAIL]);
         description.setPadding(dp(16), 0, dp(16), dp(8));
         block.addView(description);
         divider(false);
@@ -663,9 +680,9 @@ final class SettingsHub {
         Switch flexible = option("Flexible Text Size", "flexible", h.prefs.getBoolean("flexible", true));
         divider(false);
 
-        int pitch = h.surface.cellWidth > 0 ? h.surface.cellWidth : dp(86);
+        int pitch = layout[PITCH];
         FrameLayout preview = new FrameLayout(h);
-        preview.setBackground(h.rounded(dark ? 0xff434343 : 0xffe8e8e8, 16));
+        preview.setBackground(h.rounded(theme[PREVIEW], 16));
         LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(pitch, pitch);
         slot.gravity = Gravity.CENTER_HORIZONTAL;
         slot.topMargin = slot.bottomMargin = dp(20);
@@ -695,10 +712,8 @@ final class SettingsHub {
         slider.setContentDescription("Icon size");
         slider.setProgressTintList(ColorStateList.valueOf(0xff007aff));
         block.addView(slider, -1, dp(48));
-        Configuration config = h.getResources().getConfiguration();
-        boolean compact = config.smallestScreenWidthDp < 500 && config.screenWidthDp < 600
-            && h.surface.getWidth() <= h.surface.getHeight();
-        int shortEdge = Math.min(h.surface.getWidth(), h.surface.getHeight());
+        boolean compact = layout[COMPACT] != 0;
+        int shortEdge = layout[SHORT_EDGE];
         int[] sizes = new int[2];
         Runnable update = () -> {
             int percent = 80 + slider.getProgress();
@@ -817,10 +832,7 @@ final class SettingsHub {
         picker(true, h.glass.enabled, enabled -> {
             description.setText(enabled ? modern : classic);
             // Keep the user's recipe, fine tuning and optional icon pack intact.
-            if (h.glass.enabled != enabled) {
-                h.glass.enabled = enabled;
-                h.glass.save(false);
-            }
+            h.glass.setEnabled(enabled, false);
         });
         description.setTextColor(muted);
         description.setPadding(dp(12), dp(8), dp(12), 0);
@@ -880,7 +892,7 @@ final class SettingsHub {
 
     private void schedule(boolean light) {
         String key = light ? "settingsLight" : "settingsDark";
-        int minutes = h.prefs.getInt(key, light ? 420 : 1080);
+        int minutes = h.prefs.getInt(key, light ? LIGHT_START : DARK_START);
         String time = String.format(Locale.getDefault(), "%02d:%02d", minutes / 60, minutes % 60);
         divider(false);
         LinearLayout row = new LinearLayout(h);
@@ -889,15 +901,17 @@ final class SettingsHub {
         row.addView(text(light ? "Light Mode From" : "Dark Mode From", 14, false),
             new LinearLayout.LayoutParams(0, -2, 1));
         TextView badge = text(time, 14, false);
-        badge.setTextColor(dark ? 0xffc6c6c6 : 0xff5e5e5e);
-        badge.setBackground(h.rounded(dark ? 0xff4b4b4b : 0xfff3f3f3, 8));
+        badge.setTextColor(theme[DETAIL]);
+        badge.setBackground(h.rounded(theme[BADGE], 8));
         badge.setPadding(dp(9), dp(6), dp(9), dp(6));
         row.addView(badge);
         block.addView(row, -1, -2);
         row.setOnClickListener(button -> {
             TimePickerDialog picker = new TimePickerDialog(h, (v, hour, minute) -> {
-                int next = hour * 60 + minute;
-                if (next == h.prefs.getInt(light ? "settingsDark" : "settingsLight", light ? 1080 : 420)) {
+                int other = h.prefs.getInt(light ? "settingsDark" : "settingsLight",
+                    light ? DARK_START : LIGHT_START);
+                int next = scheduleTime(hour, minute, other);
+                if (next < 0) {
                     Toast.makeText(h, "Choose different light and dark times", Toast.LENGTH_SHORT).show();
                     return;
                 }
@@ -915,7 +929,7 @@ final class SettingsHub {
         Switch toggle = option(name, "settingsMode", mode == choice);
         toggle.setMinHeight(dp(48));
         toggle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14);
-        toggle.setOnCheckedChangeListener((v, enabled) -> setMode(enabled ? choice : dark ? DARK : LIGHT));
+        toggle.setOnCheckedChangeListener((v, enabled) -> setMode(enabled ? choice : theme[MANUAL_MODE]));
     }
 
     private void appearance() {
@@ -940,13 +954,9 @@ final class SettingsHub {
     private void grid() {
         if (h.surface.screenProfile == null) return;
         open("Screen Grid", false);
-        int[] selected = {h.columns, h.prefs.getInt("gridRows", 0), h.prefs.getInt("gridOffset", 0)};
         SettingsPreview preview = new SettingsPreview(h, dark, false);
-        int w = h.surface.getWidth(), ht = h.surface.getHeight();
-        float scale = Math.min((w - dp(52)) / (float)w, Math.min(dp(458), Math.max(dp(176),
-            ht - h.surface.top - h.surface.bottom - dp(292))) / (float)ht);
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(
-            Math.max(1, Math.round(w*scale)), Math.max(1, Math.round(ht*scale)));
+        SettingsPreview.Grid selected = preview.new Grid();
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(layout[GRID_WIDTH], layout[GRID_HEIGHT]);
         size.gravity = Gravity.CENTER_HORIZONTAL;
         size.topMargin = dp(16);
         size.bottomMargin = dp(16);
@@ -966,7 +976,7 @@ final class SettingsHub {
         SeekBar offset = new SeekBar(h);
         offset.setContentDescription("Vertical position");
         offset.setMax(100);
-        offset.setProgress(selected[2]);
+        offset.setProgress(selected.offset);
         positionBar.addView(offset, new LinearLayout.LayoutParams(0, dp(48), 1));
         stack.addView(positionBar, -1, dp(58));
         TextView columns = text("Columns", 14, false);
@@ -974,34 +984,28 @@ final class SettingsHub {
         LinearLayout cols = gridTabs();
         stack.addView(cols, -1, dp(48));
 
-        int initial = preview.layoutGrid(selected[0], selected[1], selected[2]);
-        Runnable adjust = () -> preview.layoutGrid(selected[0], selected[1], selected[2]);
         Runnable populate = () -> {
             rows.removeAllViews();
-            int shape = preview.layoutGrid(selected[0], 0, 0);
-            int max = shape & 255;
-            int current = selected[1] >= 3 ? Math.min(selected[1], max) : max;
-            for (int r = Math.min(3, max); r <= max; ++r) {
-                int rowCount = r;
-                gridTab(rows, (shape >>> 8) + " × " + r, current == r, () -> {
-                    selected[1] = rowCount == max ? 0 : rowCount;
-                    adjust.run();
+            for (int r = selected.firstRow(); r <= selected.lastRow(); ++r) {
+                int value = selected.rowValue(r);
+                gridTab(rows, selected.effectiveColumns() + " × " + r, selected.currentRow() == r, () -> {
+                    selected.rows = value;
+                    selected.adjust();
                 });
             }
-            adjust.run();
         };
-        for (int count : new int[]{0,4,5,6}) {
-            gridTab(cols, count == 0 ? "Auto" : String.valueOf(count), count == selected[0], () -> {
-                selected[0] = count;
-                selected[1] = 0;
+        for (int i = 0; i < selected.columnCount(); ++i) {
+            int count = selected.column(i);
+            gridTab(cols, count == 0 ? "Auto" : String.valueOf(count), count == selected.cols, () -> {
+                selected.selectColumn(count);
                 populate.run();
             });
         }
         populate.run();
         offset.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar v, int value, boolean user) {
-                selected[2] = value;
-                adjust.run();
+                selected.offset = value;
+                selected.adjust();
             }
             public void onStartTrackingTouch(SeekBar v) {}
             public void onStopTrackingTouch(SeekBar v) {}
@@ -1013,15 +1017,14 @@ final class SettingsHub {
         done.setPadding(dp(12), 0, dp(12), 0);
         done.setGravity(Gravity.CENTER);
         Runnable save = () -> {
-            h.columns = selected[0];
-            h.prefs.edit().putInt("columns", selected[0]).putInt("gridRows", selected[1])
-                .putInt("gridOffset", selected[2]).apply();
+            h.columns = selected.cols;
+            h.prefs.edit().putInt("columns", selected.cols).putInt("gridRows", selected.rows)
+                .putInt("gridOffset", selected.offset).apply();
             h.surface.layoutScene(true);
             show();
         };
         done.setOnClickListener(v -> {
-            int next = preview.layoutGrid(selected[0], selected[1], selected[2]);
-            if ((next >>> 8) * (next & 255) < (initial >>> 8) * (initial & 255)) {
+            if (selected.needsConfirmation()) {
                 new android.app.AlertDialog.Builder(h, dark ? android.R.style.Theme_Material_Dialog_Alert
                     : android.R.style.Theme_Material_Light_Dialog_Alert)
                     .setTitle("Change Home Screen grid?")
@@ -1037,7 +1040,7 @@ final class SettingsHub {
     }
     private LinearLayout gridTabs() {
         LinearLayout tabs = new LinearLayout(h);
-        tabs.setBackground(h.rounded(dark ? 0xff303034 : 0x1f767680, 24));
+        tabs.setBackground(h.rounded(theme[TABS], 24));
         tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
         return tabs;
     }
@@ -1047,7 +1050,7 @@ final class SettingsHub {
         tab.setMinWidth(dp(60));
         tab.setSelected(selected);
         StateListDrawable bg = new StateListDrawable();
-        bg.addState(new int[] {android.R.attr.state_selected}, h.rounded(dark ? 0xff58585c : Color.WHITE, 20));
+        bg.addState(new int[] {android.R.attr.state_selected}, h.rounded(theme[TAB], 20));
         bg.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
         tab.setBackground(bg);
         tab.setOnClickListener(v -> {
@@ -1083,7 +1086,7 @@ final class SettingsHub {
         size.bottomMargin = dp(24);
         // Keep the preview visible as the effect list scrolls. Short landscape
         // windows need the whole page to scroll so the list remains reachable.
-        if (h.surface.getHeight() - h.surface.top - h.surface.bottom >= dp(440)) {
+        if (layout[PIN_TRANSITION] != 0) {
             LinearLayout content = (LinearLayout) toolbar.getParent();
             size.topMargin = dp(24);
             size.bottomMargin = dp(16);

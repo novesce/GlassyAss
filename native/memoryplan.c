@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "memoryplan.h"
+
+#define OFFSET UINT64_C(0xcbf29ce484222325)
+#define PRIME UINT64_C(0x100000001b3)
+
+// Match Java long overflow, including sign extension of null lengths and IDs.
+// This is the cache's existing field-wise hash, not a hash of encoded bytes.
+uint64_t memory_hash(uint64_t seed, struct memory_text field) {
+    uint64_t h = (seed ^ (uint64_t)field.length) * PRIME;
+    for (int32_t i = 0; i < field.length; ++i)
+        h = (h ^ field.units[i]) * PRIME;
+    return h;
+}
+
+struct icon_key memory_application(struct memory_text package, struct memory_text name,
+                                   struct memory_text style, bool explicit_package,
+                                   int64_t stamp, struct memory_icons icons) {
+    // The Java boundary rejects foreign resolve packages. An explicit match
+    // still contributes its own field, unlike an absent resolve package.
+    struct memory_text resolved = explicit_package ? package : (struct memory_text){NULL, -1};
+    uint64_t id = memory_hash(memory_hash(OFFSET, package), name);
+    uint64_t revision = memory_hash(memory_hash((uint64_t)stamp, name), package);
+    revision = memory_hash(memory_hash(revision, resolved), style);
+    revision = revision * PRIME + icons.resolved;
+    revision = revision * PRIME + icons.activity;
+    revision = revision * PRIME + icons.application;
+    revision = revision * PRIME + icons.uid;
+    return (struct icon_key){id, revision};
+}
+
+struct icon_key memory_shortcut(struct memory_text id, struct memory_text style, int version) {
+    return (struct icon_key){memory_hash(OFFSET, id), memory_hash(memory_hash(version, style), id)};
+}
+
+unsigned memory_window(unsigned edge, uint64_t heap) {
+    if (!edge || edge > 512)
+        return 0;
+    // Speculative RGBA planes only. Allow 1/256 of the app heap, with
+    // two destinations even at large icon sizes so warm reads stay batched.
+    uint64_t count = (heap / 256) / (4u * edge * edge);
+    if (count < 2)
+        return 2;
+    return count < MEMORYPLAN_BATCH ? (unsigned)count : MEMORYPLAN_BATCH;
+}

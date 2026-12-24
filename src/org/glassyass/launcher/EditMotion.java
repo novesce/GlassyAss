@@ -4,6 +4,7 @@ package org.glassyass.launcher;
 import android.graphics.Canvas;
 import android.view.View;
 import android.view.ViewGroup;
+import java.nio.FloatBuffer;
 import java.util.concurrent.ThreadLocalRandom;
 
 // Shared by the painted tile and its optional hosted widget. The slot supplies
@@ -38,25 +39,27 @@ final class EditMotion {
 
     static void begin(Canvas c, int slot, float x, float y, float w, float h,
         boolean widget, long elapsedMs) {
-        c.save();
-        apply(c, null, slot, x + w * .5f, y + h * .5f, widget, elapsedMs);
-    }
-
-    static void place(View child, int slot, long elapsedMs) {
-        apply(null, child, slot, 0, 0, true, elapsedMs);
-    }
-
-    private static void apply(Canvas canvas, View child, int slot, float cx, float cy,
-        boolean widget, long elapsedMs) {
         pose(slot ^ sessionSeed, widget, elapsedMs, transform);
-        float dx = transform[0], dy = transform[1], angle = transform[2];
-        if (canvas != null) {
-            canvas.translate(dx, dy);
-            canvas.rotate(angle, cx, cy);
-        } else {
-            child.setTranslationX(dx);
-            child.setTranslationY(dy);
-            child.setRotation(angle);
-        }
+        c.save();
+        c.translate(transform[0], transform[1]);
+        c.rotate(transform[2], x + w * .5f, y + h * .5f);
+    }
+
+    static int seed() {
+        return sessionSeed;
+    }
+
+    // Surface batches the home grid. FolderPages still draws individual views
+    // through the single-slot entry point above.
+    static void begin(Canvas c, FloatBuffer plan, int pose) {
+        c.save();
+        c.translate(plan.get(pose), plan.get(pose + 1));
+        c.rotate(plan.get(pose + 2), plan.get(pose + 3), plan.get(pose + 4));
+    }
+
+    static void place(View child, FloatBuffer plan, int pose) {
+        child.setTranslationX(plan.get(pose));
+        child.setTranslationY(plan.get(pose + 1));
+        child.setRotation(plan.get(pose + 2));
     }
 }

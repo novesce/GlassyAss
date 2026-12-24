@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "power.h"
 #include "scene_cache.h"
 #include "icon_cache.h"
 #include <errno.h>
@@ -79,7 +80,8 @@ static bool load(int dir, struct header expected, void *bg, void *glass, size_t 
     memcpy(&h, map, sizeof h);
     bool ok = !memcmp(&h, &expected, offsetof(struct header, bg));
     if (ok) {
-        (void)madvise(map, size, MADV_WILLNEED);
+        size_t hint = current_budget().prefetch;
+        if (hint) (void)madvise(map, size < hint ? size : hint, MADV_WILLNEED);
         const uint8_t *first = (const uint8_t *)map + sizeof h, *second = first + bytes;
         ok = icon_cache_hash(first, bytes, h.key_hash) == h.bg &&
              icon_cache_hash(second, bytes, ~h.key_hash) == h.glass;

@@ -18,17 +18,32 @@ final class Artwork {
     final Bitmap[] face = new Bitmap[4];
     Artwork(Context c) {
         context = c;
+        clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
         font = c.getResources().getFont(R.font.freesans);
         bold = c.getResources().getFont(R.font.freesans_bold);
         String[] parts = {"clock_bg", "hour", "minute", "second"};
-        for (int i = 0; i < 4; i++) face[i] = read(parts[i] + ".png");
-        local = face[0] != null && face[1] != null && face[2] != null && face[3] != null;
+        int loaded = 0;
+        while (loaded < face.length) {
+            Bitmap part = read(parts[loaded] + ".png");
+            if (part == null)
+                break;
+            face[loaded++] = part;
+        }
+        local = loaded == face.length;
+        if (!local) {
+            for (int i = 0; i < loaded; i++) {
+                face[i].recycle();
+                face[i] = null;
+            }
+        }
     }
     Bitmap read(String path) {
         return read(path, 1);
     }
     private Bitmap read(String path, int subsample) {
         try (InputStream stream = context.getAssets().open("local/" + path)) {
+            if (subsample == 1)
+                return BitmapFactory.decodeStream(stream);
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inSampleSize = subsample;
             return BitmapFactory.decodeStream(stream, null, options);
@@ -157,16 +172,27 @@ final class Artwork {
     private Bitmap scratch;
     private Canvas stage;
     private final int[] crop = new int[4];
+    private final Rect previous = new Rect(), from = new Rect();
+    private final RectF target = new RectF();
+    private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Paint clear = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Path mask = new Path();
+    private int maskEdge;
     private void drawSource(Canvas canvas, Paint paint, Drawable src, int edge) {
         if (src == null)
             return;
         if (scratch == null || scratch.getWidth() != edge) {
+            if (scratch != null) {
+                stage.setBitmap(null);
+                scratch.recycle();
+                scratch = null;
+            }
             scratch = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
             scratch.setDensity(Bitmap.DENSITY_NONE);
             stage = new Canvas(scratch);
         } else
             scratch.eraseColor(Color.TRANSPARENT);
-        Rect previous = src.copyBounds();
+        src.copyBounds(previous);
         try {
             if (src instanceof AdaptiveIconDrawable) {
                 AdaptiveIconDrawable adaptive = (AdaptiveIconDrawable) src;
@@ -192,7 +218,7 @@ final class Artwork {
             src.setBounds(previous);
         }
         boolean fills = Home.iconCrop(scratch, crop);
-        Rect from = new Rect(crop[0], crop[1], crop[2], crop[3]);
+        from.set(crop[0], crop[1], crop[2], crop[3]);
         if (from.isEmpty()) {
             src.setBounds(0, 0, edge, edge);
             try {
@@ -204,35 +230,37 @@ final class Artwork {
         }
         float scale = (fills ? edge : .73f * edge) / Math.max(from.width(), from.height());
         float l = (edge - scale * from.width()) * .5f, t = (edge - scale * from.height()) * .5f;
-        canvas.drawBitmap(scratch, from, new RectF(l, t, edge - l, edge - t), paint);
+        target.set(l, t, edge - l, edge - t);
+        canvas.drawBitmap(scratch, from, target, paint);
     }
     // The local pack keeps the original adaptive layers. Crop their safe area
     // before applying the continuous corners, never a second system mask.
     Bitmap render(String style, Drawable fallback, int edge) {
-        Bitmap bg = null, fg = null;
-        if (local && !style.isEmpty()) {
-            bg = read(style + "_background.webp");
-            fg = read(style + "_foreground.webp");
-        }
-        if (bg == null && fg == null && fallback == null)
+        boolean themed = local && !style.isEmpty();
+        Bitmap layer = themed ? read(style + "_background.webp") : null;
+        boolean background = layer != null;
+        if (themed && !background)
+            layer = read(style + "_foreground.webp");
+        if (layer == null && fallback == null)
             return null;
         Bitmap bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
         bitmap.setDensity(Bitmap.DENSITY_NONE);
         Canvas canvas = new Canvas(bitmap);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        Paint paint = brush;
         canvas.drawColor(Color.WHITE);
-        if (bg != null || fg != null) {
+        if (layer != null) {
             float inset = edge * .25f;
-            RectF r = new RectF(-inset, -inset, edge + inset, edge + inset);
-            if (bg != null) {
-                canvas.drawBitmap(bg, null, r, paint);
-                bg.recycle();
-            }
-            if (fg != null) {
-                canvas.drawBitmap(fg, null, r, paint);
-                fg.recycle();
+            target.set(-inset, -inset, edge + inset, edge + inset);
+            // This is a software canvas. Release the full-resolution background
+            // before opening the foreground, without sampling either layer.
+            drawLayer(canvas, layer);
+            if (background) {
+                Bitmap foreground = read(style + "_foreground.webp");
+                if (foreground != null)
+                    drawLayer(canvas, foreground);
             }
         } else if (!local && !style.isEmpty()) {
+            paint = new Paint(brush);
             String symbol;
             switch (style) {
                 case "launcher_settings_icon":
@@ -272,12 +300,20 @@ final class Artwork {
             canvas.drawText(symbol, edge * .5f, (edge - paint.descent() - paint.ascent()) * .5f, paint);
         } else
             drawSource(canvas, paint, fallback, edge);
-        Path p = new Path();
-        outline(p, edge);
-        p.setFillType(Path.FillType.INVERSE_WINDING);
-        paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
-        canvas.drawPath(p, paint);
+        if (maskEdge != edge) {
+            outline(mask, edge);
+            mask.setFillType(Path.FillType.INVERSE_WINDING);
+            maskEdge = edge;
+        }
+        canvas.drawPath(mask, clear);
         return bitmap;
+    }
+    private void drawLayer(Canvas canvas, Bitmap layer) {
+        try {
+            canvas.drawBitmap(layer, null, target, brush);
+        } finally {
+            layer.recycle();
+        }
     }
     static void outline(Path p, float e) {
         p.rewind();

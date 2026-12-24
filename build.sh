@@ -10,20 +10,20 @@ if [[ ! -f "$jar" ]]; then jar="$cache/android-36/android.jar"; fi
 ndk=${ANDROID_NDK_HOME:-"$cache/android-ndk-r29"}
 sysroot="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
 out=build
-mkdir -p "$out"/{classes,dex,gen,jni,lib/{arm64-v8a,x86_64}}
+abis=(arm64-v8a armeabi-v7a x86_64)
+mkdir -p "$out"/{classes,dex,gen,jni}
 for tool in "$jar" "$tools/aapt2" "$sysroot/usr/include/jni.h"; do
   [[ -f "$tool" ]] || { echo "Missing $tool. See README.md."; exit 1; }
 done
-# GCC provides only its intrinsic headers and compiler. Never search the
-# Linux target's libc, CRT or runtime libraries when linking against Bionic.
+# Use Bionic headers, CRT and API stubs, never the host or cross libc.
 api=26
-if ! command -v aarch64-linux-gnu-gcc >/dev/null && [[ -x "$HOME/.cache/glassyass/cross/usr/bin/aarch64-linux-gnu-gcc" ]]; then
-  export PATH="$PATH:$HOME/.cache/glassyass/cross/usr/bin"
-fi
+for dir in "$HOME/.cache/glassyass"/{cross,armv7}/usr/bin; do
+  if [[ -d "$dir" ]]; then export PATH="$PATH:$dir"; fi
+done
 # Every translation unit, including JNI glue, uses one release profile.
-# Keep the baseline ISA on both ABIs and strict FP for glass and gesture math.
+# Keep the baseline ISA on each ABI and strict FP for glass and gesture math.
 sources=(native/*.c native/glass/*.c)
-optimize=(-O3 -flto=auto -fipa-pta -fno-semantic-interposition -fno-math-errno -ffp-contract=off)
+optimize=(-O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-semantic-interposition -fno-math-errno -ffp-contract=off)
 echo "Optimizing ${#sources[@]} C11 translation units per ABI"
 # Prevent a previous application ID or extra DEX from leaking into a rebuild.
 find "$out/gen" -type f -name 'R.java' -delete
@@ -44,39 +44,67 @@ javac -h "$out/jni" -encoding UTF-8 -source 11 -target 11 -Xlint:-options -class
 # Compile against the actual declarations. A stale JNI signature must
 # fail the build on the host rather than crashing on a user's device.
 (cd "$out/jni" && printf '#include "jni/%s"\n' org_glassyass_launcher_*.h) >"$out/native-bindings.h"
-for abi in arm64-v8a x86_64; do
+for abi in "${abis[@]}"; do
+  linker=()
+  runtime=()
   if [[ $abi == arm64-v8a ]]; then
-    arch=aarch64
+    target=aarch64-linux-android
     prefix=aarch64-linux-gnu-
     # Android reserves x18. Avoid runtime dispatch helpers from Linux libgcc.
     cpu=(-march=armv8-a -ffixed-x18 -mno-outline-atomics)
+  elif [[ $abi == armeabi-v7a ]]; then
+    target=arm-linux-androideabi
+    prefix=arm-none-eabi-
+    cpu=(-march=armv7-a -mthumb -mabi=aapcs-linux -mfloat-abi=softfp -mfpu=vfpv3-d16 -fno-short-enums)
   else
-    arch=x86_64
+    target=x86_64-linux-android
     prefix=
     cpu=(-march=x86-64 -mtune=generic -mstack-protector-guard=global)
   fi
   cc="${prefix}gcc"
-  target="$arch-linux-android"
   lib="$sysroot/usr/lib/$target/$api"
+  crt="$lib"
+  mkdir -p "$out/lib/$abi"
   so="$out/lib/$abi/libglassyass.so"
   command -v "$cc" >/dev/null || { echo "Missing $cc. See README.md."; exit 1; }
   echo "$abi Android API $api using $cc $("$cc" -dumpfullversion)"
-  "$cc" "${cpu[@]}" -std=c11 "${optimize[@]}" -fPIC -shared \
+  if [[ $abi == armeabi-v7a ]]; then
+    # The bare-metal linker ignores -z relro. Use GNU ld's 32-bit Linux
+    # emulation through the ARM GCC driver so its LTO plugin stays active.
+    crt="$out/armv7"
+    mkdir -p "$crt"
+    ln -sfnT "$(command -v aarch64-linux-gnu-ld)" "$crt/ld"
+    # Only integer division and numeric conversions come from the matching
+    # static libgcc. Its short-enum default cannot cross these interfaces.
+    runtime=("$("$cc" "${cpu[@]}" -print-libgcc-file-name)")
+    linker=(-B"$crt/" -Wl,-m,armelf_linux_eabi,--fix-cortex-a8,--exclude-libs,libgcc.a,--no-enum-size-warning)
+    # r29 tags both CRT objects as NEON. Check that their code is entirely
+    # scalar before letting GCC's objects specify the actual FP requirements.
+    for obj in crtbegin_so.o crtend_so.o; do
+      arm-none-eabi-objdump -d --no-show-raw-insn "$lib/$obj" |
+        awk '/^[[:space:]]*[[:xdigit:]]+:/ && $2 !~ /^(push|pop|popeq|mov|ldr|add|cmp|b|bx|\.word)$/ {
+          print "Unexpected ARM CRT instruction:", $0 > "/dev/stderr"; exit 1
+        }'
+      arm-none-eabi-objcopy -R .ARM.attributes "$lib/$obj" "$crt/$obj"
+    done
+  fi
+  "$cc" "${cpu[@]}" -std=c11 "${optimize[@]}" -fPIC -shared "${linker[@]}" \
     --sysroot="$sysroot" -nostdinc -nostdlib -isystem "$("$cc" -print-file-name=include)" \
     -isystem "$sysroot/usr/include/$target" -isystem "$sysroot/usr/include" \
     -D__ANDROID__=1 -D__ANDROID_API__="$api" -D__ANDROID_MIN_SDK_VERSION__="$api" \
     -include tools/android-gcc.h -include "$out/native-bindings.h" -D_GNU_SOURCE -fvisibility=hidden \
     -fstack-protector-strong -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter \
-    -Werror=implicit-function-declaration "$lib/crtbegin_so.o" "${sources[@]}" \
-    -Wl,-soname,libglassyass.so,--gc-sections,-z,relro,-z,now,-z,noexecstack,-z,max-page-size=16384,--no-undefined,--hash-style=both \
-    "$lib/libjnigraphics.so" "$lib/libm.so" "$lib/libc.so" "$lib/crtend_so.o" -o "$so"
+    -Werror=implicit-function-declaration "$crt/crtbegin_so.o" "${sources[@]}" "${runtime[@]}" \
+    -Wl,-soname,libglassyass.so,--gc-sections,-z,relro,-z,now,-z,noexecstack,-z,text,--no-undefined,--hash-style=both \
+    -Wl,-z,max-page-size=16384,-z,common-page-size=16384 \
+    "$lib/libjnigraphics.so" "$lib/libm.so" "$lib/libc.so" "$crt/crtend_so.o" -o "$so"
   "${prefix}strip" --strip-unneeded "$so"
 done
 python3 tests/check_native.py "$out/lib" "$out/jni"
 "$tools/d8" --min-api 26 --lib "$jar" --release --output "$out/dex" $(find "$out/classes" -name '*.class' | LC_ALL=C sort)
 if [[ -f "$out/dex/classes2.dex" ]]; then echo "Multidex not supported" >&2; exit 1; fi
 cp "$out/dex/classes.dex" "$out/"
-python3 - "$out" <<'PACK'
+python3 - "$out" "${abis[@]}" <<'PACK'
 from pathlib import Path
 import sys, zipfile, os, hashlib, re
 root=Path(sys.argv[1])
@@ -104,7 +132,7 @@ with zipfile.ZipFile(root/'unsigned.apk', 'a') as apk:
                     continue
                 apk.writestr('assets/local/'+name,source.read(path),compress_type=zipfile.ZIP_DEFLATED)
             print('Local pack contains',layers,'adaptive layers')
-    for abi in ('arm64-v8a','x86_64'):
+    for abi in sys.argv[2:]:
         name=f'lib/{abi}/libglassyass.so'
         apk.write(root/name,name)
     apk.write(root/'classes.dex','classes.dex',compress_type=zipfile.ZIP_DEFLATED)

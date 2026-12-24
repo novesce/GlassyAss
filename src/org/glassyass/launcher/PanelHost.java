@@ -75,6 +75,9 @@ final class PanelHost extends FrameLayout {
             c.drawBitmap(background, null, area, filter);
     }
     private final View backdrop = new View(getContext()) {
+        // One bitmap or one fill. Alpha can be applied to that draw directly,
+        // avoiding a temporary full-screen layer on each slide.
+        @Override public boolean hasOverlappingRendering() { return false; }
         @Override
         protected void onDraw(Canvas c) {
             Bitmap soft = h.surface.softened;

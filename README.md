@@ -3,7 +3,7 @@
 [![Android on CachyOS](https://github.com/novesce/GlassyAss/actions/workflows/android.yml/badge.svg)](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
 
 An Android home screen with a C11 layout, gesture and glass engine. It targets
-Android 8 or newer on ARM64 and x86-64. The launcher package is
+Android 8 or newer on ARMv7, ARM64 and x86-64. The launcher package is
 `org.glassyass.launcher`. Open it as an app to try it. To make it Home, open
 the launcher settings tile and choose **Select Default Launcher**. Android asks
 for confirmation. Choose your previous Home app in Android settings to switch back.
@@ -167,9 +167,19 @@ can reuse up to 3 MiB of scratch mappings between optical passes. The launcher
 releases these on memory pressure and when it stops. The worker reuses
 the last page of a mapping and asks Linux to grow parked memory with
 `mremap` when needed. A failed resize falls back to a new mapping.
-Control Center rims blur one byte per pixel. The C filters process vertical
-stripes of 256 columns using aligned running sums. GCC can vectorize these
-loops on ARM64 and x86-64 without requiring an optional CPU extension.
+Control Center rims blur a quarter-size coverage mask and reflect it across
+both axes. Directional highlights are still evaluated separately. Refraction
+shares the displacement calculation across symmetric pixels and samples the
+original wallpaper at each coordinate. Full-width panels need just one
+temporary plane. Vertical filters use stripes of 1,024 bytes with aligned
+16-bit running sums. GCC can vectorize these loops on ARM64 and x86-64.
+
+These savings are always active. A hidden launcher stops clock broadcasts,
+defers package scans and frees parked scratch memory. Low-RAM devices use a
+512 KiB scratch retention limit. Low memory, moderate thermal pressure or
+a hidden window suppress speculative read-ahead and helper startup. Rendering
+continues at the same material settings. Android 8 and 9 use the visibility
+and memory signals alone.
 App Library cards share
 one wallpaper texture and a C-generated refraction mesh. They sample the
 central ray at the current scroll position, using the same material during
@@ -199,7 +209,7 @@ suites against static musl. The Android library links the device's Bionic.
 
 ```sh
 mkdir -p build
-gcc -std=c11 -O3 -flto=auto -fipa-pta -fno-math-errno -ffp-contract=off \
+gcc -std=c11 -O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-math-errno -ffp-contract=off \
     -fno-semantic-interposition -D_GNU_SOURCE -I native native/launcher_glass.c \
     native/mobile.c tools/bench-controls.c -pthread -lm -o build/bench-controls
 taskset -c 0 build/bench-controls
@@ -212,7 +222,24 @@ Optional CUDA comparisons
 tools/bench-icons.sh
 tools/bench-blur.sh
 tools/bench-refraction.sh
+tools/port.sh
+python3 tools/tune-gcc.py
 ```
+
+The port harness inventories Java methods in `build/port/methods.tsv`.
+Only reviewed, bounded scalar expressions in `tools/port/LauncherMath.java`
+are translated. Android framework calls remain in Java. GCC and CUDA both
+check the generated functions against Java over 65,536 input rows. CUDA
+also searches the exact reciprocals for all 48 blur radii. To regenerate
+the two checked-in headers after changing a formula, use `tools/port.sh --write`.
+
+The GCC search compares 48 combinations of optimization level, vector cost,
+loop unrolling and alignment. It measures thread CPU time and text size on
+the host and checks the RGBA buffers on CUDA each round. Results are in
+`build/gcc-search/results.tsv`. These timings describe the selected host
+core. They cannot predict a phone's battery life. The release profile
+keeps dynamic vectorization and strict floating-point evaluation without
+forcing loop unrolling across the entire program.
 
 CUDA checks the C math during development. The Android APK has no CUDA
 dependency. Desktop timings do not measure phone latency or battery life.
@@ -241,14 +268,17 @@ plan to update the app while keeping your layout.
 
 Use a Linux x86-64 host, JDK 17 or newer, Python 3.11+, Android SDK
 platform 36, Android Build Tools 35.0.1 or compatible and Android NDK r29.
-Install GCC and GNU binutils for x86-64 and AArch64. On CachyOS the
-packages are `gcc`, `binutils`, `aarch64-linux-gnu-gcc` and
-`aarch64-linux-gnu-binutils`. GCC 16 builds all launcher C code with
-link-time optimization. GNU binutils link and strip the two libraries.
+Install GCC and GNU binutils for x86-64, AArch64 and ARMv7. On CachyOS the
+packages are `gcc`, `binutils`, `aarch64-linux-gnu-gcc`,
+`aarch64-linux-gnu-binutils`, `arm-none-eabi-gcc` and `arm-none-eabi-binutils`.
+GCC 16 builds the launcher with link-time optimization. ARMv7 uses Thumb,
+softfp and VFPv3-D16. The AArch64 GNU linker also supplies the 32-bit
+`armelf_linux_eabi` emulation. The build checks both ARMv7 startup objects
+for scalar instructions before removing their NEON tags.
 The NDK supplies Android headers, API 26 system library stubs and startup
 objects. Its prebuilt startup objects retain Google's compiler metadata.
 GCC checks the native methods against headers generated by `javac -h`.
-Before signing, the build compares both libraries' JNI exports with those
+Before signing, the build compares all three libraries' JNI exports with those
 headers and checks Android dependencies and 16 KiB load segment alignment.
 
 Set `ANDROID_SDK_ROOT` and `ANDROID_NDK_HOME` to the local SDK and NDK.

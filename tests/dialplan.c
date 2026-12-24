@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "dialplan.h"
+#include "widgets.h"
+#include <assert.h>
+#include <math.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+
+// Check the offsets used by the Java FloatBuffer consumers, not just the stride.
+#define WORD(field, n) _Static_assert(offsetof(struct dial_row, field) == (n) * sizeof(float), #field)
+WORD(pose, 2);
+WORD(cx, 5);
+WORD(caption_y, 8);
+WORD(app.x, 9);
+WORD(app.columns, 13);
+WORD(app.rows, 16);
+WORD(app.tile, 21);
+WORD(widget.pivot_x, 13);
+WORD(widget.corner, 19);
+WORD(widget.radius, 21);
+WORD(widget.minute_inset, 28);
+WORD(pane.crop, 10);
+WORD(pane.target, 14);
+WORD(pane.small, 20);
+WORD(pane.alpha, 21);
+WORD(pane.text_y, 31);
+WORD(drop.stroke, 14);
+WORD(dot.alpha, 10);
+
+static void time_and_date(void) {
+    float a[DIAL_MINUTE];
+    for (int h = 0; h < 12; ++h)
+        for (int m = 0; m < 60; ++m) {
+            dial_minute(h, m, a);
+            float minute = m, hour = h + minute / 60;
+            for (int i = 0; i < 60; ++i) {
+                float s = i;
+                const float *p = a + 5 * i;
+                assert(p[0] == hour * 30 && p[1] == minute * 6);
+                assert(p[2] == (hour + s / 3600) * 30);
+                assert(p[3] == minute * 6 + s * .1f);
+                assert(p[4] == 6 * s);
+            }
+        }
+    float d[DIAL_DATE];
+    dial_date(208, 222, 402, 0, 1, d);
+    assert(d[0] == 38 && d[1] == 166 && d[2] == 36);
+    for (int offset = 0; offset <= 6; ++offset)
+        for (int today = 1; today <= 31; ++today) {
+            dial_date(416, 444, 804, offset, today, d);
+            assert(d[0] == 19 && d[1] == 83 && d[2] == 18);
+            for (int i = 1; i <= 31; ++i) {
+                int weekday = (offset + i - 1) % 7;
+                assert(d[i + 2] == (i == today ? 2 : weekday == 5 || weekday == 6));
+            }
+        }
+}
+
+static void layout(void) {
+    struct dial_layout l = dial_layout(1, 1, 2.5f, 201, 120, 24, true);
+    assert(l.spacing == .018f && l.weight == .018f && l.baseline == 9);
+    assert(l.caption_width == 125 && l.widget_width == 322 && l.folder_unit == 201.f / 120);
+    assert(l.scale == 1 && l.small_width == 1 && l.control_height == 1 && l.shelf_width == 1);
+    l = dial_layout(1080, 2412, 2.5f, 201, 90, 25, false);
+    assert(l.spacing == .011f && l.weight == .012f && l.caption_width == 181);
+    assert(l.folder_unit == 2 && l.small_width == 30 && l.small_height == 68);
+    assert(l.control_width == 216 && l.control_height == 482);
+    assert(l.scale == (float)sqrt(1250000. / 1080 / 2412));
+    assert(l.width == roundf(1080 * l.scale) && l.height == roundf(2412 * l.scale));
+    float k = (float)sqrt(480000. / l.width / l.height);
+    assert(l.shelf_width == roundf(l.width * k) && l.shelf_height == roundf(l.height * k));
+    l = dial_layout(128, 64, 4, 8, 0, 10, true);
+    assert(l.caption_width == 1 && l.folder_unit == 2);
+}
+
+static const struct dial_view view = {.width = 1000, .height = 2000, .density = 2.5f,
+    .glass_width = 500, .glass_height = 1000, .roundness = 50, .baseline = 37,
+    .folder_unit = 1.5f, .search_width = 110, .search_baseline = 7, .seed = -135, .elapsed = 1234};
+
+static void pages(void) {
+    struct dial_view v = view;
+    struct command scene[] = {
+        {PAGE_START, 0, 402, 500, .88f, -17, .75f, 3},
+        {CLOCK, OPEN_CLOCK, -312.5f, 73, 200.5f, 240.25f, 1, 55},
+        {PAGE_END, 0, 0, 0, 0, 0, 1, 0},
+        {MONTH, OPEN_MONTH, 15, 70, 200, 180, 1, 15},
+        {GRID_RUN, 0, 0, 0, 1000, 2000, -300.75f, 2},
+        {ICON, 4, -302.25f, 80, 100, 100, 1, 0},
+        {ICON, 5, 29.75f, 80, 100, 100, 1, 0},
+        {ICON, 0, 57.5f, 1600, 100, 100, .58f, 0},
+        {ICON, 6, 287, 800, 125, 125, 1, 1}
+    };
+    struct dial_row p[9];
+    struct command original[9];
+    memcpy(original, scene, sizeof scene);
+    assert(dial_frame(&v, scene, 9, p));
+    assert(!memcmp(original, scene, sizeof scene));
+    assert(p[1].visible && p[1].moving);
+    float pose[3];
+    edit_pose(OPEN_CLOCK ^ v.seed, true, v.elapsed, pose);
+    assert(!memcmp(pose, p[1].pose, sizeof pose));
+    assert(p[1].widget.width == 201 && p[1].widget.dp_width == 80);
+    assert(p[1].widget.height == 240 && p[1].widget.dp_height == 96);
+    assert(p[1].widget.pivot_x == 714.5f && p[1].widget.pivot_y == 427);
+    assert(p[1].widget.rotation == 0 && p[1].widget.rotation_y == -17);
+    assert(p[1].widget.scale == .88f && p[1].widget.alpha == .75f);
+    float r = 200.5f * .45f, cy = 73 + 240.25f / 2;
+    assert(p[1].widget.radius == r && p[1].cy == cy);
+    assert(p[1].widget.hour_y == cy - .5f * r && p[1].widget.minute_y == cy - .87f * r);
+    assert(p[1].widget.tail_y == cy + .12f * r && p[1].widget.tip_y == cy - .95f * r);
+    assert(p[1].widget.minute_inset == 8 && p[1].widget.second_inset == 13);
+    assert(p[3].widget.pivot_x == -15 && p[3].widget.scale == 1 && p[3].widget.alpha == 1);
+    assert(p[3].caption_x == 115 && p[3].caption_y == 287);
+    assert(!p[5].visible && p[6].app.x == 29.75f);
+    assert(p[7].app.x == 61 && p[7].app.size == 93 && p[7].caption_y == 1733.5f);
+    assert(p[7].moving && !p[8].moving && p[8].app.size == 140);
+    edit_pose(v.seed, false, v.elapsed, pose);
+    assert(!memcmp(pose, p[7].pose, sizeof pose));
+    v.elapsed = -1;
+    v.retained = true;
+    scene[0].flags = 2;
+    assert(dial_frame(&v, scene, 9, p));
+    assert(!p[1].moving && !p[7].moving);
+    assert(p[1].pose[0] == 0 && p[1].pose[1] == 0 && p[1].pose[2] == 0);
+    assert(p[1].widget.rotation == -17 && p[1].widget.rotation_y == 0);
+    assert(p[5].visible && p[5].app.x == -1 && p[6].app.x == 331 && p[7].app.x == 61);
+    assert(p[6].caption_x == 381 && p[6].caption_y == 217);
+    float tile = (100 - 150 * .20f) / 3;
+    assert(p[6].app.tile == tile);
+    for (int i = 0; i < 3; ++i) {
+        float shift = i * (tile + 150 * .025f);
+        assert(p[6].app.columns[i] == 331 + 150 * .075f + shift);
+        assert(p[6].app.rows[i] == 80 + 150 * .075f + shift);
+    }
+    // A truncated grid cannot be recorded. Keep its screen-space positions.
+    assert(dial_frame(&v, scene, 6, p) && !p[5].visible);
+}
+
+static void overlays(void) {
+    struct dial_view v = view;
+    struct command scene[] = {
+        {SEARCH, -4, 400, 1924, 200, 70, .5f, 0},
+        {DOCK, -1, 10, 1650, 980, 200, 1, 0},
+        {DOT, 1, 123, 1900, 5, 5, .5f, 0},
+        {DROP, 9, 110, 220, 140, 140, 1, 1},
+        {ICON, 4, -150, 100, 100, 100, 1, 0},
+        {ICON, 5, 1050, 100, 100, 100, 1, 0}
+    };
+    struct dial_row p[6];
+    assert(dial_frame(&v, scene, 6, p));
+    assert(p[0].pane.small && p[0].pane.border == 3 && p[0].pane.inner == 33.5f);
+    assert(p[0].pane.target[0] == 394 && p[0].pane.target[3] == 2000);
+    assert(p[0].pane.crop[0] == 197 && p[0].pane.crop[3] == 1000);
+    assert(p[0].pane.alpha == 128 && p[0].pane.lens == 8.75f);
+    assert(p[0].pane.text_x == 475 && p[0].pane.text_y == 1966);
+    assert(!p[1].pane.small && p[1].pane.radius == 70 && p[1].pane.crop[0] == -1);
+    assert(p[2].dot.alpha == 127 && p[2].dot.radius == 2.5f && p[2].cx == 125.5f);
+    assert(p[3].drop.left == 100 && p[3].drop.bottom == 370 && p[3].drop.stroke == 7.5f);
+    assert(p[4].visible && p[5].visible);
+    v.launcher = true;
+    v.roundness = 100;
+    scene[4].x -= .01f;
+    scene[5].x += .01f;
+    assert(dial_frame(&v, scene, 6, p));
+    assert(p[0].pane.crop[0] == 200 && p[1].pane.crop[0] == 5 && p[1].pane.radius == 100);
+    assert(!p[4].visible && !p[5].visible);
+    assert(!dial_frame(NULL, scene, 1, p) && !dial_frame(&v, NULL, 1, p));
+    assert(!dial_frame(&v, scene, -1, p) && !dial_frame(&v, scene, MAX_COMMANDS, p));
+    assert(dial_frame(&v, scene, 0, p));
+    v.density = 0;
+    assert(!dial_frame(&v, scene, 1, p));
+}
+
+int main(void) {
+    time_and_date();
+    layout();
+    pages();
+    overlays();
+    puts("Dial angles, date, captions, retained pages, poses, widgets and pane geometry passed.");
+}

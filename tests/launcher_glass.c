@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "launcher_glass.h"
+#include "box.h"
 #include "glass/glass.h"
 #include <assert.h>
 #include <math.h>
@@ -34,6 +35,36 @@ static void optics(void) {
     g.dock.x = 121;
     assert(!launcher_glass(&g, src, dst, 3, .2f, 1));
     assert(!launcher_glass(&g, src, src, 3, .2f, 1));
+}
+
+// With and without a full-width scratch buffer, blur must be exactly
+// three separable passes over the individually refracted source panels.
+static void blurred_panels(void) {
+    enum { N = 136 * 131 };
+    static uint32_t src[N], image[N], ref[N], pane[N], temp[N];
+    for (unsigned i = 0; i < N; ++i) src[i] = (i + 11) * 0xbedeb735u ^ (i >> 4);
+    for (int i = 0; i < 48; ++i) {
+        int w = 83 + i, h = 123 - i;
+        int x = i % 3 == 0 ? 0 : 5, y = i % 9;
+        int cols = w - x, rows = h - y;
+        struct grid g = {.width = w, .height = h, .dock = {x, y, cols, rows}};
+        float r = i % 2 ? .43f * cols : 17.f;
+        assert(launcher_glass(&g, src, image, r, .2f, (i+1)*1.73205f));
+        assert(launcher_glass(&g, src, ref, r, .2f, 0));
+        for (int k = 0; k < rows; ++k)
+            memcpy(pane + k*cols, ref + (k+y)*w + x, cols*sizeof *pane);
+        box_rgba(pane, temp, cols, rows, i+1);
+        for (int k = 0; k < rows; ++k)
+            memcpy(ref + (k+y)*w + x, pane + k*cols, cols*sizeof *pane);
+        assert(!memcmp(image, ref, w*h*sizeof *image));
+
+        // When the search panel overlaps the dock it must sample the original wallpaper.
+        g.search = (struct rect){0, 2, w, 31};
+        assert(launcher_glass(&g, src, image, -1, 0, 16));
+        g.dock = g.search;
+        assert(launcher_glass(&g, src, ref, 15.5f, .2f, 16));
+        assert(!memcmp(image + w*2, ref + w*2, w*31*sizeof *image));
+    }
 }
 
 static void rims(void) {
@@ -149,6 +180,7 @@ int main(void) {
     material();
     scrolling();
     optics();
+    blurred_panels();
     rims();
     puts("Launcher glass, Control Center and both icon rim modes passed.");
 }

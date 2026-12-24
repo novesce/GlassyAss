@@ -25,6 +25,7 @@ final class Catalog {
     private final Home h;
     Catalog(Home home) {
         h = home;
+        resetLabels();
     }
     private LinearLayout page(String title, String button, Runnable action) {
         LinearLayout box = h.column(), rows = h.column();
@@ -300,13 +301,17 @@ final class Catalog {
     // A separate namespace keeps pre-upgrade string values readable.
     private static final int CUSTOM = 100, OTHER = -1, TOOLS = -2, MINI = -3;
     private final LinkedHashMap<Integer, String> labels = new LinkedHashMap<>();
-    void scanned(List<Item> unsorted) {
-        discovery.clear();
-        discovery.addAll(unsorted);
+    private void resetLabels() {
         labels.clear();
         labels.put(TOOLS, "Utilities");
         labels.put(OTHER, "Other");
         labels.put(MINI, "Mini Apps");
+    }
+    void scanned(List<Item> unsorted) {
+        discovery.clear();
+        discovery.addAll(unsorted);
+        inventory = null;
+        resetLabels();
         for (int i = 0; i <= 8; i++) {
             CharSequence title = ApplicationInfo.getCategoryTitle(h, i);
             if (title != null)
@@ -353,29 +358,157 @@ final class Catalog {
                 return entry.getKey();
         return OTHER;
     }
+    // Match sections.h. Only immutable scan data is cached. Read visibility
+    // and assignments afresh for every sheet, including after a hide or edit.
+    private static final int INTERNAL = 1, LIBRARY = 2, PICKS = 4, CONCEALED = 8;
+    private static final int APP = 8, LABEL = 5;
+    private static final int AUTOMATIC = 1, SCAN = 2, SCOPE = 3, BUCKET = 4, LOW = 5, HIGH = 6, SELECTED = 7;
+    private static native boolean prepareSections(int[] rows);
+    private static native boolean buildSections(int[] data, int apps, int labels, int mode,
+        int target, boolean hidden, int suggestions);
+    private Inventory inventory;
+
+    private final class Inventory {
+        final int[] rows = new int[Math.multiplyExact(APP, h.apps.size())];
+        final String[] keys = new String[h.apps.size()];
+        final HashMap<String, Integer> indices = new HashMap<>();
+
+        Inventory() {
+            HashMap<String, Integer> scopes = new HashMap<>(), buckets = new HashMap<>();
+            for (int i = 0; i < h.apps.size(); i++) {
+                Item app = h.apps.get(i);
+                Integer index = i;
+                indices.put(app.key, index);
+                String type = app.component.getClassName();
+                String key = keys[i] = groupKey(app);
+                String section = app.section == null ? "#" : app.section;
+                // Equality stays with Java strings. A representative row is a
+                // dense, collision-free token even for duplicate package names.
+                Integer scope = scopes.putIfAbsent(key, index);
+                Integer bucket = buckets.putIfAbsent(section, index);
+                int at = i * APP;
+                rows[at] = (internal(app) ? INTERNAL : 0) | ("Library".equals(type) ? LIBRARY : 0)
+                    | ("GamePicks".equals(type) ? PICKS : 0);
+                rows[at + AUTOMATIC] = app.category;
+                rows[at + SCOPE] = scope == null ? i : scope;
+                rows[at + BUCKET] = bucket == null ? i : bucket;
+                rows[at + LOW] = (int)app.installed;
+                rows[at + HIGH] = (int)(app.installed >>> 32);
+            }
+            for (int i = 0; i < discovery.size(); i++)
+                rows[i * APP + SCAN] = indices.get(discovery.get(i).key);
+            if (rows.length != 0 && !prepareSections(rows))
+                throw new IllegalStateException("Invalid catalog inventory");
+        }
+    }
+
+    private Inventory inventory() {
+        if (inventory == null)
+            inventory = new Inventory();
+        return inventory;
+    }
+
     String category(Item app) {
         int automatic = app.category;
         if (internal(app)) {
-            String type = app.component.getClassName();
-            automatic = type.equals("Library") || type.equals("GamePicks") ? MINI : TOOLS;
+            Inventory scan = inventory();
+            Integer i = scan.indices.get(app.key);
+            if (i != null)
+                automatic = scan.rows[i * APP + AUTOMATIC];
         }
         return labels.getOrDefault(h.prefs.getInt(groupKey(app), automatic), "Other");
     }
-    ArrayList<String> groups() {
-        LinkedHashSet<String> names = new LinkedHashSet<>();
-        for (Map.Entry<Integer, String> e : labels.entrySet())
-            if (e.getKey() >= CUSTOM)
-                names.add(e.getValue());
-        for (Item app : discovery)
-            if (h.visible(app))
-                names.add(category(app));
-        return new ArrayList<>(names);
-    }
+
     private boolean internal(Item item) {
         return h.getPackageName().equals(item.component.getPackageName());
     }
     private String groupKey(Item app) {
         return "category." + (internal(app) ? app.key : app.component.getPackageName());
+    }
+
+    private static final int MANAGE = 0, SHELF = 1, ASSIGN = 2;
+    final class Sections {
+        private static final int RECENT = -1, HIDDEN = -2, SUGGEST = -3;
+        private final String[] names = labels.values().toArray(new String[0]);
+        private final int[] data;
+        private final int start, counts, order, members, headings, offers;
+
+        Sections(int mode, String target, int suggestions) {
+            Inventory scan = inventory();
+            int n = h.apps.size(), m = names.length;
+            start = scan.rows.length;
+            // App rows, label rows, counts, newest eight, group order (with
+            // three special cards), members, headings, offers and scratch.
+            data = Arrays.copyOf(scan.rows, Math.toIntExact(start + 6L * m + 15 + 4L * n));
+            counts = start + LABEL * m;
+            order = counts + 12;
+            members = order + m + 3;
+            headings = members + n;
+            offers = headings + n;
+            HashMap<String, Integer> canonical = new HashMap<>();
+            int j = 0;
+            for (Map.Entry<Integer, String> entry : labels.entrySet()) {
+                Integer first = canonical.putIfAbsent(entry.getValue(), j);
+                data[start + LABEL * j] = entry.getKey();
+                data[start + LABEL * j + 1] = first == null ? j : first;
+                j++;
+            }
+            for (int i = 0; i < n; i++) {
+                int at = APP * i;
+                if (!h.visible(h.apps.get(i)))
+                    data[at] |= CONCEALED;
+                else
+                    data[at + SELECTED] = h.prefs.getInt(scan.keys[i], data[at + AUTOMATIC]);
+            }
+            if (!buildSections(data, n, m, mode, canonical.getOrDefault(target, -1),
+                               !h.concealed.isEmpty(), suggestions))
+                throw new IllegalStateException("Invalid catalog sections");
+        }
+
+        int size() { return data[counts]; }
+        private int group(int i) { return data[order + i]; }
+        String name(int i) {
+            switch (group(i)) {
+                case RECENT: return "Recently Added";
+                case HIDDEN: return "Hidden";
+                case SUGGEST: return "Suggestions";
+                default: return names[group(i)];
+            }
+        }
+        int count(int i) {
+            int at = start + LABEL * group(i);
+            return data[at + 3] - data[at + 2];
+        }
+        List<Item> items(int i, List<Item> suggestions) {
+            int group = group(i);
+            if (group == SUGGEST)
+                return suggestions.subList(0, Math.min(4, suggestions.size()));
+            if (group == HIDDEN)
+                return Collections.emptyList();
+            int offset = group == RECENT ? counts + 4 : members + data[start + LABEL * group + 2];
+            int length = group == RECENT ? data[counts + 1] : count(i);
+            ArrayList<Item> result = new ArrayList<>(length);
+            for (int k = 0; k < length; k++)
+                result.add(h.apps.get(data[offset + k]));
+            return result;
+        }
+        int[] positions() {
+            return Arrays.copyOfRange(data, headings, headings + data[counts + 2]);
+        }
+        int offered() { return data[counts + 3]; }
+        int offer(int i) { return data[offers + i]; }
+    }
+
+    Sections shelf(int suggestions) {
+        return new Sections(SHELF, null, suggestions);
+    }
+
+    ArrayList<String> groups() {
+        Sections sections = new Sections(MANAGE, null, 0);
+        ArrayList<String> result = new ArrayList<>(sections.size());
+        for (int i = 0; i < sections.size(); i++)
+            result.add(sections.name(i));
+        return result;
     }
     private void changeGroup(String old, String name) {
         if (name != null && !name.equals(old)) {
@@ -416,11 +549,10 @@ final class Catalog {
         h.row(rows, "Hidden apps", this::privatePanel);
         h.row(rows, "Search settings", this::searchOptions);
         rows.addView(h.title("Categories", 18));
-        for (String name : groups()) {
-            int count = 0;
-            for (Item item : h.apps)
-                if (h.visible(item) && category(item).equals(name))
-                    count++;
+        Sections sections = new Sections(MANAGE, null, 0);
+        for (int i = 0; i < sections.size(); i++) {
+            String name = sections.name(i);
+            int count = sections.count(i);
             h.row(rows, name + "    ·    " + count, () -> {
                 LinearLayout box = page(name, "Add apps", () -> members(name));
                 if (idFor(name) >= CUSTOM) {
@@ -431,9 +563,11 @@ final class Catalog {
                             -> confirm("Delete " + name + "?", "Apps return to automatic categories.",
                                 "Delete", () -> changeGroup(name, null)));
                 }
-                for (Item app : h.apps)
-                    if (h.visible(app) && category(app).equals(name))
-                        h.row(box, app.name, () -> assign(app));
+                Sections current = new Sections(MANAGE, null, 0);
+                for (int j = 0; j < current.size(); j++)
+                    if (current.name(j).equals(name))
+                        for (Item app : current.items(j, Collections.emptyList()))
+                            h.row(box, app.name, () -> assign(app));
             });
         }
         h.row(rows, "All apps", () -> h.library(false, null));
@@ -446,22 +580,23 @@ final class Catalog {
             ed.apply();
             manage();
         });
-        HashSet<String> offered = new HashSet<>();
-        for (Item item : h.apps)
-            if (h.visible(item) && !category(item).equals(name) && offered.add(groupKey(item))) {
-                CheckBox b = new CheckBox(h);
-                b.setText(item.name);
-                b.setTextColor(Home.INK);
-                b.setTypeface(h.art.font);
-                b.setMinHeight(h.dp(48));
-                b.setOnCheckedChangeListener((v, on) -> {
-                    if (on)
-                        add.add(groupKey(item));
-                    else
-                        add.remove(groupKey(item));
-                });
-                rows.addView(b);
-            }
+        Sections sections = new Sections(MANAGE, name, 0);
+        for (int i = 0; i < sections.offered(); i++) {
+            int index = sections.offer(i);
+            String key = inventory.keys[index];
+            CheckBox b = new CheckBox(h);
+            b.setText(h.apps.get(index).name);
+            b.setTextColor(Home.INK);
+            b.setTypeface(h.art.font);
+            b.setMinHeight(h.dp(48));
+            b.setOnCheckedChangeListener((v, on) -> {
+                if (on)
+                    add.add(key);
+                else
+                    add.remove(key);
+            });
+            rows.addView(b);
+        }
     }
     void assign(Item app) {
         String key = groupKey(app);
@@ -470,13 +605,15 @@ final class Catalog {
             h.prefs.edit().remove(key).apply();
             h.library(false, null);
         });
-        LinkedHashSet<String> names = new LinkedHashSet<>(groups());
-        names.addAll(labels.values());
-        for (String name : names)
-            h.row(box, name + (category(app).equals(name) ? "    ✓" : ""), () -> {
+        Sections sections = new Sections(ASSIGN, null, 0);
+        String selected = category(app);
+        for (int i = 0; i < sections.size(); i++) {
+            String name = sections.name(i);
+            h.row(box, name + (selected.equals(name) ? "    ✓" : ""), () -> {
                 h.prefs.edit().putInt(key, idFor(name)).apply();
                 h.library(false, null);
             });
+        }
     }
 
     void opened(Item item) {
@@ -578,13 +715,14 @@ final class Catalog {
                 list.add(it);
         return list;
     }
+    ArrayList<Item> suggestions(ArrayList<Item> visible) {
+        ArrayList<Item> results = new ArrayList<>();
+        new SearchIndex(visible, true, false).find("", results);
+        return results;
+    }
     ArrayList<Item> available(boolean suggest) {
-        if (suggest) {
-            ArrayList<Item> results = new ArrayList<>();
-            new SearchIndex(visibleApps(), true, false).find("", results);
-            return results;
-        }
-        return visibleApps();
+        ArrayList<Item> visible = visibleApps();
+        return suggest ? suggestions(visible) : visible;
     }
     void searchOptions() {
         LinearLayout rows = page("Search settings", null, null);
