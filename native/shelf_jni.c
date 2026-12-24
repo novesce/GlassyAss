@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <time.h>
 #include "shelf.h"
+#include "power.h"
 
 #define API(f) Java_org_glassyass_launcher_LibraryShelf_##f
 
@@ -60,6 +61,11 @@ JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass cls, jobject buffer, j
     int64_t now = monotonic_ns();
     if (s->released < 0 || now < s->released) attached = false;
     return shelf_rebound(&s->edge, attached ? now - s->released : 0, attached);
+}
+
+JNIEXPORT jint JNICALL API(canvasFirst)(JNIEnv *env, jclass cls, jint count, jint pitch,
+                                        jint capacity, jint top, jint bottom, jint previous) {
+    return canvas_first(count, pitch, capacity, top, bottom, previous);
 }
 
 JNIEXPORT jlong JNICALL API(layerRows)(JNIEnv *env, jclass cls, jint rows, jint pitch,

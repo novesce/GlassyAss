@@ -225,7 +225,7 @@ final class Surface extends View {
         if (size < 1) return null;
         Bitmap layer = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         if (!Home.iconRim(layer, d, style)) return null;
-        layer.prepareToDraw();
+        if (!host.powerBudget.direct) layer.prepareToDraw();
         return layer;
     }
     private void preload(int palette, boolean rims) {
@@ -582,13 +582,12 @@ final class Surface extends View {
                 // Every wallpaper starts with an opaque fill. Skip destination
                 // blending during every Home frame, including partial swipes.
                 if (!preloaded && reuse == null && ok) bg.setHasAlpha(false);
-                bg.prepareToDraw();
+                if (!host.powerBudget.direct) bg.prepareToDraw();
                 if (lite) {
                     finishLite(bg, id, palette, style, frost);
                     return;
                 }
-                if (ok)
-                    fg.prepareToDraw();
+                if (ok && !host.powerBudget.direct) fg.prepareToDraw();
                 // Let the first Home frame use the final dock and wallpaper
                 // as soon as both are immutable. The blur for hidden panels
                 // can finish later. Subsequent theme edits still swap all
@@ -636,14 +635,14 @@ final class Surface extends View {
                             canvas.drawBitmap(control, null, dest, sample);
                         }
                         canvas.drawColor(mix[1]);
-                        layer.prepareToDraw();
+                        if (!host.powerBudget.direct) layer.prepareToDraw();
                         shelf = layer;
                     } catch (OutOfMemoryError ignored) {
                         // Keep the original texture on low-memory devices.
                     }
                 }
                 Bitmap shelfTexture = shelf;
-                control.prepareToDraw();
+                if (!host.powerBudget.direct) control.prepareToDraw();
                 host.loaded("glass-ready", host.launchNs);
                 readyGlass.set(() -> {
                     if (host.ptr != 0 && generation == id) {
@@ -852,7 +851,7 @@ final class Surface extends View {
                 if (scaled != null && Home.blurPanel(scaled)) {
                     soft = scaled;
                     soft.setHasAlpha(false);
-                    soft.prepareToDraw();
+                    if (!host.powerBudget.direct) soft.prepareToDraw();
                 }
             } catch (OutOfMemoryError ignored) {
                 // The unblurred wallpaper is still usable.

@@ -110,6 +110,13 @@ final class PanelHost extends FrameLayout {
         }
     };
 
+    @Override protected boolean drawChild(Canvas c, View child, long time) {
+        // A software ViewGroup can rasterize the entire workspace into a
+        // temporary alpha layer even when the opaque panel covers it.
+        if (child == h.slots && obscured && !c.isHardwareAccelerated()) return false;
+        return super.drawChild(c, child, time);
+    }
+
     @Override protected void dispatchDraw(Canvas c) {
         super.dispatchDraw(c);
         if (panel == null && editBar == null)
@@ -127,6 +134,29 @@ final class PanelHost extends FrameLayout {
         }
         backdrop.invalidate();
         invalidate();
+    }
+
+    // On a direct CPU canvas, drawing a software layer is a bitmap blit.
+    // Keep one scaled, tinted wallpaper until its source or bounds change.
+    void cacheCanvas() {
+        if (panel == null || isHardwareAccelerated()) return;
+        int plan = h.powerBudget.layersForCanvas(getWidth(), getHeight(),
+            shelf == null ? 0 : shelf.span, shelf == null ? 0 : shelf.rowPitch());
+        if (blur && (plan & PowerBudget.BACKDROP) != 0)
+            backdrop.setLayerType(LAYER_TYPE_SOFTWARE, null);
+        if (shelf != null) shelf.cacheRows(plan & 0xffff);
+    }
+    void trimCanvas() {
+        if (backdrop.getLayerType() == LAYER_TYPE_SOFTWARE)
+            backdrop.setLayerType(LAYER_TYPE_NONE, null);
+        if (shelf != null) shelf.cacheRows(0);
+    }
+    @Override protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
+        super.onSizeChanged(w, h, oldWidth, oldHeight);
+        if (panel != null && !isHardwareAccelerated()) {
+            trimCanvas();
+            cacheCanvas();
+        }
     }
 
     private void pad() {
@@ -178,6 +208,7 @@ final class PanelHost extends FrameLayout {
         h.slots.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         addView(backdrop, -1, -1);
         addView(panel, -1, -1);
+        cacheCanvas();
         h.surface.invalidate();
         panel.requestFocus();
         if (h.traceLoad) {
@@ -343,6 +374,7 @@ final class PanelHost extends FrameLayout {
                 zero.reset();
                 zero = null;
             }
+            trimCanvas();
             removeView(panel);
             removeView(backdrop);
             panel = null;

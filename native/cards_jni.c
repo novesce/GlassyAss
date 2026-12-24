@@ -74,7 +74,7 @@ JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass cls, jobject buffer, jobj
         jshortArray faces) {
     (void)cls;
     struct card_mesh *m = state(env, buffer);
-    if (!m || !positions || !vertices || !faces)
+    if (!m || !positions || !vertices || (coords && !faces))
         return 0;
     jlong size = (*env)->GetDirectBufferCapacity(env, positions);
     if (size <= 2 || size > INT32_MAX || (size % 2))
@@ -82,17 +82,21 @@ JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass cls, jobject buffer, jobj
     int32_t *origins = (*env)->GetDirectBufferAddress(env, positions);
     if (!origins) return 0;
     size -= 2; // Last pair carries the vertical reuse interval back to Canvas.
-    struct card_draw b = cards_visible(m, origins, size / 2, start, dx, dy, width, height);
     if (!coords) {
+        struct card_draw b = cards_rects(m, origins, size / 2, start, dx, dy, width, height);
         if ((*env)->GetArrayLength(env, vertices) < 2 * b.count) return 0;
         // Android 8/9 hardware Canvas can only draw the rounded rectangles.
         float corners[2 * CARD_BATCH];
         for (int i = 0; i < 2 * b.count; ++i)
             corners[i] = m->local[i];
         (*env)->SetFloatArrayRegion(env, vertices, 0, 2 * b.count, corners);
-        m->valid = 0;
+        if (!start && !b.next) {
+            origins[size] = b.min_dy;
+            origins[size + 1] = b.max_dy;
+        }
         return ((jlong)b.next << 32) | (2 * b.count);
     }
+    struct card_draw b = cards_visible(m, origins, size / 2, start, dx, dy, width, height);
     if ((b.end_dirty && (!publish(env, vertices, m->xy, m, b) ||
                          !publish(env, coords, m->uv, m, b))) ||
         (b.face_start < b.indices && !publish(env, faces, NULL, m, b))) {

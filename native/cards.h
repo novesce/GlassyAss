@@ -27,6 +27,8 @@ struct card_draw {
 void cards_prepare(struct card_mesh *m);
 struct card_draw cards_visible(struct card_mesh *m, const int32_t *origins, int count, int start,
                                int dx, int dy, int width, int height);
+struct card_draw cards_rects(struct card_mesh *m, const int32_t *origins, int count, int start,
+                             int dx, int dy, int width, int height);
 void cards_translate(float *restrict dst, const float *restrict tile, const struct card_mesh *m,
                      struct card_draw b);
 void cards_faces(int16_t *restrict dst, const struct card_mesh *m, struct card_draw b);

@@ -17,6 +17,23 @@ int main(void) {
     assert(wallpaper_shift(720, 1280, true) == 2);
     assert(wallpaper_shift(240, 320, true) == 0);
     assert(wallpaper_shift(INT32_MAX, INT32_MAX, true) == 23);
+    const uint64_t ram = 740*mb;
+    assert(software_layers(ram, 192*mb, 128*mb, 4096, 480,854,420,256) == CACHE_BACKDROP+5);
+    assert(software_layers(ram, 192*mb, 128*mb, 16384, 480,854,420,256) == CACHE_BACKDROP+5);
+    assert(software_layers(ram, 192*mb, mb, 4096, 480,854,420,256) == 0);
+    assert(software_layers(ram, 16*mb, 8*mb, 4096, 480,854,420,256) == 0);
+    assert(software_layers(ram, 64*mb, 32*mb, 4096, 480,854,0,0) == CACHE_BACKDROP);
+    assert(software_layers(ram, 192*mb, 128*mb, -1, 480,854,420,256) == 0);
+    assert(software_layers(UINT64_MAX, UINT64_MAX, UINT64_MAX, 4096,
+        INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX) == 0);
+    assert(canvas_first(20, 256, 4, 0, 854, 9) == 0);
+    assert(canvas_first(20, 256, 4, 851, 1705, 0) == 3);
+    assert(canvas_first(20, 256, 4, 3900, 4754, 16) == 15);
+    // Equally covered endpoints must not evict each other on reversal.
+    assert(canvas_first(8, 100, 2, 60, 240, 0) == 0);
+    assert(canvas_first(8, 100, 2, 60, 240, 1) == 1);
+    assert(canvas_first(20, 256, 4, 0, 0, 7) == 0);
+    assert(canvas_first(INT32_MAX, 1, 1, INT32_MAX-1, INT32_MAX, 0) == INT32_MAX-1);
     for (unsigned mask = 0; mask < 8; ++mask) {
         struct work_budget b = work_budget(mask);
         assert(b.parallel == (mask == 0));

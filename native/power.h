@@ -43,6 +43,58 @@ static inline struct work_budget work_budget(unsigned flags) {
     return (struct work_budget){spare, flags ? 0 : 4u << 20, !flags};
 }
 
+// Software Canvas redraws its children even when only scrollY changed.
+// Budget opaque background and transparent rows together, rounded up to
+// kernel pages. No cache is a valid plan on a memory-starved device.
+enum { CACHE_BACKDROP = 1 << 16 };
+static inline int software_layers(uint64_t ram, uint64_t heap, uint64_t available, long page,
+                                  int w, int h, int span, int pitch) {
+    constexpr uint64_t cap = 4 * 1024 * 1024;
+    if (page < 1 || page > 65536 || w <= 0 || h <= 0) return 0;
+    uint64_t budget = heap / 24;
+    if (budget > cap) budget = cap;
+    if (budget > available / 8) budget = available / 8;
+    if (budget > ram / 192) budget = ram / 192;
+    uint64_t pages = budget / page;
+    uint64_t backdrop = ((uint64_t)w * h * 4 + page - 1) / page;
+    int plan = 0;
+    if (backdrop <= pages) {
+        pages -= backdrop;
+        plan = CACHE_BACKDROP;
+    }
+    if (span < 1 || pitch < 1 || !pages) return plan;
+    uint64_t per_row = ((uint64_t)span * pitch * 4 + page - 1) / page;
+    uint64_t rows = pages / per_row;
+    // With fewer than one full viewport, continually evicting visible
+    // rows costs more than drawing them directly.
+    unsigned needed = 1u + ((unsigned)h - 1) / pitch;
+    if (rows < needed || needed >= CACHE_BACKDROP - 1) return plan;
+    return plan | (int)(needed + (rows > needed));
+}
+
+// Keep a contiguous band of prerendered rows. For a feasible viewport,
+// any band beginning in [lo,hi] covers every visible pixel. Project the
+// previous band onto this interval, moving the fewest cached rows possible.
+// Handles jumps in either direction without walking the skipped rows.
+static inline int canvas_first(int count, int pitch, int capacity, int top, int bottom, int previous) {
+    if (capacity < 1 || count <= capacity || pitch < 1 || bottom <= 0) return 0;
+    int last = count - capacity;
+    int lo = 1 + (bottom - 1) / pitch - capacity;
+    int hi = top > 0 ? top / pitch : 0;
+    if (lo < 0) lo = 0;
+    if (lo > last) lo = last;
+    if (hi > last) hi = last;
+    if (lo > hi) {
+        // At the exact budget boundary two partly visible rows can compete
+        // for the last slot. Cache the larger part, draw the other normally.
+        int64_t cut = ((int64_t)hi + capacity) * pitch;
+        int64_t head = ((int64_t)hi + 1) * pitch - top;
+        int64_t tail = bottom - cut;
+        return hi + (tail > head || (tail == head && previous > hi));
+    }
+    return previous < lo ? lo : previous > hi ? hi : previous;
+}
+
 // Reuse the stationary rows during shelf slides. Budget two independent
 // RGBA targets (Home and the first screenful of icons) up to 6 MiB each.
 // Never cache the moving optics. The high bit above the row count is Home.

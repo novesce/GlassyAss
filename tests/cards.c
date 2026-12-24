@@ -96,7 +96,8 @@ static void vertical(int side, float radius, int height) {
         origins[i*2] = (i % 2) * (side + 7);
         origins[i*2+1] = (i / 2) * (side + 37);
     }
-    struct card_draw keep = {0};
+    struct card_draw keep = {0}, flat = {0};
+    struct card_mesh rectangles = {.side = side};
     struct card_mesh last = {0};
     int calls = 0, reused = 0;
     int start = -N/2 * (side + 37);
@@ -104,6 +105,10 @@ static void vertical(int side, float radius, int height) {
         int dy = step <= height - start ? start + step : 2 * height - start - step;
         struct card_draw b = cards_visible(&m, origins, N, 0, 0, dy, 2 * side + 7, height);
         assert(!b.next && b.min_dy <= dy && b.max_dy >= dy);
+        if (!flat.count || dy < flat.min_dy || dy > flat.max_dy)
+            flat = cards_rects(&rectangles, origins, N, 0, 0, dy, 2 * side + 7, height);
+        assert(flat.count == b.count && !flat.next && !flat.indices);
+        assert(!memcmp(rectangles.local, m.local, b.count * 2 * sizeof(*m.local)));
         if (keep.count && dy >= keep.min_dy && dy <= keep.max_dy) {
             assert(!b.end_dirty && b.face_start == b.indices);
             assert(b.count == keep.count && b.floats == keep.floats && b.indices == keep.indices);

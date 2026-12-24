@@ -31,8 +31,8 @@ static inline void upper(struct card_draw *b, int64_t value) {
     if (value < b->max_dy) b->max_dy = (int)value;
 }
 
-struct card_draw cards_visible(struct card_mesh *m, const int32_t *origins, int count, int start,
-                               int dx, int dy, int width, int height) {
+static inline struct card_draw visible(struct card_mesh *m, const int32_t *origins, int count, int start,
+                                       int dx, int dy, int width, int height, bool rectangles) {
     struct card_draw batch = {0};
     if (!m || !origins || start < 0 || start >= count || count > INT32_MAX / 2 ||
         m->side <= 0 || width <= 0 || height <= 0)
@@ -62,6 +62,19 @@ struct card_draw cards_visible(struct card_mesh *m, const int32_t *origins, int 
         }
         if ((int64_t)x + dx >= width || (int64_t)x + dx + m->side <= 0)
             continue;
+        // Android 8/9 submits rounded rectangles. The visible band only
+        // changes when a whole card crosses the viewport, not at mesh seams.
+        if (rectangles) {
+            lower(&batch, 1LL - m->side - y);
+            upper(&batch, (int64_t)height - y - 1);
+            m->local[2 * batch.count] = x;
+            m->local[2 * batch.count + 1] = y;
+            if (++batch.count == CARD_BATCH) {
+                if (i + 1 < count) batch.next = i + 1;
+                break;
+            }
+            continue;
+        }
         // Keep a pixel of guard space for fractional motion. Never clip or
         // retriangulate a visible face: its UV interpolation must stay exact.
         int64_t top = (int64_t)y + dy;
@@ -104,10 +117,19 @@ struct card_draw cards_visible(struct card_mesh *m, const int32_t *origins, int 
             break;
         }
     }
-    m->valid = batch.count;
+    m->valid = rectangles ? 0 : batch.count;
     batch.floats = lines * 2 * CARD_ROW;
     batch.indices = indices;
     return batch;
+}
+
+struct card_draw cards_visible(struct card_mesh *m, const int32_t *origins, int count, int start,
+                               int dx, int dy, int width, int height) {
+    return visible(m, origins, count, start, dx, dy, width, height, false);
+}
+struct card_draw cards_rects(struct card_mesh *m, const int32_t *origins, int count, int start,
+                             int dx, int dy, int width, int height) {
+    return visible(m, origins, count, start, dx, dy, width, height, true);
 }
 
 void cards_translate(float *restrict dst, const float *restrict tile, const struct card_mesh *m,

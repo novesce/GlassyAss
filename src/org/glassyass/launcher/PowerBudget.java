@@ -15,10 +15,19 @@ final class PowerBudget {
     private static native int detect(boolean low, int heap, int api);
     static native int shift(int width, int height, boolean tiny);
     static native boolean batchWorker(boolean enable);
+    private static native int canvasPlan(long heap, long available, int width, int height,
+                                         int span, int pitch);
+    static final int BACKDROP = 1 << 16;
+    int layersForCanvas(int width, int height, int span, int pitch) {
+        if (hot || hidden) return 0;
+        Runtime rt = Runtime.getRuntime();
+        long heap = rt.maxMemory(), available = heap - rt.totalMemory() + rt.freeMemory();
+        return canvasPlan(heap, available, width, height, span, pitch);
+    }
 
     private final boolean reportedLow;
     private boolean lowRam;
-    final boolean tiny;
+    final boolean tiny, direct;
     final int automatic;
     int choice;
     volatile int mode;
@@ -61,9 +70,11 @@ final class PowerBudget {
         int profile = detect(reportedLow, am.getMemoryClass(), Build.VERSION.SDK_INT);
         tiny = (profile & 4) != 0;
         automatic = profile & 3;
+        direct = SoftwareDisplay.useCanvas(automatic != FULL);
         select(home.prefs.getInt(PROFILE, AUTO));
         if (home.traceLoad)
-            android.util.Log.d("GlassyLoad", "profile " + mode + " automatic " + automatic + " tiny " + tiny);
+            android.util.Log.d("GlassyLoad", "profile " + mode + " automatic " + automatic + " tiny " + tiny
+                + " direct canvas " + direct);
     }
 
     void start() {

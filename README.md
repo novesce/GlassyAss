@@ -290,7 +290,23 @@ Background icon decoding requests Linux batch scheduling just for the
 offscreen tail when the kernel allows it. Newly decoded icons arrive together
 on an Android animation callback so several batches can share one redraw.
 
-In Full mode, App Library cards share one wallpaper texture and a C-generated refraction
+On constrained devices, x86 and virtual Android displays, Home checks
+the GLES renderer once per process. When it identifies SwiftShader,
+llvmpipe, softpipe or the Mesa software rasterizer, it draws to the Android
+window using a CPU Canvas. Other drivers and failed checks keep window
+acceleration enabled. Mini Apps keep their own rendering settings. No root,
+display device access or system changes are needed.
+
+On a software Canvas, C23 divides a cache budget between the tinted panel
+background and the rows in view. Linux reports physical memory and page
+size. The budget is at most 4 MiB, 1/192 of RAM, 1/24 of the app heap limit
+and 1/8 of current heap headroom. The foreground icons move independently
+of the glass. Android redraws a cached row when its contents change. Home
+releases these layers on memory pressure, panel dismissal or stop. Uncached
+content still draws normally. The `direct canvas` startup field in
+`GlassyLoad` reports the software driver decision.
+
+In Full mode on Android 10 and later, App Library cards share one wallpaper texture and a C-generated refraction
 mesh. They sample the central ray at the current scroll position, using
 the same material during a fling and at rest. This approximates the full
 renderer’s dispersion and avoids a second rendering pass when scrolling stops.
@@ -350,8 +366,11 @@ settings by 101 depth settings as well as edge and invalid rectangles.
 The shelf harness compares the C23 App Library mesh cache against a CUDA
 scan of the original clipping rules. It verifies every triangle index,
 position and texture coordinate across 10,240 frames at five scroll speeds.
-The counters measure skipped native calls and index writes. Use Android
-FrameTimeline on a device to measure presentation timing.
+It also checks the Android 8–9 rectangle batches and compares 40,960
+software row placements with an exhaustive CUDA search. The search
+maximizes visible coverage, then minimizes row movement on reversals.
+The counters measure avoided work. Use device display timestamps to
+measure presentation timing.
 
 The port harness inventories Java methods in `build/port/methods.tsv`.
 Only reviewed, bounded scalar expressions in `tools/port/LauncherMath.java`
@@ -513,7 +532,7 @@ pack** to use the local theme. There is no import of third-party code, user data
   and texture coordinates. Android reuses the packed geometry until a band
   enters or leaves. Each card records static icons together and draws their
   rims in one pass. Live tiles keep independent updates.
-  Android 8 and 9 hardware canvases use a screen-aligned rounded texture.
+  Android 8 and 9 keep the screen-aligned rounded texture on hardware and detected software GLES drivers.
   Each path keeps the same material while scrolling and at rest.
 - C handles app classification, initial dock and folder placement, icon
   launch bounds, folder reordering, panel motion, search gestures and

@@ -286,6 +286,9 @@ public final class Home extends Activity {
         themed = art.local && prefs.getBoolean("icons", true);
         whiteSur = prefs.getBoolean("whiteSur", true);
         powerBudget = new PowerBudget(this);
+        // Acceleration is opt-in for this window only. Android cannot turn
+        // it off after attaching a hardware-accelerated activity.
+        if (!powerBudget.direct) getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
         refreshMotion();
         glass = new GlassOptions(this);
         widgets = prefs.getBoolean("widgets", true);
@@ -331,6 +334,7 @@ public final class Home extends Activity {
         edgeWindow.hide();
         powerBudget.start();
         active = true;
+        panels.cacheCanvas();
         IntentFilter time = new IntentFilter(Intent.ACTION_TIME_TICK);
         time.addAction(Intent.ACTION_TIME_CHANGED);
         time.addAction(Intent.ACTION_TIMEZONE_CHANGED);
@@ -367,6 +371,7 @@ public final class Home extends Activity {
     }
     private void releaseWorkingSet() {
         if (popup == null) controlBackground.trim();
+        if (panels != null) panels.trimCanvas();
         surface.releasePages();
         LauncherRim.trim();
         if (!optics.isShutdown())
@@ -648,7 +653,7 @@ public final class Home extends Activity {
                 Pending job = pending.remove(result.get(order.appAt(i)).key);
                 if (job != null) {
                     job.item.image = decode(job, pm, edge, cache);
-                    job.item.image.prepareToDraw();
+                    if (!powerBudget.direct) job.item.image.prepareToDraw();
                 }
             }
         }
@@ -775,6 +780,7 @@ public final class Home extends Activity {
                     Welcome.show(this);
             });
         }
+        if (powerBudget.direct) return;
         ArrayList<Bitmap> front = new ArrayList<>(24);
         for (Item app : items) {
             if (front.size() >= 24)

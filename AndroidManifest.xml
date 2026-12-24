@@ -74,7 +74,7 @@
             android:taskAffinity="org.glassyass.launcher.controls" android:launchMode="singleTask"/>
         <activity android:name=".MiniTask$Apps" android:exported="false" android:label="App Picks"
             android:taskAffinity="org.glassyass.launcher.library" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"/>
-        <activity android:name=".Home" android:launchMode="singleTask"
+        <activity android:name=".Home" android:hardwareAccelerated="false" android:launchMode="singleTask"
             android:stateNotNeeded="true" android:exported="true"
             android:taskAffinity="" android:clearTaskOnLaunch="true"
             android:excludeFromRecents="true"

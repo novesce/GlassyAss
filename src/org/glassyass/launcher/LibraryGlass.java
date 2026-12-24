@@ -43,7 +43,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private IntBuffer positions;
     private int minDy, maxDy, cachedDx, cachedWidth, cachedHeight;
     private long retained;
-    private final boolean launcher, blurred;
+    private final boolean launcher, blurred, legacy;
     private final int opacity;
     private int width, height, generation = -1;
     private Bitmap source;
@@ -59,6 +59,9 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         side = size;
         radius = h.surface.iconSize * .474f;
         launcher = h.glass.launcher();
+        // Keep the original Android 8/9 card material on software GLES
+        // drivers when Home draws into the window directly.
+        legacy = Build.VERSION.SDK_INT < 29 && (h.powerBudget.direct || h.surface.isHardwareAccelerated());
         int[] style = h.glass.snapshot();
         blurred = style[2] > 0;
         state = style[0] <= 0 || style[1] <= 0 ? null : ByteBuffer.allocateDirect(meshBytes());
@@ -69,6 +72,10 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             vertices = coords = null;
             faces = null;
             setWillNotDraw(true);
+        } else if (legacy) {
+            vertices = new float[2 * BATCH];
+            coords = null;
+            faces = null;
         } else {
             vertices = new float[FLOATS * BATCH];
             coords = new float[vertices.length];
@@ -214,10 +221,11 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         int dy = top + (int) Math.ceil(shiftY) - clipTop;
         int w = width + (subpixelX == 0 ? 0 : 1);
         int h = clipBottom - clipTop + (shiftY == (int) shiftY ? 0 : 1);
-        boolean flat = Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated();
+        boolean flat = legacy || (Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated());
         // C bounds the offsets that reuse these exact arrays. The shader
         // matrix above still tracks every subpixel, even on a cache hit.
-        boolean reuse = !flat && retained != 0 && dx == cachedDx && w == cachedWidth
+        boolean reuse = retained != 0 && flat == ((retained >>> 16) == 0)
+            && dx == cachedDx && w == cachedWidth
             && h == cachedHeight && dy >= minDy && dy <= maxDy;
         int first = 0;
         do {
@@ -227,7 +235,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
                     vertices, flat ? null : coords, faces);
                 // Later batches overwrite the arrays. Never keep their tail.
                 retained = 0;
-                if (!flat && first == 0 && result != 0 && result >>> 32 == 0) {
+                if (first == 0 && result != 0 && result >>> 32 == 0) {
                     cachedDx = dx;
                     cachedWidth = w;
                     cachedHeight = h;

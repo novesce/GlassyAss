@@ -21,7 +21,8 @@ import java.util.*;
 final class LibraryShelf extends ScrollView {
     private final Home h;
     private final boolean night;
-    private final int cols, side, gap, span, icon, mini, slop;
+    final int span;
+    private final int cols, side, gap, icon, mini, slop;
     private final LinearLayout stack;
     private final LibraryGlass lenses;
     private final int[] positions;
@@ -407,10 +408,10 @@ final class LibraryShelf extends ScrollView {
     // both endpoints, including a cancelled swipe or a direct panel reset.
     void sliding(boolean moving, float x) {
         lenses.translation(moving ? x : 0);
-        if (cached == moving) return;
+        if (!isHardwareAccelerated() || cached == moving) return;
         cached = moving;
         if (moving) {
-            int pitch = side + h.dp(37);
+            int pitch = rowPitch();
             int layers = h.reduced ? 0 : LibraryGlass.slideLayers(h.surface.getWidth(),
                 h.surface.getHeight(), span, pitch);
             cacheHome = (layers & 0x10000) != 0;
@@ -910,9 +911,40 @@ final class LibraryShelf extends ScrollView {
         }
     }
 
+    // Keep software layers local to a screenful. A row is redrawn by
+    // Android when one of its icons changes, including a live clock.
+    private static native int canvasFirst(int count, int pitch, int capacity, int top, int bottom, int previous);
+    private int rowBudget, firstRow, endRow, pitchPx, minScroll, maxScroll;
+    int rowPitch() { return side + h.dp(37); }
+
+    void cacheRows(int limit) {
+        if (rowBudget == limit) return;
+        rowBudget = Math.min(limit, stack.getChildCount());
+        pitchPx = rowPitch();
+        updateRows(getScrollY());
+    }
+
+    private void updateRows(int y) {
+        int count = stack.getChildCount(), top = y - getPaddingTop(), height = h.surface.getHeight();
+        int first = rowBudget == 0 ? 0 : canvasFirst(count, pitchPx, rowBudget, top, top + height, firstRow);
+        int end = first + rowBudget;
+        // Two comparisons in a normal scroll frame. No division, JNI call,
+        // allocation or invalidation until a new row is exposed.
+        minScroll = first == 0 ? Integer.MIN_VALUE : getPaddingTop() + first * pitchPx;
+        maxScroll = end == count ? Integer.MAX_VALUE : getPaddingTop() + end * pitchPx - height;
+        if (first == firstRow && end == endRow) return;
+        for (int i = firstRow; i < endRow; ++i)
+            if (i < first || i >= end) stack.getChildAt(i).setLayerType(LAYER_TYPE_NONE, null);
+        for (int i = first; i < end; ++i)
+            if (i < firstRow || i >= endRow) stack.getChildAt(i).setLayerType(LAYER_TYPE_SOFTWARE, null);
+        firstRow = first;
+        endRow = end;
+    }
+
     @Override
     protected void onScrollChanged(int x, int y, int oldX, int oldY) {
         super.onScrollChanged(x, y, oldX, oldY);
+        if (rowBudget > 0 && (y < minScroll || y > maxScroll)) updateRows(y);
         // A fling can move ScrollView during draw, after the tree's pre-draw.
         if (lenses != null)
             lenses.scrolled();
@@ -926,6 +958,7 @@ final class LibraryShelf extends ScrollView {
 
     @Override
     protected void onDetachedFromWindow() {
+        cacheRows(0);
         sliding(false, 0);
         lenses.detach();
         if (searchAnimation != null)

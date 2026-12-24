@@ -30,6 +30,15 @@ JNIEXPORT jint JNICALL POWER(shift)(JNIEnv *env, jclass cls, jint w, jint h, jbo
     return wallpaper_shift(w, h, tiny);
 }
 
+// One plan per panel, never query the kernel from a scroll callback.
+JNIEXPORT jint JNICALL POWER(canvasPlan)(JNIEnv *env, jclass cls, jlong heap, jlong available,
+                                         jint width, jint height, jint span, jint pitch) {
+    struct sysinfo ram;
+    if (heap <= 0 || available <= 0 || sysinfo(&ram) != 0) return 0;
+    return software_layers((uint64_t)ram.totalram * ram.mem_unit, heap, available,
+        sysconf(_SC_PAGESIZE), width, height, span, pitch);
+}
+
 // The offscreen icon tail has no display deadline. Batch scheduling yields
 // wakeup preference to interactive tasks. Never touch UI or RenderThread.
 JNIEXPORT jboolean JNICALL POWER(batchWorker)(JNIEnv *env, jclass cls, jboolean enable) {
