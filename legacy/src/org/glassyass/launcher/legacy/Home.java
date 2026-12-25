@@ -137,7 +137,13 @@ public final class Home extends Activity {
         page.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
         page.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1));
         grid.setEmptyView(empty);
-        setContentView(page);
+        // The framework handles cutouts and edge-to-edge system bars on
+        // recent releases. Keep the old software view tree one level flatter.
+        if (Integer.parseInt(Build.VERSION.SDK) >= 35) {
+            FrameLayout frame = (FrameLayout)getLayoutInflater().inflate(R.layout.viewport, null);
+            frame.addView(page, -1, -1);
+            setContentView(frame);
+        } else setContentView(page);
         page.requestFocus();
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -341,11 +347,13 @@ public final class Home extends Activity {
     }
     @Override public boolean onKeyDown(int key, KeyEvent event) {
         if (key != KeyEvent.KEYCODE_BACK) return super.onKeyDown(key, event);
-        if (event.getRepeatCount() == 0) {
-            if (search.hasFocus() || search.length() != 0 || grid.getFirstVisiblePosition() > 0) reset();
-            else if (getIntent().hasCategory(Intent.CATEGORY_LAUNCHER)) finish();
-        }
+        if (event.getRepeatCount() == 0) onBackPressed();
         return true;
+    }
+    // Also called by gesture navigation. API 1 only delivers key events.
+    public void onBackPressed() {
+        if (search.hasFocus() || search.length() != 0 || grid.getFirstVisiblePosition() > 0) reset();
+        else if (getIntent().hasCategory(Intent.CATEGORY_LAUNCHER)) finish();
     }
     @Override public void onLowMemory() {
         super.onLowMemory();

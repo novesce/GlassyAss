@@ -15,8 +15,10 @@ the launcher settings tile and choose **Select Default Launcher**. Select
 use **Settings → Apps → Default apps → Home app**. Press Home from another
 app to check the selection. Choose your previous Home app there to switch back.
 
-**GlassyAss-Legacy.apk** is a separate, minimal Home for older phones,
-including Android 1.0. It has app search, a scrolling grid and four quick
+**GlassyAss-Legacy.apk** is a separate, minimal Home for older and newer
+phones. One APK supports API 1 and targets API 36. It requests visibility
+of launchable activities and fits the app grid inside system bars on
+edge-to-edge displays. It has app search, a scrolling grid and four quick
 pins. Hold an app to pin it and hold a pin to remove it. The C23 glass
 renderer bakes the stationary pin strip at build time. The device only
 draws an opaque image. The app loads icons in the background and bounds

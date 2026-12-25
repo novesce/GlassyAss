@@ -1,11 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.glassyass.launcher.legacy" android:versionCode="1" android:versionName="1.0">
-    <uses-sdk android:minSdkVersion="1" android:targetSdkVersion="28" />
+    <uses-sdk android:minSdkVersion="1" android:targetSdkVersion="36" />
+    <supports-screens android:anyDensity="true" android:smallScreens="true"
+        android:normalScreens="true" android:largeScreens="true" android:xlargeScreens="true" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
     <application android:label="GlassyAss Legacy" android:icon="@drawable/legacy_icon"
-        android:theme="@style/Legacy">
+        android:theme="@style/Legacy" android:enableOnBackInvokedCallback="false">
         <activity android:name=".Home" android:launchMode="singleTask"
-            android:exported="true" android:excludeFromRecents="true">
+            android:exported="true" android:excludeFromRecents="true"
+            android:resizeableActivity="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />
