@@ -11,6 +11,10 @@
     __ARM_FP != 12 || __ARM_SIZEOF_MINIMAL_ENUM != 4 || __SIZEOF_POINTER__ != 4
 #error "Expected ARMv7-A softfp, VFPv3-D16 and 32-bit enums"
 #endif
+#elif defined(__i386__)
+#if __SIZEOF_POINTER__ != 4
+#error "Expected 32-bit x86 (i686)"
+#endif
 #elif !defined(__LP64__) || !(defined(__aarch64__) || defined(__x86_64__))
 #error "Unsupported Android ABI"
 #endif

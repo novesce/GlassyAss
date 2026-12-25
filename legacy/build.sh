@@ -6,7 +6,17 @@ export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 cache="$HOME/.cache/pear-launcher"
-sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.local/share/pear-music/android-player/sdk}}
+cache_ga="$HOME/.cache/glassyass"
+for dir in "$cache_ga/cross/usr/bin" "$cache_ga/armv7/usr/bin" "$cache_ga/jdk/bin"; do
+  if [[ -d "$dir" ]]; then export PATH="$dir:$PATH"; fi
+done
+if [[ -z "${JAVA_HOME:-}" && -d "$cache_ga/jdk" ]]; then export JAVA_HOME="$cache_ga/jdk"; fi
+sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}
+if [[ -z "$sdk" ]]; then
+  for cand in "$cache_ga/android-sdk" "$HOME/.local/share/pear-music/android-player/sdk" "$HOME/Android/Sdk"; do
+    if [[ -d "$cand" ]]; then sdk="$cand"; break; fi
+  done
+fi
 tools=${ANDROID_BUILD_TOOLS:-$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)}
 jar=${ANDROID_JAR:-"$sdk/platforms/android-36/android.jar"}
 if [[ ! -f "$jar" && -z ${ANDROID_JAR:-} ]]; then jar="$cache/android-36/android.jar"; fi
@@ -14,9 +24,13 @@ if [[ ! -f "$jar" && -z ${ANDROID_JAR:-} ]]; then jar="$cache/android-36/android
 # time. Keep the modern framework for aapt's manifest attribute definitions.
 bootjar=${LEGACY_ANDROID_JAR:-"$sdk/platforms/android-1/android.jar"}
 if [[ ! -f "$bootjar" && -z ${LEGACY_ANDROID_JAR:-} ]]; then bootjar="$jar"; fi
-ndk=${ANDROID_NDK_HOME:-"$cache/android-ndk-r29"}
+ndk=${ANDROID_NDK_HOME:-}
+if [[ -z "$ndk" ]]; then
+  for cand in "$sdk/ndk/29.0.14206865" "$cache/android-ndk-r29" $(find "$sdk/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1); do
+    if [[ -n "$cand" && -d "$cand" ]]; then ndk="$cand"; break; fi
+  done
+fi
 include="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
-export PATH="$PATH:$HOME/.cache/glassyass/cross/usr/bin:$HOME/.cache/glassyass/armv7/usr/bin"
 apk="$root/build/GlassyAss-Legacy-unsigned.apk"
 api=1
 
@@ -61,7 +75,7 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$jar" 
 
 # Check the pre-NDK fallback against the exact C23 policy.
 jdk=$(dirname "$(readlink -f "$(command -v javac)")")/..
-gcc -std=c23 -O2 -shared -fPIC -I "$jdk/include" -I "$jdk/include/linux" \
+gcc -std=gnu23 -O2 -shared -fPIC -I "$jdk/include" -I "$jdk/include/linux" \
   "$here/native/fast.c" -o "$work/test.so"
 javac -cp "$work/classes:$jar" -d "$work/test" "$here/tests/PlanTest.java"
 java -cp "$work/test:$work/classes:$jar" org.glassyass.launcher.legacy.PlanTest "$work/test.so"
@@ -87,7 +101,7 @@ build_abi() {
     extra+=(-Wl,-m,armelf_linux_eabi)
   fi
   echo "$abi using $cc $("$cc" -dumpfullversion)"
-  "$cc" "$@" "${extra[@]}" -std=c23 -Os -fPIC -shared -ffreestanding -nostdlib -nostdinc \
+  "$cc" "$@" "${extra[@]}" -std=gnu23 -Os -fPIC -shared -ffreestanding -nostdlib -nostdinc \
     -isystem "$("$cc" -print-file-name=include)" -isystem "$include" -D__ANDROID__=1 \
     -include "$work/jni/bindings.inc" -fvisibility=hidden -fno-stack-protector \
     -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \
