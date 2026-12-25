@@ -34,25 +34,37 @@ void area_free(struct area *a) {
         munmap(a->base, a->len);
     *a = (struct area){};
 }
-// A worker exists only for a wallpaper bake. Both halves finish before the
-// next pyramid level can sample the previous one. No spinning or affinity.
-struct worker {
+// Workers exist only for heavy wallpaper/glass bakes. All slices finish before
+// the next pyramid level can sample the previous one. No spinning or affinity.
+enum { MAX_HELPERS = 3 };
+struct pool;
+struct helper_arg {
+    struct pool *pool;
+    int slot;
+};
+struct slice {
+    int first, end;
+};
+struct pool {
     pthread_mutex_t m;
-    pthread_cond_t c;
-    pthread_t id;
+    pthread_cond_t wake, done;
+    pthread_t id[MAX_HELPERS];
+    struct helper_arg args[MAX_HELPERS];
+    struct slice slices[MAX_HELPERS];
     raster_fn *task;
     void *ctx;
-    int mid, rows;
-    bool stop, ready;
+    uint64_t epoch;
+    int count, pending;
+    bool stop;
 };
 
 // Keep both resources in one POSIX thread key. Android 8 and 9 cannot
 // load shared libraries using native ELF thread-local storage.
 struct optics {
     struct area cached;
-    struct worker job;
+    struct pool job;
 };
-static void finish(struct worker *job);
+static void finish(struct pool *job);
 
 // Reuse one bounded mapping across adjacent glass passes on the optics
 // worker. Return it to Linux on memory pressure, while hidden or at thread
@@ -166,20 +178,31 @@ void scratch_trim(void) {
 }
 
 static void *work(void *arg) {
-    struct worker *w = arg;
-    pthread_mutex_lock(&w->m);
+    struct helper_arg *h = arg;
+    struct pool *p = h->pool;
+    int slot = h->slot;
+    uint64_t seen = 0;
+    pthread_mutex_lock(&p->m);
     for (;;) {
-        while (!w->stop && !w->task)
-            pthread_cond_wait(&w->c, &w->m);
-        if (w->stop)
+        while (!p->stop && p->epoch == seen)
+            pthread_cond_wait(&p->wake, &p->m);
+        if (p->stop)
             break;
-        pthread_mutex_unlock(&w->m);
-        w->task(w->ctx, w->mid, w->rows);
-        pthread_mutex_lock(&w->m);
-        w->task = nullptr;
-        pthread_cond_signal(&w->c);
+        seen = p->epoch;
+        raster_fn *task = p->task;
+        void *ctx = p->ctx;
+        struct slice s = p->slices[slot];
+        pthread_mutex_unlock(&p->m);
+        if (s.first < s.end) {
+            task(ctx, s.first, s.end);
+            pthread_mutex_lock(&p->m);
+            if (--p->pending == 0)
+                pthread_cond_signal(&p->done);
+        } else {
+            pthread_mutex_lock(&p->m);
+        }
     }
-    pthread_mutex_unlock(&w->m);
+    pthread_mutex_unlock(&p->m);
     return nullptr;
 }
 void start_tiles(void) {
@@ -190,53 +213,81 @@ void start_tiles(void) {
     cpu_set_t allowed;
     int cpus = sched_getaffinity(0, sizeof allowed, &allowed) == 0 ? CPU_COUNT(&allowed)
                                                                    : (int)sysconf(_SC_NPROCESSORS_ONLN);
-    struct optics *o = cpus >= 3 ? optics(true) : nullptr;
-    if (!o || o->job.ready)
+    int want = cpus >= 6 ? 3 : cpus >= 5 ? 2 : cpus >= 3 ? 1 : 0;
+    struct optics *o = want ? optics(true) : nullptr;
+    if (!o || o->job.count)
         return;
-    struct worker *job = &o->job;
-    *job = (struct worker){};
-    if (pthread_mutex_init(&job->m, nullptr))
+    struct pool *p = &o->job;
+    *p = (struct pool){};
+    if (pthread_mutex_init(&p->m, nullptr))
         return;
-    if (!pthread_cond_init(&job->c, nullptr)) {
-        if (!pthread_create(&job->id, nullptr, work, job)) {
-            job->ready = true;
-            return;
-        }
-        pthread_cond_destroy(&job->c);
+    if (pthread_cond_init(&p->wake, nullptr)) {
+        pthread_mutex_destroy(&p->m);
+        return;
     }
-    pthread_mutex_destroy(&job->m);
+    if (pthread_cond_init(&p->done, nullptr)) {
+        pthread_cond_destroy(&p->wake);
+        pthread_mutex_destroy(&p->m);
+        return;
+    }
+    for (int i = 0; i < want; ++i) {
+        p->args[i] = (struct helper_arg){p, i};
+        if (pthread_create(&p->id[i], nullptr, work, &p->args[i]))
+            break;
+        p->count++;
+    }
+    if (!p->count) {
+        pthread_cond_destroy(&p->done);
+        pthread_cond_destroy(&p->wake);
+        pthread_mutex_destroy(&p->m);
+    }
 }
 void raster_compute(raster_fn *f, void *ctx, int rows, size_t bytes) {
     struct optics *o = rows >= 6 && bytes * rows >= 196608 ? optics(false) : nullptr;
-    if (!o || !o->job.ready) {
+    if (!o || !o->job.count) {
         f(ctx, 0, rows);
         return;
     }
-    struct worker *job = &o->job;
-    pthread_mutex_lock(&job->m);
-    job->ctx = ctx;
-    job->mid = rows / 2;
-    job->rows = rows;
-    job->task = f;
-    pthread_cond_signal(&job->c);
-    pthread_mutex_unlock(&job->m);
-    f(ctx, 0, rows / 2);
-    pthread_mutex_lock(&job->m);
-    while (job->task)
-        pthread_cond_wait(&job->c, &job->m);
-    pthread_mutex_unlock(&job->m);
+    struct pool *p = &o->job;
+    int workers = gnu_min(p->count + 1, rows / 2);
+    int helpers = workers - 1;
+    int base = rows / workers, rem = rows % workers;
+    int pos = base + (0 < rem);
+    pthread_mutex_lock(&p->m);
+    p->task = f;
+    p->ctx = ctx;
+    p->pending = helpers;
+    for (int i = 0; i < p->count; ++i) {
+        if (i < helpers) {
+            int span = base + (i + 1 < rem);
+            p->slices[i] = (struct slice){pos, pos + span};
+            pos += span;
+        } else {
+            p->slices[i] = (struct slice){0, 0};
+        }
+    }
+    ++p->epoch;
+    pthread_cond_broadcast(&p->wake);
+    pthread_mutex_unlock(&p->m);
+    f(ctx, 0, base + (0 < rem));
+    pthread_mutex_lock(&p->m);
+    while (p->pending)
+        pthread_cond_wait(&p->done, &p->m);
+    pthread_mutex_unlock(&p->m);
 }
-static void finish(struct worker *job) {
-    if (!job->ready)
+static void finish(struct pool *p) {
+    if (!p->count)
         return;
-    pthread_mutex_lock(&job->m);
-    job->stop = true;
-    pthread_cond_signal(&job->c);
-    pthread_mutex_unlock(&job->m);
-    pthread_join(job->id, nullptr);
-    pthread_cond_destroy(&job->c);
-    pthread_mutex_destroy(&job->m);
-    job->ready = false;
+    pthread_mutex_lock(&p->m);
+    p->stop = true;
+    pthread_cond_broadcast(&p->wake);
+    pthread_mutex_unlock(&p->m);
+    for (int i = 0; i < p->count; ++i)
+        pthread_join(p->id[i], nullptr);
+    pthread_cond_destroy(&p->done);
+    pthread_cond_destroy(&p->wake);
+    pthread_mutex_destroy(&p->m);
+    p->count = 0;
 }
 void stop_tiles(void) {
     struct optics *o = optics(false);

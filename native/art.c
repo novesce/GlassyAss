@@ -170,6 +170,66 @@ static inline words night_four(const struct fold *group, float v, lanes grain) {
         | (night_channel(g + (shine.g - g) * light + grain) << 8)
         | (night_channel(b + (shine.b - b) * light + grain) << 16);
 }
+[[gnu::hot, gnu::always_inline]]
+static inline void night_eight(const struct fold *g0, const struct fold *g1, float v,
+                               lanes grain0, lanes grain1, words *out0, words *out1) {
+    lanes u0 = g0->u, u1 = g1->u;
+    lanes t0 = .25f + .48f * u0, t1 = .25f + .48f * u1;
+    lanes r0 = deep.r + (mid.r - deep.r) * t0, g0c = deep.g + (mid.g - deep.g) * t0,
+          b0 = deep.b + (mid.b - deep.b) * t0;
+    lanes r1 = deep.r + (mid.r - deep.r) * t1, g1c = deep.g + (mid.g - deep.g) * t1,
+          b1 = deep.b + (mid.b - deep.b) * t1;
+    lanes light0 = {}, light1 = {};
+    for (int i = 0; i < 5; i++) {
+        lanes dist0 = (v - g0->edge[i]) * 2340.f, dist1 = (v - g1->edge[i]) * 2340.f;
+        words mask0 = (words)(dist0 >= 0), mask1 = (words)(dist1 >= 0);
+        lanes q0 = dist0 * choose(mask0, splat(.018f), splat(.006f));
+        lanes q1 = dist1 * choose(mask1, splat(.018f), splat(.006f));
+        lanes denom0 = 1.f + q0 * q0, denom1 = 1.f + q1 * q1;
+        if (i < 4) {
+            rgb base = lerp_unit(deep, mid, shades[i]);
+            lanes br = splat(base.r), bg = splat(base.g), bb = splat(base.b);
+            r0 = choose(mask0, br, r0);
+            g0c = choose(mask0, bg, g0c);
+            b0 = choose(mask0, bb, b0);
+            r1 = choose(mask1, br, r1);
+            g1c = choose(mask1, bg, g1c);
+            b1 = choose(mask1, bb, b1);
+        } else {
+            lanes f0 = u0 * .9f, k0 = .15f + .67f / denom0;
+            lanes pr0 = deep.r + (pool.r - deep.r) * f0, pg0 = deep.g + (pool.g - deep.g) * f0,
+                  pb0 = deep.b + (pool.b - deep.b) * f0;
+            lanes f1 = u1 * .9f, k1 = .15f + .67f / denom1;
+            lanes pr1 = deep.r + (pool.r - deep.r) * f1, pg1 = deep.g + (pool.g - deep.g) * f1,
+                  pb1 = deep.b + (pool.b - deep.b) * f1;
+            r0 = choose(mask0, pr0 + (pool.r - pr0) * k0, r0);
+            g0c = choose(mask0, pg0 + (pool.g - pg0) * k0, g0c);
+            b0 = choose(mask0, pb0 + (pool.b - pb0) * k0, b0);
+            r1 = choose(mask1, pr1 + (pool.r - pr1) * k1, r1);
+            g1c = choose(mask1, pg1 + (pool.g - pg1) * k1, g1c);
+            b1 = choose(mask1, pb1 + (pool.b - pb1) * k1, b1);
+        }
+        float rw = i == 2 ? .85f : i == 0 ? .46f : .72f;
+        light0 += rw / (1.f + dist0 * dist0 * .15f);
+        light1 += rw / (1.f + dist1 * dist1 * .15f);
+        lanes glow0 = choose(mask0, splat(.057f), splat(.17f)) / denom0;
+        lanes glow1 = choose(mask1, splat(.057f), splat(.17f)) / denom1;
+        r0 += (shine.r - r0) * glow0;
+        g0c += (shine.g - g0c) * glow0;
+        b0 += (shine.b - b0) * glow0;
+        r1 += (shine.r - r1) * glow1;
+        g1c += (shine.g - g1c) * glow1;
+        b1 += (shine.b - b1) * glow1;
+    }
+    light0 = choose((words)(light0 > 1), splat(1), light0);
+    light1 = choose((words)(light1 > 1), splat(1), light1);
+    *out0 = 0xff000000u | night_channel(r0 + (shine.r - r0) * light0 + grain0)
+        | (night_channel(g0c + (shine.g - g0c) * light0 + grain0) << 8)
+        | (night_channel(b0 + (shine.b - b0) * light0 + grain0) << 16);
+    *out1 = 0xff000000u | night_channel(r1 + (shine.r - r1) * light1 + grain1)
+        | (night_channel(g1c + (shine.g - g1c) * light1 + grain1) << 8)
+        | (night_channel(b1 + (shine.b - b1) * light1 + grain1) << 16);
+}
 #endif
 static void night_rows(void *data, int first, int end) {
     struct background *job = data;
@@ -184,6 +244,22 @@ static void night_rows(void *data, int first, int end) {
 #ifdef COMPARE_GLASS
         uint32_t start_seed = seed;
 #endif
+        for (; x + 8 <= w; x += 8) {
+            lanes grain0, grain1;
+            for (int i = 0; i < 4; i++) {
+                seed = seed * 1664525u + 1013904223u;
+                grain0[i] = ((int)(seed >> 24) - 128) * .018f;
+            }
+            for (int i = 0; i < 4; i++) {
+                seed = seed * 1664525u + 1013904223u;
+                grain1[i] = ((int)(seed >> 24) - 128) * .018f;
+            }
+            words p0, p1;
+            const struct fold *fg = table + x / FOLD_WIDTH;
+            night_eight(fg, fg + 1, v, grain0, grain1, &p0, &p1);
+            memcpy(dst + (size_t)y * w + x, &p0, sizeof p0);
+            memcpy(dst + (size_t)y * w + x + 4, &p1, sizeof p1);
+        }
         for (; x + 4 <= w; x += 4) {
             lanes grain;
             for (int i = 0; i < 4; i++) {

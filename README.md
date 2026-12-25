@@ -633,9 +633,9 @@ pack** to use the local theme. There is no import of third-party code, user data
 - The C core computes visible commands into a direct buffer. Swipes use a
   monotonic clock, event history and frame callbacks. The glass pass uses
   anonymous memory mappings, optional huge-page hints and a sleeping pthread
-  helper for large jobs. It runs on changes to geometry or optics, outside
-  the swipe loop. The worker reads the process CPU mask and skips the helper
-  on fewer than three available CPUs. The touch state uses a prefaulted page
+  helper pool (up to 4 threads on 6+ available CPUs) for large jobs. It runs
+  on changes to geometry or optics, outside the swipe loop. The worker reads
+  the process CPU mask and skips helpers on fewer than three available CPUs. The touch state uses a prefaulted page
   when supported. No root privileges, CPU affinity changes or Vulkan are needed.
 - On hardware-accelerated Android 10+ devices, static icon rows reuse a
   recorded page during swipes. Clock hands, the dock and gesture feedback

@@ -251,6 +251,10 @@ static void tiles(unsigned id) {
         raster_compute(count_rows, rows, 63, 4096);
         for (int i = 0; i < 63; i++)
             assert(rows[i] == (cycle + 1) * 2);
+        unsigned odd[7] = {};
+        raster_compute(count_rows, odd, 7, 65536);
+        for (int i = 0; i < 7; i++)
+            assert(odd[i] == 1);
         if (cycle != 2 || id % 2 == 0)
             stop_tiles(); // Other threads exercise the key destructor.
     }

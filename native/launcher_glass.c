@@ -84,11 +84,13 @@ void launcher_ray(int side, float r, float x, float y, float *u, float *v) {
 static void refract_edges(void *ctx, int first, int end) {
     const struct field *p = ctx;
     int pairs = (p->h + 1) / 2;
+    bool tiled = first != 0 || end != pairs;
+    int b0 = (pairs + 3) / 4, b1 = b0 + (pairs + 2) / 4, b2 = b1 + (pairs + 1) / 4;
     for (int k = first; k < end; ++k) {
-        // Split the expensive outer rows evenly when raster_compute tiles.
+        // Interleave expensive outer rows 4-way evenly across worker slices.
         int j = k;
-        if (first != 0 || end != pairs)
-            j = k < pairs / 2 ? 2 * k + 1 : 2 * (k - pairs / 2);
+        if (tiled)
+            j = k < b0 ? 4 * k : k < b1 ? 4 * (k - b0) + 1 : k < b2 ? 4 * (k - b1) + 2 : 4 * (k - b2) + 3;
         int bottom = p->h - 1 - j;
         uint32_t *top_row = p->out + j * p->dst_stride;
         uint32_t *bottom_row = p->out + bottom * p->dst_stride;
