@@ -118,6 +118,14 @@ static enum panel_action drag(struct panel_host *p, struct panel_surface s, stru
         // claimed the stream for paging, editing or dragging an icon.
         if (s.edges < 0 && (!route || !p->kind))
             return PANEL_BLOCK;
+        // On MOVE only, target contains the enabled vertical shortcuts.
+        // Let the normal pager, widgets and Control Center edge claim first.
+        if (!p->kind && !in.veto && (in.target & (dy < 0 ? 1 : 2))
+            && fabsf(dy) > fabsf(dx)) {
+            if (fabsf(dy) >= fmaxf(3 * p->slop, .28f * s.cell))
+                return dy < 0 ? PANEL_SHORTCUT_UP : PANEL_SHORTCUT_DOWN;
+            return PANEL_PASS;
+        }
         // The dispatch order is Library, Search, Today. Controllers after
         // the winner never receive that MOVE. No finite replay window.
         for (int k = PANEL_LIBRARY; k <= PANEL_ZERO && k != route; ++k) {

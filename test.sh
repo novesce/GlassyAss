@@ -22,6 +22,8 @@ for suite in shelf launch preview; do
 done
 "$cc" "${flags[@]}" tests/box.c -o build/test-box
 build/test-box
+"$cc" "${flags[@]}" tests/textures.c -o build/test-textures
+build/test-textures
 "$cc" "${flags[@]}" tests/power.c -o build/test-power
 build/test-power
 "$cc" "${flags[@]}" native/indicator.c tests/indicator.c -lm -o build/test-indicator

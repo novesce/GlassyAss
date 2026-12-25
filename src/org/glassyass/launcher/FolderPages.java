@@ -165,7 +165,7 @@ final class FolderPages extends HorizontalScrollView {
         name = h.title(folder.name, 34);
         name.setTypeface(h.art.font);
         name.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 34);
-        name.setTextColor(0xffffffff);
+        name.setTextColor(h.look.color(Look.FOLDER));
         name.setShadowLayer(h.dp(5), 0, h.dp(1), 0x99000000);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);

@@ -302,7 +302,30 @@ static void swipes(void) {
     assert(s.active && s.travel == 50 && !s.raw);
 }
 
+static void shortcuts(void) {
+    struct panel_motion m = {0};
+    struct panel_surface s = surface(&m);
+    struct panel_host p = {0};
+    struct panel_input move = touch(PANEL_MOVE,100,165,10);
+    move.target = 3;
+    assert(panel_step(&p,s,touch(PANEL_DOWN,100,200,0))==PANEL_PASS);
+    assert(panel_step(&p,s,move)==PANEL_PASS);
+    move.y=120;
+    assert(panel_step(&p,s,move)==PANEL_SHORTCUT_UP);
+    move.y=280;
+    assert(panel_step(&p,s,move)==PANEL_SHORTCUT_DOWN);
+    move.veto=true;
+    assert(panel_step(&p,s,move)==PANEL_PASS);
+    move.veto=false;
+    s.edges=-1;
+    assert(panel_step(&p,s,move)==PANEL_BLOCK);
+    s.edges=3;
+    move.target=1;
+    assert(panel_step(&p,s,move)==PANEL_CAPTURE && p.kind==PANEL_SEARCH);
+}
+
 int main(void) {
+    shortcuts();
     routing();
     history();
     home_gestures();

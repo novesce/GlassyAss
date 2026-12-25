@@ -401,7 +401,7 @@ final class ControlPanel {
             if (v.getTag()!=null && v.isSelected()==enabled) return;
             v.setTag(RADIOS[i]);
             v.setSelected(enabled);
-            bg.setColor(enabled ? on : 0x30ffffff);
+            bg.setColor(enabled ? h.look.color(Look.RADIO,on) : 0x30ffffff);
             // Tethering settings are available without privileged state access.
             String state = enabled ? "On" : RADIOS[i].equals("hotspot") ? "Settings" : "Off";
             if(detail!=null) detail.setText(state);
@@ -585,7 +585,7 @@ final class ControlPanel {
             setContentDescription(sound?"Media volume":"Brightness");
             setBackground(glass(100));
             setClipToOutline(true);
-            fill.setColor(0xe0ffffff);
+            fill.setColor(h.look.color(Look.METER,0xe0ffffff));
             setOnSeekBarChangeListener(new OnSeekBarChangeListener() {
                 public void onProgressChanged(SeekBar bar,int n,boolean user) {
                     if(user) apply(n);
@@ -881,6 +881,11 @@ final class ControlPanel {
     }
 
     private Drawable glass(int radius) {
+        Coating coat=Coating.forArea(h,Look.CONTROL);
+        if (coat==null) return originalGlass(radius);
+        return coat.over(coat.replaces()?null:originalGlass(radius),h.dp(radius));
+    }
+    private Drawable originalGlass(int radius) {
         if (art != null)
             return art.tile(h.dp(radius));
         GradientDrawable plain = h.rounded(0xec22232b, radius);

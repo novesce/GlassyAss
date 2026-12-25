@@ -186,6 +186,8 @@ public final class Home extends Activity {
         else scanPending = true;
     };
     SharedPreferences prefs;
+    Look look;
+    final Textures textures = new Textures();
     Surface surface;
     WidgetSlots slots;
     PanelHost panels;
@@ -322,6 +324,8 @@ public final class Home extends Activity {
         super.onCreate(state);
         density = getResources().getDisplayMetrics().density;
         prefs = getSharedPreferences("home", MODE_PRIVATE);
+        look = Look.read(prefs.getString("look", null));
+        if (look == null) look = new Look();
         powerBudget = new PowerBudget(this);
         if (!powerBudget.direct) getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
         if (powerBudget.automaticLegacy() || prefs.getBoolean("legacyHome", false)) {
@@ -363,6 +367,7 @@ public final class Home extends Activity {
         guard = new Guard(this);
         panels = new PanelHost(this);
         setContentView(panels);
+        textures.restore(this);
         if (Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
@@ -1686,6 +1691,7 @@ public final class Home extends Activity {
             close();
             edit(true);
         });
+        row(box, "Customize", () -> new Customize(this).show());
         row(box, "Home settings", this::settings);
         LinearLayout outer = column();
         ScrollView scroll = new ScrollView(this);
@@ -1896,6 +1902,10 @@ public final class Home extends Activity {
         toolResult(code,result,data);
     }
     void toolResult(int code,int result,Intent data) {
+        if (code == Textures.PICK) {
+            textures.result(this,result,data);
+            return;
+        }
         if (code == REQUEST_ICONS) {
             if (result == RESULT_OK && data != null && data.getData() != null
                     && "content".equals(data.getData().getScheme()))

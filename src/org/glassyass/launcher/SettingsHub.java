@@ -63,7 +63,18 @@ final class SettingsHub {
         }
         boolean systemDark = (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
-        return resolveMode(mode, systemDark, now, light, night, theme);
+        boolean dark=resolveMode(mode, systemDark, now, light, night, theme);
+        if (theme!=null) {
+            Look look=h.look;
+            theme[0]=look.settingsInk(theme[0]);
+            theme[1]=look.settingsBg(Look.PANEL,theme[1]);
+            theme[2]=look.settingsBg(Look.CARD,theme[2]);
+            theme[3]=look.color(Look.SUB,theme[3]);
+            if (look.v[Look.PANEL]!=0 || look.v[Look.CARD]!=0) theme[FADE]=theme[1]&0xffffff;
+            theme[TRACK_ON]=look.color(Look.SWITCH,theme[TRACK_ON]);
+            theme[DETAIL]=look.color(Look.SUB,theme[DETAIL]);
+        }
+        return dark;
     }
     private void preparePage() {
         dark = readMode(h, theme);
@@ -448,7 +459,7 @@ final class SettingsHub {
         pill.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
         button.setBackground(pill);
         ColorStateList colors = new ColorStateList(new int[][] {{android.R.attr.state_selected}, {}},
-            new int[] {0xff007aff, ink});
+            new int[] {h.look.color(Look.ACCENT), ink});
         int local = h.getResources().getIdentifier(settings ? "local_ic_settings_nav" : "local_ic_function_nav",
             "drawable", h.getPackageName());
         View icon;
@@ -464,7 +475,7 @@ final class SettingsHub {
             @Override protected void onDraw(Canvas c) {
                 c.translate(getWidth() / 2f, getHeight() / 2f);
                 c.scale(h.density, h.density);
-                paint.setColor(isSelected() ? 0xff007aff : ink);
+                paint.setColor(isSelected() ? h.look.color(Look.ACCENT) : ink);
                 if (settings) {
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(4);
@@ -537,7 +548,7 @@ final class SettingsHub {
             lens.setImageResource(R.drawable.search);
             lens.setColorFilter(Color.WHITE);
             lens.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            lens.setBackground(h.rounded(0xff007aff, 8));
+            lens.setBackground(h.rounded(h.look.color(Look.ACCENT), 8));
             return lens;
         }
         if (id.equals("icon_logo_rounded")) {
@@ -665,7 +676,7 @@ final class SettingsHub {
         action.setPadding(dp(8), dp(8), dp(8), dp(8));
         action.setTextColor(Color.WHITE);
         action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
-            h.rounded(0xff007aff, 40), null));
+            h.rounded(h.look.color(Look.ACCENT), 40), null));
         action.setOnClickListener(v -> h.chooseDefault());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(dp(16), dp(16), dp(16), dp(16));
@@ -684,6 +695,7 @@ final class SettingsHub {
         if (!isDefaultHome())
             defaultPrompt();
         section("General");
+        item("Customize", "ic_appearance", () -> new Customize(h).show());
         item("Beginner’s Guide", "icon_logo_rounded", () -> Welcome.show(h));
         item("Select Default Launcher", "ic_set_default", h::chooseDefault);
         item("General", "ic_settings_icon", this::general);
@@ -724,7 +736,7 @@ final class SettingsHub {
         foot.setPadding(0, dp(24), 0, 0);
         stack.addView(foot);
     }
-    private void localIcons() {
+    void localIcons() {
         open("Local Icons", Page.LOCAL);
         section("Built in");
         option("WhiteSur icons", "whiteSur", h.whiteSur);
@@ -838,7 +850,7 @@ final class SettingsHub {
             }
         });
     }
-    private void choose(boolean icons) {
+    void choose(boolean icons) {
         open(icons ? "Change App Icon" : "Change App Name", icons ? Page.ICON : Page.NAME);
         section("Apps");
         for (Home.Item app : h.apps)
@@ -885,7 +897,7 @@ final class SettingsHub {
         }
     }
 
-    private void general() {
+    void general() {
         open("General", Page.GENERAL);
         section("Options");
         Switch nav = option("Hide Navigation", "full_screen_option",
@@ -932,7 +944,7 @@ final class SettingsHub {
         slider.setMax(40);
         slider.setProgress(h.percent - 80);
         slider.setContentDescription("Icon size");
-        slider.setProgressTintList(ColorStateList.valueOf(0xff007aff));
+        slider.setProgressTintList(ColorStateList.valueOf(h.look.color(Look.ACCENT)));
         block.addView(slider, -1, dp(48));
         boolean compact = layout[COMPACT] != 0;
         int shortEdge = layout[SHORT_EDGE];
@@ -1024,7 +1036,7 @@ final class SettingsHub {
                     paint.setStrokeWidth(1.6f);
                     paint.setStrokeCap(Paint.Cap.ROUND);
                     paint.setStyle(isSelected() ? Paint.Style.FILL : Paint.Style.STROKE);
-                    paint.setColor(isSelected() ? 0xff007aff : muted);
+                    paint.setColor(isSelected() ? h.look.color(Look.ACCENT) : muted);
                     canvas.drawCircle(12, 12, 11, paint);
                     if (isSelected()) {
                         paint.setColor(Color.WHITE);
@@ -1046,7 +1058,7 @@ final class SettingsHub {
         }
     }
 
-    private void style() {
+    void style() {
         open("Homescreen Style", Page.STYLE);
         h.prefs.edit().putBoolean("styleSeen", true).apply();
         if (h.lite()) note("These choices apply in Full mode. Change rendering in Liquid Ass.");
@@ -1084,7 +1096,7 @@ final class SettingsHub {
         item("Wallpaper", null, h::appearance);
         item("Liquid Glass", null, h.glass::panel);
     }
-    private void search() {
+    void search() {
         open("Search Settings", Page.SEARCH);
         section("General");
         option("App Suggestions", "suggest", h.prefs.getBoolean("suggest", true));
@@ -1155,7 +1167,7 @@ final class SettingsHub {
         toggle.setOnCheckedChangeListener((v, enabled) -> setMode(enabled ? choice : theme[MANUAL_MODE]));
     }
 
-    private void appearance() {
+    void appearance() {
         open("Appearance", Page.APPEARANCE);
         int mode = h.prefs.getInt("settingsMode", INITIAL);
         picker(false, !dark, light -> setMode(light ? LIGHT : DARK));
@@ -1171,10 +1183,11 @@ final class SettingsHub {
         modeOption("System", SYSTEM, mode);
         note("Your interface will be adjusted according to system settings.");
         section("Home Screen");
+        item("Surface finishes & colors", null, () -> new Customize(h).materials());
         item("Wallpaper", null, h::appearance);
     }
 
-    private void grid() {
+    void grid() {
         if (h.surface.screenProfile == null) return;
         open("Screen Grid", Page.GRID);
         SettingsPreview preview = new SettingsPreview(h, dark, false);
@@ -1235,7 +1248,7 @@ final class SettingsHub {
         });
         TextView done = text("Done", 14, true);
         done.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
-            h.rounded(0xff007aff, 20), null));
+            h.rounded(h.look.color(Look.ACCENT), 20), null));
         done.setTextColor(Color.WHITE);
         done.setPadding(dp(12), 0, dp(12), 0);
         done.setGravity(Gravity.CENTER);
@@ -1285,7 +1298,7 @@ final class SettingsHub {
         parent.addView(tab, new LinearLayout.LayoutParams(-2, -1, 1));
     }
 
-    private void animations() {
+    void animations() {
         open("App Animations", Page.ANIMATIONS);
         stack.addView(new Space(h), -1, dp(8));
         section(null);
@@ -1333,7 +1346,7 @@ final class SettingsHub {
                         return;
                     float x = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? dp(16) : getWidth() - dp(32);
                     float y = getHeight() * .5f;
-                    tick.setColor(0xff007aff);
+                    tick.setColor(h.look.color(Look.ACCENT));
                     tick.setStrokeWidth(dp(1.75f));
                     tick.setStrokeCap(Paint.Cap.ROUND);
                     canvas.drawLine(x + dp(1), y, x + dp(6), y + dp(6), tick);

@@ -48,6 +48,44 @@ To build the unsigned standalone APK run `bash legacy/build.sh`
 with the same toolchain and classic `aapt` from Build Tools 35.0.1. Set
 `LEGACY_ANDROID_JAR` to an Android 1.0 SDK jar to check the API surface.
 
+On either Legacy Home, swipe up and tap **Style** next to search. Choose a
+palette, columns, icon size and whether Home shows names. The smaller
+renderer keeps its own preferences and always shows names in search.
+
+## Customize regular Home
+
+Open **Settings → Customize** or hold a blank spot and choose **Edit →
+Customize**. Tap **•••** to jump to any section. Try a look, press and hold
+**Hold to compare**, then choose **Apply** or **Cancel**. The preview samples
+your wallpaper and icons. Refraction, live widgets and motion can look
+different on Home. Use Undo and Redo while editing.
+
+- **Looks** has seven starting points. Save up to eight named drafts
+  locally. A saved look includes the editor's colors, finishes, widget
+  styling, icons, swipe actions and motion choices. Your app layout,
+  installed widgets, wallpaper image, rendering mode and optics stay separate.
+- **Surfaces** starts with **All surfaces**. Use the selector to change the
+  dock, search, folders, App Library, Control Center, menus or either widget
+  independently. **Use All surfaces again** reconnects an override.
+  **Original** preserves your existing rendering. **Tinted glass** adds
+  color and texture over it. Choose **Clay** for a raised edge, or try
+  gradients, gloss, metal, pearl, patterns, an outline or a bare surface.
+- **Texture** offers 13 built-in patterns and up to eight local images.
+  Pick an image up to 12 MiB. GlassyAss stores a private copy up to 192
+  pixels on its long side. Importing adds it to the collection immediately.
+  Hold a thumbnail to delete it from every look. You can adjust the image
+  tint, tile size, angle and texture strength.
+- **Colors** lets you match accents in one step or change individual colors.
+  Tap a color to use swatches, sliders or a six-digit hex value. Choose
+  **Reset** in the picker to restore the default for just that color.
+- **Widgets** lets you change the built-in clock and calendar. Hold a
+  widget and choose **Customize widget** to go straight to its slot.
+  Photo and installed widgets get a customizable frame. Other apps control
+  what appears inside their widgets.
+- **Icons** controls icon size, color filters, label weight, size and shadow.
+  **Swipes** assigns vertical Home gestures and page transitions.
+  **More** opens the other settings pages, including grid and optics.
+
 ## Using the launcher
 
 - A fresh regular Home opens a five-page beginner’s guide. Swipe through the

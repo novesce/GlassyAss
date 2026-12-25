@@ -229,6 +229,7 @@ final class WidgetSlots extends FrameLayout {
                 home.close();
                 replace(index, children[index], mask() | (1 << index));
             });
+        row(box, "Customize widget", () -> new Customize(home).widget(index));
         row(box, ids[index] == PhotoWidget.ID ? "Change Photo" : "Choose a photo", () -> choosePhoto(index));
         row(box, "Choose installed widget", () -> pick(index));
         if (ids[index] > 0 && active(index) && reconfigurable(children[index].provider.getAppWidgetInfo()))
@@ -541,6 +542,9 @@ final class WidgetSlots extends FrameLayout {
     boolean active(int index) {
         return children[index] != null;
     }
+    void style() {
+        for (int i=0;i<children.length;i++) if (children[i]!=null) children[i].style(i);
+    }
     String label(int index) {
         return active(index) ? children[index].name : BUILTIN[index];
     }
@@ -580,7 +584,7 @@ final class WidgetSlots extends FrameLayout {
             widget.setOutlineProvider(new ViewOutlineProvider() {
                 public void getOutline(View view, Outline outline) {
                     int w = view.getWidth(), h = view.getHeight();
-                    outline.setRoundRect(0, 0, w, h, Math.min(w, h) * .19f);
+                    outline.setRoundRect(0,0,w,h,Math.min(w,h)*.19f*corners);
                 }
             });
             widget.setClipToOutline(true);
@@ -636,7 +640,24 @@ final class WidgetSlots extends FrameLayout {
             setClickable(enabled);
             setFocusable(enabled);
         }
+        private float corners=1;
+        private int inset;
+        private Look styled;
+        void style(int index) {
+            if (styled==home.look) return;
+            styled=home.look;
+            Coating coating=Coating.forArea(home,Look.LEFT+index);
+            boolean frame=coating!=null && styled.get(Look.LEFT+index,Look.MODE)!=Look.BARE;
+            corners=coating==null ? 1 : styled.get(Look.LEFT+index,Look.CURVE)*.01f;
+            inset=frame ? styled.v[Look.FRAME] : 0;
+            int p=home.dp(inset);
+            setPadding(p,p,p,p);
+            setBackground(frame ? coating.over(home.rounded(0x44282939,24),home.dp(24)) : null);
+            widget.invalidateOutline();
+        }
         void size(int w, int h, int dw, int dh) {
+            dw=Math.max(1,dw-inset*2);
+            dh=Math.max(1,dh-inset*2);
             LayoutParams lp = (LayoutParams) getLayoutParams();
             if (lp.width != w || lp.height != h) {
                 lp.width = w;
@@ -672,6 +693,7 @@ final class WidgetSlots extends FrameLayout {
         if (v == null)
             return;
         View widget = v.widget;
+        v.style(index);
         shown |= 1 << index;
         v.size((int) plan.get(at), (int) plan.get(at + 1), (int) plan.get(at + 2), (int) plan.get(at + 3));
         v.editMode(home.panels.editing());

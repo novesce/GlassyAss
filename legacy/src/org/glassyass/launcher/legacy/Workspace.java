@@ -56,6 +56,82 @@ public class Workspace {
     private TextView previous, next, pages;
     private LinearLayout header, page;
     private Drawable backdrop;
+    private int palette, iconDp, autoCols, stripResource, skyResource;
+    private boolean names;
+    private static final String[] COLORS={"Original","Midnight","Lagoon","Orchid","Terracotta","Graphite"};
+    private static final int[] BASE={0xff0a142c,0xff101932,0xff093a39,0xff392456,0xff572d27,0xff17181d};
+    private static final int[] LIGHT={0xffe0f5ff,0xffa3c7ff,0xff9aefd4,0xffe2c5ff,0xffffc49b,0xffd0d4df};
+
+    // The API 1 build only needs a few integers and one static backdrop.
+    private void readStyle(DisplayMetrics m) {
+        SharedPreferences prefs=home.getPreferences(0);
+        palette=Math.max(0,Math.min(COLORS.length-1,prefs.getInt("paletteLegacy",0)));
+        names=prefs.getBoolean("labelsLegacy",true);
+        int requested=prefs.getInt("columnsLegacy",0);
+        columns=requested==0?autoCols:Math.max(2,Math.min(requested,Math.max(2,m.widthPixels/dp(50))));
+        int max=Math.max(dp(24),(m.widthPixels-dp(16))/Math.max(4,columns)-dp(6));
+        int scale=prefs.getInt("scaleLegacy",100);
+        iconSide=dp(iconDp)*scale/100;
+        if (requested!=0 || scale!=100) iconSide=Math.min(iconSide,max);
+    }
+    private void paintStyle() {
+        backdrop=palette==0?home.getResources().getDrawable(skyResource):
+            new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{BASE[palette],0xff0c0d16,BASE[palette]});
+        if (library) page.setBackgroundColor(BASE[palette]);
+        else page.setBackgroundDrawable(backdrop);
+        if (palette==0) tray.setBackgroundResource(stripResource);
+        else tray.setBackgroundDrawable(glass(23,0x38ffffff,BASE[palette]));
+        tray.setPadding(dp(4),0,dp(4),0);
+        pages.setBackgroundDrawable(glass(16,palette==0?0x552d567b:0x44ffffff,
+            palette==0?0x44305575:BASE[palette]));
+        pages.setPadding(dp(15),0,dp(15),0);
+        pages.setTextColor(LIGHT[palette]);
+        previous.setTextColor(LIGHT[palette]);
+        next.setTextColor(LIGHT[palette]);
+        search.setHintTextColor(palette==0?0xffc3e3ed:LIGHT[palette]);
+    }
+    private void customize() {
+        final SharedPreferences prefs=home.getPreferences(0);
+        final int cols=prefs.getInt("columnsLegacy",0);
+        final int scale=prefs.getInt("scaleLegacy",100);
+        String[] options={"Colors · "+COLORS[palette],"Columns · "+(cols==0?"Auto":String.valueOf(columns)),
+            "Icon size · "+scale+"%",names?"Hide Home labels":"Show Home labels","Reset appearance"};
+        new android.app.AlertDialog.Builder(home).setTitle("Customize").setItems(options,
+            new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d,final int i) {
+                    final SharedPreferences.Editor edit=prefs.edit();
+                    if (i==3) { applyStyle(edit.putBoolean("labelsLegacy",!names)); return; }
+                    if (i==4) {
+                        applyStyle(edit.remove("paletteLegacy").remove("scaleLegacy")
+                            .remove("columnsLegacy").remove("labelsLegacy"));
+                        return;
+                    }
+                    String[] choices=i==0?COLORS:i==1?new String[]{"Auto","3","4","5"}:
+                        new String[]{"80%","90%","100%","110%"};
+                    new android.app.AlertDialog.Builder(home).setItems(choices,
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d,int value) {
+                                if (i==0) edit.putInt("paletteLegacy",value);
+                                if (i==1) edit.putInt("columnsLegacy",value==0?0:value+2);
+                                if (i==2) edit.putInt("scaleLegacy",80+value*10);
+                                applyStyle(edit);
+                            }
+                        }).show();
+                }
+            }).show();
+    }
+    private void applyStyle(SharedPreferences.Editor prefs) {
+        prefs.commit(); // apply() is not available on early Android.
+        readStyle(home.getResources().getDisplayMetrics());
+        paintStyle();
+        tray.getLayoutParams().height=iconSide+dp(20);
+        tray.requestLayout();
+        grid.setNumColumns(columns);
+        grid.setAdapter(adapter);
+        ((Pages)grid).measureRows(grid.getHeight());
+        showPins();
+    }
     private final ArrayList<App> desktop = new ArrayList<App>();
 
     private void initMotion() {
@@ -137,9 +213,12 @@ public class Workspace {
         if (animate) initMotion();
         edge = (sizes >> 8) & 255;
         limit = sizes >> 16;
-        columns = sizes & 255;
+        autoCols = sizes & 255;
+        stripResource=stripId;
+        skyResource=skyId;
+        iconDp=m.heightPixels<dp(360) || m.widthPixels<dp(288) ? 36 : 52;
+        readStyle(m);
         pageSize = columns;
-        iconSide = dp(m.heightPixels < dp(360) || m.widthPixels < dp(288) ? 36 : 52);
         cellHeight = iconSide + dp(32);
         pm = home.getPackageManager();
         HandlerThread thread = new HandlerThread("Legacy icons", android.os.Process.THREAD_PRIORITY_BACKGROUND);
@@ -149,8 +228,6 @@ public class Workspace {
         page = new LinearLayout(home);
         // Early software canvases can reuse the window buffer on a partial
         // redraw. Erase the dirty rectangle before drawing updated text.
-        backdrop = home.getResources().getDrawable(skyId);
-        page.setBackgroundDrawable(backdrop);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(8), dp(8), dp(8), 0);
         page.setFocusableInTouchMode(true);
@@ -165,13 +242,20 @@ public class Workspace {
         header = new LinearLayout(home);
         header.setVisibility(View.GONE);
         header.addView(search, new LinearLayout.LayoutParams(0, -1, 1));
+        TextView style=new TextView(home);
+        style.setText("Style");
+        style.setTextColor(Color.WHITE);
+        style.setGravity(Gravity.CENTER);
+        style.setFocusable(true);
+        style.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { keyboard(false); customize(); }
+        });
+        header.addView(style,dp(54),-1);
         if (switcher != null) header.addView(switcher, -2, -1);
         page.addView(header, -1, dp(40));
 
         tray = new LinearLayout(home);
         tray.setGravity(Gravity.CENTER);
-        tray.setBackgroundResource(stripId);
-        tray.setPadding(dp(4), 0, dp(4), 0);
 
 
         empty = new TextView(home);
@@ -203,8 +287,7 @@ public class Workspace {
         next = step("›", 1);
         pages = step("Search", 0);
         rail.addView(previous, dp(52), -1);
-        pages.setBackgroundDrawable(glass(16, 0x552d567b, 0x44305575));
-        pages.setPadding(dp(15), 0, dp(15), 0);
+        paintStyle();
         rail.addView(pages, -2, dp(32));
         rail.addView(next, dp(52), -1);
         page.addView(rail, -1, dp(46));
@@ -307,6 +390,9 @@ public class Workspace {
         @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
             super.onSizeChanged(w, h, oldW, oldH);
             if (h <= 0 || h == oldH) return;
+            measureRows(h);
+        }
+        void measureRows(int h) {
             int rows = Math.max(1, Math.min(7, h / (iconSide + dp(36))));
             cellHeight = Math.max(iconSide + dp(28), h / rows);
             pageSize = rows * columns;
@@ -347,7 +433,7 @@ public class Workspace {
         if (changed) {
             header.setVisibility(vertical ? View.VISIBLE : View.GONE);
             tray.setVisibility(vertical ? View.GONE : View.VISIBLE);
-            if (vertical) page.setBackgroundColor(0xff0a142c);
+            if (vertical) page.setBackgroundColor(BASE[palette]);
             else page.setBackgroundDrawable(backdrop);
         }
         library = vertical;
@@ -506,7 +592,10 @@ public class Workspace {
             if (!dock) {
                 int height = library ? iconSide + dp(32) : cellHeight;
                 setHeight(height);
-                setPadding(dp(2), Math.max(dp(4), (height - iconSide - dp(20)) / 2), dp(2), 0);
+                boolean show=library || names;
+                setTextColor(show?Color.WHITE:Color.TRANSPARENT);
+                setShadowLayer(show?dp(2):0,0,1,show?0x99000000:0);
+                setPadding(dp(2), Math.max(dp(4), (height - iconSide - (show?dp(20):0)) / 2), dp(2), 0);
             }
             if (bound == app) return;
             bound = app;

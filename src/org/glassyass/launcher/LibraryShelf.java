@@ -80,7 +80,7 @@ final class LibraryShelf extends ScrollView {
     private static TextView label(Home home, String name, int size) {
         TextView t = home.title(name, size);
         t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size);
-        t.setTextColor(Color.WHITE);
+        t.setTextColor(home.look.color(Look.LIBRARY));
         t.setLetterSpacing(0);
         t.setSingleLine();
         t.setEllipsize(TextUtils.TruncateAt.END);
@@ -115,7 +115,9 @@ final class LibraryShelf extends ScrollView {
 
         @Override protected void dispatchDraw(Canvas canvas) {
             count = 0;
+            if (h.surface.iconFilter != null) tilePaint.setColorFilter(h.surface.iconFilter);
             super.dispatchDraw(canvas);
+            if (h.surface.iconFilter != null) tilePaint.setColorFilter(null);
             Bitmap rim = h.surface.tileRim();
             if (rim != null)
                 for (int i = 0; i < count; i++)
@@ -558,13 +560,13 @@ final class LibraryShelf extends ScrollView {
         field.setTypeface(h.art.font);
         field.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         field.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        field.setTextColor(Color.WHITE);
+        field.setTextColor(h.look.color(Look.PEBBLE, Color.WHITE));
         field.setLetterSpacing(.045f);
         field.setCursorVisible(false);
         field.setShowSoftInputOnFocus(false);
         field.setMinHeight(0);
         field.setPaddingRelative(h.dp(38), 0, h.dp(12), 0);
-        if (h.fast()) {
+        if (h.fast() && h.look.get(Look.SEARCH,Look.MODE)==Look.ORIGINAL) {
             field.setBackground(h.rounded(Surface.FAST_CARD, 16));
         } else {
             int color = night ? 0x80434343 : 0x66ffffff;

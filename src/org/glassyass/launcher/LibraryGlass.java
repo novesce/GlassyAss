@@ -50,6 +50,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private Bitmap source;
     private boolean fused;
     private int fallbackFill;
+    private final Coating finish;
 
     LibraryGlass(Home h, LibraryShelf v, int size) {
         super(h);
@@ -60,12 +61,14 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         side = size;
         radius = h.surface.iconSize * .474f;
         launcher = h.glass.launcher();
+        finish = Coating.forArea(h, Look.SHELF);
         // Keep the original Android 8/9 card material on software GLES
         // drivers when Home draws into the window directly.
         legacy = Build.VERSION.SDK_INT < 29 && (h.powerBudget.direct || h.surface.isHardwareAccelerated());
         int[] style = h.glass.snapshot();
         blurred = style[2] > 0;
-        state = style[0] <= 0 || style[1] <= 0 ? null : ByteBuffer.allocateDirect(meshBytes());
+        state = style[0] <= 0 || style[1] <= 0 || (finish != null && finish.replaces())
+            ? null : ByteBuffer.allocateDirect(meshBytes());
         float mix = state == null ? -1 : mesh(state, size, radius, h.density, style);
         opacity = mix < 0 ? 0 : launcher ? 255 : 200;
         // Neither lightweight renderer needs mesh storage, even during a fling.
@@ -90,22 +93,27 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     // The mesh and coating stay in place even at rest. Swapping each card
     // to an asynchronous bitmap after a fling changed its tone independently.
     void add(View card, int color) {
-        if (home.fast()) {
+        if (home.fast() && finish == null) {
             card.setBackground(home.rounded(Surface.FAST_CARD, 14));
             return;
         }
-        GradientDrawable pane = launcher ? new GradientDrawable() {
-            private final LauncherRim rim = new LauncherRim();
+        GradientDrawable pane = launcher || finish!=null ? new GradientDrawable() {
+            private final LauncherRim rim = launcher ? new LauncherRim() : null;
             private final RectF face = new RectF();
-            private final int tint = LauncherRim.wallpaper(home);
+            private final int tint = launcher ? LauncherRim.wallpaper(home) : 0;
             @Override public void draw(Canvas canvas) {
                 face.set(getBounds());
-                rim.draw(canvas, face, radius, home.density, tint);
+                if (finish==null || !finish.replaces()) {
+                    if (launcher) rim.draw(canvas, face, radius, home.density, tint);
+                    else super.draw(canvas);
+                }
+                if (finish!=null) finish.draw(canvas,face.left,face.top,face.width(),face.height(),radius);
             }
         } : new GradientDrawable();
         int a = Math.min(245, Color.alpha(color) * home.glass.values[13] / 45);
         fallbackFill = opacity == 0 ? color : (color & 0xffffff) | (a << 24);
         pane.setColor(fallbackFill);
+        if (home.fast()) pane.setColor(Surface.FAST_CARD);
         pane.setCornerRadius(radius);
         pane.setStroke(Math.max(1, home.dp(.5f)), 0x55ffffff);
         if (home.aero()) LiteFinish.coat(pane, false, home.density);

@@ -107,6 +107,11 @@ jobs:
                 status=0
                 bash test.sh || status=1
                 bash test.sh --sanitize || status=1
+                if [[ -f tests/LookTest.java ]]; then
+                  mkdir -p build/look-test
+                  javac -d build/look-test src/org/glassyass/launcher/Look.java tests/LookTest.java &&
+                    java -ea -cp build/look-test org.glassyass.launcher.LookTest || status=1
+                fi
                 if [[ -f tests/UpdateFeedTest.java ]]; then
                   mkdir -p build/feed-test
                   javac -d build/feed-test src/org/glassyass/launcher/UpdateFeed.java tests/UpdateFeedTest.java &&

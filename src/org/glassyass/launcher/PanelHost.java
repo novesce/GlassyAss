@@ -22,6 +22,7 @@ final class PanelHost extends FrameLayout {
     private static final int DOWN = 0, SWITCH = 1, MOVE = 2, UP = 3, DIRECT = 4, FRAME = 5, REST = 6,
         RESET = 7, CANCEL = 8;
     private static final int BLOCK = 1, RESUME = 2, CAPTURE = 3, DRAW = 4, SETTLE = 5, CONTROL = 6;
+    private static final int SHORTCUT_UP=7, SHORTCUT_DOWN=8;
     static final int SEARCH_TINT = 0x99000000;
     private static final int KIND = 0, PROGRESS = 1, PANEL_X = 2, PANEL_Y = 3,
         HOME_X = 4, SCALE = 5, HOME_ALPHA = 6, OPEN = 7, DURATION = 8;
@@ -493,7 +494,22 @@ final class PanelHost extends FrameLayout {
                     pointer = -1;
                     return super.dispatchTouchEvent(e);
                 }
-                int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), 0, false);
+                int shortcuts = editBar!=null ? 0 :
+                    (h.look.v[Look.UP]!=0 ? 1 : 0) | (h.look.v[Look.DOWN]!=0 ? 2 : 0);
+                int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), shortcuts, false);
+                if (result==SHORTCUT_UP || result==SHORTCUT_DOWN) {
+                    pointer=-1;
+                    cancelChildren(e);
+                    switch (h.look.v[result==SHORTCUT_UP ? Look.UP : Look.DOWN]) {
+                    case 1: open(LIBRARY); break;
+                    case 2: open(SEARCH); break;
+                    case 3: h.controls(); break;
+                    case 4: new Customize(h).show(); break;
+                    case 5: h.settings(); break;
+                    case 6: open(ZERO); break;
+                    }
+                    return true;
+                }
                 if (result == SETTLE) {
                     pointer = -1;
                     captured = false;

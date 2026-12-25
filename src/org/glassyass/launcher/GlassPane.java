@@ -10,6 +10,7 @@ import java.util.concurrent.RejectedExecutionException;
 final class GlassPane extends GradientDrawable
     implements View.OnAttachStateChangeListener, ViewTreeObserver.OnScrollChangedListener, Runnable {
     private final Home h;
+    private Coating finish;
     private final View owner, source;
     private final float radius, depth;
     private final int[] position = new int[2], base = new int[2];
@@ -22,6 +23,7 @@ final class GlassPane extends GradientDrawable
     private final RectF face = new RectF();
     static GlassPane folder(Surface screen, int x, int y, int size) {
         GlassPane cell = new GlassPane(screen.host, screen, null, 0xa4323239, .25f * size, .2f);
+        cell.finish = null; // Surface also draws moving and uncached cells.
         cell.homeCell = new Rect(x, y, x + size, y + size);
         cell.setBounds(0, 0, size, size);
         cell.setStroke(Math.max(1, screen.host.dp(.5f)), 0x38ffffff);
@@ -46,12 +48,14 @@ final class GlassPane extends GradientDrawable
     static GradientDrawable abovePanel(Home h, View view, int color, float r, float depth, int scrim) {
         GlassPane pane = new GlassPane(h, view, null, color, r, depth);
         pane.panelScrim = scrim;
+        pane.finish = Coating.forArea(h,Look.SEARCH);
         return pane;
     }
 
     static GlassPane folderPanel(Home h, View panel, int color, float radius, float depth) {
         GlassPane pane = new GlassPane(h, panel, null, color, radius, depth);
         pane.blurContainer = true;
+        pane.finish = Coating.forArea(h,Look.FOLDERS);
         pane.preparingFolder = h.blur();
         if (pane.rim != null)
             pane.rim = new LauncherRim(true);
@@ -79,6 +83,7 @@ final class GlassPane extends GradientDrawable
     }
     private GlassPane(Home h, View v, View source, int color, float r, float depth) {
         this.h = h;
+        finish = Coating.forArea(h,Look.MENU);
         owner = v;
         this.source = source;
         rim = h.glass.launcher() ? new LauncherRim() : null;
@@ -146,7 +151,7 @@ final class GlassPane extends GradientDrawable
         schedule(64);
     }
     private void schedule(int delay) {
-        if (h.lite()) return;
+        if (h.lite() || (finish != null && finish.replaces())) return;
         if (navigation && inFlight) {
             pending = true;
             return;
@@ -174,6 +179,13 @@ final class GlassPane extends GradientDrawable
     @Override
     public void draw(Canvas c) {
         if (recording) return;
+        if (finish == null || !finish.replaces()) drawBase(c);
+        if (finish != null) {
+            Rect b=getBounds();
+            finish.draw(c,b.left,b.top,b.width(),b.height(),round);
+        }
+    }
+    private void drawBase(Canvas c) {
         if (h.lite()) {
             super.draw(c);
             return;
@@ -193,6 +205,7 @@ final class GlassPane extends GradientDrawable
     @Override
     public void run() {
         queued = false;
+        if (finish != null && finish.replaces()) return;
         Surface screen = h.surface;
         int w = homeCell == null ? owner.getWidth() : homeCell.width(),
             height = homeCell == null ? owner.getHeight() : homeCell.height();

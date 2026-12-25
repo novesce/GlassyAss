@@ -49,7 +49,7 @@ struct panel_surface {
 enum panel_event { PANEL_DOWN, PANEL_SWITCH, PANEL_MOVE, PANEL_UP, PANEL_DIRECT,
                    PANEL_FRAME, PANEL_REST, PANEL_RESET, PANEL_CANCEL };
 enum panel_action { PANEL_PASS, PANEL_BLOCK, PANEL_RESUME, PANEL_CAPTURE, PANEL_DRAW, PANEL_SETTLE,
-                    PANEL_CONTROL };
+                    PANEL_CONTROL, PANEL_SHORTCUT_UP, PANEL_SHORTCUT_DOWN };
 struct panel_input {
     enum panel_event event;
     float x, y;

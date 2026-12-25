@@ -27,7 +27,7 @@ final class EditBar extends FrameLayout {
         super(home);
         h = home;
         Configuration config = getResources().getConfiguration();
-        dark = h.night;
+        dark = h.look.darkSurface(Look.MENU,h.night);
         boolean tablet = config.smallestScreenWidthDp >= 500 || config.screenWidthDp >= 600;
         boolean spread = config.orientation == Configuration.ORIENTATION_LANDSCAPE
             || (config.smallestScreenWidthDp >= 600
@@ -115,7 +115,7 @@ final class EditBar extends FrameLayout {
                 options = null;
         });
         option(menu, "Add Widget", 0, this::widgetSlots);
-        option(menu, "Customize Theme", 1, h::settings);
+        option(menu, "Customize", 1, () -> new Customize(h).show());
         option(menu, "Mini Apps", 1, () -> new SettingsHub(h).miniApps());
         option(menu, "Edit Wallpaper", 2, h::appearance);
         if (!h.reduced) {

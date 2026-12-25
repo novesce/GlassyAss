@@ -115,7 +115,7 @@ final class HomeSearch {
         field.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         viewport.addView(bar, field);
         bar.setClickable(true);
-        boolean glass = h.blur();
+        boolean glass = h.blur() || h.look.get(Look.SEARCH,Look.MODE)!=Look.ORIGINAL;
         GradientDrawable background = glass
             ? GlassPane.abovePanel(h, bar, 0x80868686, dp(24), .3f, PanelHost.SEARCH_TINT)
             : h.rounded(0xfff1f1f1, 24);
@@ -125,12 +125,13 @@ final class HomeSearch {
         bar.setElevation(dp(4));
         bar.setClipToOutline(true);
         int tint = glass ? 0x99ffffff : 0xff8b8b8b;
-        int ink = glass ? Color.WHITE : Color.BLACK;
+        int ink = h.look.color(Look.PEBBLE,glass ? Color.WHITE : Color.BLACK);
         input = h.field("Search");
         input.setMinHeight(0);
         // The search field has a neutral wash over the wallpaper sample.
         // Keep it below the text and controls, independent of the shared lens.
-        input.setBackground(glass ? h.rounded(0x6b868680, 24) : null);
+        input.setBackground(glass && h.look.get(Look.SEARCH,Look.MODE)==Look.ORIGINAL
+            ? h.rounded(0x6b868680, 24) : null);
         input.setSaveEnabled(false);
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -493,7 +494,7 @@ final class HomeSearch {
                     Home.Tile source = tile(app);
                     cell.addView(source, icon, icon);
                     if (h.labels) {
-                        TextView name = label(app.name, 13, Color.WHITE);
+                        TextView name = label(app.name, 13, h.look.color(Look.RESULT));
                         name.setTextSize(TypedValue.COMPLEX_UNIT_PX, h.surface.captions.getTextSize() + .3f * h.density);
                         name.setLetterSpacing(.023f);
                         name.setIncludeFontPadding(false);
@@ -557,7 +558,7 @@ final class HomeSearch {
             chip.setPadding(dp(4), dp(4), dp(8), dp(4));
             Home.Tile source = tile(app);
             chip.addView(source, dp(20), dp(20));
-            TextView name = label(app.name, 12, Color.WHITE);
+            TextView name = label(app.name, 12, h.look.color(Look.RESULT));
             name.setPadding(dp(4), 0, 0, 0);
             name.setMaxWidth(labelWidth);
             chip.addView(name);
@@ -636,7 +637,7 @@ final class HomeSearch {
             if (i == 0)
                 firstIcon = source;
             row.addView(source, icon, icon);
-            TextView name = label(app.name, 16, Color.WHITE);
+            TextView name = label(app.name, 16, h.look.color(Look.RESULT));
             name.setPaddingRelative(dp(12), 0, 0, 0);
             row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
             if (h.homeSlot(app) >= 0)
