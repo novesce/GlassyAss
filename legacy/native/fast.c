@@ -5,9 +5,9 @@
 // Density is Q8. Each size tier rounds a square ARGB icon up to a
 // power-of-two byte cost so even ARMv5 needs no runtime division.
 static jint layout(jint width, jint height, jint density, jint heap) {
-    unsigned columns = width < 288 ? 3 : width < 380 ? 4 : width < 460 ? 5 :
-                       width < 540 ? 6 : width < 620 ? 7 : 8;
-    unsigned dp = height < 360 || width < 288 ? 32 : 40;
+    unsigned columns = width < 288 ? 3 : width < 460 ? 4 : width < 540 ? 5 :
+                       width < 640 ? 6 : width < 720 ? 7 : 8;
+    unsigned dp = height < 360 || width < 288 ? 36 : 52;
     unsigned scale = density < 64 ? 64 : density > 2048 ? 2048 : (unsigned)density;
     unsigned px = (scale * dp + 128) >> 8;
     unsigned max = heap < 24 ? 48 : 80;
@@ -19,7 +19,7 @@ static jint layout(jint width, jint height, jint density, jint heap) {
     return (jint)(columns | (px << 8) | (count << 16));
 }
 
-JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Home_plan(
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_plan(
         JNIEnv *env, jclass cls, jint width, jint height, jint density, jint heap) {
     (void)env;
     (void)cls;

@@ -53,7 +53,10 @@ fi
 echo "Java boot class path: $bootjar"
 javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$bootjar" \
   -h "$work/jni" -d "$work/classes" "${sources[@]}" "$work"/gen/**/*.java
-"$tools/d8" --release --min-api "$api" --thread-count 1 --lib "$bootjar" \
+# Optional platform services are isolated from the API 1 verifier.
+javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$jar" \
+  -cp "$work/classes" -d "$work/classes" "$here"/modern/*.java
+"$tools/d8" --release --min-api "$api" --thread-count 1 --lib "$jar" \
   --output "$work/dex" "$work"/classes/**/*.class
 
 # Check the pre-NDK fallback against the exact C23 policy.

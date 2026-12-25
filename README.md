@@ -15,25 +15,42 @@ the launcher settings tile and choose **Select Default Launcher**. Select
 use **Settings → Apps → Default apps → Home app**. Press Home from another
 app to check the selection. Choose your previous Home app there to switch back.
 
-**GlassyAss-Legacy.apk** is a separate, minimal Home for older and newer
-phones. One APK supports API 1 and targets API 36. It requests visibility
-of launchable activities and fits the app grid inside system bars on
-edge-to-edge displays. It has app search, a scrolling grid and four quick
-pins. Hold an app to pin it and hold a pin to remove it. The C23 glass
-renderer bakes the stationary pin strip at build time. The device only
-draws an opaque image. The app loads icons in the background and bounds
-its cache by heap size. Android 1.0 and 1.1 use the Java layout fallback.
-Later versions can use the freestanding native layout library.
+### Two ways to use Legacy
 
-Legacy has its own app ID, preferences and manual release downloads.
-The main launcher's widgets, live effects, Mini Apps and updater stay in
-the main APK. To build the unsigned Legacy APK run `bash legacy/build.sh`
+- **GlassyAss.apk** includes both Home layouts. Auto picks Legacy on the
+  smallest devices. To try it yourself, open **Themes → Use Legacy Home**.
+  Swipe up and tap **Regular Home** to restore your regular layout. On a
+  phone where Auto picked Legacy, this selects Fast so the choice sticks.
+  Select **Auto** to resume hardware detection. Legacy respects your app
+  locks, private apps and WhiteSur toggle. Its dock pins are independent.
+- **GlassyAss-Legacy.apk** is the smaller, standalone download. It runs
+  only the lightweight layout and rounds your phone's own icons. It has
+  its own app ID, preferences and manual updates. It doesn't include the
+  regular launcher's icon packs, app locks, widgets, live effects, Mini
+  Apps or updater. The minimum is Android 1.0 (API 1), the target is API
+  36 and there is no maximum Android version.
+
+Swipe sideways to change Home pages. Swipe up for the vertically scrolling
+app list or tap **Search** to type. Hold an app to pin it to the bottom
+dock and hold a pin to remove it. The dock holds four apps. Typical phone
+screens fit four columns, with rows adjusted to the available height.
+The C23 renderer bakes the wallpaper and glass dock at build time. The
+phone loads icons in the background and limits its cache by heap size.
+Android 1.0 and 1.1 use a Java fallback for the native layout calculations.
+
+On Android 5 and newer, Legacy can use short search and pin transitions
+and ask Android to open apps from the icon. It requires an accelerated
+window, at least two processors, over 1 GiB of RAM and a heap class of
+at least 96 MiB. Low-RAM devices, battery saver and disabled Android
+animations keep the simple path. The system controls the final app transition.
+
+To build the unsigned standalone APK run `bash legacy/build.sh`
 with the same toolchain and classic `aapt` from Build Tools 35.0.1. Set
 `LEGACY_ANDROID_JAR` to an Android 1.0 SDK jar to check the API surface.
 
 ## Using the launcher
 
-- A fresh install opens a five-page beginner’s guide. Swipe through the
+- A fresh regular Home opens a five-page beginner’s guide. Swipe through the
   previews or choose **Skip**. Replay it from **Settings → Beginner’s Guide**.
   Upgrading keeps your layout and goes straight to Home.
 
@@ -117,15 +134,16 @@ with the same toolchain and classic `aapt` from Build Tools 35.0.1. Set
   Restoring the layout replaces the manual order after confirmation. The
   launcher settings tile and Android's Settings app are separate.
 - **Themes → Rendering** (also in **Settings → Liquid Ass**) lets you choose
-  **Auto**, **Full**, **Frost**, **Aero** or **Fast**. Auto selects Fast at
+  **Auto**, **Full**, **Frost**, **Aero** or **Fast**. Auto selects Legacy at
   1 GiB or less of reported RAM, or when RAM is unknown and the heap
   class is at most 32 MiB. Otherwise Auto uses Frutiger Aero for up to
   2 GiB of RAM reported by Linux or an Android heap class up to 64 MiB.
   Other low-RAM devices, phones with one or two configured CPUs and Android
   8–9 devices with up to 3 GiB use classic Frost. All other devices default
   to Full. You can override Auto at any time.
-- Fast uses opaque surfaces and up to 64-pixel icon images. It skips
-  wallpaper loading, optics and blur. Your wallpaper stays saved.
+- Fast keeps the regular layout with opaque surfaces, a small static sky
+  and up to 64-pixel icon images. It skips custom wallpaper loading, optics
+  and blur. Your wallpaper stays saved.
 - Frost shares one downsampled wallpaper blur. Aero uses a blue-green gloss
   without blur. Both skip live refraction, app icon rims, second-hand updates
   and extra transition effects. They cap the wallpaper texture at 393,216

@@ -138,10 +138,10 @@ final class GlassOptions {
         PowerBudget budget = h.powerBudget;
         h.group(box, "Rendering", modes, budget.choice, selected -> {
             budget.choose(h, selected);
-            panel();
+            if (!budget.automaticLegacy()) panel();
         });
         String auto = budget.choice == PowerBudget.AUTO ? "Auto chose " + modes[budget.mode] + ". " : "";
-        String explanation = h.fast() ? "Fast uses solid colors and smaller icon images. Switch back to restore your wallpaper."
+        String explanation = h.fast() ? "Fast uses a small static wallpaper and opaque panels. Switch back to restore your wallpaper."
             : h.aero() ? "Frutiger Aero uses glossy highlights without blur or refraction."
             : h.frost() ? "Classic Frost uses a single soft wallpaper for the dock and panels."
             : "Full uses your saved Liquid Glass and animation settings.";
@@ -151,6 +151,11 @@ final class GlassOptions {
         detail.setSingleLine(false);
         detail.setPadding(h.dp(5), h.dp(10), h.dp(5), h.dp(14));
         box.addView(detail);
+        h.row(box, "Use Legacy Home", () -> new android.app.AlertDialog.Builder(h.owner())
+                .setTitle("Use Legacy Home?")
+                .setMessage("Get a simpler Home with a four-app dock. Your regular layout stays saved. Swipe up and tap Regular Home to return.")
+                .setPositiveButton("Switch", (dialog, which) -> h.useLegacy(true))
+                .setNegativeButton("Cancel", null).show());
         if (h.lite()) {
             outer.setPadding(h.dp(18),h.dp(10),h.dp(18),h.dp(6));
             Mini.full(h,outer,0xff000000);

@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 // One Android rendering surface. C owns geometry, hit testing, motion and optics.
 final class Surface extends View {
-    static final int FAST_BG = 0xff121820, FAST_CARD = 0xff293341;
+    static final int FAST_BG = 0xff0a142c, FAST_CARD = 0xff263958;
+    private Bitmap fastSky;
     final Home host;
     final float d;
     int top, bottom, left, right, dockCount = 4, gridColumns = 4;
@@ -501,8 +502,14 @@ final class Surface extends View {
         }
         invalidate();
         if (host.fast()) {
-            // Complete geometry and hit testing, but never enqueue an image
-            // decode, wallpaper bake, blur pyramid or icon rim in Fast mode.
+            // A single 56 KiB opaque background, independent of screen size.
+            // No wallpaper job, blur pyramid or icon rim in Fast mode.
+            if (fastSky == null) {
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inScaled = false;
+                options.inPreferredConfig = Bitmap.Config.RGB_565;
+                fastSky = BitmapFactory.decodeResource(getResources(), R.drawable.legacy_sky, options);
+            }
             ++generation;
             baking = false;
             readyGlass.set(null);
@@ -516,6 +523,7 @@ final class Surface extends View {
             if (host.glass.preview != null) host.glass.preview.invalidate();
             return;
         }
+        fastSky = null;
         if (!refresh && (wallpaper != null || baking))
             return;
         baking = true;
@@ -936,6 +944,9 @@ final class Surface extends View {
         if (host.fast()) {
             paint.setColor(FAST_CARD);
             c.drawRoundRect(bounds, r, r, paint);
+            line.setStrokeWidth(plan.get(at + BORDER));
+            line.setColor(0x60cceaff);
+            c.drawRoundRect(bounds, r, r, line);
             return;
         }
         if (host.aero()) {
@@ -1368,10 +1379,11 @@ final class Surface extends View {
                     () -> host.loaded("home-commit", host.launchNs));
         }
         if (!host.panels.overlayVisible()) {
-            if (wallpaper != null) {
+            Bitmap sky = host.fast() ? fastSky : wallpaper;
+            if (sky != null) {
                 bounds.set(0, 0, getWidth(), getHeight());
                 paint.setColor(Color.WHITE);
-                c.drawBitmap(wallpaper, null, bounds, paint);
+                c.drawBitmap(sky, null, bounds, paint);
             } else
                 c.drawColor(host.fast() ? FAST_BG : 0xff1c3460);
         }

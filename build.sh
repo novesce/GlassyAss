@@ -22,14 +22,18 @@ for dir in "$HOME/.cache/glassyass"/{cross,armv7}/usr/bin; do
 done
 # Every translation unit, including JNI glue, uses one release profile.
 # Keep the baseline ISA on each ABI and strict FP for glass and gesture math.
-sources=(native/*.c native/glass/*.c)
+sources=(native/*.c native/glass/*.c legacy/native/fast.c)
 optimize=(-O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-semantic-interposition -fno-math-errno -ffp-contract=off)
 echo "Optimizing ${#sources[@]} C23 translation units per ABI"
 # Prevent a previous application ID or extra DEX from leaking into a rebuild.
 find "$out/gen" -type f -name 'R.java' -delete
 find "$out/dex" -type f -name 'classes*.dex' -delete
 "$tools/aapt2" compile --dir res -o "$out/res.zip"
-extra=()
+mkdir -p "$out/compact/drawable" "$out/compact/layout"
+bash legacy/glass.sh "$out/compact"
+cp legacy/res/layout/viewport.xml "$out/compact/layout/"
+"$tools/aapt2" compile --dir "$out/compact" -o "$out/compact.zip"
+extra=("$out/compact.zip")
 if [[ -n "${GLASSYASS_ICON_APK:-}" && -n "${GLASSYASS_SETTINGS_ART:-}" ]]; then
   art=$(mktemp -d "$out/art.XXXXXXXX")
   trap 'rm -rf -- "$art"' EXIT
@@ -48,7 +52,9 @@ fi
   --replace-version --version-code "$code" --java "$out/gen" "$out/res.zip" "${extra[@]}"
 find "$out/classes" -type f -name '*.class' -delete
 find "$out/jni" -name 'org_glassyass_launcher_*.h' -delete
-javac -h "$out/jni" -encoding UTF-8 -source 11 -target 11 -Xlint:-options -classpath "$jar" -d "$out/classes" $(find src "$out/gen" -name '*.java' | LC_ALL=C sort)
+javac -h "$out/jni" -encoding UTF-8 -source 11 -target 11 -Xlint:-options -classpath "$jar" -d "$out/classes" \
+  legacy/src/org/glassyass/launcher/legacy/Workspace.java legacy/modern/*.java \
+  $(find src "$out/gen" -name '*.java' | LC_ALL=C sort)
 # Compile against the actual declarations. A stale JNI signature must
 # fail the build on the host rather than crashing on a user's device.
 (cd "$out/jni" && printf '#include "jni/%s"\n' org_glassyass_launcher_*.h) >"$out/native-bindings.h"

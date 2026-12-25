@@ -8,8 +8,10 @@ gcc -O2 -ffp-contract=off -std=c23 -D_GNU_SOURCE -I native -Wall -Wextra -Werror
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     native/{home,art,launcher_glass,mobile,glass/software_glass}.c legacy/glass.c \
     -pthread -lm -o "$tmp/bake"
-"$tmp/bake" > "$tmp/strip.rgb"
-python3 - "$tmp/strip.rgb" "$res/drawable/pinned_glass.png" <<'PY'
+"$tmp/bake" > "$tmp/pinned_glass.rgb"
+"$tmp/bake" wallpaper > "$tmp/legacy_sky.rgb"
+for name in pinned_glass legacy_sky; do
+python3 - "$tmp/$name.rgb" "$res/drawable/$name.png" <<'PY'
 import struct, sys, zlib
 
 def chunk(name, data):
@@ -25,3 +27,4 @@ with open(sys.argv[2], 'wb') as f:
     f.write(chunk(b'IDAT', zlib.compress(rows, 9)))
     f.write(chunk(b'IEND', b''))
 PY
+done

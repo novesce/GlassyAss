@@ -18,10 +18,19 @@ final class Artwork {
     final Typeface font, bold;
     final Bitmap[] face = new Bitmap[4];
     Artwork(Context c) {
+        this(c, false);
+    }
+    Artwork(Context c, boolean iconsOnly) {
         context = c;
+        clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+        if (iconsOnly) {
+            imported = null;
+            local = bundled = false;
+            font = bold = Typeface.DEFAULT;
+            return;
+        }
         File dir = IconPack.directory(c.getFilesDir());
         imported = dir.isDirectory() ? dir : null;
-        clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
         font = c.getResources().getFont(R.font.freesans);
         bold = c.getResources().getFont(R.font.freesans_bold);
         String[] parts = {"clock_bg", "hour", "minute", "second"};

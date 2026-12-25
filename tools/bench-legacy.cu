@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Feed fixed 320x480 RGB565 framebuffer captures from the Android 1.0
-// HVGA-P emulator in landscape. Compare only the stationary Quick launch
-// strip. The capture is column-major when viewed in this orientation.
+// HVGA-P emulator in landscape. Compare only the bottom dock while paging
+// Home. The capture is column-major when viewed in this orientation.
 // nvcc -O2 -arch=native tools/bench-legacy.cu -o build/bench-legacy
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
 #include <cuda_runtime.h>
 
-constexpr int W=464, H=72, N=W*H, CASES=64;
+constexpr int W=464, H=36+20, TOP=320-8-H, N=W*H, CASES=64;
 #define CHECK(expr) do { cudaError_t err=(expr); if (err!=cudaSuccess) { \
     fprintf(stderr,"%s\n",cudaGetErrorString(err)); return 1; } } while(0)
 
@@ -40,7 +40,7 @@ int main(int argc,char **argv) {
         fclose(in);
         for(int y=0;y<H;++y)
             for(int x=0;x<W;++x)
-                strip[y*W+x]=screen[(x+8)*320+319-(y+81)];
+                strip[y*W+x]=screen[(x+8)*320+319-(y+TOP)];
         CHECK(cudaMemcpy(frame,strip,sizeof strip,cudaMemcpyHostToDevice));
         if(f==1) CHECK(cudaMemcpy(base,frame,sizeof strip,cudaMemcpyDeviceToDevice));
         compare<<<dim3((N+255)/256,CASES),256>>>(base,frame,errors);

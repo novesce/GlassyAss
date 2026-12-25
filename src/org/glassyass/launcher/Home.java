@@ -125,6 +125,51 @@ public final class Home extends Activity {
         }
     }
     PowerBudget powerBudget;
+    private org.glassyass.launcher.legacy.Workspace legacy;
+
+    void useLegacy(boolean manual) {
+        if (manual) prefs.edit().putBoolean("legacyHome", true).apply();
+        MiniTask task = tool;
+        close();
+        if (task != null) task.finishAndRemoveTask();
+        recreate();
+    }
+
+    private void attachLegacy() {
+        guard = new Guard(this);
+        final Set<String> privateApps = prefs.getStringSet("concealed", Collections.emptySet());
+        legacy = new org.glassyass.launcher.legacy.Workspace(this, true) {
+            private final Artwork tiles = new Artwork(Home.this, true);
+            @Override protected boolean visible(String key) { return !privateApps.contains(key); }
+            @Override protected String[] styles(List<ResolveInfo> apps) {
+                if (!prefs.getBoolean("whiteSur", true)) return null;
+                return new Artwork.Roles(apps, handlers(), getPackageName(), false, true).whiteSur;
+            }
+            @Override protected Bitmap tile(ComponentName app, String style, int size)
+                    throws PackageManager.NameNotFoundException {
+                if (style != null && style.startsWith("ws:")) {
+                    Bitmap art = WhiteSur.load(tiles, style.substring(3), size, false);
+                    if (art != null) return art;
+                }
+                return tiles.render("", getPackageManager().getActivityIcon(app), size);
+            }
+            @Override protected void authorize(ComponentName app, Runnable open) {
+                if (guard.locked.contains(app.getPackageName())) guard.authenticate(open);
+                else open.run();
+            }
+        };
+        TextView regular = new TextView(this);
+        regular.setText("Regular Home");
+        regular.setTextSize(14);
+        regular.setTextColor(0xffd2f7ff);
+        regular.setGravity(Gravity.CENTER);
+        regular.setPadding(dp(12), 0, dp(6), 0);
+        regular.setFocusable(true);
+        regular.setOnClickListener(v -> powerBudget.regular(this));
+        legacy.attach(R.drawable.pinned_glass, R.drawable.legacy_sky, R.layout.viewport,
+                regular, !prefs.getBoolean("reduced", false));
+        Updates.schedule(this);
+    }
     boolean active;
     private boolean scanPending;
     boolean lite() { return powerBudget.mode != PowerBudget.FULL; }
@@ -277,6 +322,12 @@ public final class Home extends Activity {
         super.onCreate(state);
         density = getResources().getDisplayMetrics().density;
         prefs = getSharedPreferences("home", MODE_PRIVATE);
+        powerBudget = new PowerBudget(this);
+        if (!powerBudget.direct) getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+        if (powerBudget.automaticLegacy() || prefs.getBoolean("legacyHome", false)) {
+            attachLegacy();
+            return;
+        }
         firstGuide = !prefs.contains("known") && !prefs.contains("order") && !prefs.contains("guide_seen");
         edgeWindow = new ControlEdgeWindow(this);
         night = SettingsHub.isDark(this);
@@ -288,10 +339,6 @@ public final class Home extends Activity {
             palette = 4;
         themed = art.local && prefs.getBoolean("icons", true);
         whiteSur = prefs.getBoolean("whiteSur", true);
-        powerBudget = new PowerBudget(this);
-        // Acceleration is opt-in for this window only. Android cannot turn
-        // it off after attaching a hardware-accelerated activity.
-        if (!powerBudget.direct) getWindow().addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
         refreshMotion();
         glass = new GlassOptions(this);
         widgets = prefs.getBoolean("widgets", true);
@@ -334,6 +381,7 @@ public final class Home extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        if (legacy != null) return;
         edgeWindow.hide();
         powerBudget.start();
         active = true;
@@ -352,6 +400,11 @@ public final class Home extends Activity {
     }
     @Override
     protected void onStop() {
+        if (legacy != null) {
+            legacy.trim();
+            super.onStop();
+            return;
+        }
         active = false;
         if (zoom != null) zoom.remove();
         if (leavingPanel) {
@@ -369,6 +422,7 @@ public final class Home extends Activity {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
+        if (legacy != null) legacy.trim();
         if (surface != null)
             releaseWorkingSet(active && level < ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     }
@@ -383,11 +437,15 @@ public final class Home extends Activity {
     @Override
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        slots.save(out);
+        if (slots != null) slots.save(out);
     }
     @Override
     protected void onResume() {
         super.onResume();
+        if (legacy != null) {
+            Updates.announce(this);
+            return;
+        }
         if (zoom != null) zoom.remove();
         leavingPanel = false;
         panels.updateControlEdge();
@@ -404,6 +462,10 @@ public final class Home extends Activity {
     }
     @Override
     protected void onPause() {
+        if (legacy != null) {
+            super.onPause();
+            return;
+        }
         if (zoom != null && zoom.waiting()) zoom.remove();
         slots.clearAnimation();
         dismissShortcuts();
@@ -413,6 +475,11 @@ public final class Home extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (legacy != null) {
+            guard.cancelPending();
+            legacy.reset();
+            return;
+        }
         if (zoom != null) zoom.remove();
         boolean edge = edgeRequested != 0 && SystemClock.uptimeMillis() - edgeRequested < 2000
             && (getPackageName() + ".EDGE").equals(intent.getAction());
@@ -439,6 +506,10 @@ public final class Home extends Activity {
     }
     @Override
     public void onBackPressed() {
+        if (legacy != null) {
+            legacy.back();
+            return;
+        }
         if (zoom != null) {
             zoom.remove();
             return;
@@ -451,6 +522,12 @@ public final class Home extends Activity {
     @Override
     protected void onDestroy() {
         MiniTask.forget(this);
+        if (legacy != null) {
+            guard.cancelPending();
+            legacy.destroy();
+            super.onDestroy();
+            return;
+        }
         if (zoom != null) zoom.remove();
         edgeWindow.hide();
         controlActions.stop();
@@ -1160,6 +1237,7 @@ public final class Home extends Activity {
         return b;
     }
     void close() {
+        if (legacy != null) return;
         dismissShortcuts();
         if (popup != null)
             popup.dismiss();
@@ -1811,6 +1889,10 @@ public final class Home extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (legacy != null) {
+            guard.result(code, result);
+            return;
+        }
         toolResult(code,result,data);
     }
     void toolResult(int code,int result,Intent data) {

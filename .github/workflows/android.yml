@@ -336,7 +336,7 @@ jobs:
             fi
             url="$GITHUB_SERVER_URL/$GH_REPO"
             gh release create "$tag" --target "$sha" --latest="$latest" "${flags[@]}" \
-              --title "$title" --notes "$note GlassyAss.apk is the main launcher. Legacy is a separate minimal Home for older Android devices. [Source]($url/commit/$sha) · [Azure Linux build]($url/actions/runs/$GITHUB_RUN_ID)." \
+              --title "$title" --notes "$note GlassyAss.apk includes both Home layouts and automatically uses Legacy on very low-memory phones. GlassyAss-Legacy.apk is the smaller, standalone version for old and new Android devices. [Source]($url/commit/$sha) · [Azure Linux build]($url/actions/runs/$GITHUB_RUN_ID)." \
               "${files[@]}"
             echo "[Download ${sha:0:12}]($url/releases/download/$tag/GlassyAss.apk)" >> "$GITHUB_STEP_SUMMARY"
           done

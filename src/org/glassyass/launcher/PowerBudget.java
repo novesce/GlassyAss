@@ -43,12 +43,27 @@ final class PowerBudget {
 
     boolean preloadScene() { return !lowRam && !hot && !hidden; }
 
+    // FAST is the smallest hardware tier. Explicit Fast keeps the regular
+    // layout. A manual Legacy session leaves the previous renderer intact.
+    boolean automaticLegacy() { return choice == AUTO && automatic == FAST; }
+
+    void regular(Home h) {
+        android.content.SharedPreferences.Editor edit = h.prefs.edit().remove("legacyHome");
+        if (automaticLegacy()) edit.putInt(PROFILE, FAST);
+        edit.apply();
+        h.recreate();
+    }
+
     void choose(Home h, int selected) {
         if (selected == choice) return;
         int before = mode;
         stop();
         select(selected);
         h.prefs.edit().putInt(PROFILE, choice).apply();
+        if (automaticLegacy()) {
+            h.useLegacy(false);
+            return;
+        }
         if (h.active) start();
         if (mode != before) {
             h.panels.reset();
@@ -74,8 +89,9 @@ final class PowerBudget {
         int profile = detect(reportedLow, am.getMemoryClass(), Build.VERSION.SDK_INT);
         tiny = (profile & 8) != 0;
         automatic = profile & 7;
-        direct = SoftwareDisplay.useCanvas(automatic != FULL);
         select(home.prefs.getInt(PROFILE, AUTO));
+        // No EGL context probe is needed for the smallest Home.
+        direct = automaticLegacy() || SoftwareDisplay.useCanvas(automatic != FULL);
         if (home.traceLoad)
             android.util.Log.d("GlassyLoad", "profile " + mode + " automatic " + automatic + " tiny " + tiny
                 + " direct canvas " + direct);
