@@ -539,7 +539,7 @@ final class FolderPages extends HorizontalScrollView {
         } else {
             if (folder.members.size() == 1)
                 h.items.set(index, folder.members.get(0));
-            h.items.add(Math.max(index + 1, Math.min(h.items.size(), h.surface.dockCount)), item);
+            h.items.add(Math.max(index + 1, Math.min(h.items.size(), h.pinnedCount)), item);
         }
         h.save();
         h.close();

@@ -19,7 +19,18 @@ struct scan {
     int pitch, height, capacity, top, previous, selected;
 };
 enum { VIEWPORTS = 4, SPEEDS = 5, BUDGETS = 2, SCANS = VIEWPORTS*SPEEDS*BUDGETS*FRAMES };
+enum { TOUCH_SPAN = 4097, TOUCH_SLOPS = 65, TOUCH_CASES = TOUCH_SPAN * TOUCH_SLOPS * VIEWPORTS };
 #ifdef SHELF_C
+#include "shelf.h"
+
+void first_moves(int *out) {
+    const int heights[] = {480, 854, 1096, 1616};
+    for (int v = 0; v < VIEWPORTS; ++v)
+        for (int slop = 0; slop < TOUCH_SLOPS; ++slop)
+            for (int y = 0; y < TOUCH_SPAN; ++y)
+                *out++ = shelf_takeover(TOUCH_SPAN / 2, y, slop, heights[v]);
+}
+
 #include "scene_cache.h"
 #include "dialplan.h"
 #include "power.h"
@@ -154,6 +165,7 @@ void replay(const struct profile *p, const struct plan *gpu) {
 #include <cuda_runtime.h>
 extern "C" unsigned shared(const uint32_t *, const uint32_t *, unsigned, unsigned, unsigned);
 extern "C" unsigned render_planes(uint32_t *, uint32_t *, int, int, int);
+extern "C" void first_moves(int *);
 extern "C" void scroll_cases(scan *);
 extern "C" void prepare(profile *, int);
 extern "C" void replay(const profile *, const plan *);
@@ -163,6 +175,20 @@ static void check(cudaError_t error) {
         fprintf(stderr, "%s\n", cudaGetErrorString(error));
         exit(1);
     }
+}
+
+// Model the first intercepted sample by projecting the finger onto the
+// tap interval. The list should move by the signed distance outside it,
+// limited to one viewport even for a discontinuous input source.
+__global__ void contact_oracle(const int *out, unsigned *errors) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= TOUCH_CASES) return;
+    const int heights[] = {480, 854, 1096, 1616};
+    int h = heights[idx / (TOUCH_SPAN * TOUCH_SLOPS)];
+    int radius = (idx / TOUCH_SPAN) % TOUCH_SLOPS;
+    int center = TOUCH_SPAN / 2, y = idx % TOUCH_SPAN;
+    int nearest = min(center + radius, max(center - radius, y));
+    if (out[idx] != max(-h, min(h, nearest - y))) atomicAdd(errors, 1u);
 }
 
 // One thread per vertical offset. Use the original float clipping rule
@@ -292,10 +318,21 @@ int main() {
     check(cudaGetLastError());
     check(cudaMemcpy(&count, errors, sizeof(count), cudaMemcpyDeviceToHost));
     check(cudaFree(gpu));
-    check(cudaFree(errors));
     delete[] cases;
     if (count) { fprintf(stderr, "%u suboptimal software cache windows\n",count); return 1; }
     puts("CUDA verified every software cache window");
+    int *deltas = new int[TOUCH_CASES], *device;
+    first_moves(deltas);
+    check(cudaMalloc(&device, sizeof(int)*TOUCH_CASES));
+    check(cudaMemcpy(device, deltas, sizeof(int)*TOUCH_CASES, cudaMemcpyHostToDevice));
+    delete[] deltas;
+    contact_oracle<<<(TOUCH_CASES+127)/128,128>>>(device, errors);
+    check(cudaGetLastError());
+    check(cudaMemcpy(&count, errors, sizeof(count), cudaMemcpyDeviceToHost));
+    check(cudaFree(device));
+    check(cudaFree(errors));
+    if (count) { fprintf(stderr, "%u first-move mismatches\n",count); return 1; }
+    printf("CUDA verified %d drag takeovers across %d viewports\n", TOUCH_CASES, VIEWPORTS);
     plan *dev, *host = new plan[FRAMES];
     check(cudaMalloc(&dev, sizeof(plan)*FRAMES));
     int styles[] = {2, 7}, steps[] = {1, 4, 12, 24, 48};

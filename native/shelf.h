@@ -36,6 +36,30 @@ struct shelf_effect {
     float shift, preview;
 };
 
+// Bound coalescing by time since the input, never by time since the
+// callback. A late dispatch or a new press cannot prolong a pending tick.
+static inline int shelf_clock_delay(int64_t down_ms, int64_t now_ms) {
+    constexpr int window_ms = 64;
+    if (down_ms <= 0 || now_ms < down_ms || now_ms - down_ms >= window_ms) return 0;
+    return window_ms - (int)(now_ms - down_ms);
+}
+
+// On interception Android cancels the child and rebases its drag origin.
+// Consume just the excess once. Never move the list within touch slop.
+static inline int shelf_takeover(int down, int current, int slop, int height) {
+    if (height <= 0 || slop < 0) return 0;
+    int64_t delta = (int64_t)down - current;
+    if (delta > slop) {
+        delta -= slop;
+        return delta < height ? (int)delta : height;
+    }
+    if (delta < -slop) {
+        delta += slop;
+        return delta > -height ? (int)delta : -height;
+    }
+    return 0;
+}
+
 struct shelf_effect shelf_touch(struct shelf_edge *edge, struct shelf_input in);
 float shelf_rebound(struct shelf_edge *edge, int64_t elapsed_ns, bool attached);
 void shelf_reset(struct shelf_edge *edge);

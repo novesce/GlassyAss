@@ -38,6 +38,10 @@ app to check the selection. Choose your previous Home app there to switch back.
   Home shortcut or request an uninstall. Android confirms uninstall requests.
   System apps and launcher shortcuts offer Home removal only. Select **Done**
   to stop editing. Tap **−** on either widget to release its cells.
+- In edit mode, drag an icon into the dock. A gap previews its new
+  position. Drag a pin along the dock to reorder it or onto a vacant
+  Home cell to unpin it. Dropping an app on a full dock swaps it with
+  the highlighted pin. Swipe between icons to change pages.
 - **Edit → Add Widget** lists installed Android widgets. Search by app or
   widget name and choose one of two slots on the first Home page. Android
   may ask you to approve or configure it. Hold a widget, choose **Move or

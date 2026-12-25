@@ -125,6 +125,12 @@ static void drops(void) {
         assert(edit[DESK_TO] == 51);
         assert(desk_drop(PIN, 52, 3, arrange, 29, 3, -1, -1, edit) == DESK_MOVE);
         assert(edit[DESK_FROM] == 29 && edit[DESK_TO] == 3);
+        for (int insert = -1; insert <= 4; ++insert) {
+            int action = desk_drop(PIN, 52, 3, arrange, 29, insert, -1, -1, edit);
+            if (insert >= 0 && insert <= 3) {
+                assert(action == DESK_MOVE && edit[DESK_FROM] == 29 && edit[DESK_TO] == insert);
+            } else assert(!action);
+        }
         assert(desk_drop(PIN, 52, 0, arrange, 0, 0, -1, -1, edit) == DESK_MOVE);
         assert(!desk_drop(PIN, 52, 4, arrange, 2, 4, -1, -1, edit));
         assert(!desk_drop(UNPIN, 52, 4, arrange, 4, 0, -1, -1, edit));
@@ -142,7 +148,7 @@ static void drops(void) {
                                 if (a >= dock && a < n - 1) expected = DESK_MOVE;
                             } else if (a >= 0 && a < n && b >= 0 && b < n && a != b) {
                                 if (code == MERGE && a >= dock && b >= dock) expected = DESK_GROUP;
-                                if (code == REORDER && a >= dock && b >= dock) expected = DESK_MOVE;
+                                if (code == REORDER && (a < dock) == (b < dock)) expected = DESK_MOVE;
                                 if (code == SWAP)
                                     expected = arrange && a >= dock && b >= dock ? DESK_MOVE : DESK_SWAP;
                             }

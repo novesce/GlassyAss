@@ -180,14 +180,14 @@ final class Catalog {
             folder.members.clear();
             folder.members.addAll(selected);
             h.items.addAll(
-                Math.max(h.items.indexOf(folder) + 1, Math.min(h.items.size(), h.surface.dockCount)),
+                Math.max(h.items.indexOf(folder) + 1, Math.min(h.items.size(), h.pinnedCount)),
                 removed);
             h.save();
             h.close();
             FolderPages.show(h, folder);
         });
         ArrayList<Item> candidates = new ArrayList<>(folder.members);
-        for (int i = h.surface.dockCount; i < h.items.size(); i++) {
+        for (int i = h.pinnedCount; i < h.items.size(); i++) {
             Item item = h.items.get(i);
             if (!item.folder())
                 candidates.add(item);

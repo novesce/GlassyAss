@@ -860,8 +860,11 @@ public final class Home extends Activity {
                 })
             .show();
     }
+    // A narrower rotated profile can temporarily show fewer slots.
+    // Renaming a folder must not discard the remaining pins.
+    int pinnedCount;
     void save() {
-        save(false, surface.dockCount);
+        save(false, pinnedCount);
     }
     void save(boolean preserveOrder, int pins) {
         // Every workspace edit, including folder changes, passes through save.
@@ -892,6 +895,7 @@ public final class Home extends Activity {
         }
         SharedPreferences.Editor editor = prefs.edit().putStringSet("hidden", new HashSet<>(hidden));
         pins = Math.min(pins, items.size());
+        pinnedCount = pins;
         dockPins(ptr, pins);
         if (!preserveOrder)
             editor.putString("order", order.toString()).putInt("dockPins", pins);
@@ -1262,27 +1266,84 @@ public final class Home extends Activity {
         return e;
     }
     private final Set<Tile> waiting = Collections.newSetFromMap(new WeakHashMap<>());
-    final class Tile extends View implements Runnable {
+    // Recently Added and an app's own category can display the same clock.
+    // Use one uptime-based Looper deadline per period across all tiles.
+    // Invalidate in the animation phase, before this frame's traversal.
+    private final class TilePulse implements Choreographer.FrameCallback {
+        final int period;
+        boolean deferred;
+        final ArrayList<Tile> waiting = new ArrayList<>();
+        TilePulse(int period) { this.period = period; }
+
+        void add(Tile tile) {
+            if (waiting.isEmpty())
+                Choreographer.getInstance().postFrameCallbackDelayed(this,
+                    period - System.currentTimeMillis() % period);
+            waiting.add(tile);
+        }
+        void remove(Tile tile) {
+            if (waiting.remove(tile) && waiting.isEmpty()) {
+                Choreographer.getInstance().removeFrameCallback(this);
+                deferred = false;
+            }
+        }
+        @Override public void doFrame(long frameTimeNanos) {
+            // Avoid an independent software buffer lock for the clock just
+            // before the first drag. A stationary finger gets one bounded wait.
+            if (this == seconds && !deferred && shelfDown != 0) {
+                int delay = LibraryShelf.clockDelay(shelfDown);
+                if (delay > 0) {
+                    deferred = true;
+                    Choreographer.getInstance().postFrameCallbackDelayed(this, delay);
+                    return;
+                }
+            }
+            fire();
+        }
+        void fire() {
+            deferred = false;
+            // Only tiles actually drawn will subscribe for the next tick.
+            for (int i = waiting.size() - 1; i >= 0; --i) {
+                Tile tile = waiting.remove(i);
+                tile.pulse = null;
+                if (tile.item != null && tile.item.live && tile.isShown() && tile.hasWindowFocus())
+                    tile.invalidate();
+            }
+        }
+    }
+    private final TilePulse seconds = new TilePulse(1000), minutes = new TilePulse(60000);
+
+    private long shelfDown;
+    void shelfContact(long down) {
+        shelfDown = down;
+        if (down == 0 && seconds.deferred) {
+            Choreographer.getInstance().removeFrameCallback(seconds);
+            seconds.fire();
+        }
+    }
+
+    final class Tile extends View {
         Item item;
-        private int scheduledPeriod;
+        private TilePulse pulse;
         Tile() {
             super(Home.this);
         }
-        @Override
-        public void run() {
-            scheduledPeriod = 0;
-            if (item != null && item.live && isShown() && hasWindowFocus()) postInvalidateOnAnimation();
+        private void subscribe(TilePulse next) {
+            if (pulse == next) return;
+            if (pulse != null) pulse.remove(this);
+            pulse = next;
+            if (pulse != null) pulse.add(this);
         }
         @Override
         protected void onDetachedFromWindow() {
-            if (scheduledPeriod > 0) removeCallbacks(this);
-            scheduledPeriod = 0;
+            subscribe(null);
             super.onDetachedFromWindow();
         }
         @Override
         public void onWindowFocusChanged(boolean focused) {
             super.onWindowFocusChanged(focused);
-            if (focused && item != null && item.live) invalidate();
+            if (!focused) subscribe(null);
+            else if (item != null && item.live) invalidate();
         }
         @Override
         protected void onDraw(Canvas c) {
@@ -1293,11 +1354,7 @@ public final class Home extends Activity {
             surface.drawTile(c, item, 0, 0, getWidth(), 1);
             int period = item.live && isShown() && hasWindowFocus() ? item.livePeriod : 0;
             if (period > 0 && lite()) period = Math.max(period, 60000);
-            if (period != scheduledPeriod) {
-                if (scheduledPeriod > 0) removeCallbacks(this);
-                scheduledPeriod = period;
-                if (period > 0) postDelayed(this, period - System.currentTimeMillis() % period);
-            }
+            subscribe(period == 0 ? null : period == minutes.period ? minutes : seconds);
         }
     }
     final class Library extends BaseAdapter {
@@ -1453,8 +1510,10 @@ public final class Home extends Activity {
             row(box, "Edit folder contents", () -> catalog.editFolder(it));
             row(box, "Remove folder from Home", () -> catalog.removeFolder(it));
             row(box, "Ungroup apps", () -> {
-                items.remove(pos);
-                items.addAll(pos, it.members);
+                if (homeSlot(it) != pos) return;
+                // Keep the other pins in place when expanding a dock folder.
+                items.set(pos, it.members.get(0));
+                items.addAll(Math.max(pos + 1, pinnedCount), it.members.subList(1, it.members.size()));
                 save();
                 close();
             });

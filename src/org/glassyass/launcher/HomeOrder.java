@@ -183,6 +183,11 @@ final class HomeOrder {
         }
         if (gesture && edit[TICK] != 0)
             h.surface.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-        h.save(false, pins + (action == PIN ? 1 : action == UNPIN ? -1 : 0));
+        // Preserve temporarily overflowed pins for edits outside their range.
+        int saved = h.pinnedCount;
+        if (action == PIN) saved = pins + 1;
+        else if (action == UNPIN) saved = pins - 1;
+        else if ((from >= pins && from < saved) || (to >= pins && to < saved)) saved = pins;
+        h.save(false, saved);
     }
 }

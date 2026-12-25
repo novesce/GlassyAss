@@ -84,9 +84,10 @@ int desk_drop(int action, int count, int dock, bool arrange, int from, int to,
     // Moving across an empty boundary changes membership even if the first
     // page item already occupies the desired index in the flat order.
     if (action == PIN || action == UNPIN) {
-        if (dock > count || (action == PIN ? from < dock : from >= dock)) return DESK_IGNORE;
+        if (dock > count || (action == PIN ? from < dock || to < 0 || to > dock : from >= dock))
+            return DESK_IGNORE;
         edit[DESK_FROM] = from;
-        edit[DESK_TO] = action == PIN ? dock : (to < 0 ? count - 1 : dock - 1);
+        edit[DESK_TO] = action == PIN ? to : (to < 0 ? count - 1 : dock - 1);
         edit[DESK_TICK] = 1;
         return DESK_MOVE;
     }
@@ -97,7 +98,8 @@ int desk_drop(int action, int count, int dock, bool arrange, int from, int to,
     if (to < 0 || to >= count || from == to) return DESK_IGNORE;
     // Only an explicit swap can cross the dock boundary. A compacting
     // insert or folder removal here would promote a page item into the dock.
-    if ((action == REORDER || action == MERGE) && (from < dock || to < dock))
+    if ((action == REORDER && (from < dock) != (to < dock)) ||
+        (action == MERGE && (from < dock || to < dock)))
         return DESK_IGNORE;
     edit[DESK_FROM] = from;
     edit[DESK_TO] = to;

@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static struct shelf_effect touch(struct shelf_edge *e, int action, int target,
                                  float x, float y, bool scroll, float opacity, bool reduced) {
@@ -149,6 +150,21 @@ static void search(void) {
 }
 
 int main(void) {
+    for (int d = -512; d <= 512; d++) {
+        for (int slop = 0; slop <= 48; ++slop) {
+            int excess = abs(d) - slop;
+            if (excess < 0) excess = 0;
+            if (excess > 300) excess = 300;
+            assert(shelf_takeover(240, 240 - d, slop, 300) == (d < 0 ? -excess : excess));
+        }
+    }
+    assert(shelf_takeover(INT_MIN, INT_MAX, INT_MAX, 320) == -320);
+    assert(shelf_takeover(INT_MAX, INT_MIN, 0, 320) == 320);
+    assert(!shelf_takeover(5, 0, -1, 10) && !shelf_takeover(5, 0, 1, 0));
+    assert(!shelf_clock_delay(0, 10) && !shelf_clock_delay(10, -1));
+    assert(!shelf_clock_delay(100, 99) && !shelf_clock_delay(100, INT64_MAX));
+    for (int ms = 0; ms <= 100; ++ms)
+        assert(shelf_clock_delay(100, 100 + ms) == (ms < 64 ? 64 - ms : 0));
     arbitration();
     preview();
     list_and_cancel();

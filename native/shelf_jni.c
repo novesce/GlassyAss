@@ -24,6 +24,20 @@ static int64_t monotonic_ns(void) {
     return (int64_t)time.tv_sec * 1000000000 + time.tv_nsec;
 }
 
+// MotionEvent uptime and the Linux monotonic clock exclude suspend.
+// Only sampled for a live clock coinciding with a new touch.
+JNIEXPORT jint JNICALL API(clockDelay)(JNIEnv *env, jclass cls, jlong down_ms) {
+    (void)env;
+    (void)cls;
+    return shelf_clock_delay(down_ms, monotonic_ns() / 1000000);
+}
+
+JNIEXPORT jint JNICALL API(takeover)(JNIEnv *env, jclass cls, jint down, jint y, jint slop, jint height) {
+    (void)env;
+    (void)cls;
+    return shelf_takeover(down, y, slop, height);
+}
+
 JNIEXPORT jint JNICALL API(edgeBytes)(JNIEnv *env, jclass cls) {
     (void)env;
     (void)cls;

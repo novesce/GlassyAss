@@ -924,6 +924,35 @@ final class LibraryShelf extends ScrollView {
         updateRows(getScrollY());
     }
 
+    private int downY, downScroll;
+    private boolean awaitingDrag;
+    static native int clockDelay(long down);
+    private static native int takeover(int down, int y, int slop, int height);
+
+    @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+        boolean intercept = super.onInterceptTouchEvent(event);
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            awaitingDrag = !intercept;
+            if (awaitingDrag && h.powerBudget.direct) h.shelfContact(event.getDownTime());
+            downY = (int)event.getY();
+            downScroll = getScrollY();
+        } else if (action != MotionEvent.ACTION_MOVE || event.getPointerCount() != 1) {
+            if (awaitingDrag) h.shelfContact(0);
+            awaitingDrag = false;
+        } else if (awaitingDrag && intercept) {
+            // ScrollView sends CANCEL to the tile on this MOVE, then starts
+            // scrolling on the next one. Keep its slop, fling and tap rules.
+            awaitingDrag = false;
+            h.shelfContact(0);
+            if (getScrollY() == downScroll) {
+                int delta = takeover(downY, (int)event.getY(), slop, getHeight());
+                if (delta != 0) scrollBy(0, delta);
+            }
+        }
+        return intercept;
+    }
+
     private void updateRows(int y) {
         int count = stack.getChildCount(), top = y - getPaddingTop(), height = h.surface.getHeight();
         long band = rowBudget == 0 ? 0 : canvasBand(count, pitchPx, rowBudget, top, height, firstRow);
@@ -945,6 +974,11 @@ final class LibraryShelf extends ScrollView {
     @Override
     protected void onScrollChanged(int x, int y, int oldX, int oldY) {
         super.onScrollChanged(x, y, oldX, oldY);
+        // The view may own the stream from DOWN on an empty part of the list.
+        if (awaitingDrag) {
+            awaitingDrag = false;
+            h.shelfContact(0);
+        }
         // A partial software damage rectangle can force Android to lock
         // both window buffers and copy the previous frame. This list covers
         // almost the whole window, so redraw the narrow fixed margins too.
@@ -964,6 +998,8 @@ final class LibraryShelf extends ScrollView {
 
     @Override
     protected void onDetachedFromWindow() {
+        if (awaitingDrag) h.shelfContact(0);
+        awaitingDrag = false;
         cacheRows(0);
         sliding(false, 0);
         lenses.detach();

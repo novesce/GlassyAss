@@ -260,6 +260,50 @@ static void check_widget_grid(struct grid g) {
     }
 }
 
+// The hole shown during a drag must agree with the committed destination.
+// Exercise both orientations, including centered rows with odd cell widths.
+static void dock_moves(struct grid g) {
+    for (int count = 2; count <= g.dock_count; ++count) {
+        struct home base = {.dock_limit = count + 1};
+        home_resize(&base, g, 20, true);
+        struct command items[MAX_COMMANDS];
+        int n = render(&base, items, 1);
+        float x[GRID_MAX_ROWS], y[GRID_MAX_ROWS];
+        int pins = 0;
+        for (int k = 0; k < n; ++k) {
+            struct command q = items[k];
+            if (q.kind != ICON || q.slot >= count) continue;
+            assert(q.slot == pins && pins < GRID_MAX_ROWS);
+            x[pins] = q.x + q.w * .5f;
+            y[pins] = q.y + q.h * .5f;
+            assert(hit(&base, x[pins], y[pins]) == pins);
+            ++pins;
+        }
+        assert(pins == count);
+        for (int a = 0; a < count; ++a) for (int b = 0; b < count; ++b) {
+            if (a == b) continue;
+            struct home h = base;
+            input(&h, START_EDIT, 0, 0, 2);
+            input(&h, DOWN, x[a], y[a], 3);
+            assert(input(&h, MOVE, x[b], y[b], 30000003) == PICKUP);
+            n = render(&h, items, 40000003);
+            int seen = 0;
+            for (int k = 0; k < n; ++k) {
+                struct command q = items[k];
+                if (q.kind != DROP && (q.kind != ICON || q.flags || q.slot >= count)) continue;
+                int pos = hit(&base, q.x + q.w * .5f, q.y + q.h * .5f);
+                int expected = seen;
+                if (a < b && seen >= a && seen < b) ++expected;
+                if (a > b && seen > b && seen <= a) --expected;
+                assert(pos == seen && q.kind == (seen == b ? DROP : ICON) && q.slot == expected);
+                ++seen;
+            }
+            assert(seen == count);
+            assert(input(&h, UP, x[b], y[b], 50000003) == REORDER && h.src == a && h.dst == b);
+        }
+    }
+}
+
 static void widget_layouts(void) {
     struct grid g = grid_make(1080, 2340, 2.8125f, 111, 42, 4, true, 100);
     assert(grid_origin_y(&g) == 167 && g.side == 38);
@@ -316,21 +360,55 @@ static void widget_layouts(void) {
         home_resize(&dock, g, 10, true);
         assert(dock.dock_capacity == 4 && dock.g.dock_count == pins);
         float dx = g.dock.x + .5f * g.cell_w, dy = g.dock.y + .5f * g.cell_h;
-        for (int i = 0; i < 4; ++i)
-            assert(hit(&dock, dx + i * g.cell_w, dy) == (i < pins ? i : NONE));
+        int pad = (4 - pins) * (int)g.cell_w / 2;
+        for (int px = 0; px < g.dock.w; ++px) {
+            int slot = px < pad ? NONE : (px - pad) / (int)g.cell_w;
+            assert(hit(&dock, g.dock.x + px, dy) == (slot < pins ? slot : NONE));
+        }
+        struct command preview[MAX_COMMANDS];
+        int n = render(&dock, preview, 1), visible = 0;
+        for (int i = 0; i < n; i++) {
+            struct command a = preview[i];
+            if (a.kind == ICON && a.slot < pins) {
+                assert(a.slot == visible++);
+                assert(hit(&dock, a.x + a.w / 2, a.y + a.h / 2) == a.slot);
+            }
+        }
+        assert(visible == pins);
         if (pins < 4) {
-            input(&dock, DOWN, x, y, 1);
-            assert(input(&dock, LONG_PRESS, x, y, 400000001) == EDIT);
-            float end = dx + 3 * g.cell_w;
-            assert(input(&dock, MOVE, end, dy, 500000001) == PICKUP);
-            assert(dock.over == PIN);
-            assert(input(&dock, UP, end, dy, 600000001) == PIN && dock.dst == pins);
+            for (int insert = 0; insert <= pins; ++insert) {
+                struct home h = dock;
+                if (insert == 0) input(&h, START_EDIT, 0, 0, 0);
+                input(&h, DOWN, x, y, 1);
+                if (insert != 0) assert(input(&h, LONG_PRESS, x, y, 400000001) == EDIT);
+                float end = dx + (3 - pins) * (int)g.cell_w / 2 + insert * g.cell_w;
+                assert(input(&h, MOVE, end, dy, 500000001) == PICKUP);
+                assert(h.over == PIN);
+                n = render(&h, preview, 510000001);
+                int gaps = 0, kept = 0;
+                for (int i = 0; i < n; ++i) {
+                    struct command a = preview[i];
+                    if (a.kind == DROP) {
+                        assert(a.slot == insert && fabsf(a.x + a.w / 2 - end) <= 1);
+                        ++gaps;
+                    } else if (a.kind == ICON && a.slot < pins) {
+                        assert(a.slot == kept++);
+                        float want = end + (a.slot + (a.slot >= insert) - insert) * g.cell_w;
+                        assert(fabsf(a.x + a.w / 2 - want) <= 1);
+                    }
+                }
+                assert(gaps == 1 && kept == pins);
+                struct home cancelled = h;
+                assert(input(&cancelled, CANCEL, end, dy, 600000001) == NONE);
+                assert(cancelled.g.dock_count == pins);
+                assert(input(&h, UP, end, dy, 600000001) == PIN && h.dst == insert);
+            }
         }
         if (pins == 4) {
             input(&dock, START_EDIT, 0, 0, 1);
             input(&dock, DOWN, dx, dy, 2);
             assert(input(&dock, MOVE, dx + g.cell_w, dy, 30000002) == PICKUP);
-            assert(input(&dock, UP, dx + g.cell_w, dy, 50000002) == SWAP && dock.dst == 1);
+            assert(input(&dock, UP, dx + g.cell_w, dy, 50000002) == REORDER && dock.dst == 1);
             input(&dock, DOWN, dx, dy, 60000002);
             assert(input(&dock, MOVE, dest_x, y + 2 * g.cell_h, 80000002) == PICKUP);
             assert(input(&dock, UP, dest_x, y + 2 * g.cell_h, 100000002) == UNPIN);
@@ -372,10 +450,13 @@ static void widget_layouts(void) {
     struct display d = {.top = 54, .bottom = 32, .left = 21, .right = 9, .rtl = true};
     struct grid rail = grid_profile(1800, 940, 2, d, false, 100);
     assert(rail.vertical && rail.side > rail.dock.x + rail.dock.w);
+    dock_moves(g);
+    dock_moves(rail);
     struct home side = {.dock_limit = 2};
     home_resize(&side, rail, 50, true);
-    float rx = rail.dock.x + .5f * rail.cell_w, ry = rail.dock.y + 1.5f * rail.cell_h;
+    float rx = rail.dock.x + .5f * rail.cell_w, ry = rail.dock.y + rail.dock.h - .5f * rail.cell_h;
     assert(hit(&side, rx, ry) == NONE);
+    assert(hit(&side, rx, rail.dock.y + rail.dock.h / 2) == 0);
     float px = rail.side + .5f * rail.cell_w, py = grid_origin_y(&rail) + .5f * rail.cell_h;
     assert(hit(&side, px, py) == 1);
     input(&side, DOWN, px, py, 1);
