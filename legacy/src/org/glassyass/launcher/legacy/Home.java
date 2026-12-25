@@ -324,7 +324,10 @@ public final class Home extends Activity {
 
     private void reset() {
         // Avoid rebuilding and rebinding the entire grid on a warm return.
-        if (search.length() != 0) search.setText("");
+        if (search.length() != 0) search.getText().clear();
+        // The original TextView can omit the callback when clearing text
+        // as a task resumes. Restore the full grid only if it is stale.
+        if (matches.size() != all.size()) filter();
         if (search.hasFocus()) search.clearFocus();
         grid.requestFocus();
         if (grid.getFirstVisiblePosition() != 0 || (grid.getChildCount() > 0
