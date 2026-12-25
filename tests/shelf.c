@@ -161,10 +161,48 @@ int main(void) {
     assert(shelf_takeover(INT_MIN, INT_MAX, INT_MAX, 320) == -320);
     assert(shelf_takeover(INT_MAX, INT_MIN, 0, 320) == 320);
     assert(!shelf_takeover(5, 0, -1, 10) && !shelf_takeover(5, 0, 1, 0));
+    for (int64_t second = 1; second <= INT32_MAX; second *= 2) {
+        for (uint32_t ms = 0; ms < 1000; ++ms) {
+            assert(shelf_uptime_ms(second, ms * 1000000) == second * 1000 + ms);
+            assert(shelf_uptime_ms(second, ms * 1000000 + 999999) == second * 1000 + ms);
+        }
+    }
     assert(!shelf_clock_delay(0, 10) && !shelf_clock_delay(10, -1));
     assert(!shelf_clock_delay(100, 99) && !shelf_clock_delay(100, INT64_MAX));
     for (int ms = 0; ms <= 100; ++ms)
         assert(shelf_clock_delay(100, 100 + ms) == (ms < 64 ? 64 - ms : 0));
+    // Either the event or the clock may arrive first. Both must be fresh
+    // when dispatched, even if their timestamps are close to each other.
+    assert(shelf_clock_overlap(88, 99, 100));
+    assert(shelf_clock_overlap(99, 88, 100));
+    assert(shelf_clock_overlap(5, 5, 5));
+    assert(!shelf_clock_overlap(87, 100, 100));
+    assert(!shelf_clock_overlap(100, 87, 100));
+    assert(!shelf_clock_overlap(1, 2, 100));
+    assert(!shelf_clock_overlap(0, 1, 2));
+    assert(!shelf_clock_overlap(1, 0, 2));
+    assert(!shelf_clock_overlap(1, 1, -1));
+    assert(!shelf_clock_overlap(3, 1, 2));
+    assert(!shelf_clock_overlap(1, 3, 2));
+    assert(!shelf_clock_overlap(INT64_MIN, INT64_MAX, INT64_MAX));
+    assert(shelf_clock_overlap(INT64_MAX - 12, INT64_MAX, INT64_MAX));
+    assert(shelf_follow(0, 5, 8, 12) == 2);
+    assert(shelf_follow(-3, -8, -12, 12) == -3);
+    assert(!shelf_follow(0, 0, 10, 12));   // isolated jump
+    assert(!shelf_follow(0, 8, 7, 12));    // returning to the press
+    assert(!shelf_follow(0, -6, 9, 12));   // direction change
+    assert(!shelf_follow(5, 6, 10, 12));   // diagonal
+    assert(!shelf_follow(0, 6, 13, 12));   // belongs to ScrollView
+    assert(!shelf_follow(0, 1, 2, 3));
+    assert(!shelf_follow(INT_MIN, INT_MIN, INT_MIN, INT_MAX));
+    for (int slop = 4; slop <= 64; ++slop)
+        for (int y = 0; y <= slop; ++y)
+            for (int last = -slop; last <= slop; ++last) {
+                int step = shelf_follow(0, last, y, slop);
+                assert(step == -shelf_follow(0, -last, -y, slop));
+                assert(step >= 0 && step <= slop / 4);
+                if (step) assert(y > slop / 2 && last >= slop / 4 && last <= y);
+            }
     arbitration();
     preview();
     list_and_cancel();

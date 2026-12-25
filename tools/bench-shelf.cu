@@ -20,6 +20,9 @@ struct scan {
 };
 enum { VIEWPORTS = 4, SPEEDS = 5, BUDGETS = 2, SCANS = VIEWPORTS*SPEEDS*BUDGETS*FRAMES };
 enum { TOUCH_SPAN = 4097, TOUCH_SLOPS = 65, TOUCH_CASES = TOUCH_SPAN * TOUCH_SLOPS * VIEWPORTS };
+enum { TIMES = 129, CLOCK_CASES = TIMES * TIMES };
+enum { LATERAL = 33, VERTICAL = 65, FOLLOW_CASES = 5 * LATERAL * VERTICAL * VERTICAL };
+enum { CONTACTS = TOUCH_CASES + CLOCK_CASES + FOLLOW_CASES };
 #ifdef SHELF_C
 #include "shelf.h"
 
@@ -29,6 +32,17 @@ void first_moves(int *out) {
         for (int slop = 0; slop < TOUCH_SLOPS; ++slop)
             for (int y = 0; y < TOUCH_SPAN; ++y)
                 *out++ = shelf_takeover(TOUCH_SPAN / 2, y, slop, heights[v]);
+    // Include uptime beyond the 32-bit boundary and future timestamps.
+    constexpr int64_t now = INT64_C(1) << 32;
+    for (int tick = -64; tick <= 64; ++tick)
+        for (int down = -64; down <= 64; ++down)
+            *out++ = shelf_clock_overlap(now + tick, now + down, now);
+    const int thresholds[] = {4, 7, 12, 17, 32};
+    for (int i = 0; i < 5; ++i)
+        for (int x = -16; x <= 16; ++x)
+            for (int last = -32; last <= 32; ++last)
+                for (int y = -32; y <= 32; ++y)
+                    *out++ = shelf_follow(x, last, y, thresholds[i]);
 }
 
 #include "scene_cache.h"
@@ -182,7 +196,29 @@ static void check(cudaError_t error) {
 // limited to one viewport even for a discontinuous input source.
 __global__ void contact_oracle(const int *out, unsigned *errors) {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx >= TOUCH_CASES) return;
+    if (idx >= CONTACTS) return;
+    if (idx >= TOUCH_CASES + CLOCK_CASES) {
+        int i = idx - TOUCH_CASES - CLOCK_CASES;
+        const int thresholds[] = {4, 7, 12, 17, 32};
+        int y = i % VERTICAL - VERTICAL / 2;
+        int prev = i / VERTICAL % VERTICAL - VERTICAL / 2;
+        int x = i / (VERTICAL * VERTICAL) % LATERAL - LATERAL / 2;
+        int limit = thresholds[i / (LATERAL * VERTICAL * VERTICAL)];
+        int sign = y < 0 ? -1 : 1;
+        int stride = sign * y;
+        bool vertical = stride >= 3 * abs(x) && stride <= limit;
+        bool steady = sign * prev >= limit / 4 && sign * prev <= stride;
+        int move = vertical && steady ? min(limit / 4, max(0, stride - limit / 2)) : 0;
+        if (out[idx] != sign * move) atomicAdd(errors, 1u);
+        return;
+    }
+    if (idx >= TOUCH_CASES) {
+        int pair = idx - TOUCH_CASES;
+        int tick = pair / TIMES - TIMES / 2, down = pair % TIMES - TIMES / 2;
+        bool overlap = min(tick, down) >= -12 && max(tick, down) <= 0;
+        if (out[idx] != overlap) atomicAdd(errors, 1u);
+        return;
+    }
     const int heights[] = {480, 854, 1096, 1616};
     int h = heights[idx / (TOUCH_SPAN * TOUCH_SLOPS)];
     int radius = (idx / TOUCH_SPAN) % TOUCH_SLOPS;
@@ -321,18 +357,19 @@ int main() {
     delete[] cases;
     if (count) { fprintf(stderr, "%u suboptimal software cache windows\n",count); return 1; }
     puts("CUDA verified every software cache window");
-    int *deltas = new int[TOUCH_CASES], *device;
+    int *deltas = new int[CONTACTS], *device;
     first_moves(deltas);
-    check(cudaMalloc(&device, sizeof(int)*TOUCH_CASES));
-    check(cudaMemcpy(device, deltas, sizeof(int)*TOUCH_CASES, cudaMemcpyHostToDevice));
+    check(cudaMalloc(&device, sizeof(int)*CONTACTS));
+    check(cudaMemcpy(device, deltas, sizeof(int)*CONTACTS, cudaMemcpyHostToDevice));
     delete[] deltas;
-    contact_oracle<<<(TOUCH_CASES+127)/128,128>>>(device, errors);
+    contact_oracle<<<(CONTACTS+127)/128,128>>>(device, errors);
     check(cudaGetLastError());
     check(cudaMemcpy(&count, errors, sizeof(count), cudaMemcpyDeviceToHost));
     check(cudaFree(device));
     check(cudaFree(errors));
-    if (count) { fprintf(stderr, "%u first-move mismatches\n",count); return 1; }
-    printf("CUDA verified %d drag takeovers across %d viewports\n", TOUCH_CASES, VIEWPORTS);
+    if (count) { fprintf(stderr, "%u contact mismatches\n",count); return 1; }
+    printf("CUDA verified %d drag takeovers across %d viewports, %d clock/touch pairs and %d previews\n",
+           TOUCH_CASES, VIEWPORTS, CLOCK_CASES, FOLLOW_CASES);
     plan *dev, *host = new plan[FRAMES];
     check(cudaMalloc(&dev, sizeof(plan)*FRAMES));
     int styles[] = {2, 7}, steps[] = {1, 4, 12, 24, 48};

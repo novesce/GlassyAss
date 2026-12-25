@@ -36,6 +36,12 @@ struct shelf_effect {
     float shift, preview;
 };
 
+// CLOCK_MONOTONIC supplies normalized subsecond nanoseconds. Scale only
+// that 32-bit field so ARMv7 needs no 64-bit division runtime helper.
+static inline int64_t shelf_uptime_ms(int64_t seconds, uint32_t nanos) {
+    return seconds * 1000 + nanos / 1000000u;
+}
+
 // Bound coalescing by time since the input, never by time since the
 // callback. A late dispatch or a new press cannot prolong a pending tick.
 static inline int shelf_clock_delay(int64_t down_ms, int64_t now_ms) {
@@ -44,8 +50,34 @@ static inline int shelf_clock_delay(int64_t down_ms, int64_t now_ms) {
     return window_ms - (int)(now_ms - down_ms);
 }
 
+// The clock won the race with DOWN. Only bypass touch batching for a
+// fresh press dispatched immediately after that software frame. Traced
+// clock-to-dispatch overlaps fit in 12 ms. Unsigned ages reject future
+// timestamps too, without overflow or taking an absolute difference.
+static inline bool shelf_clock_overlap(int64_t tick_ms, int64_t down_ms, int64_t now_ms) {
+    constexpr uint64_t max_age = 12;
+    return tick_ms > 0 && down_ms > 0 && now_ms > 0 &&
+           (uint64_t)now_ms - (uint64_t)tick_ms <= max_age &&
+           (uint64_t)now_ms - (uint64_t)down_ms <= max_age;
+}
+
+// Follow a consistent vertical movement gently while Android still
+// owns the tap decision. Never predict beyond the finger. The shelf
+// rolls this displacement back on a tap, reversal or cancellation.
+static inline int shelf_follow(int dx, int previous, int dy, int slop) {
+    if (slop < 4 || dy < -slop || dy > slop) return 0;
+    int distance = dy < 0 ? -dy : dy;
+    int excess = distance - slop / 2;
+    if (excess <= 0 || dx < -(distance / 3) || dx > distance / 3) return 0;
+    int minimum = slop / 4;
+    if (dy > 0 ? (previous < minimum || previous > dy)
+               : (previous > -minimum || previous < dy)) return 0;
+    int move = excess < minimum ? excess : minimum;
+    return dy < 0 ? -move : move;
+}
+
 // On interception Android cancels the child and rebases its drag origin.
-// Consume just the excess once. Never move the list within touch slop.
+// Consume just the excess once.
 static inline int shelf_takeover(int down, int current, int slop, int height) {
     if (height <= 0 || slop < 0) return 0;
     int64_t delta = (int64_t)down - current;

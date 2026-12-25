@@ -881,8 +881,12 @@ final class LibraryShelf extends ScrollView {
                 && scroll.canScrollVertically(y > childY ? -1 : 1);
             int actions = edgeTouch(state, effect, action, target, x, y, canScroll, h.reduced,
                 slop, pullDistance, action == MotionEvent.ACTION_UP ? body.getAlpha() : 0);
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                // ScrollView can own an empty-space tap from DOWN and
+                // never get another intercept callback for this stream.
+                if (panel == null) finishContact();
                 scroll = null;
+            }
             if (actions == TRACK)
                 childY = y;
             if (actions <= PASS)
@@ -924,30 +928,69 @@ final class LibraryShelf extends ScrollView {
         updateRows(getScrollY());
     }
 
-    private int downY, downScroll;
-    private boolean awaitingDrag;
+    private int downX, downY, downScroll, lastDistance, lead;
+    private boolean awaitingDrag, following, adjusting;
     static native int clockDelay(long down);
+    static native boolean clockOverlap(long tick, long down);
+    private static native int follow(int dx, int previous, int dy, int slop);
     private static native int takeover(int down, int y, int slop, int height);
+
+    private void finishContact() {
+        if (!awaitingDrag) return;
+        awaitingDrag = false;
+        following = false;
+        if (lead != 0) {
+            lead = 0;
+            scrollTo(0, downScroll);
+        }
+        h.endShelfContact();
+    }
 
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
         boolean intercept = super.onInterceptTouchEvent(event);
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
+            finishContact();
             awaitingDrag = !intercept;
-            if (awaitingDrag && h.powerBudget.direct) h.shelfContact(event.getDownTime());
+            // A live clock may have submitted a buffer just before DOWN.
+            // Let this gesture cross slop without waiting for batched MOVE
+            // delivery. Android resumes normal batching on UP or CANCEL.
+            if (awaitingDrag && h.powerBudget.direct) {
+                boolean overlap = h.beginShelfContact(event.getDownTime());
+                if (overlap && event.getPointerCount() == 1 && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+                    following = !h.reduced;
+                    requestUnbufferedDispatch(event);
+                }
+            }
+            downX = (int)event.getX();
             downY = (int)event.getY();
             downScroll = getScrollY();
+            lastDistance = 0;
         } else if (action != MotionEvent.ACTION_MOVE || event.getPointerCount() != 1) {
-            if (awaitingDrag) h.shelfContact(0);
-            awaitingDrag = false;
+            finishContact();
         } else if (awaitingDrag && intercept) {
             // ScrollView sends CANCEL to the tile on this MOVE, then starts
             // scrolling on the next one. Keep its slop, fling and tap rules.
-            awaitingDrag = false;
-            h.shelfContact(0);
-            if (getScrollY() == downScroll) {
+            int moved = lead;
+            lead = 0;
+            finishContact();
+            if (getScrollY() == downScroll + moved) {
                 int delta = takeover(downY, (int)event.getY(), slop, getHeight());
-                if (delta != 0) scrollBy(0, delta);
+                // Credit any movement already shown. Don't step backwards
+                // if the first confirmed drag just barely crossed slop.
+                if (moved > 0 && delta >= 0) delta = Math.max(moved, delta);
+                if (moved < 0 && delta <= 0) delta = Math.min(moved, delta);
+                if (delta != moved) scrollBy(0, delta - moved);
+            }
+        } else if (following) {
+            int dy = downY - (int)event.getY();
+            int next = follow(downX - (int)event.getX(), lastDistance, dy, slop);
+            lastDistance = dy;
+            if (next != lead) {
+                adjusting = true;
+                scrollTo(0, downScroll + next);
+                lead = getScrollY() - downScroll;
+                adjusting = false;
             }
         }
         return intercept;
@@ -975,9 +1018,9 @@ final class LibraryShelf extends ScrollView {
     protected void onScrollChanged(int x, int y, int oldX, int oldY) {
         super.onScrollChanged(x, y, oldX, oldY);
         // The view may own the stream from DOWN on an empty part of the list.
-        if (awaitingDrag) {
-            awaitingDrag = false;
-            h.shelfContact(0);
+        if (!adjusting) {
+            lead = 0;
+            finishContact();
         }
         // A partial software damage rectangle can force Android to lock
         // both window buffers and copy the previous frame. This list covers
@@ -998,8 +1041,7 @@ final class LibraryShelf extends ScrollView {
 
     @Override
     protected void onDetachedFromWindow() {
-        if (awaitingDrag) h.shelfContact(0);
-        awaitingDrag = false;
+        finishContact();
         cacheRows(0);
         sliding(false, 0);
         lenses.detach();

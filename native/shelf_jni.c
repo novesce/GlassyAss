@@ -26,10 +26,28 @@ static int64_t monotonic_ns(void) {
 
 // MotionEvent uptime and the Linux monotonic clock exclude suspend.
 // Only sampled for a live clock coinciding with a new touch.
+static int64_t monotonic_ms(void) {
+    struct timespec time;
+    if (clock_gettime(CLOCK_MONOTONIC, &time) != 0) return -1;
+    return shelf_uptime_ms(time.tv_sec, (uint32_t)time.tv_nsec);
+}
+
 JNIEXPORT jint JNICALL API(clockDelay)(JNIEnv *env, jclass cls, jlong down_ms) {
     (void)env;
     (void)cls;
-    return shelf_clock_delay(down_ms, monotonic_ns() / 1000000);
+    return shelf_clock_delay(down_ms, monotonic_ms());
+}
+
+JNIEXPORT jboolean JNICALL API(clockOverlap)(JNIEnv *env, jclass cls, jlong tick_ms, jlong down_ms) {
+    (void)env;
+    (void)cls;
+    return shelf_clock_overlap(tick_ms, down_ms, monotonic_ms());
+}
+
+JNIEXPORT jint JNICALL API(follow)(JNIEnv *env, jclass cls, jint dx, jint previous, jint dy, jint slop) {
+    (void)env;
+    (void)cls;
+    return shelf_follow(dx, previous, dy, slop);
 }
 
 JNIEXPORT jint JNICALL API(takeover)(JNIEnv *env, jclass cls, jint down, jint y, jint slop, jint height) {

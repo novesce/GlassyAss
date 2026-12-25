@@ -1301,22 +1301,34 @@ public final class Home extends Activity {
             fire();
         }
         void fire() {
+            boolean stamp = this == seconds && !deferred && powerBudget.direct;
             deferred = false;
             // Only tiles actually drawn will subscribe for the next tick.
             for (int i = waiting.size() - 1; i >= 0; --i) {
                 Tile tile = waiting.remove(i);
                 tile.pulse = null;
-                if (tile.item != null && tile.item.live && tile.isShown() && tile.hasWindowFocus())
+                if (tile.item != null && tile.item.live && tile.isShown() && tile.hasWindowFocus()) {
+                    if (stamp) {
+                        shelfTick = SystemClock.uptimeMillis();
+                        stamp = false;
+                    }
                     tile.invalidate();
+                }
             }
         }
     }
     private final TilePulse seconds = new TilePulse(1000), minutes = new TilePulse(60000);
 
-    private long shelfDown;
-    void shelfContact(long down) {
+    private long shelfDown, shelfTick;
+    boolean beginShelfContact(long down) {
         shelfDown = down;
-        if (down == 0 && seconds.deferred) {
+        long tick = shelfTick;
+        shelfTick = 0;
+        return tick != 0 && LibraryShelf.clockOverlap(tick, down);
+    }
+    void endShelfContact() {
+        shelfDown = 0;
+        if (seconds.deferred) {
             Choreographer.getInstance().removeFrameCallback(seconds);
             seconds.fire();
         }

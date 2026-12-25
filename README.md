@@ -321,6 +321,17 @@ these layers on memory pressure, panel dismissal or stop. Uncached
 content still draws normally. The `direct canvas` startup field in
 `GlassyLoad` reports the software driver decision.
 
+On the software App Library, a live clock tick can race the first drag.
+If the touch arrives first, the clock can share the first scroll redraw
+or wait up to 64 ms for a stationary finger. If the clock starts first,
+C23 checks both timestamps against Linux `CLOCK_MONOTONIC`. When both
+are at most 12 ms old, the shelf requests immediate touchscreen events
+for that gesture. If successive moves show a clear vertical swipe, the
+list can follow the finger by up to a quarter of Android's drag threshold
+while waiting for the drag decision. A tap or cancellation restores the
+original position. Reduced motion skips this preview. Other gestures
+keep normal input batching. The glass renderer stays the same.
+
 In Full mode on Android 10 and later, App Library cards share one wallpaper texture and a C-generated refraction
 mesh. They sample the central ray at the current scroll position, using
 the same material during a fling and at rest. This approximates the full
@@ -384,6 +395,8 @@ position and texture coordinate across 10,240 frames at five scroll speeds.
 It also checks the Android 8–9 rectangle batches and compares 40,960
 software row placements with an exhaustive CUDA search. The search
 maximizes visible coverage, then minimizes row movement on reversals.
+It also checks 1,065,220 drag takeovers, 16,641 pairs of clock and touch
+timestamps, and 697,125 combinations of swipe direction and distance.
 The GPU also reconstructs the compact glass textures for both C renderers
 and synthetic boundary cases, checking every pixel against the full image.
 The counters measure avoided work. Use device display timestamps to
