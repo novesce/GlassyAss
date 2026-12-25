@@ -323,11 +323,33 @@ public final class Home extends Activity {
             }
         return s.toLowerCase(Locale.ROOT);
     }
+    private void migrateBundledIcons() {
+        if (prefs.getBoolean("bundledIconsV1", false)) return;
+        SharedPreferences.Editor ed = prefs.edit()
+            .putBoolean("icons", true)
+            .putBoolean("bundledIconsV1", true);
+        for (String key : prefs.getAll().keySet())
+            if (key.startsWith("ws.") || key.equals("whiteSur"))
+                ed.remove(key);
+        ed.apply();
+        // Clean up any old imported icon pack directory left from earlier builds.
+        File stale = new File(getFilesDir(), "local-icons-v1");
+        if (stale.isDirectory()) {
+            icons.execute(() -> {
+                File[] files = stale.listFiles();
+                if (files != null)
+                    for (File f : files) f.delete();
+                stale.delete();
+            });
+        }
+    }
+
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
         density = getResources().getDisplayMetrics().density;
         prefs = getSharedPreferences("home", MODE_PRIVATE);
+        migrateBundledIcons();
         look = Look.read(prefs.getString("look", null));
         if (look == null) look = new Look();
         powerBudget = new PowerBudget(this);
@@ -1820,49 +1842,7 @@ public final class Home extends Activity {
         toggle(box, "Auto Arrange Home Screen", "arrange", prefs.getBoolean("arrange", false));
         sheet(sheet, true, null);
     }
-    private static final int REQUEST_HOME = 273, REQUEST_ICONS = 481;
-    private boolean changingIcons;
-    void pickIcons() {
-        close();
-        // Providers disagree on the MIME type of APKs. Validate the image set instead.
-        try {
-            owner().startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_LOCAL_ONLY, true),
-                REQUEST_ICONS);
-        } catch (ActivityNotFoundException | SecurityException e) {
-            Toast.makeText(this, "No file picker available", Toast.LENGTH_SHORT).show();
-        }
-    }
-    void updateIcons(Uri source) {
-        if (changingIcons) return;
-        changingIcons = true;
-        icons.execute(() -> {
-            boolean remove = source == null;
-            try {
-                if (remove) IconPack.remove(getFilesDir());
-                else {
-                    try (InputStream in = getContentResolver().openInputStream(source)) {
-                        IconPack.install(in, getFilesDir(), getCacheDir());
-                    }
-                    prefs.edit().putBoolean("icons", true).apply();
-                }
-            } catch (IOException | RuntimeException e) {
-                ui.post(() -> {
-                    if (ptr == 0) return;
-                    changingIcons = false;
-                    Toast.makeText(this, remove ? "Could not remove icons"
-                        : "Could not import. Choose the matching GlassyAss icons ZIP or local APK.",
-                        Toast.LENGTH_LONG).show();
-                });
-                return;
-            }
-            ui.post(() -> {
-                if (ptr == 0 || isFinishing()) return;
-                Toast.makeText(this, remove ? "Imported icons removed" : "Icons imported", Toast.LENGTH_SHORT).show();
-                recreate();
-            });
-        });
-    }
+    private static final int REQUEST_HOME = 273;
     void chooseDefault() {
         close();
         if (Build.VERSION.SDK_INT >= 29) {
@@ -1896,12 +1876,6 @@ public final class Home extends Activity {
     void toolResult(int code,int result,Intent data) {
         if (code == Textures.PICK) {
             textures.result(this,result,data);
-            return;
-        }
-        if (code == REQUEST_ICONS) {
-            if (result == RESULT_OK && data != null && data.getData() != null
-                    && "content".equals(data.getData().getScheme()))
-                updateIcons(data.getData());
             return;
         }
         if (code == REQUEST_HOME) {

@@ -84,6 +84,7 @@ static const struct {
     {"com.android.gallery", PHOTOS},
     {"com.android.gallery3d", PHOTOS},
     {"com.android.incallui", CALL},
+    {"com.android.messaging", MESSAGE},
     {"com.android.mms", MESSAGE},
     {"com.android.music", MUSIC},
     {"com.android.phone", CALL},

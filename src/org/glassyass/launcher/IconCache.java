@@ -14,7 +14,7 @@ import java.util.Objects;
 // Owned by one scan on Home's icons executor. Cache app and built-in
 // shortcut artwork, before live overlays, badges or any user-visible labels are added.
 final class IconCache implements AutoCloseable {
-    private static final int RENDER_VERSION = 3;
+    private static final int RENDER_VERSION = 4;
     private final Home home;
     private final int revision;
     private final int edge;

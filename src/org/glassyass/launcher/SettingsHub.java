@@ -100,7 +100,7 @@ final class SettingsHub {
     }
     // Save only navigation, never the dialog, its Home, or a gated panel.
     private enum Page {
-        ROOT, LOCAL, MINI, UPDATES, ICON, NAME, GENERAL, STYLE, SEARCH, APPEARANCE,
+        ROOT, MINI, UPDATES, ICON, NAME, GENERAL, STYLE, SEARCH, APPEARANCE,
         GRID, ANIMATIONS, TRANSITION, ANIMATION_TRANSITION
     }
     private final class PageDialog extends Dialog {
@@ -136,7 +136,6 @@ final class SettingsHub {
             page = Page.ROOT;
         }
         switch (page) {
-        case LOCAL: if (!h.art.bundled) localIcons(); else show(); break;
         case MINI: miniApps(); break;
         case UPDATES: updates(); break;
         case ICON: if (h.themed) choose(true); else show(); break;
@@ -699,8 +698,6 @@ final class SettingsHub {
         item("Beginner’s Guide", "icon_logo_rounded", () -> Welcome.show(h));
         item("Select Default Launcher", "ic_set_default", h::chooseDefault);
         item("General", "ic_settings_icon", this::general);
-        if (!h.art.bundled)
-            item("Local Icons", "ic_change_app_icon_settings", this::localIcons);
         if (h.themed)
             item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true));
         item("Homescreen Style", "ic_homescreen_style", this::style);
@@ -735,22 +732,6 @@ final class SettingsHub {
         foot.setTextColor(muted);
         foot.setPadding(0, dp(24), 0, 0);
         stack.addView(foot);
-    }
-    void localIcons() {
-        open("Local Icons", Page.LOCAL);
-        if (h.art.imported != null) {
-            note("Your icons and clock are stored on this device. They stay through launcher updates.");
-            section("Imported icons");
-            option("Use imported icons", "icons", h.themed);
-            item("Remove imported icons", null, () -> h.catalog.confirm("Remove imported icons?",
-                "GlassyAss will use its standard artwork. Your original file and Home layout will stay intact.",
-                "Remove", () -> h.updateIcons(null)));
-        } else {
-            note("Choose the GlassyAss icons ZIP, a GlassyAss local-icons APK or the matching Super Launcher OS 1.0.1 base APK. Only icon layers and clock images are copied. Nothing is installed or uploaded.");
-            section("On this device");
-            item("Import icons", "ic_change_app_icon_settings", h::pickIcons);
-            note("You can delete the source file after import. Keep a backup in case you uninstall GlassyAss or clear its storage.");
-        }
     }
     void miniApps() {
         open("Mini Apps", Page.MINI);

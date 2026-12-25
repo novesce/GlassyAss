@@ -598,28 +598,15 @@ can replace the compiled code. The GNU23 libraries are already native.
 
 ### Optional private artwork
 
-The standard APK and source distribution include no artwork from the
-reference APK. In the public build, choose **Settings → Local Icons →
-Import icons** and select your own GlassyAss icons ZIP, GlassyAss local-icons
-APK or matching Super Launcher OS 1.0.1 base APK in the Android file picker.
-You do not need to install the source APK. The importer verifies a fixed set
-of 57 adaptive layers and four clock images before activating it. It does
-not import code, wallpaper, settings graphics or fonts. The files stay
-in app-private storage across in-place updates. **Use imported icons**
-toggles the theme. **Remove imported icons** deletes the imported copy.
-Keep your source file for reinstallation or after clearing app storage.
-
-Alternatively, a private build can read the user's own verified
-1.0.1 base APK. Set `GLASSYASS_ICON_APK` to its file path when running
-`./build.sh` to create `build/GlassyAss-local-icons.apk`. This selects
-57 adaptive layers, four clock images and eight starter wallpapers. The APK checker
-compares the selected images with their originals. These third-party
-images are separate from the GPL project. Private installs default to starter wallpaper 4, preserving saved wallpaper choices. Keep this variant private.
-For the matching launcher settings graphics, also point
-`GLASSYASS_SETTINGS_ART` at the matching local `decompiled/base/resources/res`
-directory. The optional step compiles a fixed list of settings and Control
-Center drawables. Choose **Home Settings → Homescreen Style → Original icon
-pack** to use the local theme. There is no import of third-party code, user data or fonts.
+The standard APK already bundles the 57 adaptive icon layers and four live
+clock images under `assets/local/`. Optionally, a private build can also read
+the eight starter wallpapers from a verified 1.0.1 base APK by setting
+`GLASSYASS_ICON_APK` when running `./build.sh` to create
+`build/GlassyAss-local-icons.apk`. For matching launcher settings graphics,
+also point `GLASSYASS_SETTINGS_ART` at the matching local
+`decompiled/base/resources/res` directory. Choose **Home Settings → Homescreen
+Style → Original icon pack** to toggle the bundled icon pack. There is no
+import of third-party code, user data or fonts.
 
 ## Implementation and notices
 

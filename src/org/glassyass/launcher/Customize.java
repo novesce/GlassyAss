@@ -616,7 +616,6 @@ final class Customize {
             if (look.v[SHADOW]!=0) ink("Shadow color",SHADE);
         }
         section("Apps");
-        if(!h.art.bundled) link("Local icon packs",hub::localIcons);
         if(h.themed) link("Change individual icons",()->hub.choose(true));
         link("Rename apps",()->hub.choose(false));
         link("Grid & spacing",hub::grid);
