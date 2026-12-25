@@ -1,0 +1,1378 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package org.glassyass.launcher;
+import android.app.Dialog;
+import android.app.role.RoleManager;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.app.TimePickerDialog;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.drawable.*;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.TextUtils;
+import android.view.*;
+import android.widget.*;
+import java.util.Calendar;
+import java.util.Locale;
+
+// Measurements are in density-independent pixels. Type remains FreeSans.
+final class SettingsHub {
+    final Home h;
+    private boolean dark, functionsSelected;
+    private int ink, fill, background, muted, rule;
+    LinearLayout stack, block;
+    private int position, toolsPosition, functionColumn;
+    private FrameLayout toolbar;
+    private static final int INITIAL = -1, SYSTEM = 0, LIGHT = 1, DARK = 2, AUTO = 3;
+
+    private static final int LIGHT_START = 420, DARK_START = 1080;
+    private static final int FADE = 5, TINT = 6, PANE = 7, STROKE = 8, SELECTED = 9,
+        TRACK_ON = 10, TRACK_OFF = 11, DETAIL = 12, BADGE = 13, PREVIEW = 14, TABS = 15,
+        TAB = 16, MANUAL_MODE = 17;
+    private static final int MARGIN = 0, FUNCTION_WIDTH = 1, GRID_WIDTH = 2, GRID_HEIGHT = 3,
+        PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7, NAV_WIDTH = 8;
+    private final int[] theme = new int[18], layout = new int[9];
+    private static native boolean resolveMode(int mode, boolean systemDark, int now, int light,
+        int night, int[] theme);
+    private static native int scheduleTime(int hour, int minute, int other);
+    private static native void measurePage(int[] out, int width, int height, int horizontalInsets,
+        int verticalInsets, float density, int pitch, int smallestDp, int widthDp);
+
+    SettingsHub(Home home) {
+        h = home;
+    }
+    static boolean isDark(Home h) {
+        return readMode(h, null);
+    }
+    static boolean readMode(Home h, int[] theme) {
+        int mode = h.prefs.getInt("settingsMode", INITIAL);
+        int now = 0, light = LIGHT_START, night = DARK_START;
+        if (mode == AUTO) {
+            Calendar c = Calendar.getInstance();
+            now = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
+            light = h.prefs.getInt("settingsLight", light);
+            night = h.prefs.getInt("settingsDark", night);
+        }
+        boolean systemDark = (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+        boolean dark=resolveMode(mode, systemDark, now, light, night, theme);
+        if (theme!=null) {
+            Look look=h.look;
+            theme[0]=look.settingsInk(theme[0]);
+            theme[1]=look.settingsBg(Look.PANEL,theme[1]);
+            theme[2]=look.settingsBg(Look.CARD,theme[2]);
+            theme[3]=look.color(Look.SUB,theme[3]);
+            if (look.v[Look.PANEL]!=0 || look.v[Look.CARD]!=0) theme[FADE]=theme[1]&0xffffff;
+            theme[TRACK_ON]=look.color(Look.SWITCH,theme[TRACK_ON]);
+            theme[DETAIL]=look.color(Look.SUB,theme[DETAIL]);
+        }
+        return dark;
+    }
+    private void preparePage() {
+        dark = readMode(h, theme);
+        ink = theme[0];
+        background = theme[1];
+        fill = theme[2];
+        muted = theme[3];
+        rule = theme[4];
+        Configuration c = h.getResources().getConfiguration();
+        measurePage(layout, h.surface.getWidth(), h.surface.getHeight(), h.surface.left + h.surface.right,
+            h.surface.top + h.surface.bottom, h.density, h.surface.cellWidth, c.smallestScreenWidthDp,
+            c.screenWidthDp);
+    }
+    int dp(float n) {
+        return h.dp(n);
+    }
+    TextView text(String title, int size, boolean bold) {
+        TextView v = h.title(title, size);
+        v.setTextColor(ink);
+        v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, size);
+        v.setTypeface(bold ? h.art.bold : h.art.font);
+        return v;
+    }
+    // Save only navigation, never the dialog, its Home, or a gated panel.
+    private enum Page {
+        ROOT, LOCAL, MINI, UPDATES, ICON, NAME, GENERAL, STYLE, SEARCH, APPEARANCE,
+        GRID, ANIMATIONS, TRANSITION, ANIMATION_TRANSITION
+    }
+    private final class PageDialog extends Dialog {
+        final Page page;
+        final ScrollView scroll = new ScrollView(h);
+        PageDialog(Page page) {
+            super(h.owner(), android.R.style.Theme_Material_NoActionBar);
+            this.page = page;
+        }
+        Bundle snapshot() {
+            Bundle state = new Bundle();
+            state.putString("page", page.name());
+            state.putBoolean("functions", functionsSelected);
+            state.putInt("settingsY", position);
+            state.putInt("toolsY", toolsPosition);
+            state.putInt("toolsX", functionColumn);
+            state.putInt("pageY", scroll.getScrollY());
+            return state;
+        }
+    }
+    static Bundle save(Dialog dialog) {
+        return dialog instanceof PageDialog && dialog.isShowing() ? ((PageDialog) dialog).snapshot() : null;
+    }
+    void restore(Bundle state) {
+        functionsSelected = h.fromFunctions = state.getBoolean("functions");
+        position = state.getInt("settingsY");
+        toolsPosition = state.getInt("toolsY");
+        functionColumn = state.getInt("toolsX");
+        Page page;
+        try {
+            page = Page.valueOf(state.getString("page", "ROOT"));
+        } catch (IllegalArgumentException ignored) {
+            page = Page.ROOT;
+        }
+        switch (page) {
+        case LOCAL: if (!h.art.bundled) localIcons(); else show(); break;
+        case MINI: miniApps(); break;
+        case UPDATES: updates(); break;
+        case ICON: if (h.themed || h.whiteSur) choose(true); else show(); break;
+        case NAME: choose(false); break;
+        case GENERAL: general(); break;
+        case STYLE: style(); break;
+        case SEARCH: search(); break;
+        case APPEARANCE: appearance(); break;
+        case GRID: if (h.surface.screenProfile != null) grid(); else show(); break;
+        case ANIMATIONS: animations(); break;
+        case TRANSITION: case ANIMATION_TRANSITION: transitions(page); break;
+        default: show();
+        }
+        if (h.popup instanceof PageDialog && ((PageDialog) h.popup).page == page && page != Page.ROOT) {
+            ScrollView scroll = ((PageDialog) h.popup).scroll;
+            scroll.post(() -> scroll.scrollTo(0, state.getInt("pageY")));
+        }
+    }
+    private void open(String name, Page page) {
+        boolean root = page == Page.ROOT;
+        Runnable backAction = page == Page.ANIMATION_TRANSITION ? this::animations : this::show;
+        h.close();
+        preparePage();
+        PageDialog dialog = new PageDialog(page);
+        h.popup = dialog;
+        Window w = dialog.getWindow();
+        w.setBackgroundDrawable(new ColorDrawable(background));
+        w.setStatusBarColor(background);
+        w.setNavigationBarColor(background);
+        if (h.reduced)
+            w.setWindowAnimations(0);
+        int flags =
+            dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        w.getDecorView().setSystemUiVisibility(flags);
+        LinearLayout content = h.column();
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            content.setOnApplyWindowInsetsListener((v, i) -> {
+                android.graphics.Insets safe =
+                    i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return i;
+            });
+        }
+        if (!root) {
+            FrameLayout nav = toolbar = new FrameLayout(h);
+            TextView title = text(name, 16, true);
+            title.setSingleLine();
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            title.setPadding(dp(72), 0, dp(72), 0);
+            title.setGravity(Gravity.CENTER);
+            nav.addView(title, -1, -1);
+            View back = new View(h) {
+                final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(Canvas canvas) {
+                    canvas.translate(getWidth() / 2f, getHeight() / 2f);
+                    canvas.scale(getLayoutDirection() == LAYOUT_DIRECTION_RTL ? -h.density : h.density, h.density);
+                    pen.setStrokeWidth(2.5f);
+                    pen.setStrokeCap(Paint.Cap.ROUND);
+                    pen.setColor(ink);
+                    canvas.drawLine(3, -7, -4, 0, pen);
+                    canvas.drawLine(-4, 0, 3, 7, pen);
+                }
+            };
+            back.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), h.rounded(fill, 20), null));
+            back.setElevation(dp(4));
+            back.setFocusable(true);
+            back.setContentDescription("Back");
+            back.setOnClickListener(v -> backAction.run());
+            FrameLayout.LayoutParams leading = new FrameLayout.LayoutParams(dp(40), dp(40),
+                Gravity.CENTER_VERTICAL | Gravity.START);
+            leading.setMarginStart(dp(16));
+            nav.addView(back, leading);
+            content.addView(nav, -1, dp(52));
+            dialog.setOnKeyListener((d, key, e) -> {
+                if (key != KeyEvent.KEYCODE_BACK)
+                    return false;
+                if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled())
+                    backAction.run();
+                return true;
+            });
+            dialog.setOnCancelListener(d -> {
+                if (h.popup == dialog && !h.isFinishing() && !h.isDestroyed())
+                    backAction.run();
+            });
+        }
+        ScrollView scroll = dialog.scroll;
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
+        int margin = layout[MARGIN];
+        scroll.setPadding(margin, root ? dp(44) : dp(8), margin, dp(root ? 96 : 36));
+        stack = h.column();
+        scroll.addView(stack);
+        if (root)
+            navigation(content, scroll);
+        else
+            content.addView(scroll, -1, -1);
+        dialog.setContentView(content);
+        dialog.show();
+        w.setLayout(-1, -1);
+        if (root) {
+            int saved = functionsSelected ? toolsPosition : position;
+            scroll.post(() -> scroll.scrollTo(0, saved));
+        }
+        dialog.setOnDismissListener(d -> {
+            if (h.popup == dialog)
+                h.popup = null;
+        });
+    }
+
+    private void navigation(LinearLayout content, ScrollView scroll) {
+        FrameLayout frame = new FrameLayout(h);
+        content.addView(frame, -1, -1);
+        // Capture the whole viewport, including the list's scroll transform
+        // and toolbar fades. The lens itself must never be in its own input.
+        FrameLayout backdrop = new FrameLayout(h);
+        backdrop.setBackgroundColor(background);
+        frame.addView(backdrop, -1, -1);
+        backdrop.addView(scroll, -1, -1);
+        View shade = new View(h);
+        shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] {background, theme[FADE]}));
+        backdrop.addView(shade, -1, dp(44));
+        TextView compact = text(functionsSelected ? "Functions" : "Settings", 14, true);
+        compact.setGravity(Gravity.CENTER);
+        compact.setAlpha(0);
+        compact.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        backdrop.addView(compact, -1, dp(44));
+        View fade = new View(h);
+        fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] {theme[FADE], background}));
+        backdrop.addView(fade, new FrameLayout.LayoutParams(-1, dp(56), Gravity.BOTTOM));
+
+        LinearLayout nav = new LinearLayout(h);
+        int pad = dp(4), height = dp(56) + 2 * pad;
+        FrameLayout.LayoutParams dock = new FrameLayout.LayoutParams(layout[NAV_WIDTH], height,
+            Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        dock.bottomMargin = dp(16);
+        nav.setPadding(pad, pad, pad, pad);
+        nav.setElevation(dp(8));
+        nav.setClickable(true);
+        int tint = theme[TINT];
+        boolean glass = h.glass.enabled && h.blur() && h.glass.controls();
+        GradientDrawable pane = glass ? GlassPane.navigation(h, nav, backdrop, tint, height / 2f)
+                                      : h.rounded(theme[PANE], 32);
+        pane.setStroke(Math.max(1, dp(.5f)), theme[STROKE]);
+        if (h.aero()) LiteFinish.coat(pane, !dark, h.density);
+        nav.setBackground(pane);
+        frame.addView(nav, dock);
+
+        LinearLayout pages = stack;
+        LinearLayout settings = h.column(), functions = h.column();
+        pages.addView(settings, -1, -2);
+        pages.addView(functions, -1, -2);
+        settings.setVisibility(functionsSelected ? View.GONE : View.VISIBLE);
+        functions.setVisibility(functionsSelected ? View.VISIBLE : View.GONE);
+        functions(functions);
+        stack = settings;
+
+        View main = tab("Settings", true), tools = tab("Functions", false);
+        nav.addView(main, new LinearLayout.LayoutParams(0, -1, 1));
+        nav.addView(tools, new LinearLayout.LayoutParams(0, -1, 1));
+        main.setSelected(!functionsSelected);
+        tools.setSelected(functionsSelected);
+        Runnable updateTitle = () -> {
+            View heading = (functionsSelected ? functions : settings).getChildAt(0);
+            if (heading == null || heading.getHeight() == 0)
+                return;
+            boolean visible = scroll.getPaddingTop() + heading.getBottom() - scroll.getScrollY()
+                <= shade.getHeight() - dp(16);
+            if (visible == compact.isSelected())
+                return;
+            compact.setSelected(visible);
+            compact.animate().cancel();
+            compact.animate().alpha(visible ? 1 : 0).setDuration(h.reduced ? 0 : 200).start();
+        };
+        scroll.setOnScrollChangeListener((v, x, y, px, py) -> {
+            if (main.isSelected())
+                position = y;
+            else
+                toolsPosition = y;
+            updateTitle.run();
+        });
+        View.OnClickListener select = v -> {
+            if (v.isSelected())
+                return;
+            boolean home = v == main;
+            int restore = home ? position : toolsPosition;
+            functionsSelected = !home;
+            h.fromFunctions = functionsSelected;
+            compact.setText(home ? "Settings" : "Functions");
+            main.setSelected(home);
+            tools.setSelected(!home);
+            settings.setVisibility(home ? View.VISIBLE : View.GONE);
+            functions.setVisibility(home ? View.GONE : View.VISIBLE);
+            pages.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                public boolean onPreDraw() {
+                    pages.getViewTreeObserver().removeOnPreDrawListener(this);
+                    if (v.isSelected()) {
+                        scroll.scrollTo(0, restore);
+                        updateTitle.run();
+                        if (!h.reduced) {
+                            View entering = home ? settings : functions;
+                            entering.animate().cancel();
+                            float sign = home ? -1 : 1;
+                            if (pages.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL)
+                                sign = -sign;
+                            entering.setTranslationX(sign * scroll.getWidth());
+                            entering.animate().translationX(0).setDuration(300)
+                                .setUpdateListener(a -> {
+                                    if (pane instanceof GlassPane) ((GlassPane) pane).onScrollChanged();
+                                })
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                        }
+                        if (pane instanceof GlassPane)
+                            ((GlassPane) pane).onScrollChanged();
+                    }
+                    return true;
+                }
+            });
+        };
+        main.setOnClickListener(select);
+        tools.setOnClickListener(select);
+    }
+
+    private void functions(LinearLayout page) {
+        page.addView(text("Functions", 28, true));
+        TextView heading = text("LAUNCHER FUNCTIONS", 14, true);
+        heading.setTextColor(muted);
+        heading.setPadding(0, dp(32), 0, dp(8));
+        page.addView(heading);
+        HorizontalScrollView strip = new HorizontalScrollView(h);
+        strip.setHorizontalScrollBarEnabled(false);
+        LinearLayout columns = new LinearLayout(h);
+        strip.addView(columns);
+        page.addView(strip, -1, -2);
+        strip.setOnScrollChangeListener((v, x, y, oldX, oldY) -> functionColumn = x);
+        if (functionsSelected)
+            strip.post(() -> strip.scrollTo(functionColumn, 0));
+        int width = layout[FUNCTION_WIDTH];
+        LinearLayout first = h.column(), second = h.column();
+        columns.addView(first, width, -2);
+        columns.addView(second, width, -2);
+        function(first, "Control Center", "Control everything easily in one place",
+            "ic_control_center", () -> ControlSettings.show(h));
+        function(first, "Theme", "Style your screen", "ic_theme_pack", h.glass::panel);
+        function(first, "Wallpaper", "Make screens uniquely yours", "ic_appearance", h::appearance);
+        function(h.themed ? second : first, "Calculator", "Easy to use for daily math tasks",
+            "calculator_icon", () -> h.safe(new Intent(h, Calculator.class)));
+        if (h.themed || h.whiteSur)
+            function(first, "Change App Icon", "Choose icons for your apps",
+                "ic_change_app_icon_settings", () -> choose(true));
+        function(second, "App Lock", "Use your device lock to protect apps", "ic_app_lock", h.guard::panel);
+    }
+
+    private void function(LinearLayout column, String title, String detail, String icon, Runnable open) {
+        LinearLayout row = new LinearLayout(h);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(0, 0, dp(16), 0);
+        View art = null;
+        // Built-ins share the launcher's package. Match their component
+        // against the same C-generated icon table used to populate Home.
+        String[] shortcuts = Artwork.Roles.shortcuts;
+        String component = null;
+        for (int i = 0; i < shortcuts.length; i += 3) {
+            if (icon.equals(shortcuts[i + 2])) {
+                component = shortcuts[i];
+                break;
+            }
+        }
+        for (Home.Item app : h.apps) {
+            boolean builtIn = app.component.getPackageName().equals(h.getPackageName())
+                && app.component.getClassName().equals(component);
+            if ((builtIn || icon.equals(app.style)) && h.visible(app)) {
+                Home.Tile tile = h.new Tile();
+                tile.item = app;
+                art = tile;
+                break;
+            }
+        }
+        row.addView(art != null ? art : image(icon, title, 56), dp(56), dp(56));
+        LinearLayout labels = h.column();
+        labels.setPaddingRelative(dp(8), 0, 0, 0);
+        TextView name = text(title, 18, true);
+        TextView des = text(detail, 13, false);
+        des.setTextColor(muted);
+        for (TextView label : new TextView[]{name, des}) {
+            label.setSingleLine();
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            labels.addView(label, -1, -2);
+        }
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), null,
+            h.rounded(Color.WHITE, 14)));
+        row.setOnClickListener(v -> open.run());
+        column.addView(row, -1, dp(72));
+        View line = new View(h);
+        line.setBackgroundColor(rule);
+        LinearLayout.LayoutParams inset = new LinearLayout.LayoutParams(-1, dp(1));
+        inset.setMarginStart(dp(64));
+        inset.setMarginEnd(dp(16));
+        column.addView(line, inset);
+    }
+
+    private View tab(String label, boolean settings) {
+        TextView caption = text(label, 12, false);
+        LinearLayout button = new LinearLayout(h) {
+            @Override public void setSelected(boolean selected) {
+                super.setSelected(selected);
+                caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, selected ? 14 : 12);
+            }
+        };
+        button.setOrientation(LinearLayout.VERTICAL);
+        button.setGravity(Gravity.CENTER);
+        button.setFocusable(true);
+        button.setContentDescription(label);
+        StateListDrawable pill = new StateListDrawable();
+        pill.addState(new int[] {android.R.attr.state_selected},
+            h.rounded(theme[SELECTED], 28));
+        pill.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
+        button.setBackground(pill);
+        ColorStateList colors = new ColorStateList(new int[][] {{android.R.attr.state_selected}, {}},
+            new int[] {h.look.color(Look.ACCENT), ink});
+        int local = h.getResources().getIdentifier(settings ? "local_ic_settings_nav" : "local_ic_function_nav",
+            "drawable", h.getPackageName());
+        View icon;
+        if (local != 0) {
+            ImageView image = new ImageView(h);
+            image.setImageResource(local);
+            image.setImageTintList(colors);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            icon = image;
+        } else icon = new View(h) {
+            final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            final Path layers = new Path();
+            @Override protected void onDraw(Canvas c) {
+                c.translate(getWidth() / 2f, getHeight() / 2f);
+                c.scale(h.density, h.density);
+                paint.setColor(isSelected() ? h.look.color(Look.ACCENT) : ink);
+                if (settings) {
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(4);
+                    c.drawCircle(0, 0, 5.4f, paint);
+                    paint.setStyle(Paint.Style.FILL);
+                    for (int i = 0; i < 8; i++) {
+                        c.drawRoundRect(-1.6f, -9.5f, 1.6f, -6, 1, 1, paint);
+                        c.rotate(45);
+                    }
+                } else {
+                    layers.rewind();
+                    layers.moveTo(-8, -4);
+                    layers.lineTo(0, -9);
+                    layers.lineTo(8, -4);
+                    layers.lineTo(0, 1);
+                    layers.close();
+                    paint.setStyle(Paint.Style.FILL);
+                    c.drawPath(layers, paint);
+                    paint.setStrokeWidth(2);
+                    for (int y = 0; y <= 4; y += 4) {
+                        c.drawLine(-8, y, 0, y + 5, paint);
+                        c.drawLine(0, y + 5, 8, y, paint);
+                    }
+                }
+            }
+        };
+        button.addView(icon, dp(24), dp(24));
+        caption.setGravity(Gravity.CENTER);
+        caption.setIncludeFontPadding(false);
+        caption.setSingleLine();
+        caption.setTextColor(colors);
+        caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        // Keep a common baseline area so selection never displaces the icons.
+        LinearLayout.LayoutParams labelBox = new LinearLayout.LayoutParams(-1, dp(18));
+        labelBox.topMargin = dp(1);
+        button.addView(caption, labelBox);
+        return button;
+    }
+    private void section(String title) {
+        if (title != null) {
+            TextView t = text(title, 14, false);
+            t.setTextColor(muted);
+            t.setPadding(dp(16), dp(stack.getChildCount() == 0 ? 8 : 24), 0, dp(8));
+            stack.addView(t);
+        }
+        block = h.column();
+        block.setBackground(h.rounded(fill, 24));
+        block.setClipToOutline(true);
+        stack.addView(block, -1, -2);
+    }
+    private void divider(boolean icon) {
+        if (block.getChildCount() == 0)
+            return;
+        View line = new View(h);
+        line.setBackgroundColor(icon ? 0x3c3c435c : rule);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1);
+        lp.setMarginStart(dp(icon ? 70 : 16));
+        block.addView(line, lp);
+    }
+    private View image(String id, String label, int side) {
+        int res = h.getResources().getIdentifier("local_" + id, "drawable", h.getPackageName());
+        if (res != 0) {
+            ImageView img = new ImageView(h);
+            img.setImageResource(res);
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            return img;
+        }
+        if (id.equals("search")) {
+            ImageView lens = new ImageView(h);
+            lens.setImageResource(R.drawable.search);
+            lens.setColorFilter(Color.WHITE);
+            lens.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            lens.setBackground(h.rounded(h.look.color(Look.ACCENT), 8));
+            return lens;
+        }
+        if (id.equals("icon_logo_rounded")) {
+            for (Home.Item item : h.apps)
+                if (item.component.getClassName().equals("HomeSettings")) {
+                    Home.Tile tile = h.new Tile();
+                    tile.item = item;
+                    return tile;
+                }
+        }
+        int edge = Math.min(dp(side),128);
+        Bitmap bitmap = Bitmap.createBitmap(edge,edge,Bitmap.Config.ARGB_8888);
+        if (!Mini.settingIcon(bitmap,id)) Mini.settingIcon(bitmap,"ic_settings_icon");
+        ImageView glyph = new ImageView(h);
+        glyph.setBackground(h.rounded(Color.WHITE,side*.23f));
+        glyph.setClipToOutline(true);
+        glyph.setImageBitmap(bitmap);
+        glyph.setScaleType(ImageView.ScaleType.FIT_XY);
+        return glyph;
+    }
+    private void item(String title, String icon, Runnable action) {
+        boolean hero = "icon_logo_rounded".equals(icon);
+        divider(icon != null);
+        LinearLayout row = new LinearLayout(h);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), 0, dp(16), 0);
+        row.setMinimumHeight(dp(hero ? 80 : icon == null ? 48 : 58));
+        row.setBackground(
+            new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null, new ColorDrawable(Color.WHITE)));
+        if (icon != null) {
+            int side = hero ? 56 : 34;
+            row.addView(image(icon, title, side), dp(side), dp(side));
+            row.addView(new Space(h), dp(hero ? 12 : 20), 1);
+        }
+        LinearLayout labels = h.column();
+        TextView name = text(title, hero ? 18 : 16, hero);
+        if ("ic_homescreen_style".equals(icon) && "Homescreen Style".equals(title)
+                && !h.prefs.getBoolean("styleSeen", false)) {
+            LinearLayout line = new LinearLayout(h);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.addView(name);
+            TextView badge = text("New", 10, false);
+            badge.setTextColor(Color.WHITE);
+            badge.setPadding(dp(7), dp(4), dp(7), dp(4));
+            badge.setBackground(h.rounded(0xffff2121, 12));
+            line.addView(new Space(h), dp(4), 1);
+            line.addView(badge);
+            labels.addView(line);
+        } else {
+            labels.addView(name);
+        }
+        if (hero) {
+            TextView desc = text("Explore your OS interface", 12, false);
+            desc.setTextColor(muted);
+            labels.addView(desc);
+        }
+        row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView arrow = text("›", 24, false);
+        arrow.setTextColor(muted);
+        arrow.setGravity(Gravity.CENTER);
+        row.addView(arrow, dp(16), -2);
+        row.setOnClickListener(v -> action.run());
+        block.addView(row, -1, -2);
+    }
+    private Switch option(String title, String key, boolean value) {
+        divider(false);
+        h.toggle(block, title, key, value);
+        Switch s = (Switch) block.getChildAt(block.getChildCount() - 1);
+        return styleSwitch(s);
+    }
+    private Switch styleSwitch(Switch s) {
+        return styleSwitch(h,s,theme);
+    }
+    static Switch styleSwitch(Home h, Switch s, int[] theme) {
+        s.setMinHeight(h.dp(48));
+        s.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
+        s.setTextColor(theme[0]);
+        s.setPadding(h.dp(16), 0, h.dp(16), 0);
+        s.setSwitchPadding(h.dp(8));
+        s.setSplitTrack(false);
+        int[][] states = {{android.R.attr.state_checked}, {}};
+        GradientDrawable track = h.rounded(Color.WHITE, 16);
+        track.setSize(h.dp(60), h.dp(26));
+        track.setColor(new ColorStateList(states, new int[] {
+            theme[TRACK_ON], theme[TRACK_OFF]}));
+        GradientDrawable thumb = h.rounded(Color.WHITE, 14);
+        thumb.setSize(h.dp(35), h.dp(22));
+        s.setTrackTintList(null);
+        s.setThumbTintList(null);
+        s.setTrackDrawable(track);
+        s.setThumbDrawable(new InsetDrawable(thumb, h.dp(2)));
+        s.setSwitchMinWidth(h.dp(60));
+        return s;
+    }
+    boolean isDefaultHome() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            RoleManager roles = h.getSystemService(RoleManager.class);
+            if (roles != null && roles.isRoleAvailable(RoleManager.ROLE_HOME)
+                    && !roles.isRoleHeld(RoleManager.ROLE_HOME)) return false;
+        }
+        // Verify the component that actually receives the Home button.
+        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        ResolveInfo info = h.getPackageManager().resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+        return info != null && info.activityInfo != null
+            && h.getPackageName().equals(info.activityInfo.packageName)
+            && Home.class.getName().equals(info.activityInfo.name);
+    }
+
+    private void defaultPrompt() {
+        stack.addView(new Space(h), -1, dp(16));
+        section(null);
+        item("Go To Launcher", "icon_logo_rounded", h::close);
+        stack.addView(new Space(h), -1, dp(24));
+        section(null);
+        TextView title = text("Set GlassyAss As Default", 16, true);
+        title.setPadding(dp(16), dp(16), dp(16), 0);
+        block.addView(title);
+        TextView description = text("Set GlassyAss as your default Home app to use all launcher features.", 14, false);
+        description.setTextColor(theme[DETAIL]);
+        description.setPadding(dp(16), 0, dp(16), dp(8));
+        block.addView(description);
+        divider(false);
+        TextView action = text("Set As Default", 16, false);
+        action.setGravity(Gravity.CENTER);
+        action.setPadding(dp(8), dp(8), dp(8), dp(8));
+        action.setTextColor(Color.WHITE);
+        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
+            h.rounded(h.look.color(Look.ACCENT), 40), null));
+        action.setOnClickListener(v -> h.chooseDefault());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(dp(16), dp(16), dp(16), dp(16));
+        block.addView(action, lp);
+    }
+
+    void restore() {
+        functionsSelected = h.fromFunctions;
+        show();
+    }
+    void show() {
+        h.fromFunctions = functionsSelected;
+        open("Settings", Page.ROOT);
+        TextView title = text("Settings", 28, true);
+        stack.addView(title);
+        if (!isDefaultHome())
+            defaultPrompt();
+        section("General");
+        item("Customize", "ic_appearance", () -> new Customize(h).show());
+        item("Beginner’s Guide", "icon_logo_rounded", () -> Welcome.show(h));
+        item("Select Default Launcher", "ic_set_default", h::chooseDefault);
+        item("General", "ic_settings_icon", this::general);
+        if (!h.art.bundled)
+            item("Local Icons", "ic_change_app_icon_settings", this::localIcons);
+        if (h.themed || h.whiteSur)
+            item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true));
+        item("Homescreen Style", "ic_homescreen_style", this::style);
+        item("Screen Grid", "ic_green_grid", this::grid);
+        item("Page Transition", "ic_page_transition", this::transitions);
+        item("Hidden Apps", "ic_hidden_apps_settings", h.catalog::privatePanel);
+        item("Mini Apps", "ic_app_hub", this::miniApps);
+        item("App Library", "ic_app_library_settings", h.catalog::manage);
+        item("Change App Name", "ic_change_app_name_settings", () -> choose(false));
+        item("Appearance", "ic_appearance", this::appearance);
+        section("App Functions Settings");
+        item("Search", "search", this::search);
+        item("Control Center", "ic_control_center", () -> ControlSettings.show(h));
+        item("App Lock", "ic_app_lock", h.guard::panel);
+        item("Liquid Ass", "ic_appearance", h.glass::panel);
+        section("Launcher");
+        item(Updates.state(h).getInt("ready", 0) > 0 ? "Launcher updates · Ready" : "Launcher updates",
+            "ic_force_reload_settings", this::updates);
+        item("App Animations", "ic_app_animation_settings", this::animations);
+        item("Force Reload", "ic_force_reload_settings", () -> {
+            h.close();
+            h.scan();
+        });
+        item("Restore Home Layout", "ic_homescreen_style", h::restoreLayout);
+        String version = "GlassyAss";
+        try {
+            android.content.pm.PackageInfo app = h.getPackageManager().getPackageInfo(h.getPackageName(), 0);
+            version += "  ·  App version " + app.versionName + "-" + app.versionCode;
+        } catch (PackageManager.NameNotFoundException ignored) {}
+        TextView foot = text(version, 14, false);
+        foot.setGravity(Gravity.CENTER);
+        foot.setTextColor(muted);
+        foot.setPadding(0, dp(24), 0, 0);
+        stack.addView(foot);
+    }
+    void localIcons() {
+        open("Local Icons", Page.LOCAL);
+        section("Built in");
+        option("WhiteSur icons", "whiteSur", h.whiteSur);
+        note("WhiteSur by Vince Liuice · GPLv3. Imported icons take priority. Use Change App Icon to choose a different design.");
+        if (h.art.imported != null) {
+            note("Your icons and clock are stored on this device. They stay through launcher updates.");
+            section("Imported icons");
+            option("Use imported icons", "icons", h.themed);
+            item("Remove imported icons", null, () -> h.catalog.confirm("Remove imported icons?",
+                "GlassyAss will use its standard artwork. Your original file and Home layout will stay intact.",
+                "Remove", () -> h.updateIcons(null)));
+        } else {
+            note("Choose the GlassyAss icons ZIP, a GlassyAss local-icons APK or the matching Super Launcher OS 1.0.1 base APK. Only icon layers and clock images are copied. Nothing is installed or uploaded.");
+            section("On this device");
+            item("Import icons", "ic_change_app_icon_settings", h::pickIcons);
+            note("You can delete the source file after import. Keep a backup in case you uninstall GlassyAss or clear its storage.");
+        }
+    }
+    void miniApps() {
+        open("Mini Apps", Page.MINI);
+        note("Choose which built-in shortcuts appear on Home, in App Library and in search. Your installed apps stay separate.");
+        section("Shortcuts");
+        java.util.Map<Home.Item, Switch> toggles = new java.util.LinkedHashMap<>();
+        for (Home.Item app : h.apps) {
+            if (!app.mini) continue;
+            divider(false);
+            Switch s = styleSwitch(new Switch(h));
+            s.setTypeface(h.art.font);
+            s.setText(app.name);
+            s.setMaxLines(2);
+            s.setEllipsize(TextUtils.TruncateAt.END);
+            s.setMinHeight(dp(56));
+            if (app.image != null) {
+                BitmapDrawable icon = new BitmapDrawable(h.getResources(), app.image);
+                icon.setBounds(0, 0, dp(32), dp(32));
+                s.setCompoundDrawablesRelative(icon, null, null, null);
+                s.setCompoundDrawablePadding(dp(12));
+            }
+            s.setChecked(!app.miniHidden);
+            toggles.put(app, s);
+            block.addView(s, -1, -2);
+        }
+        LinearLayout actions = new LinearLayout(h);
+        stack.addView(actions, -1, -2);
+        TextView hide = bulkAction(actions, "Hide All");
+        TextView show = bulkAction(actions, "Show All");
+        Runnable refresh = () -> {
+            int visible = 0;
+            for (Home.Item app : toggles.keySet()) {
+                if (!app.miniHidden) visible++;
+                toggles.get(app).setChecked(!app.miniHidden);
+            }
+            hide.setEnabled(visible > 0);
+            show.setEnabled(visible < toggles.size());
+            hide.setAlpha(hide.isEnabled() ? 1f : .45f);
+            show.setAlpha(show.isEnabled() ? 1f : .45f);
+        };
+        toggles.forEach((app, toggle) -> toggle.setOnCheckedChangeListener((v, checked) -> {
+            if (checked == !app.miniHidden) return; // Already applied by a bulk action.
+            h.miniVisible(app, checked);
+            refresh.run();
+        }));
+        hide.setOnClickListener(v -> { h.miniVisible(null, false); refresh.run(); });
+        show.setOnClickListener(v -> { h.miniVisible(null, true); refresh.run(); });
+        refresh.run();
+        note("To return here even with Settings Launcher hidden, hold a blank area on Home and choose Edit → Mini Apps.");
+    }
+    private TextView bulkAction(LinearLayout actions, String label) {
+        TextView v = text(label, 16, true);
+        v.setGravity(Gravity.CENTER);
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), h.rounded(fill, 22), null));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), 1);
+        p.topMargin = dp(14);
+        if (actions.getChildCount() > 0) p.setMarginStart(dp(12));
+        actions.addView(v, p);
+        return v;
+    }
+    private void updates() {
+        open("Launcher updates", Page.UPDATES);
+        if (!Updates.official(h)) {
+            note("Local build. Update with an APK signed by the same key to keep your layout. "
+                + "GitHub releases use a separate key.");
+            return;
+        }
+        section("GitHub releases");
+        Switch auto = option("Automatic updates", Updates.AUTO, h.prefs.getBoolean(Updates.AUTO, true));
+        auto.setOnCheckedChangeListener((v, on) -> {
+            h.prefs.edit().putBoolean(Updates.AUTO, on).apply();
+            Updates.schedule(h);
+        });
+        note("Checks hourly when idle on an unmetered network with enough battery. "
+            + "Android may ask you to approve installation.");
+        section(null);
+        item("Check now", null, () -> Updates.checkNow(h));
+        SharedPreferences state = Updates.state(h);
+        item("Install update", null, () -> Updates.installNow(h));
+        View install = block.getChildAt(block.getChildCount() - 1);
+        TextView status = note("");
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            final SharedPreferences.OnSharedPreferenceChangeListener changed = (p, key) -> {
+                status.setText(p.getString("status", "Check now to download the latest build."));
+                install.setVisibility(p.getInt("ready", 0) > 0 ? View.VISIBLE : View.GONE);
+            };
+            public void onViewAttachedToWindow(View v) {
+                state.registerOnSharedPreferenceChangeListener(changed);
+                changed.onSharedPreferenceChanged(state, null);
+            }
+            public void onViewDetachedFromWindow(View v) {
+                state.unregisterOnSharedPreferenceChangeListener(changed);
+            }
+        });
+    }
+    void choose(boolean icons) {
+        open(icons ? "Change App Icon" : "Change App Name", icons ? Page.ICON : Page.NAME);
+        section("Apps");
+        for (Home.Item app : h.apps)
+            if (h.visible(app)) {
+                divider(false);
+                LinearLayout row = new LinearLayout(h);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(14), 0, dp(14), 0);
+                Home.Tile tile = h.new Tile();
+                tile.item = app;
+                row.addView(tile, dp(34), dp(34));
+                row.addView(new Space(h), dp(12), 1);
+                TextView label = text(app.name, 16, false);
+                label.setSingleLine();
+                label.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+                row.setOnClickListener(v -> {
+                    if (icons)
+                        h.art.choose(h, app);
+                    else
+                        h.catalog.renameApp(app);
+                });
+                block.addView(row, -1, dp(52));
+            }
+    }
+    static void applyNavigation(Home h) {
+        if (!h.prefs.contains("full_screen_option"))
+            return;
+        boolean hide = h.prefs.getBoolean("full_screen_option", false);
+        Window window = h.getWindow();
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController bars = window.getInsetsController();
+            if (bars != null) {
+                if (hide)
+                    bars.hide(WindowInsets.Type.navigationBars());
+                else
+                    bars.show(WindowInsets.Type.navigationBars());
+            }
+        } else {
+            View decor = window.getDecorView();
+            int old = decor.getSystemUiVisibility();
+            int mask = View.SYSTEM_UI_FLAG_IMMERSIVE | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+            decor.setSystemUiVisibility(hide ? old | mask : old & ~mask);
+        }
+    }
+
+    void general() {
+        open("General", Page.GENERAL);
+        section("Options");
+        Switch nav = option("Hide Navigation", "full_screen_option",
+            h.prefs.getBoolean("full_screen_option", false));
+        nav.setOnCheckedChangeListener((v, checked) -> {
+            h.prefs.edit().putBoolean("full_screen_option", checked).apply();
+            applyNavigation(h);
+        });
+        option("Auto Arrange Home Screen", "arrange", h.prefs.getBoolean("arrange", false));
+        if (h.lite()) item("Rendering", null, h.glass::panel);
+        else option("Blur effect", "blur", h.prefs.getBoolean("blur", true));
+        section("Change App Size");
+        Switch hide = option("Hide app name", "labels", !h.labels);
+        Switch flexible = option("Flexible Text Size", "flexible", h.prefs.getBoolean("flexible", true));
+        divider(false);
+
+        int pitch = layout[PITCH];
+        FrameLayout preview = new FrameLayout(h);
+        preview.setBackground(h.rounded(theme[PREVIEW], 16));
+        LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(pitch, pitch);
+        slot.gravity = Gravity.CENTER_HORIZONTAL;
+        slot.topMargin = slot.bottomMargin = dp(20);
+        block.addView(preview, slot);
+        Home.Tile sample = h.new Tile();
+        for (Home.Item app : h.apps) {
+            if (!h.visible(app))
+                continue;
+            if (sample.item == null || app.style.equals("message_icon"))
+                sample.item = app;
+            if (app.style.equals("message_icon"))
+                break;
+        }
+        preview.addView(sample, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        TextView caption = text(sample.item == null ? "" : sample.item.name, 12, false);
+        caption.setSingleLine();
+        caption.setEllipsize(TextUtils.TruncateAt.END);
+        caption.setGravity(Gravity.CENTER);
+        caption.setIncludeFontPadding(false);
+        preview.addView(caption, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        TextView value = text(h.percent + "%", 16, false);
+        value.setGravity(Gravity.CENTER);
+        block.addView(value, -1, dp(44));
+        SeekBar slider = new SeekBar(h);
+        slider.setMax(40);
+        slider.setProgress(h.percent - 80);
+        slider.setContentDescription("Icon size");
+        slider.setProgressTintList(ColorStateList.valueOf(h.look.color(Look.ACCENT)));
+        block.addView(slider, -1, dp(48));
+        boolean compact = layout[COMPACT] != 0;
+        int shortEdge = layout[SHORT_EDGE];
+        int[] sizes = new int[2];
+        Runnable update = () -> {
+            int percent = 80 + slider.getProgress();
+            SettingsPreview.metrics(sizes, shortEdge, pitch, h.density, compact, percent,
+                !flexible.isChecked(), hide.isChecked());
+            sample.getLayoutParams().width = sample.getLayoutParams().height = sizes[0];
+            sample.requestLayout();
+            caption.setVisibility(hide.isChecked() ? View.GONE : View.VISIBLE);
+            caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sizes[1]);
+            value.setText(percent + "%");
+        };
+        hide.setOnCheckedChangeListener((v, checked) -> {
+            h.labels = !checked;
+            h.prefs.edit().putBoolean("labels", h.labels).apply();
+            h.surface.layoutScene(true);
+            update.run();
+        });
+        flexible.setOnCheckedChangeListener((v, checked) -> {
+            h.prefs.edit().putBoolean("flexible", checked).apply();
+            h.surface.layoutScene(false);
+            update.run();
+        });
+        update.run();
+        // Touch changes stay in the preview until release. Key and accessibility
+        // actions have no drag lifecycle and commit immediately.
+        slider.setOnTouchListener((v, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL)
+                slider.setProgress(h.percent - 80);
+            return false;
+        });
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            boolean tracking;
+            public void onStartTrackingTouch(SeekBar b) {
+                tracking = true;
+            }
+            public void onStopTrackingTouch(SeekBar b) {
+                tracking = false;
+                commit();
+            }
+            public void onProgressChanged(SeekBar b, int n, boolean user) {
+                update.run();
+                if (user && !tracking)
+                    commit();
+            }
+            private void commit() {
+                int percent = slider.getProgress() + 80;
+                if (h.ptr == 0 || percent == h.percent)
+                    return;
+                h.percent = percent;
+                h.prefs.edit().putInt("size", percent).apply();
+                h.surface.layoutScene(true);
+            }
+        });
+        section("GlassyAss");
+        option("Add new apps to Home", "add", h.prefs.getBoolean("add", true));
+    }
+    private TextView note(String message) {
+        TextView detail = text(message, 14, false);
+        detail.setTextColor(muted);
+        detail.setPadding(dp(12), dp(8), dp(12), 0);
+        stack.addView(detail, -1, -2);
+        return detail;
+    }
+
+    // Both pickers use two 112:200 cards with the whole column tappable.
+    private void picker(boolean style, boolean first, java.util.function.Consumer<Boolean> select) {
+        section(null);
+        LinearLayout choices = new LinearLayout(h);
+        block.addView(choices, -1, -2);
+        for (int i = 0; i < 2; i++) {
+            boolean left = i == 0;
+            LinearLayout column = h.column();
+            column.setGravity(Gravity.CENTER_HORIZONTAL);
+            column.setPaddingRelative(dp(left ? 32 : 20), dp(16), dp(left ? 20 : 32), dp(18));
+            SettingsPreview scene = new SettingsPreview(h, style ? dark : !left, false);
+            scene.card(style, left);
+            column.addView(scene, -1, -2);
+            String name = style ? (left ? "OS 26" : "OS 18") : (left ? "Light" : "Dark");
+            TextView label = text(name, 14, true);
+            label.setPadding(0, dp(8), 0, dp(8));
+            column.addView(label);
+            View tick = new View(h) {
+                final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(Canvas canvas) {
+                    canvas.scale(h.density, h.density);
+                    paint.setStrokeWidth(1.6f);
+                    paint.setStrokeCap(Paint.Cap.ROUND);
+                    paint.setStyle(isSelected() ? Paint.Style.FILL : Paint.Style.STROKE);
+                    paint.setColor(isSelected() ? h.look.color(Look.ACCENT) : muted);
+                    canvas.drawCircle(12, 12, 11, paint);
+                    if (isSelected()) {
+                        paint.setColor(Color.WHITE);
+                        paint.setStrokeWidth(2);
+                        canvas.drawLine(7, 12, 11, 16, paint);
+                        canvas.drawLine(11, 16, 17, 8, paint);
+                    }
+                }
+            };
+            column.addView(tick, dp(24), dp(24));
+            column.setSelected(first == left);
+            column.setFocusable(true);
+            column.setOnClickListener(v -> {
+                choices.getChildAt(0).setSelected(left);
+                choices.getChildAt(1).setSelected(!left);
+                select.accept(left);
+            });
+            choices.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+    }
+
+    void style() {
+        open("Homescreen Style", Page.STYLE);
+        h.prefs.edit().putBoolean("styleSeen", true).apply();
+        if (h.lite()) note("These choices apply in Full mode. Change rendering in Liquid Ass.");
+        String modern = "Apply the modern OS 26 interface";
+        String classic = "Experience the OS 18 visual style";
+        TextView description = text(h.glass.enabled ? modern : classic, 14, false);
+        picker(true, h.glass.enabled, enabled -> {
+            description.setText(enabled ? modern : classic);
+            // Keep the user's recipe, fine tuning and optional icon pack intact.
+            h.glass.setEnabled(enabled, false);
+        });
+        description.setTextColor(muted);
+        description.setPadding(dp(12), dp(8), dp(12), 0);
+        stack.addView(description);
+        section("Home Screen");
+        Switch widgets = option("Home widgets", "widgets", h.widgets);
+        widgets.setOnCheckedChangeListener((v, enabled) -> {
+            h.widgets = enabled;
+            android.content.SharedPreferences.Editor edit = h.prefs.edit().putBoolean("widgets", enabled);
+            if (enabled && h.prefs.getInt("widgetMask", 3) == 0)
+                edit.putInt("widgetMask", 3);
+            edit.apply();
+            h.surface.layoutScene(true);
+            style();
+        });
+        if (h.widgets) {
+            for (int i = 0; i < 2; i++) {
+                int slot = i;
+                item(h.slots.slotTitle(i), null,
+                    () -> h.slots.change(slot));
+            }
+        }
+        if (h.art.local)
+            option("Original icon pack", "icons", h.themed);
+        item("Wallpaper", null, h::appearance);
+        item("Liquid Glass", null, h.glass::panel);
+    }
+    void search() {
+        open("Search Settings", Page.SEARCH);
+        section("General");
+        option("App Suggestions", "suggest", h.prefs.getBoolean("suggest", true));
+        boolean history = h.prefs.getBoolean("recents", true);
+        Switch recents = option("Search history", "recents", history);
+        if (history && !"[]".equals(h.prefs.getString("history", "[]"))) {
+            TextView clear = text("Clear recent results", 16, false);
+            clear.setTextColor(0xffff3b30);
+            clear.setGravity(Gravity.CENTER);
+            clear.setOnClickListener(v -> {
+                h.prefs.edit().remove("history").apply();
+                clear.setVisibility(View.GONE);
+            });
+            stack.addView(clear, -1, dp(48));
+            recents.setOnClickListener(v -> {
+                if (!recents.isChecked())
+                    clear.setVisibility(View.GONE);
+            });
+        }
+        note("Only apps opened from search are remembered here. Search text stays private.");
+    }
+
+    private void setMode(int mode) {
+        h.prefs.edit().putInt("settingsMode", mode).apply();
+        h.refreshMode();
+        appearance();
+    }
+
+    private void schedule(boolean light) {
+        String key = light ? "settingsLight" : "settingsDark";
+        int minutes = h.prefs.getInt(key, light ? LIGHT_START : DARK_START);
+        String time = String.format(Locale.getDefault(), "%02d:%02d", minutes / 60, minutes % 60);
+        divider(false);
+        LinearLayout row = new LinearLayout(h);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPaddingRelative(dp(16), dp(13), dp(12), dp(13));
+        row.addView(text(light ? "Light Mode From" : "Dark Mode From", 14, false),
+            new LinearLayout.LayoutParams(0, -2, 1));
+        TextView badge = text(time, 14, false);
+        badge.setTextColor(theme[DETAIL]);
+        badge.setBackground(h.rounded(theme[BADGE], 8));
+        badge.setPadding(dp(9), dp(6), dp(9), dp(6));
+        row.addView(badge);
+        block.addView(row, -1, -2);
+        row.setOnClickListener(button -> {
+            TimePickerDialog picker = new TimePickerDialog(h.owner(), (v, hour, minute) -> {
+                int other = h.prefs.getInt(light ? "settingsDark" : "settingsLight",
+                    light ? DARK_START : LIGHT_START);
+                int next = scheduleTime(hour, minute, other);
+                if (next < 0) {
+                    Toast.makeText(h, "Choose different light and dark times", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                h.prefs.edit().putInt(key, next).apply();
+                h.refreshMode();
+                appearance();
+            }, minutes / 60, minutes % 60, true);
+            picker.show();
+        });
+    }
+
+    private void modeOption(String name, int choice, int mode) {
+        stack.addView(new Space(h), -1, dp(24));
+        section(null);
+        Switch toggle = option(name, "settingsMode", mode == choice);
+        toggle.setMinHeight(dp(48));
+        toggle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14);
+        toggle.setOnCheckedChangeListener((v, enabled) -> setMode(enabled ? choice : theme[MANUAL_MODE]));
+    }
+
+    void appearance() {
+        open("Appearance", Page.APPEARANCE);
+        int mode = h.prefs.getInt("settingsMode", INITIAL);
+        picker(false, !dark, light -> setMode(light ? LIGHT : DARK));
+        modeOption("Auto", AUTO, mode);
+        note("Your interface will automatically change according to the time of day.");
+        if (mode == AUTO) {
+            stack.addView(new Space(h), -1, dp(24));
+            section(null);
+            schedule(true);
+            schedule(false);
+            note("Schedule automatic interface changes.");
+        }
+        modeOption("System", SYSTEM, mode);
+        note("Your interface will be adjusted according to system settings.");
+        section("Home Screen");
+        item("Surface finishes & colors", null, () -> new Customize(h).materials());
+        item("Wallpaper", null, h::appearance);
+    }
+
+    void grid() {
+        if (h.surface.screenProfile == null) return;
+        open("Screen Grid", Page.GRID);
+        SettingsPreview preview = new SettingsPreview(h, dark, false);
+        SettingsPreview.Grid selected = preview.new Grid();
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(layout[GRID_WIDTH], layout[GRID_HEIGHT]);
+        size.gravity = Gravity.CENTER_HORIZONTAL;
+        size.topMargin = dp(16);
+        size.bottomMargin = dp(16);
+        stack.addView(preview, size);
+
+        LinearLayout rows = gridTabs();
+        HorizontalScrollView scroll = new HorizontalScrollView(h);
+        scroll.setFillViewport(true);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(rows, -2, dp(48));
+        stack.addView(scroll, -1, dp(48));
+
+        LinearLayout positionBar = new LinearLayout(h);
+        positionBar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView position = text("Vertical position", 14, false);
+        positionBar.addView(position);
+        SeekBar offset = new SeekBar(h);
+        offset.setContentDescription("Vertical position");
+        offset.setMax(100);
+        offset.setProgress(selected.offset);
+        positionBar.addView(offset, new LinearLayout.LayoutParams(0, dp(48), 1));
+        stack.addView(positionBar, -1, dp(58));
+        TextView columns = text("Columns", 14, false);
+        stack.addView(columns);
+        LinearLayout cols = gridTabs();
+        stack.addView(cols, -1, dp(48));
+
+        Runnable populate = () -> {
+            rows.removeAllViews();
+            for (int r = selected.firstRow(); r <= selected.lastRow(); ++r) {
+                int value = selected.rowValue(r);
+                gridTab(rows, selected.effectiveColumns() + " × " + r, selected.currentRow() == r, () -> {
+                    selected.rows = value;
+                    selected.adjust();
+                });
+            }
+        };
+        for (int i = 0; i < selected.columnCount(); ++i) {
+            int count = selected.column(i);
+            gridTab(cols, count == 0 ? "Auto" : String.valueOf(count), count == selected.cols, () -> {
+                selected.selectColumn(count);
+                populate.run();
+            });
+        }
+        populate.run();
+        offset.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar v, int value, boolean user) {
+                selected.offset = value;
+                selected.adjust();
+            }
+            public void onStartTrackingTouch(SeekBar v) {}
+            public void onStopTrackingTouch(SeekBar v) {}
+        });
+        TextView done = text("Done", 14, true);
+        done.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
+            h.rounded(h.look.color(Look.ACCENT), 20), null));
+        done.setTextColor(Color.WHITE);
+        done.setPadding(dp(12), 0, dp(12), 0);
+        done.setGravity(Gravity.CENTER);
+        Runnable save = () -> {
+            h.columns = selected.cols;
+            h.prefs.edit().putInt("columns", selected.cols).putInt("gridRows", selected.rows)
+                .putInt("gridOffset", selected.offset).apply();
+            h.surface.layoutScene(true);
+            show();
+        };
+        done.setOnClickListener(v -> {
+            if (selected.needsConfirmation()) {
+                new android.app.AlertDialog.Builder(h.owner(), dark ? android.R.style.Theme_Material_Dialog_Alert
+                    : android.R.style.Theme_Material_Light_Dialog_Alert)
+                    .setTitle("Change Home Screen grid?")
+                    .setMessage("Icons that no longer fit will move to the following pages.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Confirm", (d, which) -> save.run()).show();
+            } else save.run();
+        });
+        FrameLayout.LayoutParams trailing = new FrameLayout.LayoutParams(-2, dp(40),
+            Gravity.END | Gravity.CENTER_VERTICAL);
+        trailing.setMarginEnd(dp(14));
+        toolbar.addView(done, trailing);
+    }
+    private LinearLayout gridTabs() {
+        LinearLayout tabs = new LinearLayout(h);
+        tabs.setBackground(h.rounded(theme[TABS], 24));
+        tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
+        return tabs;
+    }
+    private void gridTab(LinearLayout parent, String name, boolean selected, Runnable choose) {
+        TextView tab = text(name, 15, false);
+        tab.setGravity(Gravity.CENTER);
+        tab.setMinWidth(dp(60));
+        tab.setSelected(selected);
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[] {android.R.attr.state_selected}, h.rounded(theme[TAB], 20));
+        bg.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
+        tab.setBackground(bg);
+        tab.setOnClickListener(v -> {
+            if (v.isSelected()) return;
+            for (int j = 0; j < parent.getChildCount(); j++)
+                parent.getChildAt(j).setSelected(parent.getChildAt(j) == v);
+            choose.run();
+        });
+        parent.addView(tab, new LinearLayout.LayoutParams(-2, -1, 1));
+    }
+
+    void animations() {
+        open("App Animations", Page.ANIMATIONS);
+        stack.addView(new Space(h), -1, dp(8));
+        section(null);
+        block.setBackground(h.rounded(fill, 10));
+        block.setPadding(0, dp(8), 0, dp(8));
+        option("Resume Animation", "unlock_animation", h.prefs.getBoolean("unlock_animation", false));
+        option("Open/Close Apps Animation", "remote_animation", h.prefs.getBoolean("remote_animation", true));
+        section("Motion");
+        if (h.lite()) note("Frost, Aero and Fast reduce motion. Your settings apply again in Full mode.");
+        else option("Reduce motion", "reduced", h.prefs.getBoolean("reduced", false));
+        item("Page Transition", null, () -> transitions(Page.ANIMATION_TRANSITION));
+    }
+    private void transitions() {
+        transitions(Page.TRANSITION);
+    }
+    private void transitions(Page page) {
+        open("Page Transition", page);
+        SettingsPreview preview = new SettingsPreview(h, dark, true);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(dp(120), dp(120 * 200f / 112));
+        size.gravity = Gravity.CENTER_HORIZONTAL;
+        size.topMargin = dp(16);
+        size.bottomMargin = dp(24);
+        // Keep the preview visible as the effect list scrolls. Short landscape
+        // windows need the whole page to scroll so the list remains reachable.
+        if (layout[PIN_TRANSITION] != 0) {
+            LinearLayout content = (LinearLayout) toolbar.getParent();
+            size.topMargin = dp(24);
+            size.bottomMargin = dp(16);
+            content.addView(preview, content.indexOfChild(toolbar) + 1, size);
+        } else {
+            stack.addView(preview, size);
+        }
+        section(null);
+        String[] effects = {"Default", "Rotation", "Flip", "Zoom In", "Alpha"};
+        TextView[] rows = new TextView[effects.length];
+        int current = h.prefs.getInt("transition", 1);
+        for (int i = 0; i < effects.length; i++) {
+            int effect = i + 1;
+            divider(false);
+            TextView row = rows[i] = new TextView(h) {
+                final Paint tick = new Paint(Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(Canvas canvas) {
+                    super.onDraw(canvas);
+                    if (!isSelected())
+                        return;
+                    float x = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? dp(16) : getWidth() - dp(32);
+                    float y = getHeight() * .5f;
+                    tick.setColor(h.look.color(Look.ACCENT));
+                    tick.setStrokeWidth(dp(1.75f));
+                    tick.setStrokeCap(Paint.Cap.ROUND);
+                    canvas.drawLine(x + dp(1), y, x + dp(6), y + dp(6), tick);
+                    canvas.drawLine(x + dp(6), y + dp(6), x + dp(15), y - dp(6), tick);
+                }
+            };
+            row.setTypeface(h.art.font);
+            row.setText(effects[i]);
+            row.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
+            row.setTextColor(ink);
+            row.setPaddingRelative(dp(16), dp(17), dp(40), dp(17));
+            row.setSingleLine();
+            row.setEllipsize(TextUtils.TruncateAt.END);
+            row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null,
+                new ColorDrawable(Color.WHITE)));
+            row.setSelected(current == effect);
+            row.setOnClickListener(v -> {
+                for (TextView choice : rows)
+                    choice.setSelected(choice == v);
+                if (h.prefs.getInt("transition", 1) != effect) {
+                    h.prefs.edit().putInt("transition", effect).apply();
+                    h.surface.layoutScene(false);
+                }
+                preview.play(effect);
+            });
+            block.addView(row, -1, -2);
+        }
+    }
+}

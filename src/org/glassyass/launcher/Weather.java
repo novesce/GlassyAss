@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package org.glassyass.launcher;
+
+import android.app.Activity;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.net.Uri;
+import android.os.*;
+import android.text.*;
+import android.view.*;
+import android.view.inputmethod.*;
+import android.widget.*;
+import java.io.*;
+import java.net.URL;
+import java.time.*;
+import java.time.format.*;
+import java.util.*;
+import java.util.concurrent.*;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.*;
+import static android.view.ViewGroup.LayoutParams.*;
+import static android.graphics.Color.WHITE;
+
+// Android handles TLS, JSON and local storage. One native plan drives the whole
+// forecast, including its condition artwork, unit conversion and range geometry.
+public final class Weather extends Activity {
+    private static final String BASE="https://api.open-meteo.com/v1/forecast?";
+    private static final String FIELDS="&current=temperature_2m,is_day,weather_code,apparent_temperature,"
+        +"relative_humidity_2m,wind_speed_10m&hourly=temperature_2m,weather_code,is_day,precipitation_probability"
+        +"&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=10&forecast_hours=24";
+    private static final String CITIES="https://geocoding-api.open-meteo.com/v1/search?count=10&name=";
+    private static final int SOFT=0xcfeef5fe, BLUE=0xff70dcff;
+    private final ExecutorService worker=Executors.newFixedThreadPool(2);
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final Bitmap[] symbols=new Bitmap[10];
+    private final ArrayList<JSONObject> saved=new ArrayList<>();
+    private SharedPreferences prefs;
+    private FrameLayout root;
+    private ImageView sky;
+    private boolean selecting, fahrenheit;
+    private int generation, background=-1;
+    private Future<?> pending;
+    private Runnable delayed;
+    private JSONObject place;
+    private Forecast forecast;
+    private LinearLayout results;
+    private EditText input;
+    private TextView update;
+    private static final DateTimeFormatter HOUR=DateTimeFormatter.ofPattern("ha",Locale.US);
+    private static final DateTimeFormatter DAY=DateTimeFormatter.ofPattern("EEE",Locale.US);
+
+    private int dp(float x) { return Mini.dp(this,x); }
+    private TextView text(String s, int size, int color, boolean bold) {
+        TextView v=Mini.text(this,s,size,color,bold);
+        v.setShadowLayer(3,0,1,0x30000000);
+        return v;
+    }
+    private LinearLayout row() {
+        LinearLayout l=new LinearLayout(this);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+    private static LinearLayout.LayoutParams weight() { return new LinearLayout.LayoutParams(0,-2,1); }
+    private TextView button(String title, String label, Runnable task) {
+        return Mini.button(this,title,label,task);
+    }
+    private void background(int kind) {
+        if (background==kind) return;
+        background=kind;
+        if (kind<0) { sky.setImageDrawable(null); return; }
+        Bitmap b=Bitmap.createBitmap(220,460,Bitmap.Config.ARGB_8888);
+        Mini.paintWeather(b,kind,true);
+        sky.setImageBitmap(b);
+    }
+    private ImageView icon(int symbol) {
+        if (symbols[symbol]==null) {
+            int side=Math.min(112,dp(33));
+            Bitmap b=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888);
+            Mini.paintWeather(b,symbol,false);
+            symbols[symbol]=b;
+        }
+        ImageView v=new ImageView(this);
+        v.setImageBitmap(symbols[symbol]);
+        return v;
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        MiniTask.describe(this);
+        Mini.handleBack(this);
+        prefs=getPreferences(MODE_PRIVATE);
+        fahrenheit=prefs.getBoolean("fahrenheit",false);
+        try {
+            JSONArray list=new JSONArray(prefs.getString("cities","[]"));
+            for (int i=0;i<list.length() && saved.size()<8;i++) saved.add(list.getJSONObject(i));
+        } catch (JSONException ignored) {}
+        FrameLayout canvas=new FrameLayout(this);
+        canvas.setBackgroundColor(Color.BLACK);
+        sky=new ImageView(this);
+        sky.setScaleType(ImageView.ScaleType.FIT_XY);
+        canvas.addView(sky,-1,-1);
+        root=new FrameLayout(this);
+        canvas.addView(root,-1,-1);
+        Mini.insets(getWindow(),root,false);
+        setContentView(canvas);
+        if (saved.isEmpty() || (state!=null && state.getBoolean("cities"))) cities();
+        else select(saved.get(0));
+    }
+    @Override protected void onSaveInstanceState(Bundle b) {
+        b.putBoolean("cities",selecting);
+        super.onSaveInstanceState(b);
+    }
+    private void cancel() {
+        ++generation;
+        if (delayed!=null) ui.removeCallbacks(delayed);
+        if (pending!=null) pending.cancel(true);
+    }
+    @Override protected void onDestroy() {
+        cancel();
+        worker.shutdownNow();
+        super.onDestroy();
+    }
+    @Override public void onBackPressed() {
+        if (selecting && !saved.isEmpty()) select(saved.get(0));
+        else finish();
+    }
+    private static JSONObject get(String address) throws IOException,JSONException {
+        HttpsURLConnection c=(HttpsURLConnection)new URL(address).openConnection();
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(9000);
+        c.setInstanceFollowRedirects(false);
+        c.setRequestProperty("User-Agent","GlassyAss-Weather/1 Android");
+        try {
+            if (c.getResponseCode()!=200) throw new IOException();
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            try (InputStream in=c.getInputStream()) { UpdateFeed.copy(in,out,128*1024); }
+            return new JSONObject(out.toString("UTF-8"));
+        } finally { c.disconnect(); }
+    }
+
+    private String key(JSONObject city) { return "city-"+city.optLong("id"); }
+    private String region(JSONObject city) {
+        String area=city.optString("admin1"),country=city.optString("country");
+        return area.isEmpty() || area.equals(city.optString("name")) ? country : area+", "+country;
+    }
+    private void cities() {
+        cancel();
+        selecting=true;
+        background(-1);
+        root.removeAllViews();
+        LinearLayout page=Mini.column(this);
+        page.setPadding(dp(16),dp(12),dp(16),0);
+        root.addView(page,-1,-1);
+        LinearLayout bar=row();
+        TextView title=text("Weather",34,WHITE,true);
+        title.setMaxLines(1);
+        title.setAutoSizeTextTypeUniformWithConfiguration(12,34,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        title.setGravity(Gravity.START);
+        bar.addView(title,weight());
+        bar.addView(button(fahrenheit?"°F":"°C","Change temperature unit",() -> {
+            toggleUnit(); cities();
+        }));
+        bar.addView(new Space(this),dp(8),1);
+        bar.addView(button("×","Close",this::onBackPressed));
+        page.addView(bar);
+        input=new EditText(this);
+        input.setTextSize(17);
+        input.setTextColor(WHITE);
+        input.setHint("Search for a city or postcode");
+        input.setHintTextColor(0xffacacb2);
+        input.setSingleLine();
+        input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        input.setPadding(dp(16),0,dp(16),0);
+        input.setBackground(Mini.glass(this,0xff1c1c1e,24));
+        LinearLayout.LayoutParams searchBox=new LinearLayout.LayoutParams(-1,dp(48));
+        searchBox.setMargins(0,dp(14),0,dp(12));
+        // With a landscape keyboard the search box alone can fill the
+        // remaining height. Let it scroll with the results.
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout search=Mini.column(this);
+        search.addView(input,searchBox);
+        results=Mini.column(this);
+        search.addView(results);
+        scroll.addView(search);
+        page.addView(scroll);
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence t,int s,int c,int a) {}
+            public void onTextChanged(CharSequence t,int s,int b,int n) {}
+            public void afterTextChanged(Editable text) { lookup(text.toString().trim(),420); }
+        });
+        input.setOnEditorActionListener((v,act,event) -> {
+            lookup(v.getText().toString().trim(),0);
+            return true;
+        });
+        listCities();
+    }
+    private void notice(String message) {
+        TextView t=text(message,16,0xffc3c3cb,false);
+        t.setPadding(dp(12),dp(20),dp(12),dp(14));
+        t.setLineSpacing(dp(3),1);
+        results.addView(t);
+    }
+    private void listCities() {
+        results.removeAllViews();
+        if (saved.isEmpty()) notice("Choose a city to see its forecast. Searches and the selected city’s coordinates go to Open-Meteo. Your GPS location stays private.");
+        for (JSONObject city:saved) cityRow(city,true);
+        credit(results);
+    }
+    private void cityRow(JSONObject city, boolean recent) {
+        LinearLayout line=row(), names=Mini.column(this);
+        line.setPadding(dp(16),dp(14),dp(10),dp(14));
+        Forecast f=recent?cached(city):null;
+        if (f==null) line.setBackground(Mini.glass(this,0xff1c1c1e,22));
+        else {
+            Bitmap mini=Bitmap.createBitmap(360,125,Bitmap.Config.ARGB_8888);
+            Mini.paintWeather(mini,f.day?f.plan[2]:1,true);
+            line.setBackground(new BitmapDrawable(getResources(),mini));
+            line.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View v, Outline o) {
+                    o.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(22));
+                }
+            });
+            line.setClipToOutline(true);
+            line.setMinimumHeight(dp(124));
+        }
+        TextView name=text(city.optString("name"),recent?24:19,WHITE,true);
+        name.setGravity(Gravity.START);
+        name.setMaxLines(2);
+        names.addView(name);
+        TextView area=text(f==null?region(city):f.time.substring(f.time.indexOf(' ')+1),15,WHITE,false);
+        area.setGravity(Gravity.START);
+        names.addView(area);
+        if (f!=null) {
+            TextView condition=text(f.condition,15,WHITE,true);
+            condition.setPadding(0,dp(14),0,0);
+            condition.setGravity(Gravity.START);
+            names.addView(condition);
+        }
+        line.addView(names,weight());
+        line.setOnClickListener(v -> select(city));
+        if (recent) {
+            if (f!=null) {
+                LinearLayout readings=Mini.column(this);
+                TextView temp=text(f.plan[0]+"°",42,WHITE,false);
+                temp.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));
+                readings.addView(temp);
+                readings.addView(text("H:"+f.plan[126]+"° L:"+f.plan[125]+"°",14,WHITE,true));
+                line.addView(readings,dp(98),-2);
+            }
+            line.addView(button("−","Remove "+city.optString("name"),() -> {
+                saved.remove(city);
+                prefs.edit().remove(key(city)).putString("cities",new JSONArray(saved).toString()).apply();
+                listCities();
+            }));
+        } else line.addView(text("＋",24,WHITE,false),dp(42),-2);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.bottomMargin=dp(10);
+        results.addView(line,lp);
+    }
+    private void lookup(String query, int delay) {
+        cancel();
+        if (query.length()<2) { listCities(); return; }
+        int id=generation;
+        results.removeAllViews();
+        notice("Searching…");
+        delayed=() -> pending=worker.submit(() -> {
+            try {
+                JSONArray list=get(CITIES+Uri.encode(query)).optJSONArray("results");
+                ui.post(() -> {
+                    if (generation!=id) return;
+                    results.removeAllViews();
+                    if (list==null || list.length()==0) notice("No cities found. Try another spelling.");
+                    else for (int i=0;i<list.length();i++) {
+                        JSONObject city=list.optJSONObject(i);
+                        if (city!=null && city.has("id") && city.has("latitude") && city.has("longitude"))
+                            cityRow(city,false);
+                    }
+                    credit(results);
+                });
+            } catch (IOException | JSONException e) {
+                ui.post(() -> {
+                    if (generation!=id) return;
+                    results.removeAllViews(); notice("Couldn’t reach city search. Check your connection.");
+                    results.addView(button("Try Again","Retry search",() -> lookup(query,0)));
+                });
+            }
+        });
+        ui.postDelayed(delayed,delay);
+    }
+    private void select(JSONObject city) {
+        cancel();
+        if (input!=null) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);
+        input=null;
+        selecting=false;
+        place=city;
+        saved.removeIf(c -> key(c).equals(key(city)));
+        saved.add(0,city);
+        SharedPreferences.Editor edit=prefs.edit();
+        if (saved.size()>8) edit.remove(key(saved.remove(8)));
+        edit.putString("cities",new JSONArray(saved).toString()).apply();
+        forecast=cached(city);
+        if (forecast!=null) render();
+        if (forecast==null || !forecast.fresh()) refresh();
+    }
+    private void toggleUnit() {
+        fahrenheit=!fahrenheit;
+        prefs.edit().putBoolean("fahrenheit",fahrenheit).apply();
+    }
+    private Forecast cached(JSONObject city) {
+        try { return new Forecast(new JSONObject(prefs.getString(key(city),""))); }
+        catch (JSONException | DateTimeException ignored) { return null; }
+    }
+    private void refresh() {
+        cancel();
+        if (forecast==null) loading(false);
+        else if (update!=null) { update.setEnabled(false); update.setText("Updating…"); }
+        int id=generation;
+        String address=BASE+"latitude="+place.optDouble("latitude")+"&longitude="+place.optDouble("longitude")+FIELDS;
+        pending=worker.submit(() -> {
+            try {
+                JSONObject data=get(address).put("fetched",System.currentTimeMillis());
+                Forecast fresh=new Forecast(data);
+                ui.post(() -> {
+                    if (generation!=id) return;
+                    prefs.edit().putString(key(place),data.toString()).apply();
+                    forecast=fresh;
+                    render();
+                });
+            } catch (IOException | JSONException | DateTimeException e) {
+                ui.post(() -> {
+                    if (generation!=id) return;
+                    if (forecast==null) loading(true);
+                    else {
+                        update.setEnabled(true);
+                        update.setText("Refresh");
+                        Toast.makeText(this,"Couldn’t refresh. Showing saved forecast.",Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
+    }
+    private final class Forecast {
+        final float[] values=new float[35*5];
+        final int[] plan=new int[35*5];
+        final String[] hours=new String[24], days=new String[10];
+        final long fetched;
+        final String time;
+        final int humidity, wind;
+        final boolean day;
+        String condition;
+        Forecast(JSONObject json) throws JSONException {
+            fetched=json.getLong("fetched");
+            JSONObject current=json.getJSONObject("current"), hour=json.getJSONObject("hourly"),
+                daily=json.getJSONObject("daily");
+            time=current.getString("time").replace('T',' ');
+            day=current.getInt("is_day")==1;
+            humidity=current.getInt("relative_humidity_2m");
+            wind=(int)Math.round(current.getDouble("wind_speed_10m"));
+            set(0,current.getDouble("temperature_2m"),current.getDouble("apparent_temperature"),
+                current.getInt("weather_code"),day?1:0,0);
+            for (int i=0;i<24;i++) {
+                hours[i]=LocalDateTime.parse(hour.getJSONArray("time").getString(i))
+                    .format(HOUR);
+                set(1+i,hour.getJSONArray("temperature_2m").getDouble(i),0,
+                    hour.getJSONArray("weather_code").getInt(i),hour.getJSONArray("is_day").getInt(i),
+                    hour.getJSONArray("precipitation_probability").optInt(i,0));
+            }
+            for (int i=0;i<10;i++) {
+                days[i]=LocalDate.parse(daily.getJSONArray("time").getString(i))
+                    .format(DAY);
+                set(25+i,daily.getJSONArray("temperature_2m_min").getDouble(i),
+                    daily.getJSONArray("temperature_2m_max").getDouble(i),
+                    daily.getJSONArray("weather_code").getInt(i),1,0);
+            }
+            condition=Mini.forecast(values,fahrenheit,plan);
+            if (condition==null) throw new JSONException("Missing temperatures");
+        }
+        private void set(int i,double temp,double high,int code,int day,int chance) {
+            int j=i*5;
+            values[j]=(float)temp; values[j+1]=(float)high; values[j+2]=code;
+            values[j+3]=day; values[j+4]=chance;
+        }
+        boolean fresh() {
+            long age=System.currentTimeMillis()-fetched;
+            return age>=0 && age<900000;
+        }
+    }
+    private void loading(boolean error) {
+        root.removeAllViews();
+        background(1);
+        LinearLayout center=Mini.column(this);
+        center.setGravity(Gravity.CENTER);
+        center.addView(text(place.optString("name"),32,WHITE,true));
+        TextView msg=text(error?"Forecast unavailable":"Loading forecast…",19,SOFT,false);
+        msg.setPadding(0,dp(16),0,dp(24)); center.addView(msg);
+        if (error) center.addView(button("Try Again","Retry forecast",this::refresh));
+        center.addView(button("Cities","Choose city",this::cities));
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(center);
+        root.addView(scroll,-1,-1);
+    }
+    private void divider(LinearLayout card) {
+        View line=new View(this); line.setBackgroundColor(0x30ffffff);
+        card.addView(line,-1,Math.max(1,dp(.5f)));
+    }
+    private LinearLayout card(LinearLayout page,String label) {
+        LinearLayout card=Mini.column(this);
+        card.setBackground(Mini.glass(this,forecast.day ? 0x48104d91 : 0x4d11182f,19));
+        card.setPadding(dp(14),dp(12),dp(14),dp(6));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+        lp.bottomMargin=dp(12);
+        page.addView(card,lp);
+        TextView title=text(label,13,SOFT,true);
+        title.setGravity(Gravity.START);
+        title.setPadding(0,0,0,dp(10));
+        card.addView(title);
+        return card;
+    }
+    private void credit(LinearLayout page) {
+        TextView v=text("Weather by Open-Meteo  ·  Locations by GeoNames",13,SOFT,false);
+        v.setMinHeight(dp(48)); v.setOnClickListener(b -> {
+            try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://open-meteo.com/"))); }
+            catch (ActivityNotFoundException ignored) {}
+        });
+        page.addView(v);
+    }
+    private void render() {
+        root.removeAllViews();
+        Forecast f=forecast;
+        int[] p=f.plan;
+        Mini.forecast(f.values,fahrenheit,p);
+        background(f.day?p[2]:1);
+        ScrollView scroll=new ScrollView(this);
+        scroll.setId(android.R.id.list);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout page=Mini.column(this);
+        page.setPadding(dp(16),dp(32),dp(16),dp(84));
+        scroll.addView(page);
+        root.addView(scroll);
+        TextView name=text(place.optString("name"),34,WHITE,false);
+        name.setMaxLines(2); name.setEllipsize(TextUtils.TruncateAt.END);
+        page.addView(name);
+        TextView degrees=text(p[0]+"°",94,WHITE,false);
+        degrees.setTypeface(Typeface.create("sans-serif-thin",Typeface.NORMAL));
+        degrees.setPadding(dp(20),0,0,0);
+        page.addView(degrees);
+        page.addView(text(f.condition,21,WHITE,true));
+        TextView range=text("H:"+p[126]+"°  L:"+p[125]+"°",18,WHITE,true);
+        range.setPadding(0,dp(3),0,dp(38)); page.addView(range);
+        if (!f.fresh()) {
+            TextView stale=text("Saved forecast · "+f.time,15,WHITE,true);
+            stale.setPadding(0,0,0,dp(15)); page.addView(stale);
+        }
+        LinearLayout hour=card(page,"HOURLY FORECAST");
+        divider(hour);
+        HorizontalScrollView strip=new HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        LinearLayout cells=row();
+        for (int i=0;i<24;i++) {
+            int k=(i+1)*5;
+            LinearLayout cell=Mini.column(this);
+            cell.setGravity(Gravity.CENTER);
+            cell.addView(text(i==0 && f.fresh()?"Now":f.hours[i],14,WHITE,true));
+            cell.addView(icon(i==0?p[2]:p[k+2]),dp(30),dp(36));
+            int rain=p[k+3];
+            if (rain>=20) cell.addView(text(rain+"%",12,BLUE,true));
+            else cell.addView(new Space(this),1,dp(14));
+            cell.addView(text((i==0?p[0]:p[k])+"°",19,WHITE,true));
+            cells.addView(cell,dp(61),dp(112));
+        }
+        strip.addView(cells);
+        hour.addView(strip);
+        LinearLayout daily=card(page,"10-DAY FORECAST");
+        for (int i=0;i<10;i++) {
+            int k=(25+i)*5;
+            divider(daily);
+            LinearLayout line=row();
+            TextView dow=text(i==0 && f.fresh()?"Today":f.days[i],18,WHITE,true);
+            dow.setGravity(Gravity.START);
+            line.addView(dow,dp(64),-2);
+            line.addView(icon(p[k+2]),dp(28),dp(30));
+            line.addView(text(p[k]+"°",18,SOFT,false),dp(47),-2);
+            line.addView(new Range(p[k+3],p[k+4]),weight());
+            line.addView(text(p[k+1]+"°",18,WHITE,true),dp(49),-2);
+            daily.addView(line,-1,dp(52));
+        }
+        LinearLayout info=card(page,"CURRENT CONDITIONS");
+        divider(info);
+        TextView details=text("Feels like "+p[1]+"°   ·   Humidity "+f.humidity+"%   ·   Wind "+f.wind+" km/h",16,WHITE,false);
+        details.setPadding(0,dp(10),0,dp(10));
+        info.addView(details);
+        page.addView(text("Local time of forecast · "+f.time,14,SOFT,false));
+        credit(page);
+        LinearLayout controls=row();
+        controls.setBackground(Mini.glass(this,f.day?0xe33c87cc:0xf123395d,35));
+        controls.setPadding(dp(5),dp(5),dp(5),dp(5));
+        controls.addView(button(fahrenheit?"°F":"°C","Change temperature unit",() -> {toggleUnit(); render();}));
+        update=button("Refresh","Refresh forecast",this::refresh);
+        update.setMaxLines(1);
+        update.setAutoSizeTextTypeUniformWithConfiguration(10,17,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        controls.addView(update,new LinearLayout.LayoutParams(-2,-2,1));
+        controls.addView(button("Cities","Manage cities",this::cities));
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        lp.bottomMargin=dp(8);
+        root.addView(controls,lp);
+    }
+    private final class Range extends View {
+        final float left,right;
+        final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+        Shader gradient;
+        Range(int a,int b) {
+            super(Weather.this);
+            left=a*.001f; right=b*.001f;
+            setMinimumHeight(dp(20));
+            pen.setStrokeWidth(dp(5));
+            pen.setStrokeCap(Paint.Cap.ROUND);
+        }
+        @Override protected void onSizeChanged(int width,int height,int oldW,int oldH) {
+            gradient=new LinearGradient(0,0,Math.max(1,width),0,
+                new int[]{0xff63d4f3,0xff8fe197,0xffffd655,0xffff9e27},null,Shader.TileMode.CLAMP);
+        }
+        @Override protected void onDraw(Canvas c) {
+            float x=dp(3), w=getWidth()-2*x, y=getHeight()*.5f;
+            pen.setShader(null); pen.setColor(0x36041c38);
+            c.drawLine(x,y,x+w,y,pen);
+            pen.setColor(WHITE);
+            pen.setShader(gradient);
+            c.drawLine(x+left*w,y,x+Math.max(left*w+.5f,right*w),y,pen);
+        }
+    }
+}

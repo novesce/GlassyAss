@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package org.glassyass.launcher;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.view.*;
+import java.util.concurrent.RejectedExecutionException;
+
+// A small cached wallpaper sample per visible surface. The movable background
+// and the static rim are composited below text, icons and touch feedback.
+final class GlassPane extends GradientDrawable
+    implements View.OnAttachStateChangeListener, ViewTreeObserver.OnScrollChangedListener, Runnable {
+    private final Home h;
+    private Coating finish;
+    private final View owner, source;
+    private final float radius, depth;
+    private final int[] position = new int[2], base = new int[2];
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Rect clip = new Rect();
+    private final Matrix shaderMatrix = new Matrix();
+    private final int fill;
+    private Rect homeCell;
+    private LauncherRim rim;
+    private final RectF face = new RectF();
+    static GlassPane folder(Surface screen, int x, int y, int size) {
+        GlassPane cell = new GlassPane(screen.host, screen, null, 0xa4323239, .25f * size, .2f);
+        cell.finish = null; // Surface also draws moving and uncached cells.
+        cell.homeCell = new Rect(x, y, x + size, y + size);
+        cell.setBounds(0, 0, size, size);
+        cell.setStroke(Math.max(1, screen.host.dp(.5f)), 0x38ffffff);
+        cell.schedule(0);
+        return cell;
+    }
+    private int sampledX = Integer.MIN_VALUE, sampledY, sw, sh, revision;
+    private int textureId, originWidth, originHeight;
+    private volatile int request;
+    private float round;
+    private boolean queued, recording, blurContainer;
+    private Bitmap folderBackdrop;
+    private boolean preparingFolder;
+    private boolean navigation, inFlight, pending;
+    private int panelScrim;
+    private void cancelSample() {
+        request++;
+        sampledX = Integer.MIN_VALUE;
+        paint.setShader(null);
+    }
+
+    static GradientDrawable abovePanel(Home h, View view, int color, float r, float depth, int scrim) {
+        GlassPane pane = new GlassPane(h, view, null, color, r, depth);
+        pane.panelScrim = scrim;
+        pane.finish = Coating.forArea(h,Look.SEARCH);
+        return pane;
+    }
+
+    static GlassPane folderPanel(Home h, View panel, int color, float radius, float depth) {
+        GlassPane pane = new GlassPane(h, panel, null, color, radius, depth);
+        pane.blurContainer = true;
+        pane.finish = Coating.forArea(h,Look.FOLDERS);
+        pane.preparingFolder = h.blur();
+        if (pane.rim != null)
+            pane.rim = new LauncherRim(true);
+        return pane;
+    }
+    void folderReady(Bitmap image) {
+        preparingFolder = false;
+        folderBackdrop = image;
+        schedule(0);
+    }
+
+    static GradientDrawable wallpaper(Home h, View view, int color, float r, float depth) {
+        return new GlassPane(h, view, null, color, r, depth);
+    }
+    static GradientDrawable frost(Home h, View view, int color, float r) {
+        return new GlassPane(h, view, null, color, r, 0);
+    }
+    static GradientDrawable overContent(Home h, View view, View behind, int color, float r) {
+        return new GlassPane(h, view, behind, color, r, .2f);
+    }
+    static GlassPane navigation(Home h, View view, View behind, int color, float r) {
+        GlassPane pane = new GlassPane(h, view, behind, color, r, .2f);
+        pane.navigation = true;
+        return pane;
+    }
+    private GlassPane(Home h, View v, View source, int color, float r, float depth) {
+        this.h = h;
+        finish = Coating.forArea(h,Look.MENU);
+        owner = v;
+        this.source = source;
+        rim = h.glass.launcher() ? new LauncherRim() : null;
+        fill = rim == null || source != null || depth <= .1f || depth >= .3f || Color.alpha(color) >= 190
+            ? color : LauncherRim.wallpaper(h);
+        radius = r;
+        this.depth = depth;
+        setColor(fill);
+        if (h.aero()) {
+            // Translucent white search fields use white labels even by day.
+            boolean light = Color.alpha(fill) >= 160 && Color.red(fill) > 195 && Color.green(fill) > 195;
+            LiteFinish.coat(this, light, h.density);
+        }
+        setCornerRadius(radius);
+        if (h.lite() || v == h.surface)
+            return;
+        v.addOnAttachStateChangeListener(this);
+        v.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, i) -> schedule(48));
+        if (v.isAttachedToWindow())
+            onViewAttachedToWindow(v);
+    }
+    @Override
+    public void setCornerRadius(float r) {
+        super.setCornerRadius(r);
+        round = r;
+    }
+    @Override
+    public void onViewAttachedToWindow(View v) {
+        if (panelScrim == 0 && !blurContainer)
+            v.getViewTreeObserver().addOnScrollChangedListener(this);
+        schedule(0);
+    }
+    @Override
+    public void onViewDetachedFromWindow(View v) {
+        if (v.getViewTreeObserver().isAlive())
+            v.getViewTreeObserver().removeOnScrollChangedListener(this);
+        v.removeCallbacks(this);
+        queued = false;
+        pending = false;
+        cancelSample();
+    }
+    static void reposition(View v) {
+        if (v.getBackground() instanceof GlassPane)
+            ((GlassPane) v.getBackground()).schedule(0);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) reposition(g.getChildAt(i));
+        }
+    }
+    @Override
+    public void onScrollChanged() {
+        // Panel headers are outside the scrolling content. A list movement
+        // must not enqueue a second lens at an intermediate slide offset.
+        if (panelScrim != 0) return;
+        if (source != null)
+            sampledX = Integer.MIN_VALUE;
+        else if (sampledX != Integer.MIN_VALUE) {
+            // Fixed search bars share the tree observer with the scrolling list.
+            owner.getLocationOnScreen(position);
+            h.panels.getLocationOnScreen(base);
+            if (sampledX == position[0] - base[0] && sampledY == position[1] - base[1]
+                && revision == h.surface.generation)
+                return;
+        }
+        schedule(64);
+    }
+    private void schedule(int delay) {
+        if (h.lite() || (finish != null && finish.replaces())) return;
+        if (navigation && inFlight) {
+            pending = true;
+            return;
+        }
+        if (!queued && owner.isAttachedToWindow()) {
+            queued = true;
+            if (navigation) owner.postOnAnimation(this);
+            else owner.postDelayed(this, delay);
+        }
+    }
+    // Only one live sample at a time. Publish it before taking the newest
+    // viewport so a continuous fling cannot starve the glass renderer.
+    private void finished() {
+        inFlight = false;
+        if (pending) {
+            pending = false;
+            schedule(0);
+        }
+    }
+    private Bitmap backdrop(Surface screen) {
+        if (folderBackdrop != null) return folderBackdrop;
+        boolean soft = depth == 0 || (panelScrim != 0 && rim != null && h.blur());
+        return soft ? screen.softened : screen.wallpaper;
+    }
+    @Override
+    public void draw(Canvas c) {
+        if (recording) return;
+        if (finish == null || !finish.replaces()) drawBase(c);
+        if (finish != null) {
+            Rect b=getBounds();
+            finish.draw(c,b.left,b.top,b.width(),b.height(),round);
+        }
+    }
+    private void drawBase(Canvas c) {
+        if (h.lite()) {
+            super.draw(c);
+            return;
+        }
+        if (paint.getShader() != null && revision == h.surface.generation) {
+            Rect b = getBounds();
+            c.drawRoundRect(b.left, b.top, b.right, b.bottom, round, round, paint);
+        } else if (revision != h.surface.generation)
+            schedule(0);
+        if (rim == null)
+            super.draw(c);
+        else {
+            face.set(getBounds());
+            rim.draw(c, face, round, h.density, fill);
+        }
+    }
+    @Override
+    public void run() {
+        queued = false;
+        if (finish != null && finish.replaces()) return;
+        Surface screen = h.surface;
+        int w = homeCell == null ? owner.getWidth() : homeCell.width(),
+            height = homeCell == null ? owner.getHeight() : homeCell.height();
+        if (preparingFolder || w < 2 || height < 2 || h.ptr == 0 || !owner.isAttachedToWindow() || !owner.isShown())
+            return;
+        if (!h.glass.enabled || (!h.glass.launcher() && h.glass.values[1] == 0) || (depth == 0 && !h.blur())) {
+            cancelSample();
+            setColor(fill);
+            revision = screen.generation;
+            return;
+        }
+        if (source == null && folderBackdrop == null && screen.wallpaper == null) {
+            if (homeCell == null)
+                schedule(120);
+            return;
+        }
+        View origin = source == null ? h.panels : source;
+        int x, y;
+        // App Picks can also own an independent task. In that window the
+        // header is not a child of PanelHost and uses screen coordinates.
+        if (blurContainer && owner.getParent() instanceof View) {
+            // The panel expands from the miniature in a separate window.
+            // Its transformed screen position is not the lens's final crop.
+            View parent = (View)owner.getParent();
+            parent.getLocationOnScreen(position);
+            origin.getLocationOnScreen(base);
+            x = position[0] - base[0] + owner.getLeft() - parent.getScrollX();
+            y = position[1] - base[1] + owner.getTop() - parent.getScrollY();
+        } else if (panelScrim != 0 && owner.getWindowToken()==h.panels.getWindowToken()) {
+            // The fixed header and its shaded wallpaper move as one. Use
+            // layout coordinates even while the panel is still off screen.
+            // Screen coordinates clamp the first sample to a wallpaper edge
+            // and swap in a different shade as soon as the animation ends.
+            owner.getDrawingRect(clip);
+            h.panels.offsetDescendantRectToMyCoords(owner, clip);
+            x = clip.left;
+            y = clip.top;
+        } else {
+            if (!owner.getGlobalVisibleRect(clip)) return;
+            owner.getLocationOnScreen(position);
+            origin.getLocationOnScreen(base);
+            x = homeCell == null ? position[0] - base[0] : homeCell.left;
+            y = homeCell == null ? position[1] - base[1] : homeCell.top;
+        }
+        int fullW = origin.getWidth(), fullH = origin.getHeight();
+        if (fullW <= 0 || fullH <= 0 || h.optics.isShutdown())
+            return;
+        // Surface advances its generation before publishing the new textures.
+        // A header opened during that interval can have the right generation
+        // but still be sampling the previous wallpaper at the old scale.
+        Bitmap wallpaper = source == null ? backdrop(screen) : null;
+        if (source == null && wallpaper == null) return;
+        int texture = wallpaper == null ? 0 : wallpaper.getGenerationId();
+        if (sampledX == x && sampledY == y && sw == w && sh == height && revision == screen.generation
+                && textureId == texture && originWidth == fullW && originHeight == fullH)
+            return;
+        int[] style = h.glass.snapshot();
+        if (homeCell != null)
+            style[2] = -1;
+        else if (style[18] != 0 && height <= h.dp(70)) {
+            revision = screen.generation;
+            cancelSample();
+            return;
+        }
+        boolean frost = depth == 0;
+        boolean panel = panelScrim != 0 && rim != null;
+        int serial = ++request, gen = screen.generation;
+        sampledX = x;
+        sampledY = y;
+        sw = w;
+        sh = height;
+        revision = gen;
+        textureId = texture;
+        originWidth = fullW;
+        originHeight = fullH;
+        float k = Math.min(.65f, (float) Math.sqrt(82000.0 / w / height));
+        if (style[0] == GlassOptions.LAUNCHER && style[2] > 0)
+            style[2] = source == null && !blurContainer
+                ? 0 : Math.max(1, Math.round(15 * k));
+        int ww = Math.max(3, Math.round(k * w)), hh = Math.max(3, Math.round(k * height));
+        int pad = Math.max(3, Math.round(9 * h.density * k));
+        int bw = ww + 2 * pad, bh = hh + 2 * pad;
+        float density = k * h.density;
+        Bitmap content = null;
+        if (source != null) {
+            // Only our own list behind the dock. No screen capture, file or credential window.
+            try {
+                recording = true;
+                content = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(content);
+                canvas.drawColor((fill & 0xffffff) | 0xff000000);
+                canvas.translate(pad - k * x, pad - k * y);
+                canvas.scale(k, k);
+                source.draw(canvas);
+            } catch (OutOfMemoryError | IllegalArgumentException ex) {
+                sampledX = Integer.MIN_VALUE;
+                return;
+            } finally {
+                recording = false;
+            }
+        }
+        Bitmap sampled = content;
+        inFlight = navigation;
+        try {
+            h.optics.execute(() -> {
+                boolean posted = false;
+                try {
+                    if (serial != request || gen != screen.generation)
+                        return;
+                    Bitmap bg = sampled;
+                    if (bg == null) {
+                        if (wallpaper == null)
+                            return;
+                        bg = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                        Canvas c = new Canvas(bg);
+                        Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+                        BitmapShader image =
+                            new BitmapShader(wallpaper, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+                        Matrix matrix = new Matrix();
+                        matrix.setScale(k * fullW / wallpaper.getWidth(), k * fullH / wallpaper.getHeight());
+                        matrix.postTranslate(pad - k * x, pad - k * y);
+                        image.setLocalMatrix(matrix);
+                        p.setShader(image);
+                        c.drawPaint(p);
+                        if (panel)
+                            c.drawColor(panelScrim);
+                    }
+                    Bitmap done = frost ? bg : Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                    if (serial != request || gen != screen.generation)
+                        return;
+                    float backing = navigation && style[0] != GlassOptions.LAUNCHER ? 15 * k : 0;
+                    if (!frost && !Home.lens(bg, done, pad, k * radius, depth, density, style, backing))
+                        return;
+                    // The navigation lens already diffuses the backdrop in
+                    // native code. Preserve its refraction and specular edge.
+                    if (source != null && !navigation && style[0] != GlassOptions.LAUNCHER)
+                        Home.blurPanel(done);
+                    if (serial != request || gen != screen.generation)
+                        return;
+                    done.prepareToDraw();
+                    posted = h.ui.post(() -> {
+                        if (h.ptr == 0 || serial != request || gen != screen.generation
+                            || !owner.isAttachedToWindow())
+                            return;
+                        if (source == null && wallpaper != backdrop(screen)) {
+                            sampledX = Integer.MIN_VALUE;
+                            schedule(0);
+                            return;
+                        }
+                        apply(done, pad, ww, hh, style[13]);
+                    });
+                } catch (OutOfMemoryError ignored) { /* Rounded tint remains usable. */
+                } finally {
+                    // A failed lens is not a cache hit. Allow the next layout
+                    // or reposition to retry, without looping under memory pressure.
+                    if (!posted && serial == request)
+                        h.ui.post(() -> {
+                            if (serial == request) sampledX = Integer.MIN_VALUE;
+                        });
+                    if (navigation) h.ui.post(this::finished);
+                }
+            });
+        } catch (RejectedExecutionException ignored) {
+            inFlight = false;
+            sampledX = Integer.MIN_VALUE;
+        }
+    }
+
+    private void apply(Bitmap done, int pad, int ww, int hh, int tint) {
+        int w = sw, height = sh;
+        BitmapShader shader =
+            new BitmapShader(done, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        shaderMatrix.setTranslate(-pad, -pad);
+        shaderMatrix.postScale((float) w / ww, (float) height / hh);
+        shader.setLocalMatrix(shaderMatrix);
+        paint.setShader(shader);
+        // The opened folder already contains the refracted scene. A second
+        // unfiltered copy below it would put a sharp ghost over the lens.
+        paint.setAlpha(source == null && rim == null && !blurContainer ? 200 : 255);
+        int alpha = Math.min(245, Color.alpha(fill) * tint / 45);
+        setColor((fill & 0xffffff) | (alpha << 24));
+        if (homeCell != null) {
+            h.surface.releasePages();
+            h.surface.invalidate();
+        } else
+            invalidateSelf();
+    }
+}
