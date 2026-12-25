@@ -41,6 +41,9 @@ final class PanelHost extends FrameLayout {
     boolean overlayVisible() {
         return panel != null;
     }
+    boolean cachedBackdrop() {
+        return backdrop.getLayerType() == LAYER_TYPE_SOFTWARE;
+    }
     private HomeSearch search;
     private int kind, pointer = -1, ime;
     private boolean captured, closing, blur, restoreStatus, searchShown;
@@ -90,7 +93,7 @@ final class PanelHost extends FrameLayout {
         area.set(0, 0, getWidth(), getHeight());
         Bitmap background = h.surface.wallpaper;
         if (background == null)
-            c.drawColor(0xff1c3460);
+            c.drawColor(h.fast() ? Surface.FAST_BG : 0xff1c3460);
         else
             c.drawBitmap(background, null, area, filter);
     }
@@ -105,7 +108,7 @@ final class PanelHost extends FrameLayout {
                 area.set(0, 0, getWidth(), getHeight());
                 c.drawBitmap(soft, null, area, dimmed);
             } else {
-                c.drawColor(0xbe000000);
+                c.drawColor(h.fast() ? Surface.FAST_BG : 0xbe000000);
             }
         }
     };
@@ -141,20 +144,30 @@ final class PanelHost extends FrameLayout {
     void cacheCanvas() {
         if (panel == null || isHardwareAccelerated()) return;
         int plan = h.powerBudget.layersForCanvas(getWidth(), getHeight(),
-            shelf == null ? 0 : shelf.span, shelf == null ? 0 : shelf.rowPitch());
+            shelf == null ? 0 : shelf.span, shelf == null ? 0 : shelf.rowPitch(), false);
         if (blur && (plan & PowerBudget.BACKDROP) != 0)
             backdrop.setLayerType(LAYER_TYPE_SOFTWARE, null);
         if (shelf != null) shelf.cacheRows(plan & 0xffff);
     }
-    void trimCanvas() {
-        if (backdrop.getLayerType() == LAYER_TYPE_SOFTWARE)
-            backdrop.setLayerType(LAYER_TYPE_NONE, null);
-        if (shelf != null) shelf.cacheRows(0);
+    void trimCanvas(boolean running) {
+        if (shelf != null) {
+            int limit = running && h.fast() && backdrop.isShown() && !isHardwareAccelerated()
+                ? h.powerBudget.layersForCanvas(getWidth(), getHeight(), shelf.span, shelf.rowPitch(), true)
+                : 0;
+            shelf.trimRows(limit);
+        }
+        if (!cachedBackdrop()) return;
+        // A running trim can arrive during the opening slide, before the
+        // shelf covers Home. Only keep an existing, visible layer.
+        if (running && shelf != null && backdrop.isShown() && !isHardwareAccelerated()
+                && h.powerBudget.layersForCanvas(getWidth(), getHeight(), 0, 0, true) != 0)
+            return;
+        backdrop.setLayerType(LAYER_TYPE_NONE, null);
     }
     @Override protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
         super.onSizeChanged(w, h, oldWidth, oldHeight);
         if (panel != null && !isHardwareAccelerated()) {
-            trimCanvas();
+            trimCanvas(false);
             cacheCanvas();
         }
     }
@@ -247,7 +260,7 @@ final class PanelHost extends FrameLayout {
         // The full-screen scrim follows the playhead. With a wallpaper
         // sample it covers Home by itself, so avoid fading the icons twice.
         backdrop.setAlpha(value);
-        boolean sampled = blur && (h.aero() ? h.surface.wallpaper : h.surface.softened) != null;
+        boolean sampled = h.fast() || (blur && (h.aero() ? h.surface.wallpaper : h.surface.softened) != null);
         boolean covered = sampled && value == 1;
         h.slots.setAlpha(sampled && !covered ? 1 : frame.get(HOME_ALPHA));
         if (shelf != null) {
@@ -374,7 +387,7 @@ final class PanelHost extends FrameLayout {
                 zero.reset();
                 zero = null;
             }
-            trimCanvas();
+            trimCanvas(false);
             removeView(panel);
             removeView(backdrop);
             panel = null;

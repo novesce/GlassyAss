@@ -41,7 +41,8 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private final ArrayList<View> cards = new ArrayList<>();
     private final Rect rect = new Rect();
     private IntBuffer positions;
-    private int minDy, maxDy, cachedDx, cachedWidth, cachedHeight;
+    private int minDy, maxDy, cachedWidth, cachedHeight;
+    private long minDx, maxDx, cachedX;
     private long retained;
     private final boolean launcher, blurred, legacy;
     private final int opacity;
@@ -89,6 +90,10 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     // The mesh and coating stay in place even at rest. Swapping each card
     // to an asynchronous bitmap after a fling changed its tone independently.
     void add(View card, int color) {
+        if (home.fast()) {
+            card.setBackground(home.rounded(Surface.FAST_CARD, 14));
+            return;
+        }
         GradientDrawable pane = launcher ? new GradientDrawable() {
             private final LauncherRim rim = new LauncherRim();
             private final RectF face = new RectF();
@@ -118,10 +123,14 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         if (positions == null || positions.capacity() != words)
             positions = ByteBuffer.allocateDirect(words * Integer.BYTES)
                 .order(ByteOrder.nativeOrder()).asIntBuffer();
+        minDx = Long.MIN_VALUE;
+        maxDx = Long.MAX_VALUE;
         for (int i = 0; i < cards.size(); i++) {
             View card = cards.get(i);
             card.getDrawingRect(rect);
             offsetDescendantRectToMyCoords(card, rect);
+            minDx = Math.max(minDx, 1L - side - rect.left);
+            maxDx = Math.min(maxDx, -1L - rect.left);
             positions.put(2 * i, rect.left);
             positions.put(2 * i + 1, rect.top);
         }
@@ -224,8 +233,11 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         boolean flat = legacy || (Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated());
         // C bounds the offsets that reuse these exact arrays. The shader
         // matrix above still tracks every subpixel, even on a cache hit.
+        // Horizontal motion only culls whole cards in cards.c. Collapse
+        // offsets into one cache key while every column still intersects.
+        long key = dx >= minDx && dx <= maxDx + w ? Long.MIN_VALUE : dx;
         boolean reuse = retained != 0 && flat == ((retained >>> 16) == 0)
-            && dx == cachedDx && w == cachedWidth
+            && key == cachedX && w == cachedWidth
             && h == cachedHeight && dy >= minDy && dy <= maxDy;
         int first = 0;
         do {
@@ -236,7 +248,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
                 // Later batches overwrite the arrays. Never keep their tail.
                 retained = 0;
                 if (first == 0 && result != 0 && result >>> 32 == 0) {
-                    cachedDx = dx;
+                    cachedX = key;
                     cachedWidth = w;
                     cachedHeight = h;
                     minDy = positions.get(positions.capacity() - 2);

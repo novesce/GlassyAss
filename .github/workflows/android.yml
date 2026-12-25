@@ -54,7 +54,7 @@ jobs:
           "$manager" --sdk_root="$ANDROID_HOME" --install \
             "platforms;$PLATFORM" "build-tools;$BUILD_TOOLS" "ndk;$NDK" </dev/null
           test -s "$ANDROID_HOME/platforms/$PLATFORM/android.jar"
-          for tool in aapt2 d8 apksigner zipalign; do
+          for tool in aapt aapt2 d8 apksigner zipalign; do
             test -x "$ANDROID_HOME/build-tools/$BUILD_TOOLS/$tool"
           done
           sysroot="$ANDROID_HOME/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
@@ -125,12 +125,20 @@ jobs:
                     java -ea -cp "$cp_widget" org.glassyass.launcher.WidgetEditorTest || status=1
                 fi
                 (( status == 0 )) || exit 1
+                if [[ -f legacy/build.sh ]]; then
+                  bash legacy/build.sh
+                  install -m 0644 build/GlassyAss-Legacy-unsigned.apk /export/GlassyAss-Legacy.apk
+                fi
                 install -m 0644 build/GlassyAss.apk /export/GlassyAss.apk
               ' && [[ -f "$out/GlassyAss.apk" && -s "$out/GlassyAss.apk" && ! -L "$out/GlassyAss.apk" ]]; then
               dest="$RUNNER_TEMP/public-apks/$sha"
               mkdir -p "$dest"
               install -m 0644 "$out/GlassyAss.apk" "$dest/GlassyAss.apk"
               (cd "$dest" && sha256sum GlassyAss.apk > GlassyAss.apk.sha256)
+              if [[ -s "$out/GlassyAss-Legacy.apk" && ! -L "$out/GlassyAss-Legacy.apk" ]]; then
+                install -m 0644 "$out/GlassyAss-Legacy.apk" "$dest/GlassyAss-Legacy.apk"
+                (cd "$dest" && sha256sum GlassyAss-Legacy.apk > GlassyAss-Legacy.apk.sha256)
+              fi
               echo "produced=true" >> "$GITHUB_OUTPUT"
             else
               echo "::error::Android checks failed for $sha"
@@ -140,7 +148,7 @@ jobs:
           done
           exit "$failed"
 
-      - name: Upload standard APK and checksum only
+      - name: Upload public APKs and checksums only
         if: ${{ !cancelled() && steps.compile.outputs.produced == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -150,6 +158,8 @@ jobs:
           path: |
             ${{ runner.temp }}/public-apks/*/GlassyAss.apk
             ${{ runner.temp }}/public-apks/*/GlassyAss.apk.sha256
+            ${{ runner.temp }}/public-apks/*/GlassyAss-Legacy.apk
+            ${{ runner.temp }}/public-apks/*/GlassyAss-Legacy.apk.sha256
 
   sign:
     name: Sign main APKs
@@ -235,6 +245,21 @@ jobs:
                 --arg sha256 "$(cut -d' ' -f1 GlassyAss.apk.sha256)" --argjson size "$(stat -c%s GlassyAss.apk)" \
                 '{commit:$commit, versionCode:$versionCode, sha256:$sha256, size:$size}' > update.json
             )
+            # Legacy is a distinct package. Keep it out of the main updater.
+            legacy=GlassyAss-Legacy.apk
+            if [[ -f "$dir/$legacy" ]]; then
+              (cd "$dir" && sha256sum "$legacy" | cmp - "$legacy.sha256")
+              badge=$("$tools/aapt2" dump badging "$dir/$legacy")
+              [[ "$badge" == "package: name='org.glassyass.launcher.legacy' versionCode='$version' "* ]]
+              grep -Exq "(minSdkVersion|sdkVersion):'1'" <<< "$badge"
+              "$tools/apksigner" sign --ks "$keys/key.p12" --ks-key-alias glassyass \
+                --ks-pass file:"$keys/pass" --v4-signing-enabled false --v1-signing-enabled true \
+                --out "$dest/$legacy" "$dir/$legacy"
+              "$tools/zipalign" -c -P 16 4 "$dest/$legacy"
+              "$tools/apksigner" verify --min-sdk-version 1 --print-certs-pem "$dest/$legacy" > "$keys/legacy.pem"
+              [[ $(openssl x509 -in "$keys/legacy.pem" -outform DER | sha256sum | cut -d' ' -f1) == "$pin" ]]
+              (cd "$dest" && sha256sum "$legacy" > "$legacy.sha256")
+            fi
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -290,6 +315,10 @@ jobs:
               [[ $(jq -r .commit "$dir/update.json") == "$sha" ]]
               [[ $(jq -r .sha256 "$dir/update.json") == "$(cut -d' ' -f1 "$dir/GlassyAss.apk.sha256")" ]]
               files+=("$dir/update.json")
+              if [[ -f "$dir/GlassyAss-Legacy.apk" ]]; then
+                (cd "$dir" && sha256sum GlassyAss-Legacy.apk | cmp - GlassyAss-Legacy.apk.sha256)
+                files+=("$dir/GlassyAss-Legacy.apk" "$dir/GlassyAss-Legacy.apk.sha256")
+              fi
               title="GlassyAss 1.0 Beta · build $version"
               note="Signed for in-place updates from earlier official beta builds. See Settings → Launcher updates. Local builds and pre-beta test APKs use different keys. Uninstalling them erases launcher data."
               if [[ "$sha" == "$GITHUB_SHA" && "$sha" == "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" ]]; then
@@ -307,7 +336,7 @@ jobs:
             fi
             url="$GITHUB_SERVER_URL/$GH_REPO"
             gh release create "$tag" --target "$sha" --latest="$latest" "${flags[@]}" \
-              --title "$title" --notes "$note [Source]($url/commit/$sha) · [Azure Linux build]($url/actions/runs/$GITHUB_RUN_ID)." \
+              --title "$title" --notes "$note GlassyAss.apk is the main launcher. Legacy is a separate minimal Home for older Android devices. [Source]($url/commit/$sha) · [Azure Linux build]($url/actions/runs/$GITHUB_RUN_ID)." \
               "${files[@]}"
             echo "[Download ${sha:0:12}]($url/releases/download/$tag/GlassyAss.apk)" >> "$GITHUB_STEP_SUMMARY"
           done

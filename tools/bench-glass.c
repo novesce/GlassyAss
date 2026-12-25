@@ -71,6 +71,8 @@ int main(void) {
     measure(512, 384, BENCH_LENS);
     measure(747, 1619, BENCH_WIDGETS);
     measure(720, 1280, BENCH_DOCK);
+    measure(240, 427, BENCH_NIGHT);
+    measure(241, 427, BENCH_NIGHT);
     measure(720, 1280, BENCH_NIGHT);
     return 0;
 }

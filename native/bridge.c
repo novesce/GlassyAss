@@ -24,20 +24,27 @@ JNIEXPORT jint JNICALL POWER(detect)(JNIEnv *env, jclass cls, jboolean low, jint
     struct sysinfo ram;
     uint64_t bytes = sysinfo(&ram) == 0 ? (uint64_t)ram.totalram * ram.mem_unit : 0;
     int mode = automatic_mode(low, bytes, sysconf(_SC_NPROCESSORS_CONF), heap, api);
-    return mode | ((bytes && bytes <= (UINT64_C(1) << 30)) || (heap > 0 && heap <= 64) ? 4 : 0);
+    return mode | (mode == FAST || (heap > 0 && heap <= 64) ? 8 : 0);
 }
 
 JNIEXPORT jint JNICALL POWER(shift)(JNIEnv *env, jclass cls, jint w, jint h, jboolean tiny) {
     return wallpaper_shift(w, h, tiny);
 }
 
-// One plan per panel, never query the kernel from a scroll callback.
+// Only on panel setup or a trim request, never in the scroll loop.
 JNIEXPORT jint JNICALL POWER(canvasPlan)(JNIEnv *env, jclass cls, jlong heap, jlong available,
-                                         jint width, jint height, jint span, jint pitch) {
+                                         jint width, jint height, jint span, jint pitch,
+                                         jboolean trimming, jboolean solid) {
     struct sysinfo ram;
     if (heap <= 0 || available <= 0 || sysinfo(&ram) != 0) return 0;
-    return software_layers((uint64_t)ram.totalram * ram.mem_unit, heap, available,
-        sysconf(_SC_PAGESIZE), width, height, span, pitch);
+    uint64_t total = (uint64_t)ram.totalram * ram.mem_unit;
+    uint64_t free_ram = (uint64_t)ram.freeram * ram.mem_unit;
+    long page = sysconf(_SC_PAGESIZE);
+    if (solid)
+        return solid_layers(total, free_ram, heap, available, page, width, height, span, pitch);
+    if (trimming)
+        return retained_canvas(total, free_ram, heap, available, page, width, height);
+    return software_layers(total, heap, available, page, width, height, span, pitch);
 }
 
 // The offscreen icon tail has no display deadline. Batch scheduling yields
@@ -271,7 +278,8 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
     struct dial_view view = {.width = w, .height = h, .glass_width = gw, .glass_height = gh,
         .density = density, .baseline = baseline, .folder_unit = unit, .search_width = search_width,
         .search_baseline = search_baseline, .roundness = roundness, .seed = seed, .elapsed = elapsed,
-        .retained = retained && meta->slot < 0, .launcher = launcher};
+        .retained = retained && meta->slot < 0, .launcher = launcher,
+        .folders = STATE->folders, .item_count = STATE->count};
     if (!dial_frame(&view, frames, count, (*env)->GetDirectBufferAddress(env, rows)))
         return 0;
     meta->flags = wait_ms(STATE, now);
@@ -281,18 +289,10 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
 }
 JNIEXPORT jint JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject glass, jfloat d,
                                      jintArray layout, jint palette, jintArray options) {
-    jint v[PROFILE_WORDS];
-    struct grid g;
-    if (!profile(env, layout, d, &g, v))
-        return -1;
-    if (!options || (*env)->GetArrayLength(env, options) != 19)
-        return -1;
-    jint settings[19];
-    (*env)->GetIntArrayRegion(env, options, 0, 19, settings);
     AndroidBitmapInfo a, b;
     if (!glass) {
         // Lightweight profiles only need the flattened wallpaper. Avoid a
-        // second bitmap, tile scheduler and full-screen glass pass.
+        // second bitmap, grid construction and copying glass settings.
         if (AndroidBitmap_getInfo(env, base, &a) || a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
             !a.width || !a.height || a.width > 8192 || a.height > 8192 || a.stride != a.width * 4)
             return -1;
@@ -304,6 +304,11 @@ JNIEXPORT jint JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject g
         }
         return 0;
     }
+    jint v[PROFILE_WORDS], settings[19];
+    struct grid g;
+    if (!profile(env, layout, d, &g, v) || !options || (*env)->GetArrayLength(env, options) != 19)
+        return -1;
+    (*env)->GetIntArrayRegion(env, options, 0, 19, settings);
     if (AndroidBitmap_getInfo(env, base, &a) || AndroidBitmap_getInfo(env, glass, &b) ||
         a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || a.format != b.format || a.width != b.width ||
         a.height != b.height || a.stride != a.width * 4 || a.stride != b.stride)

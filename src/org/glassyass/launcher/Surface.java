@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 // One Android rendering surface. C owns geometry, hit testing, motion and optics.
 final class Surface extends View {
+    static final int FAST_BG = 0xff121820, FAST_CARD = 0xff293341;
     final Home host;
     final float d;
     int top, bottom, left, right, dockCount = 4, gridColumns = 4;
@@ -327,7 +328,7 @@ final class Surface extends View {
     private Bitmap monthImage;
     private Canvas monthCanvas;
     void prepareMonth() {
-        int size = host.lite() && host.powerBudget.tiny ? 256 : 512;
+        int size = host.fast() || (host.lite() && host.powerBudget.tiny) ? 256 : 512;
         if (monthImage != null && monthImage.getWidth() == size) return;
         monthImage = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         monthCanvas = new Canvas(monthImage);
@@ -499,6 +500,22 @@ final class Surface extends View {
             }
         }
         invalidate();
+        if (host.fast()) {
+            // Complete geometry and hit testing, but never enqueue an image
+            // decode, wallpaper bake, blur pyramid or icon rim in Fast mode.
+            ++generation;
+            baking = false;
+            readyGlass.set(null);
+            warmScene = null;
+            wallpaper = glass = libraryBackdrop = iconRim = softened = controlBlur = null;
+            frostPaint.setShader(null);
+            wallpaperType = -2;
+            libraryAlpha = 0;
+            material = style;
+            host.panels.backgroundChanged();
+            if (host.glass.preview != null) host.glass.preview.invalidate();
+            return;
+        }
         if (!refresh && (wallpaper != null || baking))
             return;
         baking = true;
@@ -916,6 +933,11 @@ final class Surface extends View {
         float r = plan.get(at);
         boolean small = plan.get(at + SMALL) != 0;
         bounds.set(x, y, x + w, y + h);
+        if (host.fast()) {
+            paint.setColor(FAST_CARD);
+            c.drawRoundRect(bounds, r, r, paint);
+            return;
+        }
         if (host.aero()) {
             int i = small ? 1 : 0;
             android.graphics.drawable.GradientDrawable pane = aeroPanes[i];
@@ -1336,7 +1358,7 @@ final class Surface extends View {
         // created. Consume their snapshots before issuing any scene commands.
         if (host.apps.isEmpty() && !host.panels.overlayVisible())
             host.presentCatalog();
-        if (wallpaper == null)
+        if (wallpaper == null && !host.fast())
             presentGlass();
         if (host.traceLoad && !hasDrawnHome && !host.items.isEmpty()) {
             hasDrawnHome = true;
@@ -1351,7 +1373,7 @@ final class Surface extends View {
                 paint.setColor(Color.WHITE);
                 c.drawBitmap(wallpaper, null, bounds, paint);
             } else
-                c.drawColor(0xff1c3460);
+                c.drawColor(host.fast() ? FAST_BG : 0xff1c3460);
         }
         second = host.lite() ? 0 : (int) (System.currentTimeMillis() / 1000 % 60);
         boolean clockVisible = false;

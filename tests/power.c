@@ -6,8 +6,12 @@ int main(void) {
     const uint64_t mb = UINT64_C(1) << 20;
     assert(automatic_mode(false, 0, -1, 0, 26) == FULL);
     assert(automatic_mode(false, 2048*mb, 8, 256, 35) == AERO);
-    assert(automatic_mode(true, 512*mb, 1, 32, 26) == AERO);
-    assert(automatic_mode(false, 0, 1, 16, 26) == AERO);
+    assert(automatic_mode(false, 1024*mb+1, 4, 256, 26) == AERO);
+    assert(automatic_mode(false, 1024*mb, 4, 256, 26) == FAST);
+    assert(automatic_mode(true, 512*mb, 1, 32, 26) == FAST);
+    assert(automatic_mode(true, 64*mb, 1, 16, 26) == FAST);
+    assert(automatic_mode(false, 0, 1, 16, 26) == FAST);
+    assert(automatic_mode(false, 0, 1, 48, 26) == AERO);
     assert(automatic_mode(true, 3072*mb, 4, 256, 35) == FROST);
     assert(automatic_mode(false, 3072*mb, 8, 256, 26) == FROST);
     assert(automatic_mode(false, 3072*mb, 8, 256, 29) == FULL);
@@ -18,6 +22,10 @@ int main(void) {
     assert(wallpaper_shift(240, 320, true) == 0);
     assert(wallpaper_shift(INT32_MAX, INT32_MAX, true) == 23);
     const uint64_t ram = 740*mb;
+    assert(solid_layers(ram,256*mb,192*mb,128*mb,4096,480,854,420,256) == 4);
+    assert(solid_layers(ram,16*mb,192*mb,128*mb,4096,480,854,420,256) == 0);
+    assert(solid_layers(ram,256*mb,192*mb,128*mb,4095,480,854,420,256) == 0);
+    assert(solid_layers(64*mb,32*mb,16*mb,8*mb,4096,240,320,180,136) == 0);
     assert(software_layers(ram, 192*mb, 128*mb, 4096, 480,854,420,256) == CACHE_BACKDROP+5);
     assert(software_layers(ram, 192*mb, 128*mb, 16384, 480,854,420,256) == CACHE_BACKDROP+5);
     assert(software_layers(ram, 192*mb, mb, 4096, 480,854,420,256) == 0);
@@ -26,6 +34,18 @@ int main(void) {
     assert(software_layers(ram, 192*mb, 128*mb, -1, 480,854,420,256) == 0);
     assert(software_layers(UINT64_MAX, UINT64_MAX, UINT64_MAX, 4096,
         INT32_MAX, INT32_MAX, INT32_MAX, INT32_MAX) == 0);
+    // Running trim: keep only the visible wallpaper when both the heap
+    // and Linux have headroom. Count even a partially occupied last page.
+    for (long page = 4096; page <= 65536; page *= 4) {
+        uint64_t bytes = (480 * 854 * 4 + page - 1) / page * page;
+        assert(retained_canvas(ram, bytes*64, 192*mb, 128*mb, page, 480,854) == CACHE_BACKDROP);
+        assert(retained_canvas(ram, bytes*64-1, 192*mb, 128*mb, page, 480,854) == 0);
+        assert(retained_canvas(ram, 256*mb, 192*mb, bytes*16-1, page, 480,854) == 0);
+    }
+    assert(retained_canvas(ram, 256*mb, 64*mb, 48*mb, 4096, 480,854) == 0);
+    assert(retained_canvas(512*mb, 256*mb, 192*mb, 128*mb, 4096, 480,854) == 0);
+    assert(retained_canvas(4096*mb, 512*mb, 256*mb, 128*mb, 4096, 720,1280) == 0);
+    assert(retained_canvas(ram, 256*mb, 192*mb, 128*mb, 0, 480,854) == 0);
     assert(canvas_first(20, 256, 4, 0, 854, 9) == 0);
     assert(canvas_first(20, 256, 4, 851, 1705, 0) == 3);
     assert(canvas_first(20, 256, 4, 3900, 4754, 16) == 15);

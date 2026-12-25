@@ -77,9 +77,13 @@ static void app_plan(const struct dial_view *v, const struct command *c, float x
     p->app.x = x;
     p->app.y = y;
     p->app.size = w;
-    p->app.radius = w * .25f;
     p->caption_x = x + w * .5f;
     p->caption_y = y + w + v->baseline;
+    // The ordinary icon path consumes no miniature geometry. If the
+    // optional folder map is missing, always prepare the complete row.
+    if (v->folders && c->slot >= 0 && c->slot < v->item_count && !v->folders[(int)c->slot])
+        return;
+    p->app.radius = w * .25f;
     float unit = v->folder_unit * w;
     float tile = (w - .20f * unit) / 3;
     float cell = tile + unit * .025f;
@@ -128,14 +132,17 @@ static void pane_plan(const struct dial_view *v, const struct command *c, struct
     p->pane.border = fmaxf(1, pixel(d));
     p->pane.inner = fmaxf(0, p->pane.radius - p->pane.border * .5f);
     p->pane.small = h < 35 * d;
-    float inset = v->launcher ? 0 : fminf(PANE_INSET_DP * d, fminf(y, v->height - y - h));
-    float sx = (float)v->glass_width / v->width, sy = (float)v->glass_height / v->height;
-    p->pane.target[0] = x - inset;
-    p->pane.target[1] = y - inset;
-    p->pane.target[2] = x + w + inset;
-    p->pane.target[3] = y + h + inset;
-    for (int i = 0; i < 4; ++i)
-        p->pane.crop[i] = pixel(p->pane.target[i] * (i % 2 ? sy : sx));
+    // Aero and Frost draw directly into the pane bounds.
+    if (v->glass_width > 0 && v->glass_height > 0) {
+        float inset = v->launcher ? 0 : fminf(PANE_INSET_DP * d, fminf(y, v->height - y - h));
+        float sx = (float)v->glass_width / v->width, sy = (float)v->glass_height / v->height;
+        p->pane.target[0] = x - inset;
+        p->pane.target[1] = y - inset;
+        p->pane.target[2] = x + w + inset;
+        p->pane.target[3] = y + h + inset;
+        for (int i = 0; i < 4; ++i)
+            p->pane.crop[i] = pixel(p->pane.target[i] * (i % 2 ? sy : sx));
+    }
     if (c->kind == SEARCH) {
         float icon = pixel(10 * d), gap = pixel(2 * d);
         float left = x + (w - v->search_width) * .5f;

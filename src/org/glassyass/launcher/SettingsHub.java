@@ -1294,7 +1294,7 @@ final class SettingsHub {
         option("Resume Animation", "unlock_animation", h.prefs.getBoolean("unlock_animation", false));
         option("Open/Close Apps Animation", "remote_animation", h.prefs.getBoolean("remote_animation", true));
         section("Motion");
-        if (h.lite()) note("Frost and Aero reduce motion. Your settings apply again in Full mode.");
+        if (h.lite()) note("Frost, Aero and Fast reduce motion. Your settings apply again in Full mode.");
         else option("Reduce motion", "reduced", h.prefs.getBoolean("reduced", false));
         item("Page Transition", null, () -> transitions(Page.ANIMATION_TRANSITION));
     }

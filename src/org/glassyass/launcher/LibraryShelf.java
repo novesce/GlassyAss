@@ -152,6 +152,7 @@ final class LibraryShelf extends ScrollView {
         boolean hidden = apps.isEmpty(); // Only the concealed-app card has no members.
         if (n % cols == 0) {
             row = new LinearLayout(h);
+            if (h.fast()) row.setBackgroundColor(Surface.FAST_BG);
             stack.addView(row, -1, -2);
         }
         LinearLayout unit = h.column();
@@ -457,6 +458,7 @@ final class LibraryShelf extends ScrollView {
 
             @Override
             protected void onDraw(Canvas canvas) {
+                if (h.fast()) return;
                 Bitmap source = blurHeader ? h.surface.softened : null;
                 if (source != null && source.isRecycled())
                     source = null;
@@ -562,11 +564,15 @@ final class LibraryShelf extends ScrollView {
         field.setShowSoftInputOnFocus(false);
         field.setMinHeight(0);
         field.setPaddingRelative(h.dp(38), 0, h.dp(12), 0);
-        int color = night ? 0x80434343 : 0x66ffffff;
-        GradientDrawable glass = GlassPane.abovePanel(h, field,
-            h.glass.launcher() ? LauncherRim.wallpaper(h) : color, h.dp(24), .3f, 0x66000000);
-        glass.setStroke(Math.max(1, h.dp(.5f)), 0x5bffffff);
-        field.setBackground(glass);
+        if (h.fast()) {
+            field.setBackground(h.rounded(Surface.FAST_CARD, 16));
+        } else {
+            int color = night ? 0x80434343 : 0x66ffffff;
+            GradientDrawable glass = GlassPane.abovePanel(h, field,
+                h.glass.launcher() ? LauncherRim.wallpaper(h) : color, h.dp(24), .3f, 0x66000000);
+            glass.setStroke(Math.max(1, h.dp(.5f)), 0x5bffffff);
+            field.setBackground(glass);
+        }
         bar.addView(field, new FrameLayout.LayoutParams(span, -1, Gravity.START));
         hint = label(h, "App Library", 18);
         hint.setIncludeFontPadding(false);
@@ -921,6 +927,11 @@ final class LibraryShelf extends ScrollView {
     private int rowBudget, firstRow, endRow, pitchPx, minScroll, maxScroll;
     int rowPitch() { return side + h.dp(37); }
 
+    void trimRows(int limit) {
+        // Never populate a new band under memory pressure.
+        if (rowBudget > limit) cacheRows(0);
+    }
+
     void cacheRows(int limit) {
         if (rowBudget == limit) return;
         rowBudget = Math.min(limit, stack.getChildCount());
@@ -1025,7 +1036,9 @@ final class LibraryShelf extends ScrollView {
         // A partial software damage rectangle can force Android to lock
         // both window buffers and copy the previous frame. This list covers
         // almost the whole window, so redraw the narrow fixed margins too.
-        if (h.powerBudget.direct && !h.lite() && getHeight() >= h.panels.getHeight() * 3 / 4)
+        // In Aero only do this while the wallpaper is a single cached blit.
+        if (h.powerBudget.direct && (!h.lite() || h.fast() || (h.aero() && h.panels.cachedBackdrop()))
+                && getHeight() >= h.panels.getHeight() * 3 / 4)
             h.panels.invalidate();
         if (rowBudget > 0 && (y < minScroll || y > maxScroll)) updateRows(y);
         // A fling can move ScrollView during draw, after the tree's pre-draw.

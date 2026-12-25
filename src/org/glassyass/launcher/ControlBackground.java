@@ -40,6 +40,7 @@ final class ControlBackground {
         photo = h.prefs.getBoolean("cc_photo",false);
         image = h.prefs.getBoolean("cc_image",true);
         blur = blurred(h) && !(photo && h.lite());
+        if (h.fast()) return;
         if (!photo || !image || sharp != null || loading || h.optics.isShutdown()) return;
         int version = ++generation;
         loading = true;
@@ -82,6 +83,10 @@ final class ControlBackground {
     }
 
     static void paint(Home h, Canvas c, int w, int ht) {
+        if (h.fast()) {
+            c.drawColor(Surface.FAST_BG);
+            return;
+        }
         ControlBackground cache = h.controlBackground;
         Bitmap source = cache.image && cache.photo ? (cache.blur ? cache.soft : cache.sharp) : null;
         if (source == null) source = cache.blur ? h.surface.controlBlur : h.surface.wallpaper;

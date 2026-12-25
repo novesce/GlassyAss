@@ -130,6 +130,7 @@ public final class Home extends Activity {
     boolean lite() { return powerBudget.mode != PowerBudget.FULL; }
     boolean frost() { return powerBudget.mode == PowerBudget.FROST; }
     boolean aero() { return powerBudget.mode == PowerBudget.AERO; }
+    boolean fast() { return powerBudget.mode == PowerBudget.FAST; }
     boolean blur() { return !lite() && prefs.getBoolean("blur", true); }
     void refreshMotion() {
         reduced = lite() || prefs.getBoolean("reduced", false)
@@ -360,7 +361,7 @@ public final class Home extends Activity {
         unregisterReceiver(clock);
         powerBudget.stop();
         slots.stop();
-        releaseWorkingSet();
+        releaseWorkingSet(false);
         super.onStop();
         if (!isFinishing() && !isChangingConfigurations() && (popup == null || popup != controlSetup))
             edgeWindow.show();
@@ -369,11 +370,11 @@ public final class Home extends Activity {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (surface != null)
-            releaseWorkingSet();
+            releaseWorkingSet(active && level < ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     }
-    private void releaseWorkingSet() {
+    private void releaseWorkingSet(boolean running) {
         if (popup == null) controlBackground.trim();
-        if (panels != null) panels.trimCanvas();
+        if (panels != null) panels.trimCanvas(running);
         surface.releasePages();
         LauncherRim.trim();
         if (!optics.isShutdown())
@@ -398,7 +399,7 @@ public final class Home extends Activity {
         surface.syncTime();
         // Insets, size, settings and inventory changes own relayout. A
         // normal return from an app must preserve already rendered folders.
-        if (oldMotion != reduced || surface.wallpaper == null)
+        if (oldMotion != reduced || (!fast() && surface.wallpaper == null))
             surface.layoutScene(false);
     }
     @Override
@@ -568,7 +569,8 @@ public final class Home extends Activity {
             int budget = Math.min(32 * 1024 * 1024, (int) (Runtime.getRuntime().maxMemory() / 9));
             int edge =
                 Math.min(dp(76), Math.max(48, (int) Math.sqrt(budget / 4f / Math.max(1, visible.size()))));
-            if (lite() && powerBudget.tiny) edge = Math.min(80, edge);
+            if (fast()) edge = Math.min(64, edge);
+            else if (lite() && powerBudget.tiny) edge = Math.min(80, edge);
             try (IconCache cache = new IconCache(this, edge, usePack, version)) {
                 collect(version, usePack, scanning, pm, visible, roles, edge, cache);
             } finally {

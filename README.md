@@ -8,12 +8,26 @@ GlassyAss was inspired by **Super Launcher OS** and its approach to bringing
 an iOS-like experience to Android. Our goal is to explore that experience
 through open-source software, native C23 engineering, and efficient rendering.
 
-GlassyAss supports Android 8 or newer on ARMv7, ARM64 and x86-64. The package
+The main **GlassyAss.apk** supports Android 8 or newer on ARMv7, ARM64 and x86-64. The package
 is `org.glassyass.launcher`. Open it as an app to try it. To make it Home, open
 the launcher settings tile and choose **Select Default Launcher**. Select
 **GlassyAss** and confirm in Android. If the device opens its own chooser,
 use **Settings → Apps → Default apps → Home app**. Press Home from another
 app to check the selection. Choose your previous Home app there to switch back.
+
+**GlassyAss-Legacy.apk** is a separate, minimal Home for older phones,
+including Android 1.0. It has app search, a scrolling grid and four quick
+pins. Hold an app to pin it and hold a pin to remove it. The C23 glass
+renderer bakes the stationary pin strip at build time. The device only
+draws an opaque image. The app loads icons in the background and bounds
+its cache by heap size. Android 1.0 and 1.1 use the Java layout fallback.
+Later versions can use the freestanding native layout library.
+
+Legacy has its own app ID, preferences and manual release downloads.
+The main launcher's widgets, live effects, Mini Apps and updater stay in
+the main APK. To build the unsigned Legacy APK run `bash legacy/build.sh`
+with the same toolchain and classic `aapt` from Build Tools 35.0.1. Set
+`LEGACY_ANDROID_JAR` to an Android 1.0 SDK jar to check the API surface.
 
 ## Using the launcher
 
@@ -101,11 +115,15 @@ app to check the selection. Choose your previous Home app there to switch back.
   Restoring the layout replaces the manual order after confirmation. The
   launcher settings tile and Android's Settings app are separate.
 - **Themes → Rendering** (also in **Settings → Liquid Ass**) lets you choose
-  **Auto**, **Full**, **Frost** or **Aero**. Auto uses Frutiger Aero for up to
+  **Auto**, **Full**, **Frost**, **Aero** or **Fast**. Auto selects Fast at
+  1 GiB or less of reported RAM, or when RAM is unknown and the heap
+  class is at most 32 MiB. Otherwise Auto uses Frutiger Aero for up to
   2 GiB of RAM reported by Linux or an Android heap class up to 64 MiB.
   Other low-RAM devices, phones with one or two configured CPUs and Android
   8–9 devices with up to 3 GiB use classic Frost. All other devices default
   to Full. You can override Auto at any time.
+- Fast uses opaque surfaces and up to 64-pixel icon images. It skips
+  wallpaper loading, optics and blur. Your wallpaper stays saved.
 - Frost shares one downsampled wallpaper blur. Aero uses a blue-green gloss
   without blur. Both skip live refraction, app icon rims, second-hand updates
   and extra transition effects. They cap the wallpaper texture at 393,216
@@ -314,11 +332,22 @@ size. The budget is at most 4 MiB, 1/192 of RAM, 1/24 of the app heap limit
 and 1/8 of current heap headroom. The foreground icons move independently
 of the glass. C23 computes the range of scroll positions where the same
 rows give the most coverage. Within that range Android can skip another
-native call. When full glass covers most of a software window, scrolling
-redraws the margins too so Android can skip copying the previous buffer.
-Android redraws a cached row when its contents change. Home releases
-these layers on memory pressure, panel dismissal or stop. Uncached
-content still draws normally. The `direct canvas` startup field in
+native call. During a horizontal slide, Full reuses the mesh as long as
+every column still intersects the window and the vertical band is valid.
+The shader still tracks subpixel motion. When the library covers most
+of a software window, Full, Fast and Aero with a cached wallpaper
+redraw the margins too. This lets
+Android skip locking and copying the previous buffer.
+Android redraws a cached row when its contents change. A foreground
+memory warning drops the row layers in wallpaper modes. Fast spends
+only the compact budget on rows and never caches a solid backdrop.
+During an App Library slide or
+scroll, Home can keep the visible wallpaper layer if it fits within
+half the usual budget and 1/64 of the free RAM reported by Linux
+`sysinfo`. This avoids rescaling and tinting every pixel on each frame.
+The trim handler never allocates a replacement. Hiding the UI, closing
+the panel or stopping Home releases all these layers. Uncached content
+still draws normally. The `direct canvas` startup field in
 `GlassyLoad` reports the software driver decision.
 
 On the software App Library, a live clock tick can race the first drag.
@@ -395,6 +424,10 @@ position and texture coordinate across 10,240 frames at five scroll speeds.
 It also checks the Android 8–9 rectangle batches and compares 40,960
 software row placements with an exhaustive CUDA search. The search
 maximizes visible coverage, then minimizes row movement on reversals.
+CUDA checks 65,536 software cache plans for normal, trimmed and solid
+rendering using independent whole-page costs. The optional
+`tools/bench-legacy.cu` compares 64 pixel reuse patterns over raw
+Android 1.0 emulator frames. CUDA runs on the development machine.
 It also checks 1,065,220 drag takeovers, 16,641 pairs of clock and touch
 timestamps, and 697,125 combinations of swipe direction and distance.
 The GPU also reconstructs the compact glass textures for both C renderers
@@ -423,6 +456,7 @@ dependency. Desktop timings do not measure phone latency or battery life.
 ## Getting an APK
 
 Download the [latest standard APK](https://github.com/novesce/GlassyAss/releases/latest/download/GlassyAss.apk)
+or the [minimal Legacy APK](https://github.com/novesce/GlassyAss/releases/latest/download/GlassyAss-Legacy.apk)
 or find a specific build and SHA-256 checksum in [Releases](https://github.com/novesce/GlassyAss/releases).
 [Android on Azure Linux](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
 tests and builds each pushed commit in an offline container. Each passing

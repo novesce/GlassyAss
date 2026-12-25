@@ -124,7 +124,28 @@ static void vertical(int side, float radius, int height) {
     if (side >= 100 && height >= side) assert(reused > 3 * calls);
 }
 
+static void horizontal(int rtl) {
+    enum { SIDE = 96, WIDTH = 222, GAP = 8 };
+    int32_t positions[] = {rtl ? SIDE+GAP : 0, 0, rtl ? 0 : SIDE+GAP, 0};
+    struct card_mesh m = {.side = SIDE};
+    setup(&m, 2, 17);
+    struct card_draw first = cards_visible(&m, positions, 2, 0, 0, 0, WIDTH, SIDE);
+    struct card_mesh saved = m;
+    assert(first.count == 2);
+    for (int x = -WIDTH; x <= WIDTH; x++) {
+        struct card_draw b = cards_visible(&m, positions, 2, 0, x, 0, WIDTH, SIDE);
+        bool both = x >= 1-SIDE && x <= WIDTH-1-(SIDE+GAP);
+        assert((b.count == 2) == both);
+        if (!both) continue;
+        assert(first.floats == b.floats && first.indices == b.indices);
+        assert(!memcmp(m.part, saved.part, 2*sizeof(*m.part)));
+        assert(!memcmp(m.local, saved.local, 4*sizeof(*m.local)));
+    }
+}
+
 int main(void) {
+    horizontal(0);
+    horizontal(1);
     vertical(2, 1, 1);
     vertical(63, 31.5f, 29);
     vertical(292, 52.14f, 1096);

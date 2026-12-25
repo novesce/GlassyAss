@@ -5,9 +5,11 @@
 
 // Stable hardware inputs only. Free RAM, thermal throttling and temporary
 // cpuset restrictions must never switch the renderer during a gesture.
-enum render_mode { AUTOMATIC, FULL, FROST, AERO };
+enum render_mode { AUTOMATIC, FULL, FROST, AERO, FAST };
 static inline int automatic_mode(bool low_ram, uint64_t bytes, long cpus, int heap_mb, int api) {
     constexpr uint64_t gib = UINT64_C(1) << 30;
+    if (bytes ? bytes <= gib : heap_mb > 0 && heap_mb <= 32)
+        return FAST;
     if ((bytes && bytes <= 2 * gib) || (heap_mb > 0 && heap_mb <= 64))
         return AERO;
     if (low_ram || (cpus > 0 && cpus <= 2) ||
@@ -47,29 +49,62 @@ static inline struct work_budget work_budget(unsigned flags) {
 // Budget opaque background and transparent rows together, rounded up to
 // kernel pages. No cache is a valid plan on a memory-starved device.
 enum { CACHE_BACKDROP = 1 << 16 };
-static inline int software_layers(uint64_t ram, uint64_t heap, uint64_t available, long page,
-                                  int w, int h, int span, int pitch) {
+static inline uint64_t canvas_budget(uint64_t ram, uint64_t heap, uint64_t available) {
     constexpr uint64_t cap = 4 * 1024 * 1024;
-    if (page < 1 || page > 65536 || w <= 0 || h <= 0) return 0;
     uint64_t budget = heap / 24;
     if (budget > cap) budget = cap;
     if (budget > available / 8) budget = available / 8;
     if (budget > ram / 192) budget = ram / 192;
-    uint64_t pages = budget / page;
-    uint64_t backdrop = ((uint64_t)w * h * 4 + page - 1) / page;
+    return budget;
+}
+
+static inline int canvas_layers(uint64_t budget, long page, int w, int h, int span, int pitch,
+                                bool solid) {
+    if (page < 1 || page > 65536 || (page & (page - 1)) || w <= 0 || h <= 0) return 0;
+    // Linux page sizes are powers of two. Round in bytes to avoid wide
+    // division on ARMv7. The bounded budget fits in one 32-bit register.
+    uint64_t mask = (uint64_t)page - 1;
+    unsigned left = (unsigned)(budget & ~mask);
+    uint64_t backdrop = ((uint64_t)w * h * 4 + mask) & ~mask;
     int plan = 0;
-    if (backdrop <= pages) {
-        pages -= backdrop;
+    if (!solid && backdrop <= left) {
+        left -= (unsigned)backdrop;
         plan = CACHE_BACKDROP;
     }
-    if (span < 1 || pitch < 1 || !pages) return plan;
-    uint64_t per_row = ((uint64_t)span * pitch * 4 + page - 1) / page;
-    uint64_t rows = pages / per_row;
+    if (span < 1 || pitch < 1 || !left) return plan;
+    uint64_t per_row = ((uint64_t)span * pitch * 4 + mask) & ~mask;
+    if (per_row > left) return plan;
+    unsigned rows = left / (unsigned)per_row;
     // With fewer than one full viewport, continually evicting visible
     // rows costs more than drawing them directly.
     unsigned needed = 1u + ((unsigned)h - 1) / pitch;
     if (rows < needed || needed >= CACHE_BACKDROP - 1) return plan;
     return plan | (int)(needed + (rows > needed));
+}
+
+static inline int software_layers(uint64_t ram, uint64_t heap, uint64_t available, long page,
+                                  int w, int h, int span, int pitch) {
+    return canvas_layers(canvas_budget(ram, heap, available), page, w, h, span, pitch, false);
+}
+
+// A running trim can fire with plenty of free pages on low-RAM Android.
+// Keep at most half the budget, bounded by 1/64 of immediately free RAM.
+// Do not assume the kernel can reclaim file cache or swap.
+static inline uint64_t compact_budget(uint64_t ram, uint64_t free_ram, uint64_t heap, uint64_t available) {
+    uint64_t budget = canvas_budget(ram, heap, available) / 2;
+    return budget > free_ram / 64 ? free_ram / 64 : budget;
+}
+
+static inline int retained_canvas(uint64_t ram, uint64_t free_ram, uint64_t heap,
+                                  uint64_t available, long page, int w, int h) {
+    return canvas_layers(compact_budget(ram, free_ram, heap, available), page, w,h,0,0, false);
+}
+
+// A constant fill needs no texture. Spend the compact allowance on
+// opaque rows instead, even on devices with no room for a wallpaper.
+static inline int solid_layers(uint64_t ram, uint64_t free_ram, uint64_t heap, uint64_t available,
+                               long page, int w, int h, int span, int pitch) {
+    return canvas_layers(compact_budget(ram, free_ram, heap, available), page, w,h,span,pitch, true);
 }
 
 // Keep a contiguous band of prerendered rows. For a feasible viewport,

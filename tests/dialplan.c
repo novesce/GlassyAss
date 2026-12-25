@@ -155,6 +155,25 @@ static void pages(void) {
     assert(dial_frame(&v, scene, 6, p) && !p[5].visible);
 }
 
+static void simple_icons(void) {
+    const unsigned char folders[] = {0, 1};
+    struct dial_view v = view;
+    const struct command scene[] = {
+        {ICON, 0, 70, 80, 100, 100, .5f, 0},
+        {ICON, 1, 200, 80, 100, 100, 1, 0},
+        {ICON, 2, 330, 80, 100, 100, 1, 1},
+    };
+    struct dial_row full[3] = {0}, fast[3] = {0};
+    assert(dial_frame(&v, scene, 3, full));
+    v.folders = folders;
+    v.item_count = 2;
+    assert(dial_frame(&v, scene, 3, fast));
+    assert(fast[0].app.tile == 0 && full[0].app.tile > 0);
+    full[0].app.radius = full[0].app.tile = 0;
+    memset(full[0].app.columns, 0, sizeof full[0].app.columns);
+    memset(full[0].app.rows, 0, sizeof full[0].app.rows);
+    assert(!memcmp(full, fast, sizeof fast));
+}
 static void overlays(void) {
     struct dial_view v = view;
     struct command scene[] = {
@@ -176,6 +195,13 @@ static void overlays(void) {
     assert(p[2].dot.alpha == 127 && p[2].dot.radius == 2.5f && p[2].cx == 125.5f);
     assert(p[3].drop.left == 100 && p[3].drop.bottom == 370 && p[3].drop.stroke == 7.5f);
     assert(p[4].visible && p[5].visible);
+    struct dial_row lite[6] = {0};
+    v.glass_width = v.glass_height = 0;
+    assert(dial_frame(&v, scene, 6, lite));
+    assert(lite[0].pane.text_x == p[0].pane.text_x && lite[0].pane.lens == p[0].pane.lens);
+    assert(lite[1].pane.radius == p[1].pane.radius && lite[1].pane.border == p[1].pane.border);
+    assert(lite[0].pane.target[0] == 0 && lite[1].pane.crop[0] == 0);
+    v = view;
     v.launcher = true;
     v.roundness = 100;
     scene[4].x -= .01f;
@@ -194,6 +220,7 @@ int main(void) {
     time_and_date();
     layout();
     pages();
+    simple_icons();
     overlays();
     puts("Dial angles, date, captions, retained pages, poses, widgets and pane geometry passed.");
 }

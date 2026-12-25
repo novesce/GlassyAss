@@ -134,14 +134,15 @@ final class GlassOptions {
         section.setPadding(h.dp(3),h.dp(18),0,h.dp(10));
         box.addView(section);
 
-        String[] modes = {"Auto", "Full", "Frost", "Aero"};
+        String[] modes = {"Auto", "Full", "Frost", "Aero", "Fast"};
         PowerBudget budget = h.powerBudget;
         h.group(box, "Rendering", modes, budget.choice, selected -> {
             budget.choose(h, selected);
             panel();
         });
         String auto = budget.choice == PowerBudget.AUTO ? "Auto chose " + modes[budget.mode] + ". " : "";
-        String explanation = h.aero() ? "Frutiger Aero uses glossy highlights without blur or refraction."
+        String explanation = h.fast() ? "Fast uses solid colors and smaller icon images. Switch back to restore your wallpaper."
+            : h.aero() ? "Frutiger Aero uses glossy highlights without blur or refraction."
             : h.frost() ? "Classic Frost uses a single soft wallpaper for the dock and panels."
             : "Full uses your saved Liquid Glass and animation settings.";
         TextView detail = h.title(auto + explanation + (h.lite()

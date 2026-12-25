@@ -33,6 +33,8 @@ struct dial_view {
     int roundness, seed;
     int64_t elapsed;
     bool retained, launcher;
+    const unsigned char *folders;
+    int item_count;
 };
 
 // One parallel row per home command. Keep the original scene in screen space

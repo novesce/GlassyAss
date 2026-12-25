@@ -57,8 +57,19 @@ static const rgb colors[][7] = {{{9, 18, 56},
 // Cache curve heights per column, then raster in row order for linear writes.
 static const rgb deep = {11, 11, 15}, mid = {29, 30, 42}, shine = {96, 101, 158}, pool = {62, 77, 114};
 static const float shades[4] = {.04f, .16f, .45f, .1f};
+#if (defined(__SSE2__) || defined(__aarch64__)) && !defined(GLASS_BENCH_REFERENCE)
+#define NIGHT_SIMD
+typedef float lanes __attribute__((vector_size(16)));
+typedef uint32_t words __attribute__((vector_size(16)));
+enum { FOLD_WIDTH = 4 };
+#else
+typedef float lanes[1];
+enum { FOLD_WIDTH = 1 };
+#endif
+// Store a horizontal run of each curve together. Every scanline reuses
+// the normalized x coordinates and reads each edge with one vector load.
 struct fold {
-    float edge[5];
+    lanes u, edge[5];
 };
 // Jump to a band's first grain sample without generating or sharing the
 // preceding samples. Composition of affine maps modulo 2^32 is exact.
@@ -79,7 +90,8 @@ struct background {
 };
 static void night_rows(void *, int, int);
 static void night(uint32_t *dst, int w, int h) {
-    struct fold *table = malloc(sizeof(*table) * w);
+    size_t groups = ((size_t)w + FOLD_WIDTH - 1) / FOLD_WIDTH;
+    struct fold *table = malloc(sizeof(*table) * groups);
     if (!table) {
         for (int i = 0; i < w * h; i++)
             dst[i] = 0xff231b18;
@@ -87,22 +99,22 @@ static void night(uint32_t *dst, int w, int h) {
     }
     for (int x = 0; x < w; x++) {
         float u = (x + .5f) / w;
-        table[x] = (struct fold){{u < .493f ? .309f * sqrtf(1 - u / .493f) : -.3f,
-                                  .397f - .218f * u - .024f * sinf(2 * 3.1415926f * u),
-                                  .462f - .036f * cosf(3.83f * u - .45f) - .024f * powf(u, 12),
-                                  .829f - .285f * u - .045f * sinf(5.45f * u - .08f) - .061f * powf(u, 9),
-                                  u > .51f ? 1 - .395f * powf((u - .51f) / .49f, 1.14f) : 2.f}};
+        struct fold *group = table + x / FOLD_WIDTH;
+        int i = x % FOLD_WIDTH;
+        group->u[i] = u;
+        group->edge[0][i] = u < .493f ? .309f * sqrtf(1 - u / .493f) : -.3f;
+        group->edge[1][i] = .397f - .218f * u - .024f * sinf(2 * 3.1415926f * u);
+        group->edge[2][i] = .462f - .036f * cosf(3.83f * u - .45f) - .024f * powf(u, 12);
+        group->edge[3][i] = .829f - .285f * u - .045f * sinf(5.45f * u - .08f) - .061f * powf(u, 9);
+        group->edge[4][i] = u > .51f ? 1 - .395f * powf((u - .51f) / .49f, 1.14f) : 2.f;
     }
     struct background job = {dst, w, h, 4, table};
     raster_compute(night_rows, &job, h, (size_t)w * 4);
     free(table);
 }
-#if (defined(__SSE2__) || defined(__aarch64__)) && !defined(GLASS_BENCH_REFERENCE)
+#ifdef NIGHT_SIMD
 // Four adjacent pixels, one lane per column. Keep the scalar operation order,
 // including division and the original grain sequence. ARMv7 needs no NEON.
-#define NIGHT_SIMD
-typedef float lanes __attribute__((vector_size(16)));
-typedef uint32_t words __attribute__((vector_size(16)));
 static inline lanes choose(words mask, lanes a, lanes b) {
     return (lanes)((mask & (words)a) | (~mask & (words)b));
 }
@@ -115,14 +127,14 @@ static inline words night_channel(lanes c) {
     return __builtin_convertvector(v * 255.f + .5f, words);
 }
 
-static inline words night_four(const struct fold *table, lanes u, float v, lanes grain) {
+static inline words night_four(const struct fold *group, float v, lanes grain) {
+    lanes u = group->u;
     lanes t = .25f + .48f * u;
     lanes r = deep.r + (mid.r - deep.r) * t, g = deep.g + (mid.g - deep.g) * t,
           b = deep.b + (mid.b - deep.b) * t;
     lanes light = {0};
     for (int i = 0; i < 5; i++) {
-        lanes edge = {table[0].edge[i], table[1].edge[i], table[2].edge[i], table[3].edge[i]};
-        lanes dist = (v - edge) * 2340.f;
+        lanes dist = (v - group->edge[i]) * 2340.f;
         words mask = (words)(dist >= 0);
         lanes q = dist * choose(mask, splat(.018f), splat(.006f));
         lanes denom = 1.f + q * q;
@@ -159,18 +171,18 @@ static void night_rows(void *data, int first, int end) {
     uint32_t seed = skip_noise(321, (uint32_t)first * w);
     for (int y = first; y < end; y++) {
         int x = 0;
+        float v = (y + .5f) / h;
 #ifdef NIGHT_SIMD
 #ifdef COMPARE_GLASS
         uint32_t start_seed = seed;
 #endif
         for (; x + 4 <= w; x += 4) {
-            lanes u = ((lanes){.5f, 1.5f, 2.5f, 3.5f} + (float)x) / (float)w;
             lanes grain;
             for (int i = 0; i < 4; i++) {
                 seed = seed * 1664525u + 1013904223u;
                 grain[i] = ((int)(seed >> 24) - 128) * .018f;
             }
-            words pixels = night_four(table + x, u, (y + .5f) / h, grain);
+            words pixels = night_four(table + x / FOLD_WIDTH, v, grain);
             memcpy(dst + (size_t)y * w + x, &pixels, sizeof pixels);
         }
 #ifdef COMPARE_GLASS
@@ -181,11 +193,13 @@ static void night_rows(void *data, int first, int end) {
 #endif
 #endif
         for (; x < w; x++) {
-            float u = (x + .5f) / w, v = (y + .5f) / h;
+            const struct fold *group = table + x / FOLD_WIDTH;
+            int lane = x % FOLD_WIDTH;
+            float u = group->u[lane];
             rgb base = lerp_unit(deep, mid, .25f + .48f * u);
             float light = 0;
             for (int i = 0; i < 5; i++) {
-                float dist = (v - table[x].edge[i]) * 2340;
+                float dist = (v - group->edge[i][lane]) * 2340;
                 float q = dist * (dist < 0 ? .006f : .018f);
                 if (dist >= 0) {
                     base = i < 4 ? lerp_unit(deep, mid, shades[i])

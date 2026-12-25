@@ -18,6 +18,12 @@ struct plan {
 struct scan {
     int pitch, height, capacity, top, previous, selected;
 };
+struct layer_case {
+    unsigned w, h, span, pitch, page;
+    uint64_t ram, free_ram, heap, available;
+    int normal, trimmed, solid;
+};
+enum { LAYER_CASES = 65536 };
 enum { VIEWPORTS = 4, SPEEDS = 5, BUDGETS = 2, SCANS = VIEWPORTS*SPEEDS*BUDGETS*FRAMES };
 enum { TOUCH_SPAN = 4097, TOUCH_SLOPS = 65, TOUCH_CASES = TOUCH_SPAN * TOUCH_SLOPS * VIEWPORTS };
 enum { TIMES = 129, CLOCK_CASES = TIMES * TIMES };
@@ -52,6 +58,29 @@ void first_moves(int *out) {
 #include "launcher_glass.h"
 #include <assert.h>
 #include <string.h>
+
+// Vary the free-page count independently of the Java heap. Include screens
+// where only the backdrop or only rows fit in the original budget.
+void layer_cases(struct layer_case *out) {
+    for (unsigned i = 0; i < LAYER_CASES; ++i) {
+        struct layer_case *c = out + i;
+        c->w = 240 + 80 * (i % 9);
+        c->h = c->w * 16 / 9 + i % 7;
+        c->span = c->w - 60;
+        c->pitch = c->w / 2 + 16;
+        c->page = 4096u << (2 * (i / 9 % 3));
+        c->ram = (uint64_t)(256 + 32 * (i / 27 % 57)) << 20;
+        c->free_ram = (uint64_t)(i * 31 % 257) << 20;
+        c->heap = (uint64_t)(32 + i * 47 % 192) << 20;
+        c->available = c->heap * (i * 13 % 101) / 100;
+        c->normal = software_layers(c->ram, c->heap, c->available, c->page,
+                                    c->w, c->h, c->span, c->pitch);
+        c->trimmed = retained_canvas(c->ram, c->free_ram, c->heap, c->available,
+                                     c->page, c->w, c->h);
+        c->solid = solid_layers(c->ram, c->free_ram, c->heap, c->available,
+                                c->page, c->w, c->h, c->span, c->pitch);
+    }
+}
 
 unsigned shared(const uint32_t *original, const uint32_t *baked, unsigned w, unsigned h, unsigned top) {
     size_t stride = 4u*w;
@@ -181,6 +210,7 @@ extern "C" unsigned shared(const uint32_t *, const uint32_t *, unsigned, unsigne
 extern "C" unsigned render_planes(uint32_t *, uint32_t *, int, int, int);
 extern "C" void first_moves(int *);
 extern "C" void scroll_cases(scan *);
+extern "C" void layer_cases(layer_case *);
 extern "C" void prepare(profile *, int);
 extern "C" void replay(const profile *, const plan *);
 
@@ -189,6 +219,33 @@ static void check(cudaError_t error) {
         fprintf(stderr, "%s\n", cudaGetErrorString(error));
         exit(1);
     }
+}
+
+// Independent whole-page accounting. Multiply each candidate's cost
+// out against all memory limits. Prefer wallpaper, then the most rows.
+__global__ void layer_oracle(const layer_case *cases, unsigned *errors) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= LAYER_CASES) return;
+    const layer_case c = cases[i];
+    uint64_t bg = (4*c.w*c.h + c.page-1)/c.page*c.page;
+    uint64_t row = (4*c.span*c.pitch + c.page-1)/c.page*c.page;
+    bool keep = bg <= (2u<<20) && 384*bg <= c.ram && 64*bg <= c.free_ram
+        && 48*bg <= c.heap && 16*bg <= c.available;
+    int best = 0, solid = 0;
+    unsigned visible = (c.h + c.pitch - 1)/c.pitch;
+    for (int backdrop = 0; backdrop <= 1; ++backdrop)
+        for (unsigned rows = 0; rows <= visible+1; ++rows) {
+            if (rows && rows < visible) continue;
+            uint64_t bytes = backdrop*bg + rows*row;
+            if (!backdrop && bytes <= (2u<<20) && 384*bytes <= c.ram && 64*bytes <= c.free_ram
+                    && 48*bytes <= c.heap && 16*bytes <= c.available)
+                solid = rows;
+            if (bytes <= (4u<<20) && 192*bytes <= c.ram && 24*bytes <= c.heap
+                    && 8*bytes <= c.available)
+                best = (backdrop << 16) + rows;
+        }
+    if (c.normal != best || c.trimmed != (keep ? 65536 : 0) || c.solid != solid)
+        atomicAdd(errors, 1u);
 }
 
 // Model the first intercepted sample by projecting the finger onto the
@@ -349,6 +406,17 @@ int main() {
     check(cudaMalloc(&gpu, SCANS*sizeof(scan)));
     check(cudaMalloc(&errors, sizeof(count)));
     check(cudaMemset(errors, 0, sizeof(count)));
+    layer_case *layers = new layer_case[LAYER_CASES], *plans;
+    layer_cases(layers);
+    check(cudaMalloc(&plans, sizeof(layer_case)*LAYER_CASES));
+    check(cudaMemcpy(plans, layers, sizeof(layer_case)*LAYER_CASES, cudaMemcpyHostToDevice));
+    delete[] layers;
+    layer_oracle<<<(LAYER_CASES+127)/128,128>>>(plans, errors);
+    check(cudaGetLastError());
+    check(cudaMemcpy(&count, errors, sizeof(count), cudaMemcpyDeviceToHost));
+    check(cudaFree(plans));
+    if (count) { fprintf(stderr, "%u software layer budget mismatches\n", count); return 1; }
+    printf("CUDA verified %d software layer budgets for regular, trim and solid rendering\n", LAYER_CASES);
     check(cudaMemcpy(gpu, cases, SCANS*sizeof(scan), cudaMemcpyHostToDevice));
     canvas_oracle<<<(SCANS+127)/128,128>>>(gpu, errors);
     check(cudaGetLastError());

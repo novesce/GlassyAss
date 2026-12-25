@@ -10,19 +10,19 @@ import android.os.PowerManager;
 final class PowerBudget {
     private static native void configure(boolean lowRam, boolean hot, boolean hidden);
     private final PowerManager power;
-    static final int AUTO = 0, FULL = 1, FROST = 2, AERO = 3;
+    static final int AUTO = 0, FULL = 1, FROST = 2, AERO = 3, FAST = 4;
     private static final String PROFILE = "renderProfile";
     private static native int detect(boolean low, int heap, int api);
     static native int shift(int width, int height, boolean tiny);
     static native boolean batchWorker(boolean enable);
     private static native int canvasPlan(long heap, long available, int width, int height,
-                                         int span, int pitch);
+                                         int span, int pitch, boolean trimming, boolean solid);
     static final int BACKDROP = 1 << 16;
-    int layersForCanvas(int width, int height, int span, int pitch) {
+    int layersForCanvas(int width, int height, int span, int pitch, boolean trimming) {
         if (hot || hidden) return 0;
         Runtime rt = Runtime.getRuntime();
         long heap = rt.maxMemory(), available = heap - rt.totalMemory() + rt.freeMemory();
-        return canvasPlan(heap, available, width, height, span, pitch);
+        return canvasPlan(heap, available, width, height, span, pitch, trimming, mode == FAST);
     }
 
     private final boolean reportedLow;
@@ -33,11 +33,11 @@ final class PowerBudget {
     volatile int mode;
 
     private void select(int selected) {
-        choice = selected >= AUTO && selected <= AERO ? selected : AUTO;
+        choice = selected >= AUTO && selected <= FAST ? selected : AUTO;
         mode = choice == AUTO ? automatic : choice;
         // Keep small scratch and icon staging limits even when the
         // user selects full glass on a memory-constrained device.
-        lowRam = reportedLow || automatic == AERO || mode != FULL;
+        lowRam = reportedLow || automatic == AERO || automatic == FAST || mode != FULL;
         configure(lowRam, hot, hidden);
     }
 
@@ -54,7 +54,7 @@ final class PowerBudget {
             h.panels.reset();
             h.controlBackground.trim();
             h.refreshMotion();
-            if (tiny && (mode == FULL || before == FULL)) {
+            if (mode == FAST || before == FAST || (tiny && (mode == FULL || before == FULL))) {
                 h.surface.prepareMonth();
                 h.surface.syncTime();
                 // Batch repeated changes until Home is visible again.
@@ -72,8 +72,8 @@ final class PowerBudget {
         ActivityManager am = home.getSystemService(ActivityManager.class);
         reportedLow = am.isLowRamDevice();
         int profile = detect(reportedLow, am.getMemoryClass(), Build.VERSION.SDK_INT);
-        tiny = (profile & 4) != 0;
-        automatic = profile & 3;
+        tiny = (profile & 8) != 0;
+        automatic = profile & 7;
         direct = SoftwareDisplay.useCanvas(automatic != FULL);
         select(home.prefs.getInt(PROFILE, AUTO));
         if (home.traceLoad)
