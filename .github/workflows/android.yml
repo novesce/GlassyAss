@@ -114,7 +114,7 @@ jobs:
                 fi
                 if [[ -f tests/UpdateFeedTest.java ]]; then
                   mkdir -p build/feed-test
-                  javac -d build/feed-test shim/org/glassyass/launcher/UpdateFeed.java tests/UpdateFeedTest.java &&
+                  javac -d build/feed-test src/org/glassyass/launcher/UpdateFeed.java tests/UpdateFeedTest.java &&
                     java -ea -cp build/feed-test org.glassyass.launcher.UpdateFeedTest || status=1
                 fi
                 if [[ -f tests/IconPackTest.java ]]; then

@@ -1,0 +1,398 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package org.glassyass.launcher;
+
+import android.app.*;
+import android.content.ClipData;
+import android.graphics.*;
+import android.graphics.drawable.*;
+import android.os.Build;
+import android.view.*;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.animation.TranslateAnimation;
+import android.widget.*;
+import java.util.*;
+import org.json.*;
+
+final class ControlEditor {
+    private static final String PREF = "arr_control";
+    private static final String[] DEFAULT = {"flash", "alarm", "calculator", "camera", "record",
+        "appearance", "battery", "voice", "settings"};
+    private static final String[] LABELS = {"Flash", "Alarm", "Calculator", "Camera", "Screen Record",
+        "Appearance", "Battery", "Voice Memo", "Settings"};
+    private static final int LIMIT = 12, SET = 0, REMOVE = 1, SWAP = 2;
+    private static native void geometry(int[] out, int width, int height, int side, boolean tablet,
+        int header, int footer, int margin);
+    private static native int change(int[] order, int count, int action, int index, int value);
+
+    private static Home.Item find(Home h, String id) {
+        if (id != null && id.startsWith("app:")) {
+            for (Home.Item app : h.apps)
+                if (id.length() == app.key.length() + 4 && id.startsWith(app.key, 4)
+                        && eligible(h, app))
+                    return app;
+        }
+        return null;
+    }
+    private static boolean eligible(Home h, Home.Item app) {
+        return app.component != null && !app.component.getPackageName().equals(h.getPackageName())
+            && h.visible(app);
+    }
+    static String label(Home h, String id) {
+        for (int i = 0; i < DEFAULT.length; i++)
+            if (DEFAULT[i].equals(id)) return LABELS[i];
+        Home.Item app = find(h, id);
+        return app == null ? "Unavailable app" : app.name;
+    }
+    static Bitmap icon(Home h, String id) {
+        Home.Item app = find(h, id);
+        return app == null ? null : app.image;
+    }
+    static String[] items(Home h) {
+        try {
+            String json = h.prefs.getString(PREF, null);
+            if (json == null) return DEFAULT.clone();
+            JSONArray saved = new JSONArray(json);
+            ArrayList<String> result = new ArrayList<>(LIMIT);
+            List<String> builtins = Arrays.asList(DEFAULT);
+            for (int i = 0; i < saved.length() && result.size() < LIMIT; i++) {
+                String id = saved.optString(i);
+                if (!result.contains(id) && (builtins.contains(id) || find(h, id) != null))
+                    result.add(id);
+            }
+            return result.toArray(new String[0]);
+        } catch (JSONException | ClassCastException e) {
+            return DEFAULT.clone();
+        }
+    }
+    static void show(Home h) {
+        show(h, () -> ControlSettings.show(h));
+    }
+    static void show(Home h,Runnable back) {
+        h.close();
+        h.controlBackground.prepare(h);
+        new ControlEditor(h,back).open();
+    }
+
+    final Home h;
+    final ArrayList<String> catalog = new ArrayList<>();
+    final ArrayList<String> names = new ArrayList<>();
+    final int[] order = new int[LIMIT];
+    int count;
+    private final String[] original;
+    private final Dialog window;
+    private Dialog child;
+    private final int[] grid = new int[8];
+    private final FrameLayout[] slots = new FrameLayout[LIMIT];
+    private final LinearLayout indicators;
+    private final ScrollView scroll;
+    private final Pages pages;
+    private final Board board;
+
+    private final Runnable back;
+    private ControlEditor(Home home,Runnable back) {
+        this.back = back;
+        h = home;
+        Collections.addAll(catalog, DEFAULT);
+        Collections.addAll(names, LABELS);
+        for (Home.Item app : h.apps) {
+            if (!eligible(h, app)) continue;
+            catalog.add("app:" + app.key);
+            names.add(app.name);
+        }
+        original = items(h);
+        for (String id : original) order[count++] = catalog.indexOf(id);
+        window = new Dialog(h.owner(), android.R.style.Theme_Material_NoActionBar) {
+            @Override public void onBackPressed() { leave(); }
+        };
+        indicators = h.column();
+        scroll = new ScrollView(h);
+        pages = new Pages();
+        board = new Board();
+    }
+    private void open() {
+        h.popup = window;
+        Window w = window.getWindow();
+        w.setBackgroundDrawable(new ColorDrawable(0xff142034));
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        FrameLayout root = new FrameLayout(h) {
+            @Override protected void dispatchDraw(Canvas c) {
+                ControlBackground.paint(h,c,getWidth(),getHeight());
+                super.dispatchDraw(c);
+            }
+        };
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return insets;
+            });
+        }
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(board, -1, -2);
+        pages.addView(scroll, -1, -1);
+        pages.addView(new ControlEditorPreview(h, 1, grid), -1, -1);
+        pages.addView(new ControlEditorPreview(h, 2, grid), -1, -1);
+        h.controlBackground.attach(root);
+        root.addView(pages, -1, -1);
+        String[] symbols = {"favorites", "music", "network"};
+        String[] descriptions = {"Controls", "Music preview", "Network preview"};
+        for (int i = 0; i < 3; i++) {
+            int target = i;
+            ImageView dot = glyph(h, symbols[i]);
+            int pad = h.dp(9);
+            dot.setPadding(pad, h.dp(15), pad, h.dp(15));
+            dot.setContentDescription(descriptions[i]);
+            dot.setOnClickListener(v -> page(target));
+            indicators.addView(dot, h.dp(31), h.dp(44));
+        }
+        root.addView(indicators, new FrameLayout.LayoutParams(-2, -2, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
+        page(0);
+        TextView title = text("Controls", 14);
+        title.setTypeface(h.art.bold);
+        root.addView(title, new FrameLayout.LayoutParams(-2, h.dp(58), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+        headerButton(root, "‹", "Back", false, this::leave);
+        headerButton(root, "✓", "Save Edits", true, this::save);
+        window.setContentView(root);
+        window.setOnDismissListener(d -> {
+            if (child != null) child.dismiss();
+            if (h.popup == window) h.popup = null;
+        });
+        window.show();
+        w.setLayout(-1, -1);
+        if (Build.VERSION.SDK_INT >= 33)
+            window.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::leave);
+        refresh();
+    }
+    private TextView text(String value, int size) {
+        TextView v = h.title(value, size);
+        v.setGravity(Gravity.CENTER);
+        v.setTextColor(Color.WHITE);
+        return v;
+    }
+    private void headerButton(FrameLayout root, String symbol, String description, boolean save, Runnable run) {
+        TextView button = text(symbol, save ? 22 : 32);
+        button.setIncludeFontPadding(false);
+        button.setBackground(h.rounded(save ? 0xff007aff : 0x40ffffff, 32));
+        button.setContentDescription(description);
+        button.setOnClickListener(v -> run.run());
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(h.dp(40), h.dp(40),
+            Gravity.TOP | (save ? Gravity.END : Gravity.START));
+        lp.topMargin = h.dp(9);
+        lp.leftMargin = lp.rightMargin = h.dp(16);
+        root.addView(button, lp);
+    }
+    static ImageView glyph(Home h, String id) {
+        ImageView image = new ImageView(h);
+        image.setScaleType(ImageView.ScaleType.FIT_XY);
+        setIcon(h, image, id);
+        return image;
+    }
+    static void setIcon(Home h, ImageView image, String id) {
+        if (id.startsWith("app:")) {
+            Bitmap bitmap = icon(h, id);
+            if (bitmap != null && !bitmap.isRecycled()) image.setImageBitmap(bitmap);
+            else image.setImageResource(R.drawable.launcher);
+        } else {
+            ControlGlyphs glyph = new ControlGlyphs(h,id);
+            glyph.setLevel(78);
+            image.setImageDrawable(glyph);
+        }
+    }
+
+    private String[] selection() {
+        String[] ids = new String[count];
+        for (int i = 0; i < count; i++) ids[i] = catalog.get(order[i]);
+        return ids;
+    }
+    private void done() {
+        window.dismiss();
+        if (h.popup == window) h.popup = null;
+        if (!h.isFinishing() && !h.isDestroyed()) back.run();
+    }
+    private void save() {
+        h.prefs.edit().putString(PREF, new JSONArray(Arrays.asList(selection())).toString()).apply();
+        done();
+    }
+    private void leave() {
+        if (Arrays.equals(selection(), original)) {
+            done();
+            return;
+        }
+        child = new AlertDialog.Builder(h.owner(), android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Unsaved Edits")
+            .setMessage("You have unsaved edits. Do you want to save before leaving?")
+            .setPositiveButton("Save Edits", (d, i) -> save())
+            .setNegativeButton("Discard Edits", (d, i) -> done())
+            .setNeutralButton("Continue Editing", null).show();
+    }
+    private void pick(int index) {
+        if (index == LIMIT) {
+            Toast.makeText(h, "You can add only 12 shortcuts", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        child = new ControlEditorPicker(this, index);
+        child.show();
+    }
+    void edit(int action, int index, int value) {
+        int n = change(order, count, action, index, value);
+        if (n < 0) return;
+        count = n;
+        refresh();
+    }
+    void select(int index, int value) { edit(SET, index, value); }
+    private void refresh() {
+        for (int i = 0; i < LIMIT; i++) {
+            FrameLayout slot = slots[i];
+            slot.removeAllViews();
+            slot.setOnClickListener(null);
+            slot.setClickable(false);
+            slot.setBackground(h.rounded(0x33efefef, 100));
+            if (i < count) bind(slot, i);
+            else if (i == count) {
+                slot.setContentDescription("Add Control");
+                slot.setOnClickListener(v -> pick(count));
+            } else slot.setContentDescription(null);
+        }
+        board.requestLayout();
+    }
+    private void bind(FrameLayout slot, int index) {
+        String id = catalog.get(order[index]), name = label(h, id);
+        slot.setContentDescription(null);
+        GradientDrawable edge = h.rounded(0x18ffffff, 100);
+        edge.setStroke(h.dp(2), 0xff999999);
+        slot.setBackground(edge);
+        ImageView tile = glyph(h, id);
+        tile.setBackground(h.rounded(0x22ffffff, 100));
+        tile.setContentDescription(name + ", replace control");
+        tile.setOnClickListener(v -> pick(index));
+        tile.setOnLongClickListener(v -> v.startDragAndDrop(ClipData.newPlainText("", ""),
+            new View.DragShadowBuilder(v), slot, 0));
+        tile.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                if (index > 0) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, "Move earlier"));
+                if (index + 1 < count) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, "Move later"));
+            }
+            @Override public boolean performAccessibilityAction(View host, int action, android.os.Bundle args) {
+                if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD && index > 0)
+                    edit(SWAP, index, index - 1);
+                else if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD && index + 1 < count)
+                    edit(SWAP, index, index + 1);
+                else return super.performAccessibilityAction(host, action, args);
+                slots[action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? index + 1 : index - 1]
+                    .announceForAccessibility(name + " moved");
+                return true;
+            }
+        });
+        slot.addView(tile, -1, -1);
+        TextView remove = text("−", 17);
+        remove.setBackground(h.rounded(0xff999999, 50));
+        remove.setIncludeFontPadding(false);
+        remove.setContentDescription("Remove " + name);
+        remove.setOnClickListener(v -> edit(REMOVE, index, 0));
+        slot.addView(remove, 1, 1);
+    }
+    private boolean drag(View target, DragEvent e, int index) {
+        int from = 0;
+        while (from < count && slots[from] != e.getLocalState()) from++;
+        if (from == count || index >= count) return false;
+        int action = e.getAction();
+        if (action == DragEvent.ACTION_DROP) {
+            if (from != index) edit(SWAP, from, index);
+        }
+        if (action != DragEvent.ACTION_DRAG_LOCATION) {
+            float scale = action == DragEvent.ACTION_DRAG_ENTERED && !h.reduced ? 1.1f : 1;
+            target.setScaleX(scale);
+            target.setScaleY(scale);
+        }
+        return true;
+    }
+
+    private final class Board extends FrameLayout {
+        final TextView add = text("＋  Add Control", 15);
+        Board() {
+            super(ControlEditor.this.h);
+            setLayoutDirection(LAYOUT_DIRECTION_LTR);
+            addView(new ControlEditorPreview(h, 0, grid), -1, -1);
+            for (int i = 0; i < LIMIT; i++) {
+                int index = i;
+                FrameLayout slot = slots[i] = new FrameLayout(h);
+                slot.setOnDragListener((v, e) -> drag(v, e, index));
+                addView(slot, 1, 1);
+            }
+            add.setTypeface(h.art.bold);
+            add.setOnClickListener(v -> pick(count));
+            addView(add, -1, h.dp(44));
+        }
+        @Override protected void onMeasure(int w, int height) {
+            int width = MeasureSpec.getSize(w), available = pages.getHeight();
+            if (available <= 0) available = Math.max(h.surface.getHeight(), MeasureSpec.getSize(height));
+            geometry(grid, width, available, Math.min(width, available),
+                getResources().getConfiguration().smallestScreenWidthDp >= 600,
+                h.dp(60), h.dp(44), h.dp(16));
+            int s = grid[2], step = s + grid[4];
+            for (int i = 0; i < LIMIT; i++) {
+                FrameLayout slot = slots[i];
+                LayoutParams lp = (LayoutParams) slot.getLayoutParams();
+                lp.width = lp.height = s;
+                lp.leftMargin = grid[0] + i % 4 * step;
+                lp.topMargin = grid[5] + i / 4 * step;
+                if (i >= count) continue;
+                View tile = slot.getChildAt(0);
+                int pad = (int)(s * .22f);
+                tile.setPadding(pad, pad, pad, pad);
+                LayoutParams minus = (LayoutParams) slot.getChildAt(1).getLayoutParams();
+                minus.width = minus.height = (int)(s * .35f);
+            }
+            ((LayoutParams)add.getLayoutParams()).topMargin = grid[6];
+            super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(available, grid[7]), MeasureSpec.EXACTLY));
+        }
+    }
+
+    private void page(int index) {
+        int old = pages.getDisplayedChild();
+        if (old != index) {
+            if (!h.reduced) {
+                int delta = (index > old ? 1 : -1) * pages.getHeight();
+                TranslateAnimation in = new TranslateAnimation(0, 0, delta, 0);
+                TranslateAnimation out = new TranslateAnimation(0, 0, 0, -delta);
+                in.setDuration(250);
+                out.setDuration(250);
+                pages.setInAnimation(in);
+                pages.setOutAnimation(out);
+            }
+            pages.setDisplayedChild(index);
+        }
+        for (int i = 0; i < 3; i++) {
+            View v = indicators.getChildAt(i);
+            v.setSelected(i == index);
+            v.setAlpha(i == index ? 1 : .5f);
+            v.setScaleX(i == index ? 1.5f : 1);
+            v.setScaleY(v.getScaleX());
+        }
+    }
+    private final class Pages extends ViewFlipper {
+        float y;
+        Pages() { super(ControlEditor.this.h); }
+        @Override protected void onSizeChanged(int w, int ht, int oldW, int oldH) {
+            super.onSizeChanged(w, ht, oldW, oldH);
+            if (ht != oldH) board.post(board::requestLayout);
+        }
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) y = e.getY();
+            if (e.getActionMasked() != MotionEvent.ACTION_MOVE || Math.abs(e.getY() - y) < h.dp(20))
+                return false;
+            return getDisplayedChild() != 0 || !scroll.canScrollVertically(y > e.getY() ? 1 : -1);
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() == MotionEvent.ACTION_UP && Math.abs(e.getY() - y) > h.dp(44))
+                page(Math.max(0, Math.min(2, getDisplayedChild() + (y > e.getY() ? 1 : -1))));
+            return true;
+        }
+    }
+}
