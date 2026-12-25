@@ -142,17 +142,13 @@ with zipfile.ZipFile(root/'unsigned.apk', 'a') as apk:
     for notice in ('COPYING','CREDITS','AUTHORS','README','ORIGIN.md'):
         apk.write('third_party/freefont/'+notice, 'assets/licenses/freefont/'+notice,compress_type=zipfile.ZIP_DEFLATED)
     apk.write('LICENSE', 'assets/licenses/GlassyAss.txt',compress_type=zipfile.ZIP_DEFLATED)
-    ws = Path('third_party/whitesur')
-    for notice in ('COPYING', 'AUTHORS', 'ORIGIN.md'):
-        apk.write(ws/notice, 'assets/licenses/whitesur/'+notice, compress_type=zipfile.ZIP_DEFLATED)
-    # Flat assets let Android open just one WebP without unpacking a theme.
-    with zipfile.ZipFile(ws/'apps.zip') as icons:
-        for name in icons.namelist():
-            if Path(name).name != name or not name.endswith('.webp'):
-                raise SystemExit('Unexpected WhiteSur asset')
-            folder = 'whitesur-live' if name in ('date-plate.webp', 'clock-plate.webp') else 'whitesur'
-            apk.writestr('assets/'+folder+'/'+name, icons.read(name), compress_type=zipfile.ZIP_STORED)
-    # Private optional artwork pack. No code, resources.arsc or app data are imported.
+    bundled_local = set()
+    for icon in sorted(Path('assets/local').iterdir()):
+        if not icon.is_file() or icon.suffix not in ('.webp', '.png'):
+            raise SystemExit(f'Unexpected local icon asset: {icon}')
+        apk.write(icon, 'assets/local/' + icon.name, compress_type=zipfile.ZIP_STORED)
+        bundled_local.add(icon.name)
+    # Private optional starter wallpapers / artwork pack. No code, resources.arsc or app data are imported.
     reference=os.environ.get('GLASSYASS_ICON_APK', '')
     if reference and not Path(reference).is_file():
         raise FileNotFoundError(reference)
@@ -170,7 +166,8 @@ with zipfile.ZipFile(root/'unsigned.apk', 'a') as apk:
                 elif path not in ('res/drawable-xhdpi-v4/clock_bg.png','res/drawable-xhdpi-v4/hour.png',
                                    'res/drawable-xhdpi-v4/minute.png','res/drawable-xhdpi-v4/second.png'):
                     continue
-                apk.writestr('assets/local/'+name,source.read(path),compress_type=zipfile.ZIP_DEFLATED)
+                if name not in bundled_local:
+                    apk.writestr('assets/local/'+name,source.read(path),compress_type=zipfile.ZIP_DEFLATED)
             print('Local pack contains',layers,'adaptive layers')
     for abi in sys.argv[2:]:
         name=f'lib/{abi}/libglassyass.so'

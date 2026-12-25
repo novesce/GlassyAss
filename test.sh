@@ -34,7 +34,7 @@ build/test-glass
 build/test-cards
 "$cc" "${flags[@]}" native/{workspace,calculator}.c tests/calculator.c -lm -o build/test-calculator
 build/test-calculator
-"$cc" "${flags[@]}" native/{workspace,roles,whitesur}.c tests/roles.c -lm -o build/test-roles
+"$cc" "${flags[@]}" native/{workspace,roles}.c tests/roles.c -lm -o build/test-roles
 build/test-roles
 "$cc" "${flags[@]}" native/{art,launcher_glass,mobile,glass/software_glass}.c tests/blur.c -pthread -lm -o build/test-blur
 build/test-blur

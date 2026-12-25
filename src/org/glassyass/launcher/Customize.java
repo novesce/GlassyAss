@@ -617,7 +617,7 @@ final class Customize {
         }
         section("Apps");
         if(!h.art.bundled) link("Local icon packs",hub::localIcons);
-        if(h.themed || h.whiteSur) link("Change individual icons",()->hub.choose(true));
+        if(h.themed) link("Change individual icons",()->hub.choose(true));
         link("Rename apps",()->hub.choose(false));
         link("Grid & spacing",hub::grid);
     }

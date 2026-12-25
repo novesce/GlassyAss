@@ -22,7 +22,7 @@ app to check the selection. Choose your previous Home app there to switch back.
   Swipe up and tap **Regular Home** to restore your regular layout. On a
   phone where Auto picked Legacy, this selects Fast so the choice sticks.
   Select **Auto** to resume hardware detection. Legacy respects your app
-  locks, private apps and WhiteSur toggle. Its dock pins are independent.
+  locks, private apps and icon pack toggle. Its dock pins are independent.
 - **GlassyAss-Legacy.apk** is the smaller, standalone download. It runs
   only the lightweight layout and rounds your phone's own icons. It has
   its own app ID, preferences and manual updates. It doesn't include the
@@ -147,14 +147,11 @@ different on Home. Use Undo and Redo while editing.
   for display under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   The [public endpoints](https://open-meteo.com/en/terms) are for
   noncommercial use.
-- [WhiteSur](third_party/whitesur/ORIGIN.md) is on by default. **Settings
-  Launcher → Change App Icon** lets you select an app and search 1,537
-  built-in icons, including the 90 alternative designs. Search for
-  `alternative` to see them together. **Reset** restores automatic matching.
-  Turn **WhiteSur icons** off under **Local Icons** to use Android's
-  original artwork. Your individual choices are kept for next time.
-- **Settings → Local Icons → Import icons** adds your own matching artwork
-  to a public build. See [Optional private artwork](#optional-private-artwork).
+- The bundled adaptive icon pack and live clock are on by default. **Settings
+  Launcher → Change App Icon** lets you pick from the built-in icon styles for
+  any app, and **Reset** restores automatic role matching. Turn **Original icon
+  pack** off under **Homescreen Style** to use Android's original artwork. Your
+  individual choices are kept for next time.
 - Hold an icon for 300 ms to see its shortcut menu. Release to choose a
   command, or keep moving past 16 dp to start dragging. Drop it on the center of
   another Home icon to make a folder. Drop near the edge of the destination
@@ -297,11 +294,10 @@ Icons are loaded once on the worker. Adaptive layers are painted before
 Android masks them. The C fitter examines the alpha channel and checks
 coverage along the tile outline. Artwork that can fill the tile gets one
 mask. Transparent marks retain their proportions on a backing plate.
-The GNU23 scanner matches WhiteSur by package ID and known app roles.
-Unmatched apps keep their Android icons. An active imported pack takes
-priority for its matching apps, and a personal choice takes priority over
-both packs. **Browse WhiteSur** opens the full picker when an imported
-pack is active. The clock and calendar use the device's local time and date.
+The GNU23 scanner matches the bundled adaptive icon layers by known app roles.
+Unmatched apps keep their Android icons, and a personal choice takes priority
+over automatic matching. The clock and calendar use the device's local time
+and date.
 
 An open folder uses a single softened image of the launcher grid for both
 the backdrop and the glass. It works when Android disables window blur.
@@ -315,13 +311,10 @@ index off the UI thread and publishes the dock and first page before decoding
 uncached offscreen icons in small batches. Labels, shortcut actions and live
 clock hands stay independent of cached pixels.
 
-The WhiteSur icon picker opens the name index on demand and decodes only
-the tiles requested by its scrolling grid. The APK includes pre-rendered
-WebPs, so there is no SVG renderer or theme download at startup. Home,
-the dock, App Library and the picker share a continuous corner mask applied
-at decode time, including on the live clock and calendar faces. See
-[WhiteSur source and build instructions](third_party/whitesur/ORIGIN.md)
-for the GPLv3 artwork and the offline converter.
+The APK includes pre-rendered adaptive WebP layers and live clock images under
+`assets/local/`, so there is no SVG renderer or theme download at startup.
+Home, the dock, App Library and the picker share a continuous corner mask
+applied at decode time, including on the live clock and calendar faces.
 
 The Android cache directory holds up to 40 MiB of decoded icons and one pair
 of built-in wallpaper and glass layers (under 11 MiB). When the upper half

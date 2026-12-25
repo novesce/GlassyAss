@@ -139,7 +139,7 @@ final class SettingsHub {
         case LOCAL: if (!h.art.bundled) localIcons(); else show(); break;
         case MINI: miniApps(); break;
         case UPDATES: updates(); break;
-        case ICON: if (h.themed || h.whiteSur) choose(true); else show(); break;
+        case ICON: if (h.themed) choose(true); else show(); break;
         case NAME: choose(false); break;
         case GENERAL: general(); break;
         case STYLE: style(); break;
@@ -386,7 +386,7 @@ final class SettingsHub {
         function(first, "Wallpaper", "Make screens uniquely yours", "ic_appearance", h::appearance);
         function(h.themed ? second : first, "Calculator", "Easy to use for daily math tasks",
             "calculator_icon", () -> h.safe(new Intent(h, Calculator.class)));
-        if (h.themed || h.whiteSur)
+        if (h.themed)
             function(first, "Change App Icon", "Choose icons for your apps",
                 "ic_change_app_icon_settings", () -> choose(true));
         function(second, "App Lock", "Use your device lock to protect apps", "ic_app_lock", h.guard::panel);
@@ -701,7 +701,7 @@ final class SettingsHub {
         item("General", "ic_settings_icon", this::general);
         if (!h.art.bundled)
             item("Local Icons", "ic_change_app_icon_settings", this::localIcons);
-        if (h.themed || h.whiteSur)
+        if (h.themed)
             item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true));
         item("Homescreen Style", "ic_homescreen_style", this::style);
         item("Screen Grid", "ic_green_grid", this::grid);
@@ -738,9 +738,6 @@ final class SettingsHub {
     }
     void localIcons() {
         open("Local Icons", Page.LOCAL);
-        section("Built in");
-        option("WhiteSur icons", "whiteSur", h.whiteSur);
-        note("WhiteSur by Vince Liuice · GPLv3. Imported icons take priority. Use Change App Icon to choose a different design.");
         if (h.art.imported != null) {
             note("Your icons and clock are stored on this device. They stay through launcher updates.");
             section("Imported icons");

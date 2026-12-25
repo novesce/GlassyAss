@@ -2,6 +2,7 @@
 """Fail the build if an unexpected font or unexpected local asset enters a package."""
 import sys
 import re
+import struct
 from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile
@@ -12,32 +13,23 @@ allowed = {
     "res/font/freesans.ttf": "c80858440d8fb618e0ac5ff6f16251dbfa6b3316f00f3cdd17d477297dd87b04",
     "res/font/freesans_bold.ttf": "982534a3731416a15e2756601721f26053f68bf4239011550f3dd23ce6308215",
 }
+EXPECTED_ICON_PACK = "b545ba671ff46b12ec839ca94e4975cffd5197301dd8d5faa98d7b63370b49dd"
+
 with ZipFile(sys.argv[1]) as apk:
-    theme = Path("third_party/whitesur")
-    for notice in ("AUTHORS", "COPYING", "ORIGIN.md"):
-        assert apk.read("assets/licenses/whitesur/" + notice) == (theme / notice).read_bytes()
-    with ZipFile(theme / "source.zip") as src, ZipFile(theme / "apps.zip") as art:
-        names = {Path(f).stem for f in src.namelist()}
-        assert len(names) == len(src.namelist()) == 1537 and len(art.namelist()) == len(names) + 2
-        assert sum(n.endswith("-alternative") for n in names) == 90
-        assert {f for f in apk.namelist() if f.startswith("assets/whitesur/")} == {
-            "assets/whitesur/" + n + ".webp" for n in names}
-        for live in ('date-plate.webp', 'clock-plate.webp'):
-            assert apk.read('assets/whitesur-live/' + live) == art.read(live)
-        for name in names:
-            data = art.read(name + ".webp")
-            assert data[:4] == b"RIFF" and data[8:12] == b"WEBP"
-            assert apk.read("assets/whitesur/" + name + ".webp") == data
-        tables = Path("native/whitesur.c").read_text().split("static const struct match ")[1:3]
-        for table in tables:
-            rules = re.findall(r'\{"([^"]+)", "ws:([^"]+)"\}', table.split("};")[0])
-            assert rules and [k for k, v in rules] == sorted({k for k, v in rules})
-            assert all(v in names for k, v in rules)
-        print("Verified WhiteSur assets, licenses and exact icon mappings.")
+    bundled = {p.name: p.read_bytes() for p in sorted(Path("assets/local").iterdir()) if p.is_file()}
+    assert len(bundled) == 61, f"Expected 61 bundled icon assets, found {len(bundled)}"
+    digest = sha256()
+    for name in sorted(bundled):
+        data = bundled[name]
+        digest.update(name.encode("ascii") + b"\x00" + struct.pack(">I", len(data)) + data)
+    assert digest.hexdigest() == EXPECTED_ICON_PACK, "Bundled icon pack digest mismatch"
+
     local = {}
     private_art = 0
     for name in apk.namelist():
         path = Path(name)
+        if name.startswith(("assets/whitesur/", "assets/whitesur-live/", "assets/licenses/whitesur/")):
+            raise SystemExit(f"Unexpected WhiteSur asset in APK: {name}")
         if name.startswith('res/drawable') and path.name.startswith('local_'):
             private_art += 1
         if name in allowed:
@@ -58,6 +50,9 @@ with ZipFile(sys.argv[1]) as apk:
             local[path.name] = apk.read(name)
     if allowed:
         raise SystemExit("GNU FreeSans missing")
+    for name, data in bundled.items():
+        if local.get(name) != data:
+            raise SystemExit(f"Bundled local icon mismatch: {name}")
     if len(sys.argv) > 2 and sys.argv[2]:
         with ZipFile(sys.argv[2]) as source:
             originals = {Path(n).name: n for n in source.namelist()
@@ -72,6 +67,6 @@ with ZipFile(sys.argv[1]) as apk:
                 raise SystemExit("Both launcher and system settings require their own adaptive layers")
             if len(local) != 69 or not starters.keys() <= local.keys() or any(source.read(originals[n]) != data for n, data in local.items()):
                 raise SystemExit("Local image pack verification failed")
-    elif local or private_art:
-        raise SystemExit("System artwork build included private images")
-    print(f"Verified GNU FreeSans Regular and Bold only. Verified {len(local)} local images and {private_art} private drawable resources.")
+    elif set(local.keys()) != set(bundled.keys()) or private_art:
+        raise SystemExit("Unexpected extra local images or private drawable resources")
+    print(f"Verified GNU FreeSans Regular and Bold only. Verified {len(local)} bundled icon pack images and {private_art} private drawable resources.")

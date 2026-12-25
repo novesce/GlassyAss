@@ -65,7 +65,7 @@ public final class Home extends Activity {
         int category = ApplicationInfo.CATEGORY_UNDEFINED;
         final ComponentName component;
         Bitmap image;
-        boolean game, live, whiteSurLive;
+        boolean game, live;
         boolean mini, miniDefault, miniHidden;
         String miniIcon;
         int iconVersion;
@@ -139,19 +139,23 @@ public final class Home extends Activity {
         guard = new Guard(this);
         final Set<String> privateApps = prefs.getStringSet("concealed", Collections.emptySet());
         legacy = new org.glassyass.launcher.legacy.Workspace(this, true) {
-            private final Artwork tiles = new Artwork(Home.this, true);
+            private final Artwork tiles = new Artwork(Home.this, false);
             @Override protected boolean visible(String key) { return !privateApps.contains(key); }
             @Override protected String[] styles(List<ResolveInfo> apps) {
-                if (!prefs.getBoolean("whiteSur", true)) return null;
-                return new Artwork.Roles(apps, handlers(), getPackageName(), false, true).whiteSur;
+                if (!tiles.local || !prefs.getBoolean("icons", true)) return null;
+                Artwork.Roles roles = new Artwork.Roles(apps, handlers(), getPackageName(), true);
+                String[] out = new String[apps.size()];
+                for (int i = 0; i < apps.size(); i++)
+                    if (roles.theme(i) != 0) out[i] = roles.style(i);
+                return out;
             }
             @Override protected Bitmap tile(ComponentName app, String style, int size)
                     throws PackageManager.NameNotFoundException {
-                if (style != null && style.startsWith("ws:")) {
-                    Bitmap art = WhiteSur.load(tiles, style.substring(3), size, false);
+                if (style != null && !style.isEmpty()) {
+                    Bitmap art = tiles.render(style, null, size, true);
                     if (art != null) return art;
                 }
-                return tiles.render("", getPackageManager().getActivityIcon(app), size);
+                return tiles.render("", getPackageManager().getActivityIcon(app), size, false);
             }
             @Override protected void authorize(ComponentName app, Runnable open) {
                 if (guard.locked.contains(app.getPackageName())) guard.authenticate(open);
@@ -206,7 +210,7 @@ public final class Home extends Activity {
     private int boundRevision;
     Artwork art;
     GlassOptions glass;
-    boolean themed, whiteSur;
+    boolean themed;
     boolean widgets, labels, reduced;
     Dialog popup;
     MiniTask tool;
@@ -338,11 +342,10 @@ public final class Home extends Activity {
         columns = prefs.getInt("columns", 0);
         percent = prefs.getInt("size", 100);
         art = new Artwork(this);
-        palette = prefs.getInt("palette", art.bundled ? Artwork.STARTER + 3 : 4);
-        if (!art.bundled && palette >= Artwork.STARTER)
+        palette = prefs.getInt("palette", art.starters ? Artwork.STARTER + 3 : 4);
+        if (!art.starters && palette >= Artwork.STARTER)
             palette = 4;
         themed = art.local && prefs.getBoolean("icons", true);
-        whiteSur = prefs.getBoolean("whiteSur", true);
         refreshMotion();
         glass = new GlassOptions(this);
         widgets = prefs.getBoolean("widgets", true);
@@ -552,7 +555,7 @@ public final class Home extends Activity {
     }
     static native String[] roleNames(boolean shortcuts);
     static native int classify(String[] names, String[] handlers, boolean themed,
-        int[] fields, long[] placement, String[] whiteSur);
+        int[] fields, long[] placement);
     private static native int[] roleLayout(long[] placement, boolean[] games, int columns, int dock);
 
     private void shortcut(IconCache cache, ArrayList<Item> list, Artwork.Roles roles,
@@ -560,9 +563,8 @@ public final class Home extends Activity {
         String[] data = Artwork.Roles.shortcuts;
         String id = data[index * 3], name = data[index * 3 + 1], key = data[index * 3 + 2];
         ComponentName cn = new ComponentName(getPackageName(), id);
-        if (!usePack) key = roles.image(row, key);
         String defaultIcon = key;
-        key = Artwork.chosenIcon(settings, cn.flattenToString(), key, usePack, roles.whiteSur != null);
+        key = Artwork.chosenIcon(settings, cn.flattenToString(), key, usePack);
         Bitmap icon = cache.get(id, key);
         if (icon == null) {
             icon = art.render(key, getDrawable(R.drawable.launcher), edge, usePack);
@@ -585,7 +587,7 @@ public final class Home extends Activity {
         int version = ++item.iconVersion;
         int edge = item.image.getWidth();
         boolean usePack = themed;
-        String key = Artwork.chosenIcon(prefs.getAll(), item.key, item.miniIcon, usePack, whiteSur);
+        String key = Artwork.chosenIcon(prefs.getAll(), item.key, item.miniIcon, usePack);
         icons.execute(() -> {
             Bitmap image = art.render(key, getDrawable(R.drawable.launcher), edge, usePack);
             ui.post(() -> {
@@ -634,7 +636,6 @@ public final class Home extends Activity {
     void scan() {
         int version = ++revision;
         boolean usePack = themed;
-        boolean useWhiteSur = whiteSur;
         icons.execute(() -> {
             if (version != revision || Thread.currentThread().isInterrupted())
                 return;
@@ -646,7 +647,7 @@ public final class Home extends Activity {
             PackageManager pm = getPackageManager();
             Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
             List<ResolveInfo> visible = pm.queryIntentActivities(q, 0);
-            Artwork.Roles roles = new Artwork.Roles(visible, handlers(), getPackageName(), usePack, useWhiteSur);
+            Artwork.Roles roles = new Artwork.Roles(visible, handlers(), getPackageName(), usePack);
             loaded("query", scanning);
             int budget = Math.min(32 * 1024 * 1024, (int) (Runtime.getRuntime().maxMemory() / 9));
             int edge =
@@ -687,11 +688,11 @@ public final class Home extends Activity {
                 label = info.packageName;
             }
             int theme = roles.theme(row);
-            String type = theme == 0 ? roles.image(row, "") : roles.style(row);
+            String type = theme == 0 ? "" : roles.style(row);
             if (theme == Artwork.Roles.PHOTOS)
                 label = "Photos";
             Item entry = new Item(key, label, null, null, roles, row);
-            type = Artwork.chosenIcon(settings, entry.key, type, usePack, roles.whiteSur != null);
+            type = Artwork.chosenIcon(settings, entry.key, type, usePack);
             PackageInfo pkg = packages.computeIfAbsent(info.packageName, name -> {
                 try {
                     return pm.getPackageInfo(name, 0);
@@ -700,12 +701,7 @@ public final class Home extends Activity {
                 }
             });
             long stamp = pkg == null ? 0 : pkg.lastUpdateTime;
-            if (type.equals("ws:calendar") && entry.style.equals("calendar_icon"))
-                type = "ws-live:date-plate";
-            else if (type.equals("ws:preferences-system-time") && entry.style.equals("ic_clock_adaptive"))
-                type = "ws-live:clock-plate";
-            entry.whiteSurLive = type.startsWith("ws-live:");
-            entry.live = entry.whiteSurLive || (usePack && !type.isEmpty() && type.equals(entry.style));
+            entry.live = usePack && !type.isEmpty() && type.equals(entry.style);
             entry.installed = pkg == null ? 0 : pkg.firstInstallTime;
             entry.category = info.applicationInfo.category;
             entry.game = entry.category == ApplicationInfo.CATEGORY_GAME;
@@ -1641,7 +1637,7 @@ public final class Home extends Activity {
                 close();
                 arrange();
             });
-            if (themed || whiteSur)
+            if (themed)
                 row(box, "Change icon", () -> art.choose(this, it));
             if (it.mini) {
                 row(box, "Hide mini app", () -> {
@@ -1757,10 +1753,6 @@ public final class Home extends Activity {
                 themed = value;
                 scan();
             }
-            if (key.equals("whiteSur")) {
-                whiteSur = value;
-                scan();
-            }
             if (key.equals("labels"))
                 labels = value;
             if (key.equals("reduced"))
@@ -1791,7 +1783,7 @@ public final class Home extends Activity {
             palette = i;
             applyOptions();
         });
-        if (art.bundled)
+        if (art.starters)
             art.starters(this, box);
         row(box, "Choose a photo", () -> {
             Intent photo = new Intent(Intent.ACTION_OPEN_DOCUMENT)

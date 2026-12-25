@@ -13,7 +13,7 @@ import java.util.*;
 
 final class Artwork {
     final Context context;
-    final boolean local, bundled;
+    final boolean local, bundled, starters;
     final File imported;
     final Typeface font, bold;
     final Bitmap[] face = new Bitmap[4];
@@ -25,7 +25,7 @@ final class Artwork {
         clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
         if (iconsOnly) {
             imported = null;
-            local = bundled = false;
+            local = bundled = starters = false;
             font = bold = Typeface.DEFAULT;
             return;
         }
@@ -43,6 +43,13 @@ final class Artwork {
         }
         local = loaded == face.length;
         bundled = local && imported == null;
+        boolean hasStarters = false;
+        if (bundled) {
+            try (InputStream ignored = c.getAssets().open("local/start_wallpaper_1.webp")) {
+                hasStarters = true;
+            } catch (IOException ignored) {}
+        }
+        starters = hasStarters;
         if (!local) {
             for (int i = 0; i < loaded; i++) {
                 face[i].recycle();
@@ -69,7 +76,7 @@ final class Artwork {
     static final int STARTER = 5;
     Bitmap starter(int palette, boolean thumbnail) {
         int number = palette - STARTER + 1;
-        return bundled && number >= 1 && number <= 8
+        return starters && number >= 1 && number <= 8
             ? read("start_wallpaper_" + number + ".webp", thumbnail ? 16 : 1)
             : null;
     }
@@ -123,17 +130,15 @@ final class Artwork {
         static final int PHOTOS = 2;
         final int[] fields;
         final long[] placement;
-        final String[] whiteSur;
         final int include;
 
         Roles(ComponentName key) {
-            whiteSur = null;
             fields = new int[FIELDS];
             placement = new long[1];
             include = Home.classify(new String[] {key.getPackageName(), key.getClassName()},
-                null, false, fields, placement, null);
+                null, false, fields, placement);
         }
-        Roles(List<ResolveInfo> visible, String[] handlers, String launcher, boolean themed, boolean useWhiteSur) {
+        Roles(List<ResolveInfo> visible, String[] handlers, String launcher, boolean themed) {
             int size = visible.size() + shortcuts.length / 3;
             String[] names = new String[2 * size];
             int i = 0;
@@ -151,11 +156,7 @@ final class Artwork {
             }
             fields = new int[size * FIELDS];
             placement = new long[size];
-            whiteSur = useWhiteSur ? new String[size] : null;
-            include = Home.classify(names, handlers, themed, fields, placement, whiteSur);
-        }
-        String image(int row, String fallback) {
-            return whiteSur != null && whiteSur[row] != null ? whiteSur[row] : fallback;
+            include = Home.classify(names, handlers, themed, fields, placement);
         }
         String style(int row) {
             return styles[fields[row * FIELDS]];
@@ -168,12 +169,7 @@ final class Artwork {
     // loadIcon() on One UI can return an already masked and padded bitmap.
     // Ask for the activity's original resource first, respecting icon aliases.
     Bitmap application(PackageManager pm, ResolveInfo ri, String style, int edge) {
-        if (style.startsWith("ws-live:")) {
-            Bitmap plate = WhiteSur.load(this, style.substring(8), edge, true);
-            if (plate != null) return plate;
-            style = "";
-        }
-        if (!style.isEmpty() && (local || style.startsWith("ws:"))) {
+        if (!style.isEmpty() && local) {
             Bitmap themed = render(style, null, edge);
             if (themed != null)
                 return themed;
@@ -265,11 +261,6 @@ final class Artwork {
         return render(style, fallback, edge, local);
     }
     Bitmap render(String style, Drawable fallback, int edge, boolean usePack) {
-        if (style.startsWith("ws:")) {
-            Bitmap image = WhiteSur.load(this, style.substring(3), edge, false);
-            if (image != null || fallback == null) return image;
-            style = "";
-        }
         boolean themed = local && usePack && !style.isEmpty();
         Bitmap layer = themed ? read(style + "_background.webp") : null;
         boolean background = layer != null;
@@ -296,21 +287,6 @@ final class Artwork {
         } else if (style.isEmpty() || !Mini.settingIcon(bitmap,style)) {
             drawSource(canvas,paint,fallback,edge);
         }
-        roundTile(canvas, edge);
-        return bitmap;
-    }
-    // Crop the desktop margin and apply the same continuous corners as
-    // other shortcut icons on the decode worker, before caching. Preserve
-    // transparent artwork and avoid a second raster on every frame.
-    Bitmap whiteSurTile(Bitmap src, int edge) {
-        if (src.getWidth() < edge || src.getHeight() < edge) return null;
-        int x = (src.getWidth() - edge) / 2, y = (src.getHeight() - edge) / 2;
-        Bitmap bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
-        bitmap.setDensity(Bitmap.DENSITY_NONE);
-        Canvas canvas = new Canvas(bitmap);
-        from.set(x, y, x + edge, y + edge);
-        target.set(0, 0, edge, edge);
-        canvas.drawBitmap(src, from, target, null);
         roundTile(canvas, edge);
         return bitmap;
     }
@@ -345,25 +321,18 @@ final class Artwork {
     }
     // Mini apps share a package but have different component keys. Resolve
     // the same per-component selection before either kind of cache lookup.
-    static String chosenIcon(Map<String, ?> settings, String component, String fallback,
-                             boolean imported, boolean whiteSur) {
-        Object choice = whiteSur ? settings.get("ws." + component) : null;
-        if (choice == null && imported) choice = settings.get("icon." + component);
+    static String chosenIcon(Map<String, ?> settings, String component, String fallback, boolean usePack) {
+        Object choice = usePack ? settings.get("icon." + component) : null;
         return choice instanceof String ? (String) choice : fallback;
     }
     void choose(Home h, Home.Item item) {
-        if (!h.themed) {
-            WhiteSur.choose(h, item);
-            return;
-        }
+        if (!h.themed) return;
         LinearLayout outer = h.column();
         h.header(outer, "Change icon", "Reset", () -> {
-            h.prefs.edit().remove("icon." + item.key).remove("ws." + item.key).apply();
+            h.prefs.edit().remove("icon." + item.key).apply();
             h.iconChanged(item);
         });
         // The native table starts with no override and ends with the live calendar.
-        if (h.whiteSur)
-            h.row(outer, "Browse WhiteSur", () -> WhiteSur.choose(h, item));
         String[] names = Roles.styles;
         GridLayout grid = new GridLayout(h);
         grid.setColumnCount(4);
@@ -377,7 +346,7 @@ final class Artwork {
             icon.setPadding(h.dp(6), h.dp(6), h.dp(6), h.dp(6));
             icon.setContentDescription(name.replace('_', ' '));
             icon.setOnClickListener(v -> {
-                h.prefs.edit().remove("ws." + item.key).putString("icon." + item.key, name).apply();
+                h.prefs.edit().putString("icon." + item.key, name).apply();
                 h.iconChanged(item);
             });
             grid.addView(icon, Math.max(32, edge), Math.max(32, edge));

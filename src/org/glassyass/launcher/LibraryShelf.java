@@ -133,7 +133,7 @@ final class LibraryShelf extends ScrollView {
                 return super.drawChild(canvas, child, time);
             for (int i = 0; i < size; ++i) {
                 Home.Tile tile = (Home.Tile) cell.getChildAt(i);
-                if (tile.item.live || tile.item.whiteSurLive || tile.item.image == null
+                if (tile.item.live || tile.item.image == null
                         || tile.getVisibility() != VISIBLE || tile.getAlpha() != 1 || !tile.getMatrix().isIdentity()
                         || tile.getLeft() < 0 || tile.getTop() < 0 || tile.getRight() > cell.getWidth()
                         || tile.getBottom() > cell.getHeight())

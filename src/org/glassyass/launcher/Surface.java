@@ -1353,38 +1353,7 @@ final class Surface extends View {
         bounds.set(x, y, x + w, y + w);
         paint.setColor(Color.WHITE);
         paint.setAlpha((int) (255 * alpha));
-        if (it.whiteSurLive && it.image != null) {
-            if (iconFilter != null) paint.setColorFilter(iconFilter);
-            c.drawBitmap(it.image, null, bounds, paint);
-            if (iconFilter != null) paint.setColorFilter(null);
-            c.save();
-            c.translate(x + w / 2, y + w / 2);
-            if (it.style.equals("calendar_icon")) {
-                c.scale(w / 338, w / 338);
-                int color = dateType.getColor();
-                dateType.setColor(Color.argb((int)(255 * alpha), 230, 67, 47));
-                c.drawText(days[today], dateOrigin.x, dateOrigin.y, dateType);
-                dateType.setColor(color);
-            } else {
-                c.scale(w, w);
-                int tick = host.lite() ? 0 : (int)(System.currentTimeMillis() / 1000 % 60) * ANGLES;
-                line.setColor(Color.WHITE);
-                line.setAlpha((int)(alpha * 255));
-                hand(c, angles[tick + SWEEP_HOUR], .238f);
-                hand(c, angles[tick + SWEEP_MINUTE], .328f);
-                if (!host.lite()) {
-                    c.rotate(angles[tick + SECOND]);
-                    line.setColor(0xffd35f5f);
-                    line.setAlpha((int)(alpha * 255));
-                    line.setStrokeWidth(.014f);
-                    c.drawLine(0, 0, 0, -.328f, line);
-                    paint.setColor(0xffd35f5f);
-                    paint.setAlpha((int)(alpha * 255));
-                    c.drawCircle(0, 0, .024f, paint);
-                }
-            }
-            c.restore();
-        } else if (host.themed && it.style.equals("ic_clock_adaptive") && it.live) {
+        if (host.themed && it.style.equals("ic_clock_adaptive") && it.live) {
             second = host.lite() ? 0 : (int) (System.currentTimeMillis() / 1000 % 60);
             clockIcon(c, x, y, w);
         } else if (host.themed && it.style.equals("calendar_icon") && it.live) {
