@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.glassyass.launcher" android:versionCode="10000" android:versionName="1.0 Beta">
+    package="org.glassyass.launcher" android:versionCode="10000" android:versionName="2.0 C23-Sideload">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -31,6 +31,7 @@
             <action android:name="android.intent.action.MAIN"/>
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
+        <intent><action android:name="android.appwidget.APPWIDGET_UPDATE"/></intent>
         <intent><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent>
         <intent><action android:name="android.intent.action.DIAL"/><data android:scheme="tel"/></intent>
         <intent><action android:name="android.intent.action.SENDTO"/><data android:scheme="smsto"/></intent>
@@ -40,12 +41,9 @@
     <application android:label="GlassyAss" android:theme="@style/Home"
         android:allowBackup="false" android:hardwareAccelerated="true"
         android:icon="@drawable/launcher" android:extractNativeLibs="false">
-        <service android:name=".Updates" android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE"/>
-        <receiver android:name=".Updates$Result" android:exported="false"/>
-        <!-- Only used for access to active media sessions. Do not subscribe
-             to notification content on platforms supporting type filters. -->
-        <service android:name=".ControlMusic" android:exported="false"
+        <receiver android:name=".OsBridge$InstallReceiver" android:exported="false"/>
+        <!-- MediaSession metadata access only; notification content filtering disabled. -->
+        <service android:name=".OsBridge$MediaBridge" android:exported="false"
             android:label="GlassyAss music controls"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
@@ -55,30 +53,14 @@
             <meta-data android:name="android.service.notification.disabled_filter_types"
                 android:value="conversations|alerting|ongoing|silent"/>
         </service>
-        <!-- Independent task roots keep Mini Apps visible while Home stays out of Recents. -->
-        <activity android:name=".Calculator" android:exported="false" android:label="Calculator"
-            android:taskAffinity="org.glassyass.launcher.calculator" android:launchMode="singleTask"/>
-        <activity android:name=".Gallery" android:exported="false" android:label="Gallery"
-            android:taskAffinity="org.glassyass.launcher.gallery" android:launchMode="singleTask"/>
-        <activity android:name=".Weather" android:exported="false" android:label="Weather"
-            android:taskAffinity="org.glassyass.launcher.forecast" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"/>
-        <activity android:name=".MiniTask$Settings" android:exported="false" android:label="Settings Launcher"
-            android:taskAffinity="org.glassyass.launcher.homesettings" android:launchMode="singleTask"/>
-        <activity android:name=".MiniTask$Themes" android:exported="false" android:label="Themes"
-            android:taskAffinity="org.glassyass.launcher.themes" android:launchMode="singleTask"/>
-        <activity android:name=".MiniTask$Lock" android:exported="false" android:label="App Lock"
-            android:taskAffinity="org.glassyass.launcher.security" android:launchMode="singleTask"/>
-        <activity android:name=".MiniTask$Games" android:exported="false" android:label="Game Picks"
-            android:taskAffinity="org.glassyass.launcher.gamepicks" android:launchMode="singleTask"/>
-        <activity android:name=".MiniTask$Controls" android:exported="false" android:label="Control Center"
-            android:taskAffinity="org.glassyass.launcher.controls" android:launchMode="singleTask"/>
-        <activity android:name=".MiniTask$Apps" android:exported="false" android:label="App Picks"
-            android:taskAffinity="org.glassyass.launcher.library" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"/>
-        <activity android:name=".Home" android:hardwareAccelerated="false" android:launchMode="singleTask"
+        <!-- Pure C23 NativeActivity Home entry point (minimal zero-logic OsBridge subclass). -->
+        <activity android:name=".OsBridge" android:launchMode="singleTask"
             android:stateNotNeeded="true" android:exported="true"
             android:taskAffinity="" android:clearTaskOnLaunch="true"
             android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|density"
             android:windowSoftInputMode="adjustResize">
+            <meta-data android:name="android.app.lib_name" android:value="glassyass"/>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.HOME"/>
@@ -86,8 +68,8 @@
                 <category android:name="android.intent.category.LAUNCHER_APP"/>
             </intent-filter>
         </activity>
-        <!-- Opening the app icon must not create an ordinary task for the Home component. -->
-        <activity android:name=".LauncherEntry" android:exported="true"
+        <!-- Opening the app icon must not create an ordinary Recents task for Home. -->
+        <activity android:name=".OsBridge$LauncherEntry" android:exported="true"
             android:excludeFromRecents="true" android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
