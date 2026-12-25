@@ -67,7 +67,7 @@ static void identities(void) {
     int ranks[] = {0, 1, 4, 6, 8, 9, 10, 11, 3};
     assert(role_shortcut_count == COUNT(ranks));
     for (int i = 0; i < role_shortcut_count; ++i) {
-        struct role_info r = role_classify("com.android.music", role_shortcuts[i].id, NULL);
+        struct role_info r = role_classify("com.android.music", role_shortcuts[i].id, nullptr);
         assert(r.placement.rank == ranks[i]); // Class takes priority over package.
     }
 }
@@ -82,7 +82,7 @@ static void themes(void) {
     int mask = roles_choose(rows, COUNT(rows), true);
     assert(!strcmp(role_shortcuts[8].id, "Gallery"));
     assert(!(mask & (1 << 8)));
-    assert(roles_choose(NULL, 0, false) == 255); // Gallery always requires opt-in.
+    assert(roles_choose(nullptr, 0, false) == 255); // Gallery always requires opt-in.
     assert(!(mask & 2) && !(mask & 4)); // Both fallbacks suppressed even for an excluded theme.
     for (int i = 0; i < COUNT(rows); ++i)
         assert(rows[i].theme == (i == 5 ? ROLE_PHOTOS : i == 1 || i == 9 ? ROLE_THEMED : ROLE_ORIGINAL));
@@ -97,9 +97,9 @@ static void docks(void) {
         "com.android.vending", "com.android.dialer", "com.android.email", "com.android.camera",
         "preferred.mail", "default.web", "com.samsung.android.sbrowser", "a.webview.shell"};
     struct role_placement apps[COUNT(pkgs)];
-    uint8_t games[COUNT(pkgs)] = {0};
+    uint8_t games[COUNT(pkgs)] = {};
     int out[COUNT(pkgs) + 4];
-    assert(roles_layout(NULL, NULL, 0, 4, 4, out) == 2 && !out[0] && !out[1]);
+    assert(roles_layout(nullptr, nullptr, 0, 4, 4, out) == 2 && !out[0] && !out[1]);
     for (int i = 0; i < COUNT(pkgs); ++i) apps[i] = app(pkgs[i]).placement;
     int expected[][6] = {{4, 2, 8, 3}, {4, 7, 8, 3, 6}, {4, 2, 8, 3, 7, 6}};
     for (int dock = 4; dock <= 6; ++dock) {
@@ -144,6 +144,10 @@ int main(void) {
     assert(!strcmp(whitesur_icon("com.microsoft.copilot", "", 0), "ws:copilot"));
     assert(!strcmp(whitesur_icon("us.zoom.videomeetings", "", 0), "ws:Zoom"));
     assert(!strcmp(whitesur_icon("com.sec.android.app.samsungapps", "", 0), "ws:softwarecenter"));
+    assert(!strcmp(whitesur_icon("org.localsend.localsend_app", "", 0), "ws:localsend"));
+    assert(!strcmp(whitesur_icon("com.retroarch.aarch64", "", 0), "ws:retroarch"));
+    assert(!strcmp(whitesur_icon("com.spotify.lite", "", 0), "ws:spotify-client"));
+    assert(!strcmp(whitesur_icon("net.thunderbird.android", "", 0), "ws:thunderbird"));
     assert(!strcmp(whitesur_icon("com.android.settings", "", role_style("com.android.settings")),
                    "ws:preferences-system"));
     assert(!whitesur_icon("other.firefox", "", 0));

@@ -89,7 +89,7 @@ unsigned shared(const uint32_t *original, const uint32_t *baked, unsigned w, uns
     return scene_shared_rows(bg, fg, top);
 }
 
-// Exercise both production C23 bakers, including their blurred edges.
+// Exercise both production GNU23 bakers, including their blurred edges.
 unsigned render_planes(uint32_t *bg, uint32_t *fg, int w, int h, int launcher) {
     const int options[] = {launcher ? LAUNCHER_GLASS : 2, 72, 25, 50, 16, 28, 3, 2, 22,
                            0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
@@ -142,7 +142,7 @@ void scroll_cases(struct scan *out) {
 
 static struct card_mesh mesh;
 static int32_t origins[4*ROWS];
-_Static_assert((int)GRID == (int)CARD_GRID && (int)CARDS == (int)CARD_BATCH, "mesh ABI");
+static_assert((int)GRID == (int)CARD_GRID && (int)CARDS == (int)CARD_BATCH, "mesh ABI");
 void prepare(struct profile *p, int style) {
     int settings[] = {style, 100, 25, 50, 16, 28, 3, 2, 22, 0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
     mesh.side = p->side;
@@ -391,7 +391,7 @@ static void test_planes() {
     }
     check(cudaMemcpy(&result,errors,sizeof(result),cudaMemcpyDeviceToHost));
     if (result || !compact[0] || !compact[1]) abort();
-    printf("C23 bakes: %d pixels, saved %d Pear and %d Launcher pixels\n", baked, compact[0], compact[1]);
+    printf("GNU23 bakes: %d pixels, saved %d Pear and %d Launcher pixels\n", baked, compact[0], compact[1]);
     printf("CUDA: %d reconstructed pixels, %d shared, zero differences\n",pixels,saved);
     check(cudaFree(a)); check(cudaFree(c)); check(cudaFree(errors));
     delete[] bg;

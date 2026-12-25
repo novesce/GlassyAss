@@ -14,7 +14,7 @@ static struct indicator_frame sample(struct indicator *s, struct indicator_input
 }
 
 static void fades(void) {
-    struct indicator s = {0};
+    struct indicator s = {};
     struct indicator_input in = fixture();
     struct indicator_frame f = sample(&s, in, 0);
     assert(!f.count && !f.animating && f.search_alpha == 1 && !f.wait_ms);
@@ -41,7 +41,7 @@ static void fades(void) {
 }
 
 static void geometry(void) {
-    struct indicator s = {0};
+    struct indicator s = {};
     struct indicator_input in = fixture();
     in.editing = in.reduced = true;
     struct indicator_frame f = sample(&s, in, 0);
@@ -64,7 +64,7 @@ static void geometry(void) {
 }
 
 static void touch(void) {
-    struct indicator s = {0};
+    struct indicator s = {};
     struct indicator_input in = fixture();
     in.event = INDICATOR_DOWN;
     assert(sample(&s, in, 1).consumed);

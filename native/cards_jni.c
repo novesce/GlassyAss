@@ -17,28 +17,23 @@ static void read_ram(void) {
         total_ram = (uint64_t)info.totalram * info.mem_unit;
 }
 
-JNIEXPORT jint JNICALL API(slideLayers)(JNIEnv *env, jclass cls, jint w, jint h, jint span, jint pitch) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jint JNICALL API(slideLayers)(JNIEnv *, jclass, jint w, jint h, jint span, jint pitch) {
     pthread_once(&ram_once, read_ram);
     return slide_layers(current_budget(), total_ram, w, h, span, pitch);
 }
 
 static struct card_mesh *state(JNIEnv *env, jobject buffer) {
     if (!buffer || (*env)->GetDirectBufferCapacity(env, buffer) != sizeof(struct card_mesh))
-        return NULL;
+        return nullptr;
     return (*env)->GetDirectBufferAddress(env, buffer);
 }
 
-JNIEXPORT jint JNICALL API(meshBytes)(JNIEnv *env, jclass cls) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jint JNICALL API(meshBytes)(JNIEnv *, jclass) {
     return sizeof(struct card_mesh);
 }
 
-JNIEXPORT jfloat JNICALL API(mesh)(JNIEnv *env, jclass cls, jobject buffer, jint side,
+JNIEXPORT jfloat JNICALL API(mesh)(JNIEnv *env, jclass, jobject buffer, jint side,
         jfloat radius, jfloat density, jintArray settings) {
-    (void)cls;
     struct card_mesh *m = state(env, buffer);
     if (!m || !settings || (*env)->GetArrayLength(env, settings) != 19)
         return -1;
@@ -58,7 +53,7 @@ static bool publish(JNIEnv *env, jarray array, const float *tile,
                     const struct card_mesh *m, struct card_draw b) {
     if ((*env)->GetArrayLength(env, array) < (tile ? b.floats : b.indices))
         return false;
-    void *dst = (*env)->GetPrimitiveArrayCritical(env, array, NULL);
+    void *dst = (*env)->GetPrimitiveArrayCritical(env, array, nullptr);
     if (!dst)
         return false;
     if (tile)
@@ -69,10 +64,9 @@ static bool publish(JNIEnv *env, jarray array, const float *tile,
     return true;
 }
 
-JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass cls, jobject buffer, jobject positions,
+JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass, jobject buffer, jobject positions,
         jint start, jint dx, jint dy, jint width, jint height, jfloatArray vertices, jfloatArray coords,
         jshortArray faces) {
-    (void)cls;
     struct card_mesh *m = state(env, buffer);
     if (!m || !positions || !vertices || (coords && !faces))
         return 0;
@@ -99,7 +93,7 @@ JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass cls, jobject buffer, jobj
     struct card_draw b = cards_visible(m, origins, size / 2, start, dx, dy, width, height);
     if ((b.end_dirty && (!publish(env, vertices, m->xy, m, b) ||
                          !publish(env, coords, m->uv, m, b))) ||
-        (b.face_start < b.indices && !publish(env, faces, NULL, m, b))) {
+        (b.face_start < b.indices && !publish(env, faces, nullptr, m, b))) {
         m->valid = 0;
         return 0;
     }

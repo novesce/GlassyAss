@@ -14,7 +14,7 @@ struct edge_state {
 
 static struct edge_state *state(JNIEnv *env, jobject buffer) {
     if ((*env)->GetDirectBufferCapacity(env, buffer) != (jlong)sizeof(struct edge_state))
-        return NULL;
+        return nullptr;
     return (*env)->GetDirectBufferAddress(env, buffer);
 }
 
@@ -32,46 +32,34 @@ static int64_t monotonic_ms(void) {
     return shelf_uptime_ms(time.tv_sec, (uint32_t)time.tv_nsec);
 }
 
-JNIEXPORT jint JNICALL API(clockDelay)(JNIEnv *env, jclass cls, jlong down_ms) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jint JNICALL API(clockDelay)(JNIEnv *, jclass, jlong down_ms) {
     return shelf_clock_delay(down_ms, monotonic_ms());
 }
 
-JNIEXPORT jboolean JNICALL API(clockOverlap)(JNIEnv *env, jclass cls, jlong tick_ms, jlong down_ms) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jboolean JNICALL API(clockOverlap)(JNIEnv *, jclass, jlong tick_ms, jlong down_ms) {
     return shelf_clock_overlap(tick_ms, down_ms, monotonic_ms());
 }
 
-JNIEXPORT jint JNICALL API(follow)(JNIEnv *env, jclass cls, jint dx, jint previous, jint dy, jint slop) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jint JNICALL API(follow)(JNIEnv *, jclass, jint dx, jint previous, jint dy, jint slop) {
     return shelf_follow(dx, previous, dy, slop);
 }
 
-JNIEXPORT jint JNICALL API(takeover)(JNIEnv *env, jclass cls, jint down, jint y, jint slop, jint height) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jint JNICALL API(takeover)(JNIEnv *, jclass, jint down, jint y, jint slop, jint height) {
     return shelf_takeover(down, y, slop, height);
 }
 
-JNIEXPORT jint JNICALL API(edgeBytes)(JNIEnv *env, jclass cls) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jint JNICALL API(edgeBytes)(JNIEnv *, jclass) {
     return sizeof(struct edge_state);
 }
 
-JNIEXPORT void JNICALL API(resetPull)(JNIEnv *env, jclass cls, jobject buffer) {
-    (void)cls;
+JNIEXPORT void JNICALL API(resetPull)(JNIEnv *env, jclass, jobject buffer) {
     struct edge_state *s = state(env, buffer);
     if (s) shelf_reset(&s->edge);
 }
 
-JNIEXPORT jint JNICALL API(edgeTouch)(JNIEnv *env, jclass cls, jobject buffer, jfloatArray out,
+JNIEXPORT jint JNICALL API(edgeTouch)(JNIEnv *env, jclass, jobject buffer, jfloatArray out,
         jint action, jint target, jfloat x, jfloat y, jboolean can_scroll, jboolean reduced,
         jint slop, jint pull_distance, jfloat opacity) {
-    (void)cls;
     struct edge_state *s = state(env, buffer);
     if (!s) return SHELF_PASS;
     struct shelf_effect r = shelf_touch(&s->edge, (struct shelf_input){
@@ -86,8 +74,7 @@ JNIEXPORT jint JNICALL API(edgeTouch)(JNIEnv *env, jclass cls, jobject buffer, j
     return r.actions;
 }
 
-JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass cls, jobject buffer, jboolean attached) {
-    (void)cls;
+JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass, jobject buffer, jboolean attached) {
     struct edge_state *s = state(env, buffer);
     if (!s) return 0;
     int64_t now = monotonic_ns();
@@ -101,18 +88,15 @@ JNIEXPORT jlong JNICALL API(canvasBand)(JNIEnv *env, jclass cls, jint count, jin
     return ((jlong)first << 32) | canvas_margin(pitch, capacity, height);
 }
 
-JNIEXPORT jlong JNICALL API(layerRows)(JNIEnv *env, jclass cls, jint rows, jint pitch,
+JNIEXPORT jlong JNICALL API(layerRows)(JNIEnv *, jclass, jint rows, jint pitch,
                                        jint budget, jint top, jint bottom) {
-    (void)env;
-    (void)cls;
     struct shelf_rows range = shelf_layers(rows, pitch, budget, top, bottom);
     return ((jlong)range.first << 32) | range.end;
 }
 
-JNIEXPORT jint JNICALL API(searchFrame)(JNIEnv *env, jclass cls, jfloatArray out, jboolean listing,
+JNIEXPORT jint JNICALL API(searchFrame)(JNIEnv *env, jclass, jfloatArray out, jboolean listing,
         jfloat progress, jfloat mode, jfloat body, jint initial, jint span, jint cancel,
         jint hint, jint inset, jboolean rtl) {
-    (void)cls;
     struct shelf_search r = shelf_search_frame(listing, progress, mode, body, initial, span,
                                                cancel, hint, inset, rtl);
     jfloat frame[] = {r.mode, r.body, r.hint_x};

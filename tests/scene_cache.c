@@ -35,7 +35,7 @@ static void round_trip(bool store, size_t count) {
 }
 
 static void invalid(void) {
-    miss(NULL, 1, a, b);
+    miss(nullptr, 1, a, b);
     miss(key, 0, a, b);
     miss(key, SCENE_CACHE_KEYS + 1, a, b);
     miss(key, 1, a, a);
@@ -56,7 +56,7 @@ static void invalid(void) {
     miss(key, 1, (struct scene_plane){x, 5, 7, 20, sizeof x}, bad);
     bad.width = bad.height = UINT32_MAX;
     assert(!scene_cache(path, key, 1, bad, b, true));
-    assert(!scene_cache(path, NULL, 1, a, b, true));
+    assert(!scene_cache(path, nullptr, 1, a, b, true));
     round_trip(false, 1);
 }
 

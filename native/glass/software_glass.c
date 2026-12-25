@@ -5,6 +5,7 @@
 #include "software_glass.h"
 #include "blend.h"
 #include "mobile.h"
+#include "../gnu23.h"
 #ifdef COMPARE_GLASS
 #include <assert.h>
 #endif
@@ -18,8 +19,8 @@
 #include <emmintrin.h>
 #endif
 
-typedef float color __attribute__((vector_size(16)));
-typedef uint8_t bytes4 __attribute__((vector_size(4)));
+typedef float color [[gnu::vector_size(16)]];
+typedef uint8_t bytes4 [[gnu::vector_size(4)]];
 enum { TW = 64, TH = 16, LEVELS = 7, MAX_PANES = 32 };
 enum { EMPTY, NEEDED, READY };
 struct image {
@@ -50,13 +51,17 @@ struct software_glass {
     bool specular;
 };
 
-static inline int min_i(int a, int b) { return a < b ? a : b; }
-static inline int max_i(int a, int b) { return a > b ? a : b; }
+[[gnu::const, gnu::always_inline]]
 static inline float lo(float a, float b) { return a < b ? a : b; }
+[[gnu::const, gnu::always_inline]]
 static inline float hi(float a, float b) { return a > b ? a : b; }
+[[gnu::const, gnu::always_inline]]
 static inline float sat(float v) { return lo(hi(v, 0.f), 1.f); }
+[[gnu::const, gnu::always_inline]]
 static inline float mix(float a, float b, float t) { return a + (b - a) * t; }
+[[gnu::const, gnu::always_inline]]
 static inline color blend(color a, color b, float t) { return a + (b - a) * t; }
+[[gnu::const, gnu::always_inline]]
 static inline float luma(color c) {
     return .2125999927520752f * c[0] + .7152000069618225f * c[1] + .0722000002861023f * c[2];
 }
@@ -77,6 +82,7 @@ static inline uint32_t portable_pack(color c) {
 // GCC scalarizes the four-byte convertvector on ARM64. Widen once per
 // sample and use a single four-lane conversion. No overread on the last
 // texel of a page. ARMv7 keeps the portable path (NEON is optional there).
+[[gnu::const, gnu::always_inline]]
 static inline color expand_rgba(uint32_t p) {
 #if defined(__aarch64__) && defined(__AARCH64EL__)
     uint16x8_t pairs = vmovl_u8(vreinterpret_u8_u32(vdup_n_u32(p)));
@@ -89,6 +95,7 @@ static inline color expand_rgba(uint32_t p) {
     return portable_unpack(p);
 #endif
 }
+[[gnu::const, gnu::always_inline]]
 static inline uint32_t narrow_rgba(color c) {
 #if defined(__aarch64__) && defined(__AARCH64EL__)
     uint16x4_t halves = vmovn_u32(vcvtq_u32_f32(c * 255.f + .5f));
@@ -118,6 +125,7 @@ static inline uint32_t pack(color c) {
 // Both subtexel and channel values are in [0, 256]. Binary32 spacing
 // at 2^23 is one, so adding the bias rounds once in the current mode.
 // Subtraction is exact. Avoid a libm call per coordinate on ARMv7.
+[[gnu::const, gnu::always_inline]]
 static inline float round_grid(float x) {
 #if FLT_RADIX == 2 && FLT_MANT_DIG == 24 && FLT_EVAL_METHOD == 0 && \
     !defined(__FAST_MATH__) && !defined(GLASS_BENCH_REFERENCE)
@@ -134,11 +142,12 @@ struct coord {
     int a, b;
     float frac;
 };
+[[gnu::const, gnu::always_inline]]
 static inline struct coord coord(float uv, int n) {
     float p = lo(hi(uv * n - .5f, 0.f), n - 1.f);
     int a = (int)p;
     // Match the 8-bit subtexel grid measured against the Vulkan snapshots.
-    return (struct coord){a, min_i(a + 1, n - 1), round_grid((p - a) * 256.f) / 256.f};
+    return (struct coord){a, gnu_min(a + 1, n - 1), round_grid((p - a) * 256.f) / 256.f};
 }
 static inline color bilinear(const struct image *im, struct coord x, struct coord y) {
     const uint32_t *a = im->pixels + y.a * im->w, *b = im->pixels + y.b * im->w;
@@ -152,8 +161,8 @@ static inline color sample(const struct image *im, float u, float v) {
 // Request only tiles that can feed the final lenses. Propagate the filter
 // support backwards through the pyramid, then evaluate in dependency order.
 static void need(struct image *im, int left, int top, int right, int bottom) {
-    int x0 = max_i(left, 0) / TW, y0 = max_i(top, 0) / TH;
-    int x1 = (min_i(right, im->w) + TW - 1) / TW, y1 = (min_i(bottom, im->h) + TH - 1) / TH;
+    int x0 = gnu_max(left, 0) / TW, y0 = gnu_max(top, 0) / TH;
+    int x1 = (gnu_min(right, im->w) + TW - 1) / TW, y1 = (gnu_min(bottom, im->h) + TH - 1) / TH;
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++) {
             unsigned char *t = im->tiles + y * im->cols + x;
@@ -188,9 +197,11 @@ static inline void taps(struct coord c[5], int x, int n, int src, float step, bo
 // A column of 16 outputs would independently unpack 832 RGBA values.
 // Cache the five horizontal interpolants per source row in L1. Keep the
 // vertical arithmetic, rounding and addition tree identical to bilinear().
+[[gnu::pure, gnu::always_inline]]
 static inline color vertical(color stripe[][5], int k, struct coord y) {
     return blend(stripe[y.a][k], stripe[y.b][k], y.frac);
 }
+[[gnu::hot]]
 static void reconstruct(const struct image *src, struct image *dst, float step,
                         int x0, int end, int y0, int bottom) {
     struct coord rows[TH][5];
@@ -246,6 +257,7 @@ static inline color reduce_sample(const struct image *src, struct coord x, struc
     return bilinear(src, x, y);
 }
 #endif
+[[gnu::hot]]
 static inline void filter_range(void *ctx, int first, int last, bool shortcuts) {
     const struct blur_pass *pass = ctx;
     struct image *src = pass->src, *dst = pass->dst;
@@ -262,7 +274,7 @@ static inline void filter_range(void *ctx, int first, int last, bool shortcuts) 
         for (int bx = 0; bx < dst->cols; bx++) {
             unsigned char *state = dst->tiles + by * dst->cols + bx;
             if (*state != NEEDED) continue;
-            int x0 = bx * TW, end = min_i(x0 + TW, dst->w), bottom = min_i((by + 1) * TH, dst->h);
+            int x0 = bx * TW, end = gnu_min(x0 + TW, dst->w), bottom = gnu_min((by + 1) * TH, dst->h);
 #ifndef GLASS_BENCH_REFERENCE
             bool cached = up && step >= 0 && step <= 2 && src->h <= dst->h;
             if (cached) {
@@ -277,7 +289,7 @@ static inline void filter_range(void *ctx, int first, int last, bool shortcuts) 
             for (int x = x0; x < end; x++)
                 taps(columns[x - x0], x, dst->w, src->w, (1.f / src->w) * step, up);
             for (int y = by * TH; y < bottom; y++) {
-                struct coord v[5] = {0};
+                struct coord v[5] = {};
                 taps(v, y, dst->h, src->h, (1.f / src->h) * step, up);
                 for (int x = x0; x < end; x++) {
                     const struct coord *u = columns[x - x0];
@@ -677,8 +689,8 @@ static void light_tiles(void *ctx, int first, int last) {
                     ++bx;
                     ++t;
                 }
-                int right = min_i((bx + 1) * TW, bg->w);
-                int bottom = min_i((by + 1) * TH, bg->h);
+                int right = gnu_min((bx + 1) * TW, bg->w);
+                int bottom = gnu_min((by + 1) * TH, bg->h);
                 for (int y = by * TH; y < bottom; ++y) {
                     int i = y * bg->w + left;
                     memcpy(job->dst + i, bg->pixels + i, (right - left) * sizeof(uint32_t));
@@ -694,7 +706,7 @@ static void light_tiles(void *ctx, int first, int last) {
                 t->revision = g->revision;
                 continue;
             }
-            int x0 = bx * TW, end = min_i(x0 + TW, bg->w), bottom = min_i((by + 1) * TH, bg->h);
+            int x0 = bx * TW, end = gnu_min(x0 + TW, bg->w), bottom = gnu_min((by + 1) * TH, bg->h);
             if (!(t->mask & (t->mask - 1))) {
                 unsigned k = __builtin_ctz(t->mask);
                 if (old == t->mask && by * TH >= job->fixed[k].top && bottom <= job->fixed[k].bottom)
@@ -736,7 +748,7 @@ void glass_damage(const struct software_glass *g, uint64_t since, glass_damage_f
             }
             int left = x++;
             while (x < bg->cols && tiles[x].revision > since) ++x;
-            mark(ctx, left * TW, y * TH, min_i(x * TW, bg->w), min_i((y + 1) * TH, bg->h));
+            mark(ctx, left * TW, y * TH, gnu_min(x * TW, bg->w), gnu_min((y + 1) * TH, bg->h));
         }
     }
 }
@@ -748,7 +760,7 @@ void glass_free(struct software_glass *g) {
 static bool allocate(struct software_glass *g, int w, int h, bool once) {
     size_t size = once ? 0 : 3 * ((size_t)w * h * sizeof(float) + 64);
     for (int n = 0; n < LEVELS; n++) {
-        int div = 1 << min_i(n, LEVELS - 1 - n);
+        int div = 1 << gnu_min(n, LEVELS - 1 - n);
         struct image *im = g->level + n;
         im->w = (w + div - 1) / div;
         im->h = (h + div - 1) / div;
@@ -807,7 +819,7 @@ void glass_rim_samples(uint32_t *dst, uint32_t *uniform, int side, int pad, floa
                        const struct glass_material *m, const struct glass_optics *o, struct lens lens) {
     // Every normalized convolution preserves a constant image. Reuse it
     // at both scales and run the original shader only at the sampled rim.
-    struct software_glass g = {0};
+    struct software_glass g = {};
     material(&g, m, o);
     g.level[0] = g.level[LEVELS - 1] = (struct image){.w = side, .h = side, .pixels = uniform};
     struct pane p = resolve(&g, lens);
@@ -869,8 +881,8 @@ static void render_field(struct software_glass *g, uint32_t *dst, const uint32_t
         int x = (int)floorf(l.cx - l.hw), y = (int)floorf(l.cy - l.hh);
         int r = (int)ceilf(l.cx + l.hw), b = (int)ceilf(l.cy + l.hh);
         int pad = (int)ceilf(g->shadow_span) + 1;
-        for (int j = max_i(0, y - pad) / TH; j * TH < min_i(bg->h, b + pad); j++)
-            for (int k = max_i(0, x - pad) / TW; k * TW < min_i(bg->w, r + pad); k++)
+        for (int j = gnu_max(0, y - pad) / TH; j * TH < gnu_min(bg->h, b + pad); j++)
+            for (int k = gnu_max(0, x - pad) / TW; k * TW < gnu_min(bg->w, r + pad); k++)
                 g->tiles[j * bg->cols + k].next |= 1u << i;
         if (p->softness > .00001f) {
             int halo = (int)ceilf(p->outer_bend * .65f) + 2;
@@ -892,18 +904,18 @@ struct software_glass *glass_prepare(struct software_glass **cache, const uint32
                                      unsigned h, uint64_t generation, const struct glass_material *m,
                                      const struct glass_optics *o, const struct lens *lenses,
                                      unsigned count) {
-    if (!valid(background, w, h, m, o, lenses, count)) return NULL;
+    if (!valid(background, w, h, m, o, lenses, count)) return nullptr;
     struct software_glass *g = *cache;
     if (!g || g->level->w != (int)w || g->level->h != (int)h) {
         glass_free(g);
         *cache = g = calloc(1, sizeof *g);
         if (!g || !allocate(g, w, h, false)) {
             free(g);
-            *cache = NULL;
-            return NULL;
+            *cache = nullptr;
+            return nullptr;
         }
     }
-    render_field(g, NULL, background, generation, m, o, lenses, count);
+    render_field(g, nullptr, background, generation, m, o, lenses, count);
     return g;
 }
 
@@ -911,7 +923,7 @@ bool glass_bake(uint32_t *dst, const uint32_t *background, unsigned w, unsigned 
                 const struct glass_material *m, const struct glass_optics *o,
                 const struct lens *lenses, unsigned count) {
     if (!dst || dst == background || !valid(background, w, h, m, o, lenses, count)) return false;
-    struct software_glass g = {0};
+    struct software_glass g = {};
     if (!allocate(&g, w, h, true)) return false;
     render_field(&g, dst, background, 1, m, o, lenses, count);
     scratch_free(&g.memory);
@@ -970,13 +982,13 @@ void glass_span(const struct software_glass *g, uint32_t *dst, const uint32_t *o
     int y = offset / im->w, x = offset % im->w;
     while (length) {
         const struct tile *row = g->tiles + (y / TH) * im->cols;
-        int end = x + min_i(length, im->w - x);
+        int end = x + (int)gnu_min(length, (size_t)(im->w - x));
         while (x < end) {
             int k = x / TW;
             bool lit = row[k].mask != 0;
             while (++k * TW < end && (row[k].mask != 0) == lit) {
             }
-            int n = min_i(k * TW, end) - x;
+            int n = gnu_min(k * TW, end) - x;
             if (!overlay) {
                 if (lit)
                     bake_span(dst + offset, g, offset, n);

@@ -14,7 +14,7 @@ static bool take(int32_t *flags, int count, int index) {
 
 int desk_plan(int32_t *batch, int words, const int32_t *saved, int length,
               bool preload, bool add, bool has_order) {
-    return desk_plan_pins(batch, words, saved, length, preload, add, has_order, NULL);
+    return desk_plan_pins(batch, words, saved, length, preload, add, has_order, nullptr);
 }
 
 int desk_plan_pins(int32_t *batch, int words, const int32_t *saved, int length,

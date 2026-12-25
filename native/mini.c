@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
 #include "mini.h"
 #include <math.h>
 #include <stdlib.h>
@@ -55,13 +56,13 @@ static unsigned album_hash(int id) {
 // growth where the three arrays may overlap during the move.
 int *gallery_groups(const int *album, int n, int *count) {
     *count = 0;
-    if (n <= 0 || n > 1<<24) return NULL;
+    if (n <= 0 || n > 1<<24) return nullptr;
     const unsigned photos = (unsigned)n;
     unsigned cap = 4, groups = 0;
     while (cap < 32 && cap < photos) cap *= 2;
-    unsigned span = cap < photos ? cap : photos;
+    unsigned span = gnu_min(cap, photos);
     int *first = calloc(2 * (span + cap), sizeof *first);
-    if (!first) return NULL;
+    if (!first) return nullptr;
     int *sizes = first + span, *slots = sizes + span;
     for (int i = 0; i < n; ++i) {
         unsigned hash = album_hash(album[i]), at = hash & (2 * cap - 1);
@@ -74,9 +75,9 @@ int *gallery_groups(const int *album, int n, int *count) {
         if (groups == cap) {
             // n bounds the doubled capacity to 2^24 even on ARMv7.
             cap *= 2;
-            span = cap < photos ? cap : photos;
+            span = gnu_min(cap, photos);
             int *larger = realloc(first, 2 * (span + cap) * sizeof *first);
-            if (!larger) { free(first); return NULL; }
+            if (!larger) { free(first); return nullptr; }
             first = larger;
             sizes = first + span;
             memmove(sizes, first + groups, groups * sizeof *sizes);
@@ -106,17 +107,23 @@ int gallery_subset(const int *album, int n, int target, int *index) {
     return count;
 }
 
+[[gnu::const]]
 int weather_symbol(int code, bool day) {
-    if (code == 0) return day ? SUN : MOON;
-    if (code == 1 || code == 2) return day ? PARTLY : PARTLY_NIGHT;
-    if (code == 3) return CLOUDS;
-    if (code == 45 || code == 48) return FOG;
-    if ((code>=51 && code<=55 && (code&1)) || code==56 || code==57 ||
-        (code>=61 && code<=67 && ((code&1) || code==66)) || (code>=80 && code<=82)) return RAIN;
-    if ((code>=71 && code<=77 && (code&1)) || code==85 || code==86) return SNOW;
-    if (code == 95 || code == 96 || code == 99) return STORM;
-    return UNKNOWN;
+    switch (code) {
+    case 0: return day ? SUN : MOON;
+    case 1 ... 2: return day ? PARTLY : PARTLY_NIGHT;
+    case 3: return CLOUDS;
+    case 45: case 48: return FOG;
+    case 51: case 53: case 55 ... 57:
+    case 61: case 63: case 65 ... 67:
+    case 80 ... 82: return RAIN;
+    case 71: case 73: case 75: case 77:
+    case 85 ... 86: return SNOW;
+    case 95: case 96: case 99: return STORM;
+    default: return UNKNOWN;
+    }
 }
+[[gnu::const]]
 const char *weather_name(int code, bool day) {
     switch (code) {
     case 0: return day ? "Sunny" : "Clear";
@@ -125,14 +132,14 @@ const char *weather_name(int code, bool day) {
     case 3: return "Cloudy";
     case 45: case 48: return "Fog";
     case 51: case 53: case 55: return "Drizzle";
-    case 56: case 57: return "Freezing Drizzle";
+    case 56 ... 57: return "Freezing Drizzle";
     case 61: return "Light Rain";
     case 63: return "Rain";
     case 65: return "Heavy Rain";
-    case 66: case 67: return "Freezing Rain";
+    case 66 ... 67: return "Freezing Rain";
     case 71: case 73: case 75: case 77: return "Snow";
-    case 80: case 81: case 82: return "Showers";
-    case 85: case 86: return "Snow Showers";
+    case 80 ... 82: return "Showers";
+    case 85 ... 86: return "Snow Showers";
     case 95: case 96: case 99: return "Thunderstorms";
     default: return "Unavailable";
     }
@@ -375,7 +382,7 @@ static uint32_t mark(enum badge shape,float x,float y,uint32_t bg) {
 }
 bool setting_icon(uint32_t *p,int size,int stride,const char *name) {
     if (!name || !p || size<1 || size>2048 || stride<size) return false;
-    const struct badge_style *style=NULL;
+    const struct badge_style *style = nullptr;
     for (unsigned i=0;i<sizeof badges/sizeof *badges;i++)
         if (!strcmp(name,badges[i].key)) { style=&badges[i]; break; }
     if (!style) return false;

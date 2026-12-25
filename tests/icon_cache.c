@@ -32,7 +32,7 @@ static void reuse(void) {
         ((uint8_t *)src)[i] = i;
     struct icon_cache *c = start(3);
     assert(!icon_cache_get(c, a, out, 15));
-    assert(!icon_cache_put(c, a, NULL, 17));
+    assert(!icon_cache_put(c, a, nullptr, 17));
     assert(!icon_cache_put(c, a, src, 11));
     assert(!icon_cache_get(c, a, out, SIZE_MAX));
     assert(icon_cache_put(c, a, src, 17));
@@ -229,7 +229,7 @@ int main(void) {
     dir = open(directory, O_RDONLY | O_DIRECTORY);
     assert(dir >= 0);
     assert(!icon_cache_open(directory, 0, 0) && !icon_cache_open(directory, 513, 0));
-    assert(icon_cache_close(NULL));
+    assert(icon_cache_close(nullptr));
     reuse();
     corruption();
     interrupted();

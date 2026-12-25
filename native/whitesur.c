@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
 #include "roles.h"
 #include <string.h>
 
@@ -7,9 +8,11 @@
 struct match { const char *key, *icon; };
 static const struct match packages[] = {
     {"ai.perplexity.app.android", "ws:perplexity"},
+    {"app.revanced.android.youtube", "ws:youtube"},
     {"app.simplex.chat", "ws:simplex-chat"},
     {"ch.protonvpn.android", "ws:protonvpn-gui"},
     {"com.Slack", "ws:slack"},
+    {"com.adobe.reader", "ws:acroread"},
     {"com.amazon.avod.thirdpartyclient", "ws:primevideo"},
     {"com.amazon.mShop.android.shopping", "ws:amazon-store"},
     {"com.android.browser", "ws:web-browser"},
@@ -22,8 +25,10 @@ static const struct match packages[] = {
     {"com.android.webview.shell", "ws:web-browser"},
     {"com.anthropic.claude", "ws:claude"},
     {"com.anydesk.anydeskandroid", "ws:anydesk"},
+    {"com.aurora.store", "ws:softwarecenter"},
     {"com.azure.authenticator", "ws:gnome-twofactorauth"},
     {"com.bitwarden.bitwarden", "ws:bitwarden"},
+    {"com.blackmagicdesign.android.blackmagiccam", "ws:accessories-camera"},
     {"com.brave.browser", "ws:brave"},
     {"com.brave.browser_beta", "ws:brave-beta"},
     {"com.brave.browser_dev", "ws:brave-dev"},
@@ -38,6 +43,7 @@ static const struct match packages[] = {
     {"com.facebook.lite", "ws:web-facebook"},
     {"com.facebook.orca", "ws:fbmessenger"},
     {"com.fastmail.app", "ws:fastmail"},
+    {"com.figma.mirror", "ws:figma"},
     {"com.github.android", "ws:github-desktop"},
     {"com.github.catfriend1.syncthingandroid", "ws:syncthing"},
     {"com.google.android.apps.authenticator2", "ws:gnome-twofactorauth"},
@@ -47,14 +53,18 @@ static const struct match packages[] = {
     {"com.google.android.apps.docs.editors.slides", "ws:libreoffice-impress"},
     {"com.google.android.apps.googleassistant", "ws:goa-account-google"},
     {"com.google.android.apps.maps", "ws:web-google-maps"},
+    {"com.google.android.apps.nbu.files", "ws:file-manager"},
     {"com.google.android.apps.tasks", "ws:gnome-todo"},
     {"com.google.android.apps.translate", "ws:google-translate"},
     {"com.google.android.apps.wallpaper", "ws:preferences-desktop-display-color"},
+    {"com.google.android.apps.youtube.creator", "ws:youtube"},
+    {"com.google.android.apps.youtube.kids", "ws:youtube"},
     {"com.google.android.apps.youtube.music", "ws:youtube-music-desktop-app"},
     {"com.google.android.calculator", "ws:calc"},
     {"com.google.android.earth", "ws:google-earth"},
     {"com.google.android.googlequicksearchbox", "ws:goa-account-google"},
     {"com.google.android.music", "ws:google-music"},
+    {"com.google.android.play.games", "ws:applications-games"},
     {"com.google.android.soundrecorder", "ws:gnome-sound-recorder"},
     {"com.google.android.youtube", "ws:youtube"},
     {"com.ichi2.anki", "ws:anki"},
@@ -85,6 +95,8 @@ static const struct match packages[] = {
     {"com.plexapp.android", "ws:plex"},
     {"com.protonvpn.android", "ws:protonvpn-gui"},
     {"com.reddit.frontpage", "ws:reddit"},
+    {"com.retroarch", "ws:retroarch"},
+    {"com.retroarch.aarch64", "ws:retroarch"},
     {"com.roblox.client", "ws:roblox"},
     {"com.rustdesk.rustdesk", "ws:rustdesk"},
     {"com.samsung.android.app.camera", "ws:accessories-camera"},
@@ -101,6 +113,8 @@ static const struct match packages[] = {
     {"com.simplenote", "ws:simplenote"},
     {"com.skype.raider", "ws:skype"},
     {"com.soundcloud.android", "ws:soundcloud"},
+    {"com.soundcloud.creators", "ws:soundcloud"},
+    {"com.spotify.lite", "ws:spotify-client"},
     {"com.spotify.music", "ws:spotify-client"},
     {"com.teamviewer.teamviewer.market.mobile", "ws:teamviewer"},
     {"com.tencent.mm", "ws:wechat"},
@@ -129,11 +143,14 @@ static const struct match packages[] = {
     {"net.mullvad.mullvadvpn", "ws:mullvad-vpn"},
     {"net.sourceforge.super_tux_kart", "ws:supertuxkart"},
     {"net.syncthing.lite", "ws:syncthing"},
+    {"net.thunderbird.android", "ws:thunderbird"},
     {"notion.id", "ws:notion"},
     {"org.chromium.chrome", "ws:chromium"},
     {"org.dolphinemu.dolphinemu", "ws:dolphin-emu"},
+    {"org.godotengine.editor.v4", "ws:godot"},
     {"org.jellyfin.mobile", "ws:jellyfin"},
     {"org.krita", "ws:krita"},
+    {"org.localsend.localsend_app", "ws:localsend"},
     {"org.mozilla.fenix", "ws:firefox-nightly"},
     {"org.mozilla.fennec_fdroid", "ws:firefox"},
     {"org.mozilla.firefox", "ws:firefox"},
@@ -141,6 +158,7 @@ static const struct match packages[] = {
     {"org.mozilla.focus", "ws:firefox"},
     {"org.mozilla.klar", "ws:firefox"},
     {"org.mozilla.thunderbird", "ws:thunderbird"},
+    {"org.ppsspp.ppsspp", "ws:ppsspp"},
     {"org.stellarium.mobile", "ws:stellarium"},
     {"org.telegram.messenger", "ws:telegram"},
     {"org.telegram.messenger.web", "ws:telegram"},
@@ -184,6 +202,7 @@ static const struct match styles[] = {
     {"weather_icon", "ws:indicator-weather"},
 };
 
+[[gnu::pure]]
 static const char *lookup(const struct match *table, int count, const char *key) {
     int lo = 0;
     while (lo < count) {
@@ -193,16 +212,16 @@ static const char *lookup(const struct match *table, int count, const char *key)
         if (cmp < 0) count = mid;
         else lo = mid + 1;
     }
-    return NULL;
+    return nullptr;
 }
 
-#define FIND(table, key) lookup(table, sizeof(table) / sizeof *(table), key)
+#define FIND(table, key) lookup(table, (int)gnu_countof(table), key)
 const char *whitesur_icon(const char *pkg, const char *id, int style) {
     if (!strcmp(pkg, "org.glassyass.launcher")) {
         for (int i = 0; i < role_shortcut_count; ++i)
             if (!strcmp(id, role_shortcuts[i].id))
                 return FIND(styles, role_style_name(role_shortcuts[i].icon));
-        return NULL;
+        return nullptr;
     }
     const char *exact = FIND(packages, pkg);
     if (exact || style <= 0 || style >= role_style_count) return exact;

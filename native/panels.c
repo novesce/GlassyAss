@@ -274,7 +274,7 @@ enum panel_action panel_step(struct panel_host *p, struct panel_surface s, struc
         p->progress = 1;
         return PANEL_DRAW;
     case PANEL_RESET:
-        *p = (struct panel_host){0};
+        *p = (struct panel_host){};
         return PANEL_DRAW;
     }
     return PANEL_PASS;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "glass/mobile.h"
 #include "glass/software_glass.h"
+#include "gnu23.h"
 #include "home.h"
 #include "launcher_glass.h"
 #include "box.h"
@@ -14,12 +15,17 @@
 typedef struct {
     float r, g, b;
 } rgb;
+[[gnu::const]]
 static float cap(float v) { return fminf(1, fmaxf(0, v)); }
+[[gnu::const]]
 static rgb lerp_unit(rgb a, rgb b, float t) {
     return (rgb){a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
 }
+[[gnu::const]]
 static rgb lerp(rgb a, rgb b, float t) { return lerp_unit(a, b, cap(t)); }
+[[gnu::const]]
 static unsigned channel(float c) { return (unsigned)(cap(c / 255) * 255 + .5f); }
+[[gnu::const]]
 static uint32_t pixel(rgb c, float grain) {
     return 0xff000000u | channel(c.r + grain) | (channel(c.g + grain) << 8) | (channel(c.b + grain) << 16);
 }
@@ -59,8 +65,8 @@ static const rgb deep = {11, 11, 15}, mid = {29, 30, 42}, shine = {96, 101, 158}
 static const float shades[4] = {.04f, .16f, .45f, .1f};
 #if (defined(__SSE2__) || defined(__aarch64__)) && !defined(GLASS_BENCH_REFERENCE)
 #define NIGHT_SIMD
-typedef float lanes __attribute__((vector_size(16)));
-typedef uint32_t words __attribute__((vector_size(16)));
+typedef float lanes [[gnu::vector_size(16)]];
+typedef uint32_t words [[gnu::vector_size(16)]];
 enum { FOLD_WIDTH = 4 };
 #else
 typedef float lanes[1];
@@ -73,6 +79,7 @@ struct fold {
 };
 // Jump to a band's first grain sample without generating or sharing the
 // preceding samples. Composition of affine maps modulo 2^32 is exact.
+[[gnu::const]]
 static uint32_t skip_noise(uint32_t seed, uint32_t n) {
     uint32_t mul = 1664525u, add = 1013904223u;
     for (; n; n >>= 1) {
@@ -127,12 +134,13 @@ static inline words night_channel(lanes c) {
     return __builtin_convertvector(v * 255.f + .5f, words);
 }
 
+[[gnu::hot, gnu::always_inline]]
 static inline words night_four(const struct fold *group, float v, lanes grain) {
     lanes u = group->u;
     lanes t = .25f + .48f * u;
     lanes r = deep.r + (mid.r - deep.r) * t, g = deep.g + (mid.g - deep.g) * t,
           b = deep.b + (mid.b - deep.b) * t;
-    lanes light = {0};
+    lanes light = {};
     for (int i = 0; i < 5; i++) {
         lanes dist = (v - group->edge[i]) * 2340.f;
         words mask = (words)(dist >= 0);
@@ -255,7 +263,7 @@ void paint_art(uint32_t *dst, int w, int h, int theme) {
         night(dst, w, h);
         return;
     }
-    struct background job = {dst, w, h, theme, NULL};
+    struct background job = {dst, w, h, theme, nullptr};
     raster_compute(silk_cols, &job, w, (size_t)h * 4);
 }
 // Based on Pear Music native/vk.c's default material. Pear uses RGBA
@@ -298,7 +306,7 @@ struct composite {
 };
 static void composite_rows(void *data, int first, int end) {
     struct composite *j = data;
-    glass_span(j->field, j->dst, NULL, j->bg, (size_t)first * j->width, (size_t)(end - first) * j->width,
+    glass_span(j->field, j->dst, nullptr, j->bg, (size_t)first * j->width, (size_t)(end - first) * j->width,
                false);
 }
 static void pear_options(const int *p, float d, struct glass_material *material, struct glass_optics *o) {
@@ -456,7 +464,7 @@ static bool compose_glass(const struct grid *g, const uint32_t *bg, uint32_t *ds
         return true;
 #endif
     }
-    struct software_glass *cache = NULL;
+    struct software_glass *cache = nullptr;
     struct software_glass *field = glass_prepare(&cache, bg, w, h, 1, &m, &optics, panes, count);
     if (!field) {
         glass_free(cache);
@@ -471,7 +479,7 @@ static bool compose_glass(const struct grid *g, const uint32_t *bg, uint32_t *ds
     // Check both cached paths independently against the completed bake.
     uint32_t *overlay = calloc(pixels, sizeof *overlay), *reference = malloc(pixels * sizeof *reference);
     assert(overlay && reference);
-    glass_span(field, reference, NULL, bg, 0, pixels, false);
+    glass_span(field, reference, nullptr, bg, 0, pixels, false);
     assert(memcmp(reference, dst, pixels * sizeof *reference) == 0);
     glass_span(field, reference, overlay, bg, 0, pixels, false);
     assert(memcmp(reference, dst, pixels * sizeof *reference) == 0);

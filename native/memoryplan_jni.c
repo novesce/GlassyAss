@@ -16,7 +16,7 @@ struct field {
 
 static bool read_field(JNIEnv *env, jstring string, struct field *field) {
     if (!string) {
-        field->text = (struct memory_text){NULL, -1};
+        field->text = (struct memory_text){nullptr, -1};
         return !(*env)->ExceptionCheck(env);
     }
     jsize length = (*env)->GetStringLength(env, string);
@@ -43,9 +43,8 @@ static bool element(JNIEnv *env, jobjectArray names, int index, struct field *fi
 
 // The shortcut table is in (ID, label, style) order. Labels are deliberately
 // excluded from the pixel key. Return the context and window in the last pair.
-JNIEXPORT jboolean JNICALL API(configure)(JNIEnv *env, jclass cls, jstring context,
+JNIEXPORT jboolean JNICALL API(configure)(JNIEnv *env, jclass, jstring context,
         jobjectArray shortcuts, jint version, jint edge, jlong heap, jlongArray result) {
-    (void)cls;
     unsigned limit = memory_window((unsigned)edge, heap > 0 ? (uint64_t)heap : 0);
     if (!limit || !context || !shortcuts || !result)
         return JNI_FALSE;
@@ -53,7 +52,7 @@ JNIEXPORT jboolean JNICALL API(configure)(JNIEnv *env, jclass cls, jstring conte
     int n = (*env)->GetArrayLength(env, shortcuts);
     if (n % 3 || (*env)->GetArrayLength(env, result) != 2 * (n / 3 + 1))
         return JNI_FALSE;
-    struct field id = {0}, style = {0};
+    struct field id = {}, style = {};
     bool ok = false;
     for (int i = 0; i < n; i += 3) {
         if (!element(env, shortcuts, i, &id) || !element(env, shortcuts, i + 2, &style))
@@ -65,7 +64,7 @@ JNIEXPORT jboolean JNICALL API(configure)(JNIEnv *env, jclass cls, jstring conte
             goto done;
         free(id.extra);
         free(style.extra);
-        id.extra = style.extra = NULL;
+        id.extra = style.extra = nullptr;
     }
     if (!read_field(env, context, &id))
         goto done;
@@ -78,21 +77,20 @@ done:
     return ok;
 }
 
-JNIEXPORT jint JNICALL API(applicationKeys)(JNIEnv *env, jclass cls, jobjectArray names,
+JNIEXPORT jint JNICALL API(applicationKeys)(JNIEnv *env, jclass, jobjectArray names,
         jintArray fields, jlongArray stamps, jint requested, jlongArray keys) {
-    (void)cls;
     enum { N = MEMORYPLAN_BATCH, F = 5 };
     if (requested <= 0 || requested >= (1 << N) || !names || !fields || !stamps || !keys ||
         (*env)->GetArrayLength(env, names) < 3 * N || (*env)->GetArrayLength(env, fields) < F * N ||
         (*env)->GetArrayLength(env, stamps) < N || (*env)->GetArrayLength(env, keys) < 2 * N)
         return 0;
     jint meta[F * N];
-    jlong updates[N], pairs[2 * N] = {0};
+    jlong updates[N], pairs[2 * N] = {};
     (*env)->GetIntArrayRegion(env, fields, 0, F * N, meta);
     if ((*env)->ExceptionCheck(env)) return 0;
     (*env)->GetLongArrayRegion(env, stamps, 0, N, updates);
     if ((*env)->ExceptionCheck(env)) return 0;
-    struct field package = {0}, name = {0}, style = {0};
+    struct field package = {}, name = {}, style = {};
     for (int bits = requested; bits; bits &= bits - 1) {
         int i = __builtin_ctz((unsigned)bits);
         const jint *p = meta + F * i;
@@ -109,7 +107,7 @@ JNIEXPORT jint JNICALL API(applicationKeys)(JNIEnv *env, jclass cls, jobjectArra
         free(package.extra);
         free(name.extra);
         free(style.extra);
-        package.extra = name.extra = style.extra = NULL;
+        package.extra = name.extra = style.extra = nullptr;
         if ((*env)->ExceptionCheck(env)) return 0;
     }
     (*env)->SetLongArrayRegion(env, keys, 0, 2 * N, pairs);

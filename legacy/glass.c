@@ -30,10 +30,9 @@ static int wallpaper(void) {
     return ferror(stdout) || fflush(stdout);
 }
 
-int main(int argc, char **argv) {
-    (void)argv;
+int main(int argc, char **) {
     if (argc > 1) return wallpaper();
-    const int style[19] = {2,72,65,50,16,28,3,2,22,0,9,4,4,45,50,0,63,0,0};
+    constexpr int style[19] = {2,72,65,50,16,28,3,2,22,0,9,4,4,45,50,0,63,0,0};
     for (int y = 0; y < HEIGHT; ++y) {
         for (int x = 0; x < WIDTH; ++x) {
             // A soft band of light across the dark blue of the Legacy sky.
@@ -57,7 +56,7 @@ int main(int argc, char **argv) {
             float dist = 21 - sqrtf(dx*dx + dy*dy);
             float coverage = fminf(1, fmaxf(0, dist + .5f));
             float rim = fmaxf(0, 1 - fabsf(dist - .5f)) * (56 - y * .54f);
-            const int base[3] = {10, 20, 44};
+            constexpr int base[3] = {10, 20, 44};
             for (int k = 0; k < 3; ++k) {
                 float lit = ((p >> (8*k)) & 255) + rim;
                 putchar((int)fminf(255, base[k] + (lit - base[k])*coverage));

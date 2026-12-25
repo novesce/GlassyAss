@@ -8,7 +8,7 @@ static const double pi = 3.14159265358979323846;
 struct photo_size widget_photo_size(int width, int height) {
     // One decoded ARGB tile occupies at most 6.25 MiB, even if both slots
     // hold photos. Keep the aspect ratio so resizing can recrop the source.
-    if (width <= 0 || height <= 0) return (struct photo_size){0};
+    if (width <= 0 || height <= 0) return (struct photo_size){};
     const int edge = 1280;
     int longest = ga_max(width, height), sample = 1;
     while ((int64_t)sample * edge < longest) sample *= 2;

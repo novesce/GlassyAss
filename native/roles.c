@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
 #include "roles.h"
 #include "home.h"
 #include <stdlib.h>
 #include <string.h>
 
-#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
+#define COUNT(a) gnu_countof(a)
 
 // Picker order, followed by the live calendar (not a picker option).
 enum style {
@@ -61,7 +62,7 @@ const struct role_shortcut role_shortcuts[] = {
     {"Gallery", "Gallery", PHOTOS, 3, OPT_IN}
 };
 const int role_shortcut_count = COUNT(role_shortcuts);
-_Static_assert(COUNT(role_shortcuts) <= 31, "shortcut mask must fit in a positive int");
+static_assert(COUNT(role_shortcuts) <= 31, "shortcut mask must fit in a positive int");
 
 // Exact, case-sensitive package identities in strcmp order. Broad suffix
 // rules such as ".music" would replace unrelated applications' artwork.
@@ -147,7 +148,7 @@ static const struct {
     {"com.vivo.calendarsubmodule", CALENDAR},
     {"org.codeaurora.snapcam", CAMERA},
 };
-_Static_assert(COUNT(packages) <= UINT8_MAX, "mail identity must fit in one byte");
+static_assert(COUNT(packages) <= UINT8_MAX, "mail identity must fit in one byte");
 
 static int lookup(const char *pkg) {
     int lo = 0, hi = COUNT(packages);
@@ -245,7 +246,7 @@ bool role_preload(const struct role_info *app) {
 
 int roles_choose(struct role_info *apps, int count, bool themed) {
     bool present[STYLE_COUNT] = {false};
-    int winner[STYLE_COUNT] = {0};
+    int winner[STYLE_COUNT] = {};
     for (int i = 0; i < count; ++i) {
         int style = apps[i].placement.style;
         apps[i].theme = ROLE_ORIGINAL;

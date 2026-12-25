@@ -53,7 +53,7 @@ JNIEXPORT jboolean JNICALL POWER(batchWorker)(JNIEnv *env, jclass cls, jboolean 
 #ifdef SCHED_BATCH
     int from = enable ? SCHED_OTHER : SCHED_BATCH;
     if (sched_getscheduler(0) == from) {
-        const struct sched_param param = {0};
+        const struct sched_param param = {};
         return sched_setscheduler(0, enable ? SCHED_BATCH : SCHED_OTHER, &param) == 0;
     }
 #endif
@@ -126,7 +126,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_SettingsPreview_grid(
     jint v[PROFILE_WORDS];
     struct grid g;
     if (!tiles || !profile(env, layout, density, &g, v)) return 0;
-    struct home s = {0};
+    struct home s = {};
     struct command scene[MAX_COMMANDS];
     float rects[MAX_COMMANDS * 5];
     home_resize(&s, g, g.first + g.dock_count, true);
@@ -180,7 +180,7 @@ JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray la
                      shelf.cols, shelf.side, shelf.gap, shelf.span, shelf.icon, shelf.mini, g.cell_h,
                      v[28], v[29], a.col, a.row, a.w, a.h, b.col, b.row, b.w, b.h,
                      g.rows, grid_origin_y(&g), g.side};
-    _Static_assert(sizeof result / sizeof *result == PROFILE_WORDS - 14, "Home.size profile");
+    static_assert(sizeof result / sizeof *result == PROFILE_WORDS - 14, "Home.size profile");
     (*env)->SetIntArrayRegion(env, layout, 14, PROFILE_WORDS - 14, result);
 }
 static int64_t tick(void) {
@@ -207,7 +207,7 @@ JNIEXPORT jint JNICALL API(touch)(JNIEnv *env, jclass cl, jlong ptr, jint type, 
 }
 static struct command *commands(JNIEnv *env, jobject buf) {
     if (!buf || (*env)->GetDirectBufferCapacity(env, buf) < (jlong)(sizeof(struct command) * MAX_COMMANDS))
-        return NULL;
+        return nullptr;
     return (*env)->GetDirectBufferAddress(env, buf);
 }
 JNIEXPORT jint JNICALL API(launchPlan)(JNIEnv *env, jclass cl, jobject buf, jint count, jint slot,
@@ -226,7 +226,7 @@ JNIEXPORT jfloatArray JNICALL Java_org_glassyass_launcher_LaunchZoom_plan(
         JNIEnv *env, jclass cls, jint w, jint h, jfloat density, jint x, jint y, jint width, jint height) {
     float rows[ZOOM_FLOATS];
     if (!launch_zoom(rows, w, h, density, (struct rect){x, y, width, height}))
-        return NULL;
+        return nullptr;
     jfloatArray result = (*env)->NewFloatArray(env, ZOOM_FLOATS);
     if (result) (*env)->SetFloatArrayRegion(env, result, 0, ZOOM_FLOATS, rows);
     return result;
@@ -431,7 +431,7 @@ JNIEXPORT jboolean JNICALL API(iconRim)(JNIEnv *env, jclass cl, jobject output, 
 JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_LibraryGlass_material(
     JNIEnv *env, jclass cl, jintArray settings, jint fill) {
     if (!settings || (*env)->GetArrayLength(env, settings) != 19)
-        return NULL;
+        return nullptr;
     jint p[19];
     (*env)->GetIntArrayRegion(env, settings, 0, 19, p);
     struct library_mix m = library_mix(p, (uint32_t)fill);
@@ -453,9 +453,9 @@ JNIEXPORT jfloatArray JNICALL API(dial)(JNIEnv *env, jclass cls, jboolean icon) 
 
 JNIEXPORT jfloatArray JNICALL API(monthLayout)(JNIEnv *env, jclass cls, jint first, jint days,
                                                jfloat header, jint width, jint height) {
-    float values[MONTH_FLOATS] = {0};
+    float values[MONTH_FLOATS] = {};
     if (!month_layout(first, days, header, width, height, values))
-        return NULL;
+        return nullptr;
     jfloatArray result = (*env)->NewFloatArray(env, MONTH_FLOATS);
     if (result)
         (*env)->SetFloatArrayRegion(env, result, 0, MONTH_FLOATS, values);

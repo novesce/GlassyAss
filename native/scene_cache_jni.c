@@ -4,12 +4,11 @@
 #include <jni.h>
 
 JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Home_sceneHint(
-    JNIEnv *env, jclass cls, jstring directory, jintArray key, jintArray size) {
-    (void)cls;
+    JNIEnv *env, jclass, jstring directory, jintArray key, jintArray size) {
     if (!directory || !key || !size || (*env)->GetArrayLength(env, size) != 3) return JNI_FALSE;
     jsize count = (*env)->GetArrayLength(env, key);
     if (count < 1 || (size_t)count > SCENE_CACHE_KEYS) return JNI_FALSE;
-    const char *dir = (*env)->GetStringUTFChars(env, directory, NULL);
+    const char *dir = (*env)->GetStringUTFChars(env, directory, nullptr);
     if (!dir) return JNI_FALSE;
     jint words[SCENE_CACHE_KEYS], dimensions[3];
     bool ok = scene_hint(dir, words, (size_t)count, dimensions);
@@ -23,8 +22,7 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Home_sceneHint(
 }
 
 JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Home_sceneCache(
-    JNIEnv *env, jclass cls, jstring directory, jintArray key, jobject bg, jobject glass, jboolean store) {
-    (void)cls;
+    JNIEnv *env, jclass, jstring directory, jintArray key, jobject bg, jobject glass, jboolean store) {
     if (!directory || !key || !bg || !glass || (*env)->IsSameObject(env, bg, glass))
         return JNI_FALSE;
     jsize count = (*env)->GetArrayLength(env, key);
@@ -40,11 +38,11 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Home_sceneCache(
         !a.width || !a.height || (uint64_t)a.width * a.height > SCENE_CACHE_PIXELS ||
         a.width != b.width || b.height > a.height || !b.height || a.stride != a.width * 4u || b.stride != a.stride)
         return JNI_FALSE;
-    const char *dir = (*env)->GetStringUTFChars(env, directory, NULL);
+    const char *dir = (*env)->GetStringUTFChars(env, directory, nullptr);
     if (!dir)
         return JNI_FALSE;
-    struct scene_plane first = {NULL, a.width, a.height, a.stride, (size_t)a.stride * a.height};
-    struct scene_plane second = {NULL, b.width, b.height, b.stride, (size_t)b.stride * b.height};
+    struct scene_plane first = {nullptr, a.width, a.height, a.stride, (size_t)a.stride * a.height};
+    struct scene_plane second = {nullptr, b.width, b.height, b.stride, (size_t)b.stride * b.height};
     bool ok = false;
     if (!AndroidBitmap_lockPixels(env, bg, &first.pixels)) {
         if (!AndroidBitmap_lockPixels(env, glass, &second.pixels)) {

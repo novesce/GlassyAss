@@ -16,9 +16,9 @@ static struct panel_input direct(int target) {
 }
 
 static void routing(void) {
-    struct panel_motion m = {0};
+    struct panel_motion m = {};
     struct panel_surface s = surface(&m);
-    struct panel_host p = {0};
+    struct panel_host p = {};
     struct panel_input start = touch(PANEL_DOWN, 100, 200, 0);
     start.veto = true;
     assert(panel_step(&p, s, start) == PANEL_BLOCK);
@@ -48,9 +48,9 @@ static void routing(void) {
 }
 
 static void history(void) {
-    struct panel_motion m = {0}, reference = {.kind = PANEL_SEARCH, .slop = 23, .span = 468};
+    struct panel_motion m = {}, reference = {.kind = PANEL_SEARCH, .slop = 23, .span = 468};
     struct panel_surface s = surface(&m);
-    struct panel_host p = {0};
+    struct panel_host p = {};
     panel_step(&p, s, touch(PANEL_DOWN, 0, 0, 0));
     for (int i = 1; i <= 21; ++i) {
         int y = i % 2 ? i : -i;
@@ -71,9 +71,9 @@ static void history(void) {
 }
 
 static void home_gestures(void) {
-    struct panel_motion m = {0};
+    struct panel_motion m = {};
     struct panel_surface s = surface(&m);
-    struct panel_host p = {0};
+    struct panel_host p = {};
     struct panel_input down = touch(PANEL_DOWN, 500, 500, 0);
     s.edges = 0;
     assert(panel_step(&p, s, down) == PANEL_PASS);
@@ -111,7 +111,7 @@ static void interpolation(void) {
     for (int k = PANEL_LIBRARY; k <= PANEL_ZERO; ++k)
         for (int open = 0; open <= 1; ++open)
             for (int speed = 0; speed <= 16; ++speed) {
-                struct panel_motion m = {0};
+                struct panel_motion m = {};
                 struct panel_surface s = surface(&m);
                 float span = panel_span(k, s.width, s.height, s.inset, s.cell);
                 float start = open ? .6f : .4f;
@@ -142,9 +142,9 @@ static void interpolation(void) {
 }
 
 static void interruption(void) {
-    struct panel_motion m = {0};
+    struct panel_motion m = {};
     struct panel_surface s = surface(&m);
-    struct panel_host p = {0};
+    struct panel_host p = {};
     assert(panel_step(&p, s, direct(PANEL_LIBRARY)) == PANEL_SETTLE);
     assert(p.animation.duration == 320);
     assert(panel_step(&p, s, direct(PANEL_LIBRARY)) == PANEL_PASS);
@@ -204,9 +204,9 @@ static void interruption(void) {
 }
 
 static void cancellations(void) {
-    struct panel_motion m = {0};
+    struct panel_motion m = {};
     struct panel_surface s = surface(&m);
-    struct panel_host p = {0};
+    struct panel_host p = {};
     for (int i = 0; i < 20; ++i) {
         int time = 1000 + i * 500;
         panel_step(&p, s, touch(PANEL_DOWN, 0, 0, time));
@@ -232,16 +232,16 @@ static void cancellations(void) {
     panel_step(&p, s, touch(PANEL_REST, 0, 0, 0));
     panel_step(&p, s, touch(PANEL_DOWN, 0, 500, 21000));
     panel_step(&p, s, touch(PANEL_MOVE, 0, 350, 21020));
-    m = (struct panel_motion){0};
+    m = (struct panel_motion){};
     assert(panel_step(&p, s, touch(PANEL_MOVE, 0, 340, 21030)) == PANEL_SETTLE);
     assert(!p.captured && !p.animation.open && !p.animation.duration);
 }
 
 static void release_history(void) {
     for (int i = 0; i < 3; ++i) {
-        struct panel_motion m = {0};
+        struct panel_motion m = {};
         struct panel_surface s = surface(&m);
-        struct panel_host p = {0};
+        struct panel_host p = {};
         panel_step(&p, s, touch(PANEL_DOWN, 0, 0, 900000));
         panel_step(&p, s, touch(PANEL_MOVE, -100, 0, 900020));
         assert(m.velocity == 5 && p.progress < .5f);
@@ -257,9 +257,9 @@ static void release_history(void) {
 }
 
 static void zero_page(void) {
-    struct panel_motion m = {0};
+    struct panel_motion m = {};
     struct panel_surface s = surface(&m);
-    struct panel_host p = {0};
+    struct panel_host p = {};
     panel_step(&p, s, touch(PANEL_DOWN, 0, 0, 0));
     assert(panel_step(&p, s, touch(PANEL_MOVE, 544, 10, 1000000)) == PANEL_CAPTURE);
     assert(p.kind == PANEL_ZERO && p.span == 1042);
@@ -272,7 +272,7 @@ static void zero_page(void) {
     panel_step(&p, s, touch(PANEL_DOWN, 400, 0, 0));
     assert(panel_step(&p, s, touch(PANEL_MOVE, 200, 0, 1002000)) == PANEL_CAPTURE);
     assert(p.return_open && m.origin == 1 && m.slop == -23);
-    m = (struct panel_motion){0};
+    m = (struct panel_motion){};
     assert(panel_step(&p, s, touch(PANEL_UP, 0, 0, 0)) == PANEL_SETTLE);
     assert(!p.animation.open && !p.animation.duration);
 }
@@ -303,9 +303,9 @@ static void swipes(void) {
 }
 
 static void shortcuts(void) {
-    struct panel_motion m = {0};
+    struct panel_motion m = {};
     struct panel_surface s = surface(&m);
-    struct panel_host p = {0};
+    struct panel_host p = {};
     struct panel_input move = touch(PANEL_MOVE,100,165,10);
     move.target = 3;
     assert(panel_step(&p,s,touch(PANEL_DOWN,100,200,0))==PANEL_PASS);

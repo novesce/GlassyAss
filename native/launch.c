@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
 #include "launch.h"
 #include <limits.h>
 #include <math.h>
@@ -115,13 +116,9 @@ struct spotlight locate_pose(int ms, bool reduced) {
     return (struct spotlight){scale, .5f * dim};
 }
 
-static int clamp(int value, int lo, int hi) {
-    return value < lo ? lo : value > hi ? hi : value;
-}
-
 void shortcut_rect(int a[10], float density) {
     int l = a[4], t = a[5], r = a[6], b = a[7];
-    int w = clamp(a[8], 1, r-l), h = clamp(a[9], 1, b-t);
+    int w = gnu_clamp(a[8], 1, r - l), h = gnu_clamp(a[9], 1, b - t);
     int gap = (int)lroundf(2 * density), pad = (int)lroundf(10 * density);
     bool start = a[2] - w <= l;
     int x = start ? a[0] : a[2] - w;
@@ -134,10 +131,10 @@ void shortcut_rect(int a[10], float density) {
         up = a[1] + h > b;
         y = up ? a[3] - h : a[1];
     }
-    a[0] = clamp(x, l, r - w);
-    a[1] = clamp(y, t, b - h);
+    a[0] = gnu_clamp(x, l, r - w);
+    a[1] = gnu_clamp(y, t, b - h);
     a[2] = w;
     a[3] = h;
-    a[4] = clamp(start ? (int)lroundf(28*density) : w - (int)lroundf(24*density), 0, w);
+    a[4] = gnu_clamp(start ? (int)lroundf(28 * density) : w - (int)lroundf(24 * density), 0, w);
     a[5] = up ? h : 0;
 }

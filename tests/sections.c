@@ -34,7 +34,7 @@ static void compare(int n) {
         labels[i * SEC_LABEL_WORDS + SEC_LABEL] = names[i];
     }
 
-    int group[MAX], size[LABELS] = {0};
+    int group[MAX], size[LABELS] = {};
     int64_t times[MAX];
     for (int i = 0; i < n; ++i) {
         int32_t *a = data + i * SEC_APP_WORDS;
@@ -133,8 +133,8 @@ static void compare(int n) {
 }
 
 static void invalid(void) {
-    int32_t data[WORDS(1)] = {0};
-    assert(!sections_prepare(NULL, 8));
+    int32_t data[WORDS(1)] = {};
+    assert(!sections_prepare(nullptr, 8));
     assert(!sections_prepare(data, 7));
     assert(!sections_build(data, WORDS(1), 1, LABELS, 0, -1, false, 0));
     assert(!sections_build(data, WORDS(1), INT32_MAX, INT32_MAX, 1, -1, false, 0));

@@ -3,8 +3,7 @@
 #include <jni.h>
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Catalog_rank(
-        JNIEnv *env, jclass cls, jobject buffer, jint length, jboolean suggest, jlong now) {
-    (void)cls;
+        JNIEnv *env, jclass, jobject buffer, jint length, jboolean suggest, jlong now) {
     jlong bytes = buffer ? (*env)->GetDirectBufferCapacity(env, buffer) : -1;
     if (bytes < SEARCH_HEADER || bytes > INT32_MAX)
         return SEARCH_INVALID;

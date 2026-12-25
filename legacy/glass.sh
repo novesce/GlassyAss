@@ -4,7 +4,7 @@ set -euo pipefail
 res=$1
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-gcc -O2 -ffp-contract=off -std=c23 -D_GNU_SOURCE -I native -Wall -Wextra -Werror \
+gcc -O2 -ffp-contract=off -std=gnu23 -D_GNU_SOURCE -I native -Wall -Wextra -Werror \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     native/{home,art,launcher_glass,mobile,glass/software_glass}.c legacy/glass.c \
     -pthread -lm -o "$tmp/bake"

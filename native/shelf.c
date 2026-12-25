@@ -67,7 +67,7 @@ struct shelf_effect shelf_touch(struct shelf_edge *e, struct shelf_input in) {
         e->direction = 0;
     }
     if (e->target == SHELF_BLOCK) return (struct shelf_effect){.actions = SHELF_CONSUME};
-    if (e->target == SHELF_NONE) return (struct shelf_effect){0};
+    if (e->target == SHELF_NONE) return (struct shelf_effect){};
     switch (in.action) {
     case SHELF_DOWN:
         return (struct shelf_effect){.actions = SHELF_TRACK};
@@ -81,7 +81,7 @@ struct shelf_effect shelf_touch(struct shelf_edge *e, struct shelf_input in) {
         e->target = SHELF_NONE;
         break;
     }
-    return (struct shelf_effect){0};
+    return (struct shelf_effect){};
 }
 
 float shelf_rebound(struct shelf_edge *e, int64_t elapsed_ns, bool attached) {
@@ -94,7 +94,7 @@ float shelf_rebound(struct shelf_edge *e, int64_t elapsed_ns, bool attached) {
 struct shelf_rows shelf_layers(int rows, int pitch, int budget, int top, int bottom) {
     if (top < 0) top = 0;
     if (pitch <= 0 || budget <= 0 || bottom <= top || top / pitch >= rows)
-        return (struct shelf_rows){0};
+        return (struct shelf_rows){};
     int first = top / pitch, end = 1 + (bottom - 1) / pitch;
     if (end > rows) end = rows;
     if (end - first > budget) {

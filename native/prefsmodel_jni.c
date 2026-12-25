@@ -12,9 +12,8 @@ static void write_ints(JNIEnv *env, jintArray out, const jint *values, jsize n) 
         (*env)->SetIntArrayRegion(env, out, 0, n, values);
 }
 
-JNIEXPORT jboolean JNICALL HUB(resolveMode)(JNIEnv *env, jclass cls, jint mode, jboolean system_dark,
+JNIEXPORT jboolean JNICALL HUB(resolveMode)(JNIEnv *env, jclass, jint mode, jboolean system_dark,
         jint now, jint light, jint night, jintArray theme) {
-    (void)cls;
     bool dark = prefs_dark(mode, system_dark, now, light, night);
     if (theme) {
         struct prefs_theme t = prefs_theme(dark);
@@ -26,24 +25,20 @@ JNIEXPORT jboolean JNICALL HUB(resolveMode)(JNIEnv *env, jclass cls, jint mode, 
     return dark;
 }
 
-JNIEXPORT jint JNICALL HUB(scheduleTime)(JNIEnv *env, jclass cls, jint hour, jint minute, jint other) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jint JNICALL HUB(scheduleTime)(JNIEnv *, jclass, jint hour, jint minute, jint other) {
     return prefs_schedule(hour, minute, other);
 }
 
-JNIEXPORT void JNICALL HUB(measurePage)(JNIEnv *env, jclass cls, jintArray out, jint w, jint h,
+JNIEXPORT void JNICALL HUB(measurePage)(JNIEnv *env, jclass, jintArray out, jint w, jint h,
         jint horizontal, jint vertical, jfloat density, jint pitch, jint smallest_dp, jint width_dp) {
-    (void)cls;
     struct prefs_layout p = prefs_layout(w, h, horizontal, vertical, density, pitch, smallest_dp, width_dp);
     jint data[] = {p.margin, p.function_width, p.preview_width, p.preview_height, p.pitch,
                    p.short_edge, p.compact, p.pin_transition, p.nav_width};
     write_ints(env, out, data, sizeof data / sizeof *data);
 }
 
-JNIEXPORT void JNICALL PREVIEW(gridChoices)(JNIEnv *env, jclass cls, jintArray out, jint shape,
+JNIEXPORT void JNICALL PREVIEW(gridChoices)(JNIEnv *env, jclass, jintArray out, jint shape,
         jint rows, jboolean changed) {
-    (void)cls;
     struct prefs_grid g = prefs_grid(shape, rows, changed);
     jint data[5 + PREFS_COLUMNS + PREFS_ROWS] = {
         g.stored_rows, g.effective_columns, g.first, g.last, g.current
@@ -53,17 +48,14 @@ JNIEXPORT void JNICALL PREVIEW(gridChoices)(JNIEnv *env, jclass cls, jintArray o
     write_ints(env, out, data, sizeof data / sizeof *data);
 }
 
-JNIEXPORT jboolean JNICALL PREVIEW(shrinks)(JNIEnv *env, jclass cls, jint initial, jint next) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jboolean JNICALL PREVIEW(shrinks)(JNIEnv *, jclass, jint initial, jint next) {
     return prefs_shrinks(initial, next);
 }
 
 // GlassOptions owns both arrays. Refresh the render variants only on edits,
 // so reads from views and render setup need no further JNI calls.
-JNIEXPORT jboolean JNICALL GLASS(editOptics)(JNIEnv *env, jclass cls, jintArray values, jintArray state,
+JNIEXPORT jboolean JNICALL GLASS(editOptics)(JNIEnv *env, jclass, jintArray values, jintArray state,
         jint action, jint key, jint value) {
-    (void)cls;
     enum { FLAGS = 6, WORDS = FLAGS + 2 * PREFS_OPTICS };
     if (!values || !state || (*env)->GetArrayLength(env, values) != PREFS_OPTICS ||
             (*env)->GetArrayLength(env, state) != WORDS)

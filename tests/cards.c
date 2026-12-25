@@ -96,9 +96,9 @@ static void vertical(int side, float radius, int height) {
         origins[i*2] = (i % 2) * (side + 7);
         origins[i*2+1] = (i / 2) * (side + 37);
     }
-    struct card_draw keep = {0}, flat = {0};
+    struct card_draw keep = {}, flat = {};
     struct card_mesh rectangles = {.side = side};
-    struct card_mesh last = {0};
+    struct card_mesh last = {};
     int calls = 0, reused = 0;
     int start = -N/2 * (side + 37);
     for (int step = 0; step <= 2 * (height - start); ++step) {

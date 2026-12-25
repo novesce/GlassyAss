@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
 #include "home.h"
 #include <math.h>
 #include <stddef.h>
@@ -11,13 +12,15 @@
 
 // Inspect the unbadged source before it gets a plate or a shadow.
 // Canvas uses premultiplied RGBA. Only the last byte is needed for fitting.
-static unsigned alpha(const uint8_t *data, int stride, int x, int y) {
+[[gnu::pure, gnu::always_inline]]
+static inline unsigned alpha(const uint8_t *data, int stride, int x, int y) {
     return data[(size_t)y * stride + 4 * x + 3];
 }
 
 // Only called for 16 complete RGBA pixels in one row. Neither Android
 // bitmap row strides nor subimage pointers need to be vector aligned.
 #if defined(__aarch64__) || defined(__SSE2__)
+[[gnu::pure, gnu::always_inline]]
 static inline bool transparent16(const uint8_t *p) {
 #if defined(__aarch64__)
     return vmaxvq_u8(vld4q_u8(p).val[3]) == 0;
@@ -41,6 +44,7 @@ static inline unsigned alpha4(const uint8_t *p) {
 }
 #endif
 
+[[gnu::pure, gnu::always_inline]]
 static inline int first_alpha(const uint8_t *row, int limit) {
     int x = 0;
 #if defined(__aarch64__) || defined(__SSE2__)
@@ -57,12 +61,15 @@ static inline int first_alpha(const uint8_t *row, int limit) {
 #elif defined(__aarch64__)
     while (x + 8 <= limit && !vmaxv_u8(vld4_u8(row + 4 * x).val[3]))
         x += 8;
+    while (x + 4 <= limit && !(row[4 * x + 3] | row[4 * x + 7] | row[4 * x + 11] | row[4 * x + 15]))
+        x += 4;
 #endif
     while (x < limit && !row[4 * x + 3])
         ++x;
     return x;
 }
 
+[[gnu::pure, gnu::always_inline]]
 static inline int past_alpha(const uint8_t *row, int limit, int width) {
     int x = width;
 #if defined(__aarch64__) || defined(__SSE2__)
@@ -79,6 +86,8 @@ static inline int past_alpha(const uint8_t *row, int limit, int width) {
 #elif defined(__aarch64__)
     while (x - limit >= 8 && !vmaxv_u8(vld4_u8(row + 4 * (x - 8)).val[3]))
         x -= 8;
+    while (x - limit >= 4 && !(row[4 * x - 1] | row[4 * x - 5] | row[4 * x - 9] | row[4 * x - 13]))
+        x -= 4;
 #endif
     while (x > limit && !row[4 * x - 1])
         --x;
@@ -98,7 +107,7 @@ static struct icon_fit alpha_bounds(const uint8_t *p, int stride, int width, int
         }
     }
     if (top == height)
-        return (struct icon_fit){0};
+        return (struct icon_fit){};
     for (; bottom > top + 1; --bottom) {
         const uint8_t *row = p + (size_t)(bottom - 1) * stride;
         int x = first_alpha(row, width);
@@ -158,9 +167,9 @@ static bool covers(const uint8_t *p, int stride, int left, int top, int side, fl
 
 static struct icon_fit fit_shape(const uint8_t *p, int stride, struct icon_fit box,
                                  int left, int top, int w, int h) {
-    int side = w < h ? w : h;
+    int side = gnu_min(w, h);
     int width = box.right - box.left, height = box.bottom - box.top;
-    int outer = width > height ? width : height;
+    int outer = gnu_max(width, height);
     if (side < 4 || side < .76f * outer)
         return box;
     left += (w - side) / 2;
@@ -186,7 +195,7 @@ static struct icon_fit fit_shape(const uint8_t *p, int stride, struct icon_fit b
 
 struct icon_fit icon_fit(const uint8_t *p, int stride, int size) {
     if (!p || size <= 0 || size > 4096 || stride < 4 * size)
-        return (struct icon_fit){0};
+        return (struct icon_fit){};
     struct icon_fit box = alpha_bounds(p, stride, size, size);
     if (!box.right)
         return box;

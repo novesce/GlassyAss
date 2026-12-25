@@ -23,8 +23,10 @@ done
 # Every translation unit, including JNI glue, uses one release profile.
 # Keep the baseline ISA on each ABI and strict FP for glass and gesture math.
 sources=(native/*.c native/glass/*.c legacy/native/fast.c)
-optimize=(-O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-semantic-interposition -fno-math-errno -ffp-contract=off)
-echo "Optimizing ${#sources[@]} C23 translation units per ABI"
+optimize=(-O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-semantic-interposition
+          -fno-math-errno -ffp-contract=off -fmerge-all-constants
+          -fno-unwind-tables -fno-asynchronous-unwind-tables)
+echo "Optimizing ${#sources[@]} GNU23 translation units per ABI"
 # Prevent a previous application ID or extra DEX from leaking into a rebuild.
 find "$out/gen" -type f -name 'R.java' -delete
 find "$out/dex" -type f -name 'classes*.dex' -delete
@@ -65,7 +67,7 @@ for abi in "${abis[@]}"; do
     target=aarch64-linux-android
     prefix=aarch64-linux-gnu-
     # Android reserves x18. Avoid runtime dispatch helpers from Linux libgcc.
-    cpu=(-march=armv8-a -ffixed-x18 -mno-outline-atomics)
+    cpu=(-march=armv8-a -ffixed-x18 -mno-outline-atomics -fno-plt)
   elif [[ $abi == armeabi-v7a ]]; then
     target=arm-linux-androideabi
     prefix=${GLASSYASS_ARMV7_PREFIX:-arm-none-eabi-}
@@ -73,7 +75,7 @@ for abi in "${abis[@]}"; do
   else
     target=x86_64-linux-android
     prefix=
-    cpu=(-march=x86-64 -mtune=generic -mstack-protector-guard=global)
+    cpu=(-march=x86-64 -mtune=generic -mstack-protector-guard=global -fno-plt)
   fi
   cc="${prefix}gcc"
   lib="$sysroot/usr/lib/$target/$api"
@@ -116,14 +118,14 @@ for abi in "${abis[@]}"; do
       "${prefix}objcopy" -R .ARM.attributes "$lib/$obj" "$crt/$obj"
     done
   fi
-  "$cc" "${cpu[@]}" -std=c23 "${optimize[@]}" -fPIC -shared "${linker[@]}" \
+  "$cc" "${cpu[@]}" -std=gnu23 "${optimize[@]}" -fPIC -shared "${linker[@]}" \
     --sysroot="$sysroot" -nostdinc -nostdlib -isystem "$("$cc" -print-file-name=include)" \
     -isystem "$sysroot/usr/include/$target" -isystem "$sysroot/usr/include" \
     -D__ANDROID__=1 -D__ANDROID_API__="$api" -D__ANDROID_MIN_SDK_VERSION__="$api" \
     -include tools/android-gcc.h -include "$out/native-bindings.h" -D_GNU_SOURCE -fvisibility=hidden \
     -fstack-protector-strong -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter \
     -Werror=implicit-function-declaration "$crt/crtbegin_so.o" "${sources[@]}" "${runtime[@]}" \
-    -Wl,-soname,libglassyass.so,--gc-sections,-z,relro,-z,now,-z,noexecstack,-z,text,--no-undefined,--hash-style=both \
+    -Wl,-soname,libglassyass.so,--gc-sections,-O3,-z,relro,-z,now,-z,noexecstack,-z,text,--no-undefined,--hash-style=both \
     -Wl,-z,max-page-size=16384,-z,common-page-size=16384 \
     "$stubs/libjnigraphics.so" "$stubs/libm.so" "$stubs/libc.so" "$crt/crtend_so.o" -o "$so"
   "${prefix}strip" --strip-unneeded "$so"

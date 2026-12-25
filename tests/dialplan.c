@@ -8,7 +8,7 @@
 #include <string.h>
 
 // Check the offsets used by the Java FloatBuffer consumers, not just the stride.
-#define WORD(field, n) _Static_assert(offsetof(struct dial_row, field) == (n) * sizeof(float), #field)
+#define WORD(field, n) static_assert(offsetof(struct dial_row, field) == (n) * sizeof(float), #field)
 WORD(pose, 2);
 WORD(cx, 5);
 WORD(caption_y, 8);
@@ -163,7 +163,7 @@ static void simple_icons(void) {
         {ICON, 1, 200, 80, 100, 100, 1, 0},
         {ICON, 2, 330, 80, 100, 100, 1, 1},
     };
-    struct dial_row full[3] = {0}, fast[3] = {0};
+    struct dial_row full[3] = {}, fast[3] = {};
     assert(dial_frame(&v, scene, 3, full));
     v.folders = folders;
     v.item_count = 2;
@@ -195,7 +195,7 @@ static void overlays(void) {
     assert(p[2].dot.alpha == 127 && p[2].dot.radius == 2.5f && p[2].cx == 125.5f);
     assert(p[3].drop.left == 100 && p[3].drop.bottom == 370 && p[3].drop.stroke == 7.5f);
     assert(p[4].visible && p[5].visible);
-    struct dial_row lite[6] = {0};
+    struct dial_row lite[6] = {};
     v.glass_width = v.glass_height = 0;
     assert(dial_frame(&v, scene, 6, lite));
     assert(lite[0].pane.text_x == p[0].pane.text_x && lite[0].pane.lens == p[0].pane.lens);
@@ -209,7 +209,7 @@ static void overlays(void) {
     assert(dial_frame(&v, scene, 6, p));
     assert(p[0].pane.crop[0] == 200 && p[1].pane.crop[0] == 5 && p[1].pane.radius == 100);
     assert(!p[4].visible && !p[5].visible);
-    assert(!dial_frame(NULL, scene, 1, p) && !dial_frame(&v, NULL, 1, p));
+    assert(!dial_frame(nullptr, scene, 1, p) && !dial_frame(&v, nullptr, 1, p));
     assert(!dial_frame(&v, scene, -1, p) && !dial_frame(&v, scene, MAX_COMMANDS, p));
     assert(dial_frame(&v, scene, 0, p));
     v.density = 0;

@@ -9,7 +9,7 @@ struct shared_panel {
     int side;
     struct panel_host host;
 };
-_Static_assert(sizeof(jfloat) == 4, "Android float layout");
+static_assert(sizeof(jfloat) == 4, "Android float layout");
 
 #define HOST(f) Java_org_glassyass_launcher_PanelHost_##f
 #define SWIPE(f) Java_org_glassyass_launcher_Swipe_##f
@@ -17,19 +17,16 @@ _Static_assert(sizeof(jfloat) == 4, "Android float layout");
 // Private direct buffers keep state tied to each view's lifetime.
 static void *state(JNIEnv *env, jobject buffer, jlong bytes) {
     if ((*env)->GetDirectBufferCapacity(env, buffer) != bytes)
-        return NULL;
+        return nullptr;
     return (*env)->GetDirectBufferAddress(env, buffer);
 }
 
-JNIEXPORT jint JNICALL HOST(stateBytes)(JNIEnv *env, jclass cls) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jint JNICALL HOST(stateBytes)(JNIEnv *, jclass) {
     return sizeof(struct shared_panel);
 }
 
-JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass cls, jobject buffer, jlong ptr,
+JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass, jobject buffer, jlong ptr,
         jint event, jint slop, jint target, jboolean veto, jfloat x, jfloat y, jlong ms, jboolean reduced) {
-    (void)cls;
     struct shared_panel *shared = state(env, buffer, sizeof *shared);
     if (!shared)
         return PANEL_BLOCK;
@@ -81,23 +78,19 @@ JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass cls, jobject buffer, 
     return action;
 }
 
-JNIEXPORT jint JNICALL SWIPE(stateBytes)(JNIEnv *env, jclass cls) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jint JNICALL SWIPE(stateBytes)(JNIEnv *, jclass) {
     return sizeof(struct swipe);
 }
 
-JNIEXPORT void JNICALL SWIPE(startSwipe)(JNIEnv *env, jclass cls, jobject buffer,
+JNIEXPORT void JNICALL SWIPE(startSwipe)(JNIEnv *env, jclass, jobject buffer,
         jint page, jint scroll, jint slop, jfloat x, jfloat y, jboolean settling) {
-    (void)cls;
     struct swipe *s = state(env, buffer, sizeof *s);
     if (s)
         swipe_begin(s, page, scroll, slop, x, y, settling);
 }
 
-JNIEXPORT jboolean JNICALL SWIPE(moveSwipe)(JNIEnv *env, jclass cls, jobject buffer, jintArray out,
+JNIEXPORT jboolean JNICALL SWIPE(moveSwipe)(JNIEnv *env, jclass, jobject buffer, jintArray out,
         jfloat x, jfloat y, jint width, jint count, jboolean right_only) {
-    (void)cls;
     struct swipe *s = state(env, buffer, sizeof *s);
     if (!s)
         return false;
@@ -107,9 +100,8 @@ JNIEXPORT jboolean JNICALL SWIPE(moveSwipe)(JNIEnv *env, jclass cls, jobject buf
     return s->active;
 }
 
-JNIEXPORT void JNICALL SWIPE(endSwipe)(JNIEnv *env, jclass cls, jobject buffer, jintArray out,
+JNIEXPORT void JNICALL SWIPE(endSwipe)(JNIEnv *env, jclass, jobject buffer, jintArray out,
         jint width, jint count, jfloat x, jint speed, jfloat density, jboolean tablet, jboolean up) {
-    (void)cls;
     struct swipe *s = state(env, buffer, sizeof *s);
     if (!s)
         return;
@@ -122,8 +114,7 @@ JNIEXPORT void JNICALL SWIPE(endSwipe)(JNIEnv *env, jclass cls, jobject buffer, 
     (*env)->SetIntArrayRegion(env, out, 0, 2, values);
 }
 
-JNIEXPORT void JNICALL SWIPE(switchPointer)(JNIEnv *env, jclass cls, jobject buffer, jfloat x, jfloat y) {
-    (void)cls;
+JNIEXPORT void JNICALL SWIPE(switchPointer)(JNIEnv *env, jclass, jobject buffer, jfloat x, jfloat y) {
     struct swipe *s = state(env, buffer, sizeof *s);
     if (!s) return;
     s->last = s->x0 = x;

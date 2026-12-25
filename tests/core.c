@@ -14,8 +14,8 @@ static int64_t ns(void) {
 }
 static void icon_bounds(void) {
     enum { side = 128, stride = 4 * side + 16 };
-    uint8_t src[side][stride] = {0};
-    assert(!icon_fit(NULL, 0, side).fill);
+    uint8_t src[side][stride] = {};
+    assert(!icon_fit(nullptr, 0, side).fill);
     struct icon_fit b = icon_fit(&src[0][0], stride, side);
     assert(!b.fill && b.right == 0);
     // No secondary matte on full-bleed, padded, or pre-rounded artwork.
@@ -74,7 +74,7 @@ static void layouts(void) {
     assert(g.dock.x == 38 && g.dock.y == 2009 && g.dock.h == 251 && g.dock.w == 1004);
     assert(g.search.y == 1895 && g.search.h == 68 && g.search.w == 173);
     assert(g.first == 16 && g.dock_count == 4);
-    struct home reference = {0};
+    struct home reference = {};
     struct command cmds[MAX_COMMANDS];
     home_resize(&reference, g, 140, false);
     int count = render(&reference, cmds, 1000);
@@ -94,7 +94,7 @@ static void layouts(void) {
         for (unsigned mask = 0; mask <= BOTH_WIDGETS; ++mask) {
             struct grid one = grid_make(1080, 2340, 450 / 160.f, 111, 42, cols, true, 100);
             grid_widgets(&one, mask);
-            struct home h = {0};
+            struct home h = {};
             home_resize(&h, one, one.dock_count + one.first + 1, false);
             assert(h.pages == 2);
             int n = render(&h, cmds, 1000), apps = 0;
@@ -175,7 +175,7 @@ static void layouts(void) {
                     struct grid grid =
                         grid_make(sizes[j][0], sizes[j][1], d, 36 * d, 24 * d, columns, w, pct);
                     assert(grid.label >= 1 && grid.icon + grid.label * 1.4f < grid.cell_h);
-                    struct home s = {0};
+                    struct home s = {};
                     home_resize(&s, grid, 1200, false);
                     struct command c[MAX_COMMANDS];
                     assert(grid.dock.y + grid.dock.h <= grid.height - 24 * d &&
@@ -206,7 +206,7 @@ static void check_widget_grid(struct grid g) {
     int pad = ((int)g.cell_w - (int)g.icon) / 2;
     int top = grid_origin_y(&g);
     assert(top + pad == g.top);
-    int expected[GRID_MAX_COLS * GRID_MAX_ROWS] = {0};
+    int expected[GRID_MAX_COLS * GRID_MAX_ROWS] = {};
     for (int i = 0; i < 2; ++i) {
         struct widget_cells r = g.slots[i];
         if (!(g.widgets & (1u << i))) {
@@ -226,7 +226,7 @@ static void check_widget_grid(struct grid g) {
                 expected[k] = i ? OPEN_MONTH : OPEN_CLOCK;
             }
     }
-    struct home s = {0};
+    struct home s = {};
     int next = g.dock_count + g.first;
     home_resize(&s, g, next + g.capacity, true);
     assert(s.pages == 2);
@@ -319,7 +319,7 @@ static void widget_layouts(void) {
     assert(g.month.x == 583 && g.month.y == g.top + 502 && g.month.w == 416 && g.month.h == 165);
 
     // Drag across the tall gap to an app, the dock, a widget and a vacancy.
-    struct home s = {0};
+    struct home s = {};
     float x = g.side + .5f * g.cell_w, y = grid_origin_y(&g) + 1.5f * g.cell_h;
     float dest_x = x + 2 * g.cell_w;
     const struct { float x, y; int action, slot; } drops[] = {
@@ -488,7 +488,7 @@ static void placement(void) {
     int out[1024];
     workspace_order(apps, 9, out);
     assert(!memcmp(out, expected, sizeof expected));
-    workspace_order(NULL, 0, NULL);
+    workspace_order(nullptr, 0, nullptr);
     // Missing browser and store, duplicates, ordinary apps and large inventories.
     unsigned seed = 314159;
     int choices[1024], again[1024];
@@ -700,7 +700,7 @@ static void page_motion(struct home phone) {
     struct grid inset = grid_profile(1080, 2340, 2.8125f, cutout, true, 100);
     assert(inset.pager.stride == 1018);
     for (int offset = 529; offset <= 530; ++offset) {
-        struct home s = {0};
+        struct home s = {};
         home_resize(&s, inset, 100, false);
         input(&s, DOWN, 1000, 800, 0);
         input(&s, MOVE, 900, 800, 10000000);
@@ -708,7 +708,7 @@ static void page_motion(struct home phone) {
         input(&s, CANCEL, 0, 0, 30000000);
         assert(s.goal == (offset > 529) && home_edges(&s) == (offset <= 529));
     }
-    struct home tablet = {0};
+    struct home tablet = {};
     struct display display = {.tablet = true, .folded_out = true, .large_tablet = true};
     struct grid g = grid_profile(1800, 2000, 2, display, false, 100);
     home_resize(&tablet, g, 100, false);
@@ -732,7 +732,7 @@ static void page_motion(struct home phone) {
 }
 static void actions(void) {
     panels();
-    struct home s = {0};
+    struct home s = {};
     struct command c[MAX_COMMANDS];
     struct grid g = grid_make(1080, 2340, 450 / 160.f, 111, 42, 4, true, 100);
     home_resize(&s, g, 54, false);
@@ -837,7 +837,7 @@ static void actions(void) {
         for (int j = 0; j < n; j++)
             assert(c[j].kind != PAGE_START);
     }
-    struct home probe = {0};
+    struct home probe = {};
     home_resize(&probe, g, 10, false);
     input(&probe, DOWN, 120, 330, 100);
     assert(input(&probe, LONG_PRESS, 120, 330, 600000100) == WIDGET_MENU && probe.src == 0);
@@ -903,7 +903,7 @@ static int compare(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 static void measure(void) {
-    struct home s = {0};
+    struct home s = {};
     struct command c[MAX_COMMANDS];
     struct grid g = grid_make(1080, 2340, 2.8125f, 111, 42, 4, true, 100);
     home_resize(&s, g, 10000, false);
@@ -952,8 +952,8 @@ static void measure(void) {
     for (int theme = 0; theme < 4; theme++) {
         struct grid test = grid_make(451, 655, 1.4, 0, 0, 4, false, 100);
         paint_art(second, 451, 655, theme);
-        int off[19] = {0};
-        assert(!paint_scene(&test, parallel, NULL, theme, off));
+        int off[19] = {};
+        assert(!paint_scene(&test, parallel, nullptr, theme, off));
         assert(!memcmp(second, parallel, 451 * 655 * 4));
     }
     free(parallel);
@@ -979,7 +979,7 @@ static void grid_adjustments(void) {
         assert(g.dock.y == base.dock.y && g.search.y == base.search.y);
         assert(g.clock.y == g.top && g.month.y == g.top);
         assert(g.pager.top + g.pager.height == base.pager.top + base.pager.height);
-        struct home s = {0};
+        struct home s = {};
         struct command c[MAX_COMMANDS];
         home_resize(&s, g, 54, false);
         int n = render(&s, c, 1), visible = 0;

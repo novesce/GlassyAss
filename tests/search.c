@@ -49,13 +49,13 @@ static void direct(struct search_batch b, const uint16_t *q, int length,
 }
 
 static void bad_buffers(void) {
-    _Alignas(8) uint8_t data[80] = {0};
+    alignas(8) uint8_t data[80] = {};
     int32_t header[] = {SEARCH_FORMAT, 73, 3, 5, 2, 0};
     int32_t ends[] = {2, 3, 5};
     memcpy(data, header, sizeof header);
     memcpy(data + 36, ends, sizeof ends);
     assert(search_direct(data, 73, 2, false, 0) == 2);
-    assert(search_direct(NULL, 73, 2, false, 0) == SEARCH_INVALID);
+    assert(search_direct(nullptr, 73, 2, false, 0) == SEARCH_INVALID);
     assert(search_direct(data + 1, 73, 2, false, 0) == SEARCH_INVALID);
     assert(search_direct(data, 23, 0, false, 0) == SEARCH_INVALID);
     assert(search_direct(data, 72, 0, false, 0) == SEARCH_INVALID);
@@ -88,23 +88,23 @@ static void suggestions(void) {
     // Today's two launches beat yesterday's ten. Future timestamps tie
     // with today's, and both never-opened entries remain last in input order.
     int32_t expected[] = {4, 2, 1, 3, 5, 0, 6};
-    assert(search_rank(b, NULL, 0, NOW, order) == 7);
+    assert(search_rank(b, nullptr, 0, NOW, order) == 7);
     assert(!memcmp(order, expected, sizeof expected));
-    int32_t empty_ends[7] = {0};
+    int32_t empty_ends[7] = {};
     uint16_t unused = 0;
     b.ends = empty_ends;
     b.labels = &unused;
-    direct(b, NULL, 0, expected, 7);
-    b.opened = NULL;
-    b.uses = NULL;
-    assert(search_rank(b, NULL, 0, NOW, order) == 7);
+    direct(b, nullptr, 0, expected, 7);
+    b.opened = nullptr;
+    b.uses = nullptr;
+    assert(search_rank(b, nullptr, 0, NOW, order) == 7);
     for (int i = 0; i < 7; i++)
         assert(order[i] == i);
 
     int64_t extreme[] = {INT64_MIN, 0, INT64_MAX, INT64_MAX};
     int32_t counts[] = {INT32_MAX, 0, INT32_MIN, 0};
     b = (struct search_batch){.count = 4, .opened = extreme, .uses = counts};
-    assert(search_rank(b, NULL, 0, INT64_MAX, order) == 4);
+    assert(search_rank(b, nullptr, 0, INT64_MAX, order) == 4);
     assert(order[0] == 2 && order[1] == 3 && order[2] == 0 && order[3] == 1);
 }
 
@@ -116,14 +116,14 @@ static void matching(void) {
     int64_t opened[] = {NOW, 0, 0, 0, NOW, NOW, NOW};
     int32_t uses[] = {100, 0, 0, 0, 1, 4, 5};
     struct search_batch b = {7, text, 9, ends, opened, uses};
-    int32_t order[7] = {0};
+    int32_t order[7] = {};
     uint16_t query[] = {'a', 'a'};
     int32_t ranked[] = {4, 2, 5, 1, 0};
     assert(search_rank(b, query, 1, NOW, order) == 5);
     assert(!memcmp(order, ranked, sizeof ranked));
     assert(search_rank(b, query, 2, NOW, order) == 0); // no cross-label matches
-    b.opened = NULL;
-    b.uses = NULL;
+    b.opened = nullptr;
+    b.uses = nullptr;
     int32_t stable[] = {2, 4, 1, 5, 0};
     assert(search_rank(b, query, 1, NOW, order) == 5);
     assert(!memcmp(order, stable, sizeof stable));
@@ -132,7 +132,7 @@ static void matching(void) {
     // String.contains even when the query contains just one surrogate.
     uint16_t labels[] = {0, 0xd83d, 0xde03, 0x4e2d, 0xd83d, 0xde03, 0, 0xd83d, 0xde03};
     int32_t cuts[] = {4, 6, 9};
-    b = (struct search_batch){3, labels, 9, cuts, NULL, NULL};
+    b = (struct search_batch){3, labels, 9, cuts, nullptr, nullptr};
     assert(search_rank(b, labels, 3, NOW, order) == 2 && order[0] == 2 && order[1] == 0);
     assert(search_rank(b, labels + 1, 2, NOW, order) == 3);
     assert(order[0] == 1 && order[1] == 0 && order[2] == 2);
@@ -146,13 +146,13 @@ static void matching(void) {
 static void boundaries(void) {
     uint16_t q[] = {1, 2};
     int32_t ends[] = {1, 2}, out[] = {17, 18};
-    struct search_batch b = {0};
-    assert(search_rank(b, NULL, 0, 0, NULL) == 0);
-    assert(search_rank(b, q, 1, 0, NULL) == 0);
-    b = (struct search_batch){2, q, 2, ends, NULL, NULL};
-    assert(search_rank(b, NULL, 1, 0, out) == SEARCH_INVALID);
+    struct search_batch b = {};
+    assert(search_rank(b, nullptr, 0, 0, nullptr) == 0);
+    assert(search_rank(b, q, 1, 0, nullptr) == 0);
+    b = (struct search_batch){2, q, 2, ends, nullptr, nullptr};
+    assert(search_rank(b, nullptr, 1, 0, out) == SEARCH_INVALID);
     assert(search_rank(b, q, -1, 0, out) == SEARCH_INVALID);
-    assert(search_rank(b, q, 1, 0, NULL) == SEARCH_INVALID);
+    assert(search_rank(b, q, 1, 0, nullptr) == SEARCH_INVALID);
     ends[0] = -1;
     assert(search_rank(b, q, 1, 0, out) == SEARCH_INVALID);
     ends[0] = 2;
@@ -163,7 +163,7 @@ static void boundaries(void) {
     ends[0] = ends[1] = 0;
     assert(search_rank(b, q, 1, 0, out) == SEARCH_INVALID);
     b.length = 0;
-    b.labels = NULL;
+    b.labels = nullptr;
     assert(search_rank(b, q, 1, 0, out) == 0);
     b.uses = ends;
     assert(search_rank(b, q, 1, 0, out) == SEARCH_INVALID);
@@ -211,7 +211,7 @@ static void differential(void) {
             }
             expected[at] = i;
         }
-        struct search_batch b = {n, text, size, ends, enabled ? opened : NULL, enabled ? uses : NULL};
+        struct search_batch b = {n, text, size, ends, enabled ? opened : nullptr, enabled ? uses : nullptr};
         assert(search_rank(b, q, length, NOW, order) == hits);
         assert(!memcmp(order, expected, hits * sizeof *order));
         direct(b, q, length, expected, hits);
@@ -220,14 +220,14 @@ static void differential(void) {
 
 static void large_library(void) {
     enum { N = 1000, WIDTH = 80 };
-    uint16_t text[N * WIDTH] = {0}, q[WIDTH] = {0};
+    uint16_t text[N * WIDTH] = {}, q[WIDTH] = {};
     int32_t ends[N], order[N];
     for (int i = 0; i < N; ++i) {
         ends[i] = (i + 1) * WIDTH;
         if (i % 2 == 0)
             text[i * WIDTH] = 1;
     }
-    struct search_batch b = {N, text, N * WIDTH, ends, NULL, NULL};
+    struct search_batch b = {N, text, N * WIDTH, ends, nullptr, nullptr};
     assert(search_rank(b, q, WIDTH - 1, 0, order) == N);
     direct(b, q, WIDTH - 1, order, N);
     for (int i = 0; i < N / 2; ++i) {

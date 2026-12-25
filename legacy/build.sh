@@ -59,9 +59,9 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$jar" 
 "$tools/d8" --release --min-api "$api" --thread-count 1 --lib "$jar" \
   --output "$work/dex" "$work"/classes/**/*.class
 
-# Check the pre-NDK fallback against the exact C23 policy.
+# Check the pre-NDK fallback against the exact GNU23 policy.
 jdk=$(dirname "$(readlink -f "$(command -v javac)")")/..
-gcc -std=c23 -O2 -shared -fPIC -I "$jdk/include" -I "$jdk/include/linux" \
+gcc -std=gnu23 -O2 -shared -fPIC -I "$jdk/include" -I "$jdk/include/linux" \
   "$here/native/fast.c" -o "$work/test.so"
 javac -cp "$work/classes:$jar" -d "$work/test" "$here/tests/PlanTest.java"
 java -cp "$work/test:$work/classes:$jar" org.glassyass.launcher.legacy.PlanTest "$work/test.so"
@@ -87,7 +87,7 @@ build_abi() {
     extra+=(-Wl,-m,armelf_linux_eabi)
   fi
   echo "$abi using $cc $("$cc" -dumpfullversion)"
-  "$cc" "$@" "${extra[@]}" -std=c23 -Os -fPIC -shared -ffreestanding -nostdlib -nostdinc \
+  "$cc" "$@" "${extra[@]}" -std=gnu23 -Os -fPIC -shared -ffreestanding -nostdlib -nostdinc \
     -isystem "$("$cc" -print-file-name=include)" -isystem "$include" -D__ANDROID__=1 \
     -include "$work/jni/bindings.inc" -fvisibility=hidden -fno-stack-protector \
     -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \

@@ -6,7 +6,7 @@ mkdir -p build
 tmp=$(mktemp -d "$PWD/build/bench-glass.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 export TMPDIR="$tmp"
-flags=(-O3 -ffp-contract=off -std=c23 -D_GNU_SOURCE -I native -Wall -Wextra -Werror
+flags=(-O3 -ffp-contract=off -std=gnu23 -D_GNU_SOURCE -I native -Wall -Wextra -Werror
        -ffunction-sections -fdata-sections -Wl,--gc-sections)
 sources=(native/{home,art,launcher_glass,mobile,glass/software_glass}.c tools/bench-glass.c)
 for path in reference fused; do

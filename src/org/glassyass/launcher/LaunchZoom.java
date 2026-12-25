@@ -72,7 +72,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         fill = mode == Configuration.UI_MODE_NIGHT_YES ? 0xff18181b : 0xfff9f9fb;
         int duration = frames.length / STRIDE - 1;
         clock.setDuration(duration);
-        clock.setInterpolator(null); // The C23 table already includes easing.
+        clock.setInterpolator(null); // The GNU23 table already includes easing.
         clock.addUpdateListener(a -> {
             if (home.zoom != this) return;
             float t = a.getAnimatedFraction();

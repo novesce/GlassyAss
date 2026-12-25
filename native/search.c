@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
 #include "search.h"
 #include <math.h>
 #include <stddef.h>
@@ -13,7 +14,8 @@ struct match {
     enum tier tier;
 };
 
-static int compare(const struct match *a, const struct match *b) {
+[[gnu::pure, gnu::always_inline]]
+static inline int compare(const struct match *a, const struct match *b) {
     if (a->tier != b->tier)
         return a->tier < b->tier ? -1 : 1;
     if (a->score != b->score)
@@ -50,10 +52,22 @@ static double score(int64_t now, int64_t last, int32_t uses) {
 
 // Share a single KMP prefix table across the batch. Start over at each label
 // boundary, including empty labels. These are Java String code units, not bytes.
+[[gnu::hot]]
 static enum tier classify(const uint16_t *text, int32_t size, const uint16_t *query,
                           int32_t length, const int32_t *failure) {
     if (size < length)
         return MISS;
+    uint16_t first = query[0];
+    if (length == 1) {
+        if (text[0] == first)
+            return size == 1 ? EXACT : PREFIX;
+        for (int32_t i = 1; i < size; i++)
+            if (text[i] == first)
+                return CONTAINS;
+        return MISS;
+    }
+    if (text[0] == first && !memcmp(text, query, (size_t)length * sizeof *query))
+        return size == length ? EXACT : PREFIX;
     for (int32_t i = 0, matched = 0; i < size; i++) {
         while (matched && text[i] != query[matched])
             matched = failure[matched - 1];
@@ -67,7 +81,7 @@ static enum tier classify(const uint16_t *text, int32_t size, const uint16_t *qu
 // locale order without sorting the matching labels on every keystroke.
 static int32_t library_matches(struct search_batch b, const uint16_t *query, int32_t length,
                                const int32_t *failure, int32_t *order, uint8_t *tiers) {
-    int32_t count[MISS + 1] = {0}, start = 0;
+    int32_t count[MISS + 1] = {}, start = 0;
     for (int32_t i = 0; i < b.count; i++) {
         tiers[i] = classify(b.labels + start, b.ends[i] - start, query, length, failure);
         ++count[tiers[i]];
@@ -83,7 +97,7 @@ static int32_t library_matches(struct search_batch b, const uint16_t *query, int
 static int32_t rank_batch(struct search_batch b, const uint16_t *query, int32_t length,
                           int64_t now, int32_t *order, int32_t *failure, void *work, int32_t limit) {
     if (b.count < 0 || b.length < 0 || length < 0 || (b.count && !order) ||
-        ((b.opened == NULL) != (b.uses == NULL)) || (length && !query) ||
+        ((b.opened == nullptr) != (b.uses == nullptr)) || (length && !query) ||
         (length && b.count && !b.ends) || (b.length && !b.labels))
         return SEARCH_INVALID;
     if (length || work) {
@@ -167,13 +181,13 @@ static int32_t rank_batch(struct search_batch b, const uint16_t *query, int32_t 
 
 int32_t search_rank(struct search_batch b, const uint16_t *query, int32_t length,
                     int64_t now, int32_t *order) {
-    return rank_batch(b, query, length, now, order, NULL, NULL, INT32_MAX);
+    return rank_batch(b, query, length, now, order, nullptr, nullptr, INT32_MAX);
 }
 
 int32_t search_direct(void *buffer, size_t bytes, int32_t length, bool suggest, int64_t now) {
-    _Static_assert(sizeof(struct match) == 16 && _Alignof(struct match) <= 8, "search hit layout");
+    static_assert(sizeof(struct match) == 16 && alignof(struct match) <= 8, "search hit layout");
     int32_t header[6];
-    _Static_assert(sizeof header == SEARCH_HEADER, "search header layout");
+    static_assert(sizeof header == SEARCH_HEADER, "search header layout");
     if (!buffer || ((uintptr_t)buffer & 7) || bytes < sizeof header || bytes > INT32_MAX)
         return SEARCH_INVALID;
     memcpy(header, buffer, sizeof header);
@@ -191,11 +205,11 @@ int32_t search_direct(void *buffer, size_t bytes, int32_t length, bool suggest, 
     int32_t *order = (int32_t *)p;
     const int32_t *ends = (const int32_t *)(p + 4 * n);
     p += 8 * n;
-    const int64_t *opened = suggest ? (const int64_t *)p : NULL;
+    const int64_t *opened = suggest ? (const int64_t *)p : nullptr;
     if (metrics) p += 8 * n;
     void *work = p;
     if (metrics) p += 16 * n;
-    const int32_t *uses = suggest ? (const int32_t *)p : NULL;
+    const int32_t *uses = suggest ? (const int32_t *)p : nullptr;
     if (metrics) p += 4 * n;
     int32_t *failure = (int32_t *)p;
     p += 4 * limit;

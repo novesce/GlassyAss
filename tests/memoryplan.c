@@ -9,7 +9,7 @@
 
 static void vectors(void) {
     const struct memory_text package = TEXT("org.test"), name = TEXT("Main"), empty = TEXT("");
-    const struct memory_text absent = {NULL, -1};
+    const struct memory_text absent = {nullptr, -1};
     const uint16_t special[] = {'A', 0, 0xd83d, 0xde03, 0xd800, 0xffff};
     assert(memory_hash(0, (struct memory_text){special, 6}) == UINT64_C(0xd00ed9fefd2bb542));
     assert(memory_hash(0, absent) == UINT64_C(0xfffffefffffffe4d));
@@ -44,7 +44,7 @@ static void changes(void) {
         memory_application(package, name, style, false, 9, ids),
         memory_application(package, name, style, true, 8, ids),
         memory_application(package, name, TEXT("X"), false, 8, ids),
-        memory_application(package, name, (struct memory_text){NULL, -1}, false, 8, ids),
+        memory_application(package, name, (struct memory_text){nullptr, -1}, false, 8, ids),
         memory_application(package, name, TEXT(""), false, 8, ids),
         memory_application(package, name, style, false, 8, (struct memory_icons){13, 14, 19, 20000}),
         memory_application(package, name, style, false, 8, (struct memory_icons){12, 15, 19, 20000}),

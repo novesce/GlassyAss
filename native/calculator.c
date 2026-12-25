@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "calculator.h"
+#include "gnu23.h"
 #include "home.h" // calculate()
 #include <float.h>
 #include <math.h>
@@ -28,7 +29,7 @@ static bool decimal_parts(double value, struct decimal *out) {
         int size = snprintf(text, sizeof text, "%.*e", n - 1, value);
         if (size <= n || size >= (int)sizeof text)
             return false;
-        if (n < 17 && strtod(text, NULL) != value)
+        if (n < 17 && strtod(text, nullptr) != value)
             continue;
         char *e = strchr(text, 'e');
         if (!e || e - text != n + 1 || text[1] != '.')
@@ -36,7 +37,7 @@ static bool decimal_parts(double value, struct decimal *out) {
         memset(out->digits, '0', sizeof out->digits);
         out->digits[0] = text[0];
         memcpy(out->digits + 1, text + 2, n - 1);
-        out->exponent = (int)strtol(e + 1, NULL, 10);
+        out->exponent = (int)strtol(e + 1, nullptr, 10);
         return true;
     }
     return false;
@@ -136,11 +137,21 @@ bool calculator_press(struct calculator *state, int key) {
         calculator_reset(state);
         return true;
     }
-    bool entry = (key >= '0' && key <= '9') || key == '.' || key == CALC_DOUBLE_ZERO;
-    bool binary = key == '+' || key == '-' || key == '*' || key == '/';
-    if (!entry && !binary && key != '=' && key != CALC_SIGN && key != '%'
-        && key != CALC_DELETE && key != CALC_ENTRY_CLEAR)
+    bool entry = false, binary = false;
+    switch (key) {
+    case '0' ... '9':
+    case '.':
+    case CALC_DOUBLE_ZERO:
+        entry = true;
+        break;
+    case '+': case '-': case '*': case '/':
+        binary = true;
+        break;
+    case '=': case CALC_SIGN: case '%': case CALC_DELETE: case CALC_ENTRY_CLEAR:
+        break;
+    default:
         return false;
+    }
 
     char *s = state->display;
     if (!memchr(s, '\0', sizeof state->display) || !memchr(state->expression, '\0', sizeof state->expression) ||
@@ -175,9 +186,9 @@ bool calculator_press(struct calculator *state, int key) {
         result(state, (relative ? state->total : 1) * x / 100);
     } else {
         // A second operator replaces the pending one without applying it.
-        char equation[56] = {0};
+        char equation[56] = {};
         if (key == '=' && state->operation && state->entering) {
-            struct calculator lhs = {0};
+            struct calculator lhs = {};
             result(&lhs, state->total);
             snprintf(equation, sizeof equation, "%s %c %s =", lhs.display, state->operation, s);
         }

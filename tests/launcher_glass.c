@@ -136,7 +136,7 @@ static void coating(int *p, uint32_t fill) {
 }
 
 static void material(void) {
-    int p[19] = {0};
+    int p[19] = {};
     const int diffusion[] = {-1, 0, 65, 100};
     for (p[0] = 1; p[0] <= 6; p[0]++)
         for (p[1] = 0; p[1] <= 100; p[1] += 25)

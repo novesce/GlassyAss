@@ -6,12 +6,11 @@
 
 #define API(name) Java_org_glassyass_launcher_IconCache_##name
 
-JNIEXPORT jlong JNICALL API(open)(JNIEnv *env, jclass cls, jstring directory, jint edge, jlong context,
+JNIEXPORT jlong JNICALL API(open)(JNIEnv *env, jclass, jstring directory, jint edge, jlong context,
                                   jlong heap) {
-    (void)cls;
     if (!directory)
         return 0;
-    const char *path = (*env)->GetStringUTFChars(env, directory, NULL);
+    const char *path = (*env)->GetStringUTFChars(env, directory, nullptr);
     if (!path)
         return 0;
     size_t limit = memory_staging(heap > 0 ? (uint64_t)heap : 0, !current_budget().prefetch);
@@ -28,9 +27,8 @@ static bool lock_icon(JNIEnv *env, jobject image, unsigned edge, AndroidBitmapIn
            !AndroidBitmap_lockPixels(env, image, pixels);
 }
 
-JNIEXPORT jboolean JNICALL API(transfer)(JNIEnv *env, jclass cls, jlong handle, jlong activity,
+JNIEXPORT jboolean JNICALL API(transfer)(JNIEnv *env, jclass, jlong handle, jlong activity,
                                          jlong revision, jboolean shortcut, jobject image, jboolean put) {
-    (void)cls;
     struct icon_cache *cache = (struct icon_cache *)(intptr_t)handle;
     unsigned edge = icon_cache_edge(cache);
     AndroidBitmapInfo info;
@@ -47,9 +45,8 @@ JNIEXPORT jboolean JNICALL API(transfer)(JNIEnv *env, jclass cls, jlong handle, 
 // ascending bit order. A miss leaves its destination available for the next
 // key, so the cold path can submit a full batch with just one destination.
 enum { READ_BATCH = MEMORYPLAN_BATCH };
-JNIEXPORT jint JNICALL API(readBatch)(JNIEnv *env, jclass cls, jlong handle, jlongArray keys,
+JNIEXPORT jint JNICALL API(readBatch)(JNIEnv *env, jclass, jlong handle, jlongArray keys,
         jint requested, jobjectArray images, jint capacity) {
-    (void)cls;
     struct icon_cache *cache = (struct icon_cache *)(intptr_t)handle;
     unsigned edge = icon_cache_edge(cache);
     if (!edge || !keys || !images || requested <= 0 || requested >= (1 << READ_BATCH) ||
@@ -90,9 +87,7 @@ JNIEXPORT jint JNICALL API(readBatch)(JNIEnv *env, jclass cls, jlong handle, jlo
     return hits;
 }
 
-JNIEXPORT void JNICALL API(finish)(JNIEnv *env, jclass cls, jlong handle, jboolean commit) {
-    (void)env;
-    (void)cls;
+JNIEXPORT void JNICALL API(finish)(JNIEnv *, jclass, jlong handle, jboolean commit) {
     struct icon_cache *cache = (struct icon_cache *)(intptr_t)handle;
     if (commit) icon_cache_close(cache);
     else icon_cache_discard(cache);

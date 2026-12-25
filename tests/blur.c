@@ -134,7 +134,7 @@ int main(int argc, char **argv) {
     uint32_t pixel = 0;
     // One-pixel strokes must dissolve, but large fields still carry the
     // local icon colors through the folder lens. No alpha holes at edges.
-    assert(!folder_blur(NULL, 1, 1, 1));
+    assert(!folder_blur(nullptr, 1, 1, 1));
     assert(!folder_blur(&pixel, 0, 1, 1));
     assert(!folder_blur(&pixel, 1, 1, 0));
     assert(!folder_blur(&pixel, 301, 300, .6f));
@@ -157,7 +157,7 @@ int main(int argc, char **argv) {
         if (x == W - 1) assert((field[i] & 255) == 0);
     }
     puts("Folder backdrop preserves color and suppresses fine strokes.");
-    assert(!panel_blur(NULL, 1, 1) && !panel_blur(&pixel, 0, 1) && !panel_blur(&pixel, 1, -1));
+    assert(!panel_blur(nullptr, 1, 1) && !panel_blur(&pixel, 0, 1) && !panel_blur(&pixel, 1, -1));
     assert(!panel_blur(&pixel, 8193, 1) && !panel_blur(&pixel, 1, 8193));
     assert(!panel_blur(&pixel, 2001, 2000));
     const int sizes[] = {1, 2, 3, 7, 29, 30, 31, 32, 33, 60, 61, 62, 63, 64, 65, 127, 128, 129};

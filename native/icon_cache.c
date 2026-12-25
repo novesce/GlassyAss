@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
 #include "power.h"
 #include "icon_cache.h"
 #include <errno.h>
@@ -27,7 +28,7 @@ struct record {
     struct icon_key key;
     uint64_t check;
 };
-_Static_assert(sizeof(struct header) == 32 && sizeof(struct record) == 24, "cache layout");
+static_assert(sizeof(struct header) == 32 && sizeof(struct record) == 24, "cache layout");
 
 struct icon_cache {
     int dir;
@@ -46,7 +47,8 @@ struct icon_cache {
 
 // Non-cryptographic integrity check. Four independent streams keep large
 // bitmap reads sequential. memcpy permits unaligned rows on either ABI.
-static uint64_t mix(uint64_t x) {
+[[gnu::const, gnu::always_inline]]
+static inline uint64_t mix(uint64_t x) {
     x ^= x >> 30;
     x *= UINT64_C(0xbf58476d1ce4e5b9);
     x ^= x >> 27;
@@ -54,11 +56,13 @@ static uint64_t mix(uint64_t x) {
     return x ^ (x >> 31);
 }
 
+[[gnu::const, gnu::always_inline]]
 static inline uint64_t lane(uint64_t state, uint64_t value) {
     uint64_t product = (state ^ value) * UINT64_C(0x9e3779b185ebca87);
     return (product << 29) | (product >> 35);
 }
 
+[[gnu::hot]]
 uint64_t icon_cache_hash(const void *data, size_t size, uint64_t seed) {
     const uint8_t *p = data;
     uint64_t a = seed ^ size, b = ~seed, c = size, d = ~c;
@@ -96,7 +100,7 @@ static bool load(struct icon_cache *c, int fd) {
         st.st_size > ICON_CACHE_LIMIT)
         return false;
     c->mapped = (size_t)st.st_size;
-    void *map = mmap(NULL, c->mapped, PROT_READ, MAP_PRIVATE, fd, 0);
+    void *map = mmap(nullptr, c->mapped, PROT_READ, MAP_PRIVATE, fd, 0);
     if (map == MAP_FAILED)
         return false;
     c->file = map;
@@ -129,7 +133,7 @@ static bool load(struct icon_cache *c, int fd) {
         size_t start = (size_t)(data - c->file);
         start -= start % (size_t)page;
         size_t length = c->mapped - start;
-        (void)madvise((uint8_t *)map + start, length < limit ? length : limit, MADV_WILLNEED);
+        (void)madvise((uint8_t *)map + start, gnu_min(length, limit), MADV_WILLNEED);
     }
 #endif
     return true;
@@ -142,29 +146,28 @@ struct icon_cache *icon_cache_open(const char *directory, unsigned edge, uint64_
 struct icon_cache *icon_cache_open_bounded(const char *directory, unsigned edge, uint64_t context,
                                           size_t staging_bytes) {
     if (!directory || !edge || edge > 512)
-        return NULL;
+        return nullptr;
     int dir = open(directory, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0)
-        return NULL;
+        return nullptr;
     struct icon_cache *c = calloc(1, sizeof *c);
     if (!c) {
         close(dir);
-        return NULL;
+        return nullptr;
     }
     c->dir = dir;
     c->edge = edge;
     c->context = context;
     c->bytes = (size_t)edge * edge * 4;
-    c->capacity = (ICON_CACHE_LIMIT - sizeof(struct header)) / (sizeof(struct record) + c->bytes);
-    if (c->capacity > ICON_CACHE_ENTRIES)
-        c->capacity = ICON_CACHE_ENTRIES;
+    c->capacity = gnu_min((unsigned)((ICON_CACHE_LIMIT - sizeof(struct header)) / (sizeof(struct record) + c->bytes)),
+                          (unsigned)ICON_CACHE_ENTRIES);
     size_t planes = staging_bytes / c->bytes;
     c->limit = planes < c->capacity ? (unsigned)planes : c->capacity;
     int fd = openat(dir, ICON_CACHE_FILE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd >= 0) {
         if (!load(c, fd) && c->file) {
             munmap((void *)c->file, c->mapped);
-            c->file = NULL;
+            c->file = nullptr;
             memset(c->table, 0, sizeof c->table);
         }
         close(fd);
@@ -248,7 +251,7 @@ bool icon_cache_put(struct icon_cache *c, struct icon_key key, const void *rgba,
             return false;
     }
     if (!c->changes) {
-        void *p = mmap(NULL, c->limit * c->bytes, PROT_READ | PROT_WRITE,
+        void *p = mmap(nullptr, c->limit * c->bytes, PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (p == MAP_FAILED)
             return false;

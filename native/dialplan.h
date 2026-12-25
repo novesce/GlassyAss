@@ -63,7 +63,7 @@ struct dial_row {
     };
 };
 enum { DIAL_WORDS = 32 };
-_Static_assert(sizeof(struct dial_row) == DIAL_WORDS * sizeof(float), "Surface plan stride");
+static_assert(sizeof(struct dial_row) == DIAL_WORDS * sizeof(float), "Surface plan stride");
 
 bool dial_frame(const struct dial_view *view, const struct command *scene, int count,
                 struct dial_row *rows);

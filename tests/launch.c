@@ -7,9 +7,9 @@
 
 static void workspace(void) {
     struct grid grid = grid_make(1080, 2340, 450 / 160.f, 111, 42, 4, true, 100);
-    struct home home = {0};
+    struct home home = {};
     struct command scene[MAX_COMMANDS];
-    unsigned char folders[48] = {0};
+    unsigned char folders[48] = {};
     home_resize(&home, grid, 48, false);
     home.folders = folders;
     int count = render(&home, scene, 1000000000);
@@ -49,20 +49,20 @@ static void clipped(void) {
     scene[2].y = NAN;
     assert(launch_plan(scene, 3, 0, 100, 100, 0, 0, false, true).mode == LAUNCH_DEFAULT);
     assert(launch_plan(scene, MAX_COMMANDS, 0, 100, 100, 0, 0, false, true).mode == LAUNCH_DEFAULT);
-    assert(badge_at(NULL, scene, 3, 0, 0) == NONE);
+    assert(badge_at(nullptr, scene, 3, 0, 0) == NONE);
 }
 
 static void views(void) {
     for (int reduced = 0; reduced < 2; ++reduced)
         for (int animate = 0; animate < 2; ++animate) {
-            struct launch_plan p = launch_plan(NULL, 0, NONE, 88, 90, 23, 87, reduced, animate);
+            struct launch_plan p = launch_plan(nullptr, 0, NONE, 88, 90, 23, 87, reduced, animate);
             assert(p.mode == (reduced || !animate ? LAUNCH_INSTANT : LAUNCH_ZOOM));
             assert(!p.x && !p.y && p.left == 23 && p.top == 87 && p.right == 111 && p.bottom == 177);
         }
-    assert(launch_plan(NULL, 0, NONE, 0, 0, 0, 0, true, true).mode == LAUNCH_INSTANT);
-    assert(launch_plan(NULL, 0, NONE, 0, 0, 0, 0, false, true).mode == LAUNCH_DEFAULT);
-    assert(launch_plan(NULL, 0, NONE, 1, 1, INT_MAX, 0, false, true).mode == LAUNCH_DEFAULT);
-    assert(launch_plan(NULL, 0, 2, 100, 200, 0, 0, false, true).mode == LAUNCH_DEFAULT);
+    assert(launch_plan(nullptr, 0, NONE, 0, 0, 0, 0, true, true).mode == LAUNCH_INSTANT);
+    assert(launch_plan(nullptr, 0, NONE, 0, 0, 0, 0, false, true).mode == LAUNCH_DEFAULT);
+    assert(launch_plan(nullptr, 0, NONE, 1, 1, INT_MAX, 0, false, true).mode == LAUNCH_DEFAULT);
+    assert(launch_plan(nullptr, 0, 2, 100, 200, 0, 0, false, true).mode == LAUNCH_DEFAULT);
 }
 
 static void zoom(void) {

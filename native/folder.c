@@ -1,52 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "folder.h"
+#include "gnu23.h"
 #include <stdlib.h>
-
-static int min_i(int a, int b) { return a < b ? a : b; }
-static int max_i(int a, int b) { return a > b ? a : b; }
 
 struct folder_grid folder_grid(int count, bool wide, int room, int available,
                                int cell_w, int cell_h, int pad, int min_row,
                                int min_height, int dot_margin, int pitch) {
     int cols = wide ? 4 : 3;
-    int rows = min_i(cols, max_i(1, room / max_i(1, min_row)));
+    int rows = gnu_clamp(room / gnu_max(1, min_row), 1, cols);
     int size = cols * rows;
     int pages = count > 0 ? 1 + (count - 1) / size : 1;
-    int width = max_i(1, min_i(available, cell_w * cols + 2 * pad));
-    int height = max_i(1, max_i(min_height, min_i(room, cell_h * rows)));
-    int dots = min_i(pages, max_i(1, (width - 2 * dot_margin) / max_i(1, pitch)));
+    int width = gnu_max(1, gnu_min(available, cell_w * cols + 2 * pad));
+    int height = gnu_max(1, gnu_max(min_height, gnu_min(room, cell_h * rows)));
+    int dots = gnu_min(pages, gnu_max(1, (width - 2 * dot_margin) / gnu_max(1, pitch)));
     return (struct folder_grid){cols, rows, size, pages, width, height, pad, dots};
 }
 
 int folder_first_dot(const struct folder_grid *g, int page) {
-    return max_i(0, min_i(g->pages - g->dots, page - g->dots / 2));
+    return gnu_max(0, gnu_min(g->pages - g->dots, page - g->dots / 2));
 }
 
 int folder_icon_side(const struct folder_grid *g, int icon, int gutter, int label) {
     int width = (g->width - 2 * g->pad) / g->columns - gutter;
-    return max_i(1, min_i(icon, min_i(width, g->height / g->rows - label)));
+    return gnu_max(1, gnu_min(icon, gnu_min(width, g->height / g->rows - label)));
 }
 
 struct folder_position folder_position(int root, int top, int height, int title, int panel, int exit) {
     int center = (root - panel) / 2 - top;
-    int y = max_i(title, min_i(height - panel - exit, center));
-    int name = max_i(0, min_i(y - title, (y - top) / 2));
+    int y = gnu_max(title, gnu_min(height - panel - exit, center));
+    int name = gnu_max(0, gnu_min(y - title, (y - top) / 2));
     return (struct folder_position){name, y, y + panel};
 }
 
 struct folder_view folder_view(const struct folder_grid *g, int pixel) {
     // Switch the page just past halfway, but keep its preceding dot until
     // the integer part of the indicator's half-step target advances.
-    int x = max_i(0, pixel);
+    int x = gnu_max(0, pixel);
     int base = x / g->width, offset = x % g->width;
-    int page = min_i(g->pages - 1, base + (offset > g->width / 2));
-    int dot = min_i(g->pages - 1, base + (offset > .9f * g->width));
-    return (struct folder_view){page, max_i(0, page - 1), min_i(g->pages, page + 2),
+    int page = gnu_min(g->pages - 1, base + (offset > g->width / 2));
+    int dot = gnu_min(g->pages - 1, base + (offset > .9f * g->width));
+    return (struct folder_view){page, gnu_max(0, page - 1), gnu_min(g->pages, page + 2),
                                 folder_first_dot(g, page), dot};
 }
 
 struct folder_snap folder_snap(const struct folder_grid *g, int page, int shown, int duration) {
-    int target = max_i(0, min_i(g->pages - 1, page));
+    int target = gnu_clamp(page, 0, g->pages - 1);
     if (duration < 0)
         duration = shown < 0 || shown > (g->pages - 1) * g->width ? 270 : 750;
     return (struct folder_snap){target * g->width, duration};
@@ -54,7 +52,7 @@ struct folder_snap folder_snap(const struct folder_grid *g, int page, int shown,
 
 struct folder_animation folder_animation(struct folder_panel p,
                                          const struct folder_tile tiles[FOLDER_MINIS]) {
-    struct folder_animation a = {0};
+    struct folder_animation a = {};
     if (p.width <= 0 || p.height <= 0) return a;
     // Preserve the live transform when reopening during an unfinished exit.
     a.panel = (struct folder_transform){
@@ -118,14 +116,14 @@ struct folder_hit folder_sample(struct folder_drag *d, enum folder_event event,
 static int cell(float offset, int span, int cells) {
     if (!(offset > 0)) return 0;
     if (offset >= span) return cells - 1;
-    return min_i(cells - 1, (int)(offset * cells / span));
+    return gnu_min(cells - 1, (int)(offset * cells / span));
 }
 
 static int rank_at(const struct folder_drag *d, struct folder_hit h) {
     const struct folder_grid *g = &d->grid;
-    int x = cell(h.x - g->pad, max_i(1, g->width - 2 * g->pad), g->columns);
+    int x = cell(h.x - g->pad, gnu_max(1, g->width - 2 * g->pad), g->columns);
     int y = cell(h.y, g->height, g->rows);
-    return min_i(d->count - 1, d->page * g->size + y * g->columns + x);
+    return gnu_min(d->count - 1, d->page * g->size + y * g->columns + x);
 }
 
 static void stop_hint(struct folder_drag *d, struct folder_effect *r) {
@@ -140,7 +138,7 @@ static void stop_hint(struct folder_drag *d, struct folder_effect *r) {
 // leave its deadline alone. The Android UI thread serializes alarms and input.
 struct folder_effect folder_step(struct folder_drag *d, enum folder_event event,
                                  struct folder_hit h) {
-    struct folder_effect r = {0};
+    struct folder_effect r = {};
     const struct folder_grid *g = &d->grid;
     if (d->phase == FD_IDLE) return r;
     if (event == FOLDER_END || event == FOLDER_DROP) {
@@ -156,7 +154,7 @@ struct folder_effect folder_step(struct folder_drag *d, enum folder_event event,
             // A dot explicitly chooses the page tail. Otherwise wait for
             // preview dwell unless the old gap belongs to another page.
             if (h.dot >= 0)
-                r.rank = min_i(d->count, (h.dot + 1) * g->size) - 1;
+                r.rank = gnu_min(d->count, (h.dot + 1) * g->size) - 1;
             else
                 r.rank = d->gap / g->size == d->page ? d->gap : under;
             if (r.rank == d->origin && (h.dot >= 0 || under != d->origin)) return r;
@@ -237,8 +235,8 @@ static int shifted(int rank, int origin, int gap) {
 
 int folder_moves(const struct folder_grid *g, int current, int origin, int gap,
                  int target, bool animate, bool reduced, int32_t out[FOLDER_WORDS]) {
-    int first = max_i(0, current - 1), last = min_i(g->pages - 1, current + 1);
-    int start = max_i(0, min_i(g->size - 1, gap - current * g->size));
+    int first = gnu_max(0, current - 1), last = gnu_min(g->pages - 1, current + 1);
+    int start = gnu_clamp(gap - current * g->size, 0, g->size - 1);
     int n = 0;
     for (int rank = first * g->size; rank < (last + 1) * g->size; ++rank) {
         int page = rank / g->size;
@@ -272,7 +270,7 @@ int folder_preview(const struct folder_grid *g, int current, int origin, int gap
                    int target, bool animate, bool reduced, const int32_t sizes[FOLDER_WORDS / 2],
                    int32_t out[FOLDER_WORDS]) {
     int n = folder_moves(g, current, origin, gap, target, animate, reduced, out);
-    int rank = max_i(0, current - 1) * g->size;
+    int rank = gnu_max(0, current - 1) * g->size;
     for (int i = 0; i < n; i += FOLDER_STRIDE, ++rank) {
         out[i] = out[i] * sizes[0] + out[i + 2] * g->width;
         out[i + 1] *= sizes[1];

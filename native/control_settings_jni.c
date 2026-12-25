@@ -3,9 +3,8 @@
 #include <jni.h>
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlSettings_switchFrame(
-        JNIEnv *env, jclass cls, jobject out, jint width, jint height, jfloat density,
+        JNIEnv *env, jclass, jobject out, jint width, jint height, jfloat density,
         jboolean dark, jboolean rtl, jfloat start, jboolean on, jfloat fraction) {
-    (void)cls;
     struct control_switch f = control_switch_frame(width, height, density, dark, rtl, start, on, fraction);
     if ((*env)->GetDirectBufferCapacity(env,out) != 5 * sizeof(jfloat)) return 0;
     jfloat *values = (*env)->GetDirectBufferAddress(env,out);

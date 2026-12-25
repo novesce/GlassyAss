@@ -36,7 +36,7 @@ def convert():
         flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "librsvg-2.0", "libwebp"],
                                         text=True).split()
         exe = d / "raster"
-        subprocess.run(["gcc", "-O2", "-std=c23", "tools/whitesur.c", *flags, "-o", exe], check=True)
+        subprocess.run(["gcc", "-O2", "-std=gnu23", "tools/whitesur.c", *flags, "-o", exe], check=True)
         with ZipFile(base / "source.zip") as src:
             files = sorted(src.namelist())
             assert len(set(files)) == len(files) == 1537

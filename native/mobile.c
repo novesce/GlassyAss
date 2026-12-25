@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "glass/mobile.h"
+#include "gnu23.h"
 #include "power.h"
 #ifdef __ANDROID__
 atomic_uint render_flags;
@@ -11,10 +12,10 @@ atomic_uint render_flags;
 #include <unistd.h>
 
 struct area area_new(size_t n, bool prefault) {
-    void *p = mmap(NULL, n, PROT_READ | PROT_WRITE,
+    void *p = mmap(nullptr, n, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS | (prefault ? MAP_POPULATE : 0), -1, 0);
-    if (p == MAP_FAILED)
-        return (struct area){0};
+    if (gnu_unlikely(p == MAP_FAILED))
+        return (struct area){};
 #ifdef MADV_HUGEPAGE
     if (n >= 2u << 20 && current_budget().prefetch)
         madvise(p, n, MADV_HUGEPAGE);
@@ -23,15 +24,15 @@ struct area area_new(size_t n, bool prefault) {
 }
 void *take(struct area *a, size_t n) {
     size_t i = (a->used + 63) & ~(size_t)63;
-    if (i > a->len || n > a->len - i)
-        return NULL;
+    if (gnu_unlikely(i > a->len || n > a->len - i))
+        return nullptr;
     a->used = i + n;
     return a->base + i;
 }
 void area_free(struct area *a) {
     if (a->base)
         munmap(a->base, a->len);
-    *a = (struct area){0};
+    *a = (struct area){};
 }
 // A worker exists only for a wallpaper bake. Both halves finish before the
 // next pyramid level can sample the previous one. No spinning or affinity.
@@ -74,23 +75,23 @@ static void scratch_init(void) {
 static struct optics *optics(bool create) {
     pthread_once(&scratch_once, scratch_init);
     if (!scratch_ready)
-        return NULL;
+        return nullptr;
     struct optics *o = pthread_getspecific(scratch_key);
     if (!o && create) {
         o = calloc(1, sizeof *o);
         if (o && pthread_setspecific(scratch_key, o)) {
             free(o);
-            return NULL;
+            return nullptr;
         }
     }
     return o;
 }
 static struct area scratch(size_t bytes, bool dense) {
     if (!bytes)
-        return (struct area){0};
+        return (struct area){};
     if (bytes <= current_budget().spare) {
         struct optics *o = optics(false);
-        struct area *a = o ? &o->cached : NULL;
+        struct area *a = o ? &o->cached : nullptr;
         // Reuse the last partial page too, including on 16 KiB Android.
         bytes = (bytes + page_size - 1) / page_size * page_size;
 #ifdef MREMAP_MAYMOVE
@@ -110,7 +111,7 @@ static struct area scratch(size_t bytes, bool dense) {
 #endif
         if (a && a->len >= bytes) {
             struct area result = *a;
-            *a = (struct area){0};
+            *a = (struct area){};
             return result;
         }
     }
@@ -135,12 +136,12 @@ void scratch_free(struct area *a) {
         return;
     }
     struct optics *o = optics(true);
-    struct area *park = o ? &o->cached : NULL;
+    struct area *park = o ? &o->cached : nullptr;
     if (park && a->len > park->len) {
         area_free(park);
         *park = *a;
         park->used = 0;
-        *a = (struct area){0};
+        *a = (struct area){};
     } else
         area_free(a);
 }
@@ -175,11 +176,11 @@ static void *work(void *arg) {
         pthread_mutex_unlock(&w->m);
         w->task(w->ctx, w->mid, w->rows);
         pthread_mutex_lock(&w->m);
-        w->task = NULL;
+        w->task = nullptr;
         pthread_cond_signal(&w->c);
     }
     pthread_mutex_unlock(&w->m);
-    return NULL;
+    return nullptr;
 }
 void start_tiles(void) {
     if (!current_budget().parallel)
@@ -189,15 +190,15 @@ void start_tiles(void) {
     cpu_set_t allowed;
     int cpus = sched_getaffinity(0, sizeof allowed, &allowed) == 0 ? CPU_COUNT(&allowed)
                                                                    : (int)sysconf(_SC_NPROCESSORS_ONLN);
-    struct optics *o = cpus >= 3 ? optics(true) : NULL;
+    struct optics *o = cpus >= 3 ? optics(true) : nullptr;
     if (!o || o->job.ready)
         return;
     struct worker *job = &o->job;
-    *job = (struct worker){0};
-    if (pthread_mutex_init(&job->m, NULL))
+    *job = (struct worker){};
+    if (pthread_mutex_init(&job->m, nullptr))
         return;
-    if (!pthread_cond_init(&job->c, NULL)) {
-        if (!pthread_create(&job->id, NULL, work, job)) {
+    if (!pthread_cond_init(&job->c, nullptr)) {
+        if (!pthread_create(&job->id, nullptr, work, job)) {
             job->ready = true;
             return;
         }
@@ -206,7 +207,7 @@ void start_tiles(void) {
     pthread_mutex_destroy(&job->m);
 }
 void raster_compute(raster_fn *f, void *ctx, int rows, size_t bytes) {
-    struct optics *o = rows >= 6 && bytes * rows >= 196608 ? optics(false) : NULL;
+    struct optics *o = rows >= 6 && bytes * rows >= 196608 ? optics(false) : nullptr;
     if (!o || !o->job.ready) {
         f(ctx, 0, rows);
         return;
@@ -232,7 +233,7 @@ static void finish(struct worker *job) {
     job->stop = true;
     pthread_cond_signal(&job->c);
     pthread_mutex_unlock(&job->m);
-    pthread_join(job->id, NULL);
+    pthread_join(job->id, nullptr);
     pthread_cond_destroy(&job->c);
     pthread_mutex_destroy(&job->m);
     job->ready = false;

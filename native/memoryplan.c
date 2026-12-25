@@ -18,7 +18,7 @@ struct icon_key memory_application(struct memory_text package, struct memory_tex
                                    int64_t stamp, struct memory_icons icons) {
     // The Java boundary rejects foreign resolve packages. An explicit match
     // still contributes its own field, unlike an absent resolve package.
-    struct memory_text resolved = explicit_package ? package : (struct memory_text){NULL, -1};
+    struct memory_text resolved = explicit_package ? package : (struct memory_text){nullptr, -1};
     uint64_t id = memory_hash(memory_hash(OFFSET, package), name);
     uint64_t revision = memory_hash(memory_hash((uint64_t)stamp, name), package);
     revision = memory_hash(memory_hash(revision, resolved), style);

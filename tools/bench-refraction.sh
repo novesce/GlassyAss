@@ -11,7 +11,7 @@ cc=${CC:-gcc}
 nvcc=${NVCC:-/opt/cuda/bin/nvcc}
 if [[ ! -x $nvcc ]] && [[ -z ${NVCC:-} ]]; then nvcc=nvcc; fi
 # Match IEEE single-precision operations across CPU and GPU.
-flags=(-O3 -std=c23 -D_GNU_SOURCE -ffp-contract=off -Inative -Wall -Wextra -Werror)
+flags=(-O3 -std=gnu23 -D_GNU_SOURCE -ffp-contract=off -Inative -Wall -Wextra -Werror)
 "$cc" "${flags[@]}" -c native/mobile.c -o "$tmp/mobile.o"
 "$cc" "${flags[@]}" -x c -DREFRACTION_C -c tools/bench-refraction.cu -o "$tmp/renderer.o"
 "$nvcc" -arch=native -O3 -std=c++17 --fmad=false --prec-sqrt=true --prec-div=true \

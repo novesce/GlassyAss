@@ -2,6 +2,7 @@
 #include "launcher_glass.h"
 #include "box.h"
 #include "glass/mobile.h"
+#include "gnu23.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,13 +16,15 @@ struct field {
 
 // Linear interpolation in premultiplied RGBA. No color conversion for a
 // stationary interior pixel. The two partial sums fit in 16 bits per lane.
-static uint32_t mix(uint32_t a, uint32_t b, unsigned f) {
-    const unsigned mask = 0x00ff00ff;
+[[gnu::const, gnu::always_inline]]
+static inline uint32_t mix(uint32_t a, uint32_t b, unsigned f) {
+    constexpr unsigned mask = 0x00ff00ff;
     unsigned rb = (a & mask) * (256 - f) + (b & mask) * f + 0x00800080;
     unsigned ga = ((a >> 8) & mask) * (256 - f) + ((b >> 8) & mask) * f + 0x00800080;
     return ((rb >> 8) & mask) | (ga & ~mask);
 }
-static uint32_t sample(const struct field *p, float x, float y) {
+[[gnu::pure, gnu::always_inline]]
+static inline uint32_t sample(const struct field *p, float x, float y) {
     x = fmaxf(0, fminf(x, p->w - 1));
     y = fmaxf(0, fminf(y, p->h - 1));
     int i = x, j = y, next = i + 1 < p->w;
@@ -34,6 +37,7 @@ static uint32_t sample(const struct field *p, float x, float y) {
 // Fillet a rounded rectangle along the surface normal. The projected arc
 // has zero slope where it meets the undistorted center. Use a wider radius
 // for the normal than the outline so the displacement turns smoothly.
+[[gnu::hot, gnu::always_inline]]
 static inline bool offset(const struct field *p, float x, float y, float *ox, float *oy) {
     const float mx = p->w * .5f, my = p->h * .5f, r = p->radius;
     const float bend = fminf(1.5f * r, fminf(mx, my));
@@ -76,6 +80,7 @@ void launcher_ray(int side, float r, float x, float y, float *u, float *v) {
 // The output already contains the source. On each half-row, distance
 // inside the rounded outline only increases toward the center. Once the
 // profile flattens the rest of that half-row can be left alone.
+[[gnu::hot]]
 static void refract_edges(void *ctx, int first, int end) {
     const struct field *p = ctx;
     int pairs = (p->h + 1) / 2;
@@ -121,7 +126,7 @@ static bool panel(const struct grid *g, const uint32_t *src, uint32_t *out, stru
     // A full-width panel is already contiguous. Keep it in the destination
     // and use a single temporary plane for the horizontal box passes.
     bool packed = radiusPx && cols != w;
-    struct area work = {0};
+    struct area work = {};
     if (radiusPx) {
         work = scratch_dense(packed ? bytes * 2 : bytes);
         if (!work.base)
@@ -163,8 +168,8 @@ bool launcher_glass(const struct grid *g, const uint32_t *src, uint32_t *out, fl
         return false;
     memcpy(out, src, (size_t)g->width * (size_t)g->height * sizeof *out);
     if (radius >= 0)
-        return panel(g, src, out, g->dock, radius, depth, blur, NULL);
-    return panel(g, src, out, g->dock, .35f * fminf(g->dock.w, g->dock.h), .2f, blur, NULL)
+        return panel(g, src, out, g->dock, radius, depth, blur, nullptr);
+    return panel(g, src, out, g->dock, .35f * fminf(g->dock.w, g->dock.h), .2f, blur, nullptr)
         && panel(g, src, out, g->search, g->search.h * .5f, .2f, blur, &g->dock);
 }
 
@@ -217,10 +222,10 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
         a += base;
     }
     uint32_t fill = color(red, green, b, a);
-    uint8_t *mask = NULL;
+    uint8_t *mask = nullptr;
     int blur = (int)fminf(48, roundf(6 * density)), pad = 3 * blur;
     int half = (w+1)/2, cols = half + pad, rows = (h+1)/2 + pad;
-    struct area work = {0};
+    struct area work = {};
     if (control && blur > 0) {
         size_t area = (size_t)cols * rows;
         work = scratch_dense(area * 2);
@@ -231,7 +236,7 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
         memset(mask, 0, (size_t)pad * cols);
     }
     for (int j = 0; j < h; j++) {
-        uint8_t *coverage = mask && j+pad < rows ? mask + (j+pad)*cols : NULL;
+        uint8_t *coverage = mask && j+pad < rows ? mask + (j+pad)*cols : nullptr;
         if (coverage) memset(coverage, 0, pad);
         float y = j + .5f - my, dy = my - fabsf(y);
         for (int i = 0; i < w; i++) {

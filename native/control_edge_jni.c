@@ -3,9 +3,8 @@
 #include <jni.h>
 #define API(f) Java_org_glassyass_launcher_ControlPosition_##f
 
-JNIEXPORT jint JNICALL API(bounds)(JNIEnv *env, jclass cls, jintArray out, jint w, jint h,
+JNIEXPORT jint JNICALL API(bounds)(JNIEnv *env, jclass, jintArray out, jint w, jint h,
         jint side, jint thickness, jint length, jint offset, jint dp, jint alpha, jint overlayDepth) {
-    (void)cls;
     jint box[EDGE_SIZE];
     cc_edge(box, w, h, side, thickness, length, offset, dp);
     if (overlayDepth > 0) cc_limit_overlay(box, side, overlayDepth);
@@ -13,8 +12,6 @@ JNIEXPORT jint JNICALL API(bounds)(JNIEnv *env, jclass cls, jintArray out, jint 
     return cc_alpha(alpha);
 }
 
-JNIEXPORT jint JNICALL API(direction)(JNIEnv *env, jclass cls, jint side, jfloat dx, jfloat dy, jint slop) {
-    (void)env;
-    (void)cls;
+JNIEXPORT jint JNICALL API(direction)(JNIEnv *, jclass, jint side, jfloat dx, jfloat dy, jint slop) {
     return cc_direction(side, dx, dy, slop);
 }

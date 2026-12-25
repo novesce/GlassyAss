@@ -33,7 +33,7 @@ static inline void upper(struct card_draw *b, int64_t value) {
 
 static inline struct card_draw visible(struct card_mesh *m, const int32_t *origins, int count, int start,
                                        int dx, int dy, int width, int height, bool rectangles) {
-    struct card_draw batch = {0};
+    struct card_draw batch = {};
     if (!m || !origins || start < 0 || start >= count || count > INT32_MAX / 2 ||
         m->side <= 0 || width <= 0 || height <= 0)
         return batch;

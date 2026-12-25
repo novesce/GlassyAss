@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
 #include "power.h"
 #include "scene_cache.h"
 #include "icon_cache.h"
@@ -21,7 +22,11 @@ struct header {
     int32_t key[SCENE_CACHE_KEYS];
     uint64_t bg, glass;
 };
-_Static_assert(sizeof(struct header) + 8u * SCENE_CACHE_PIXELS < 11u * 1024 * 1024, "scene cache bound");
+static_assert(sizeof(struct header) + 8u * SCENE_CACHE_PIXELS < 11u * 1024 * 1024, "scene cache bound");
+
+static inline void close_fd(int *fd) {
+    if (*fd >= 0) close(*fd);
+}
 
 static bool write_all(int fd, struct iovec *v, int count) {
     while (count) {
@@ -79,10 +84,9 @@ bool scene_hint(const char *directory, int32_t *key, size_t count, int32_t size[
     size_t budget = current_budget().prefetch;
     if (!directory || !key || !size || !count || count > SCENE_CACHE_KEYS)
         return false;
-    int dir = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    [[gnu::cleanup(close_fd)]] int dir = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (dir < 0) return false;
-    int fd = openat(dir, SCENE_CACHE_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    close(dir);
+    [[gnu::cleanup(close_fd)]] int fd = openat(dir, SCENE_CACHE_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return false;
     struct stat st;
     struct header h;
@@ -99,9 +103,8 @@ bool scene_hint(const char *directory, int32_t *key, size_t count, int32_t size[
         size[2] = h.height - h.shared;
         memcpy(key, h.key, count * sizeof *key);
         size_t bytes = (size_t)st.st_size;
-        if (budget) (void)posix_fadvise(fd, 0, bytes < budget ? bytes : budget, POSIX_FADV_WILLNEED);
+        if (budget) (void)posix_fadvise(fd, 0, gnu_min(bytes, budget), POSIX_FADV_WILLNEED);
     }
-    close(fd);
     return ok;
 }
 
@@ -120,7 +123,7 @@ unsigned scene_shared_rows(struct scene_plane bg, struct scene_plane glass, unsi
     constexpr unsigned strip = 16;
     constexpr unsigned gutter = 2;
     const uint8_t *src = bg.pixels, *dst = glass.pixels;
-    unsigned limit = crop_top < bg.height ? crop_top : bg.height;
+    unsigned limit = gnu_min(crop_top, bg.height);
     unsigned y = 0;
     while (limit - y >= strip &&
            !memcmp(src + y * bg.stride, dst + y * bg.stride, strip * bg.stride))
@@ -132,7 +135,7 @@ unsigned scene_shared_rows(struct scene_plane bg, struct scene_plane glass, unsi
 }
 
 static bool load(int dir, struct header expected, void *bg, void *glass, size_t bytes) {
-    int fd = openat(dir, SCENE_CACHE_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    [[gnu::cleanup(close_fd)]] int fd = openat(dir, SCENE_CACHE_FILE, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0)
         return false;
     size_t tail = bytes - (size_t)expected.shared * expected.width * 4;
@@ -140,8 +143,7 @@ static bool load(int dir, struct header expected, void *bg, void *glass, size_t 
     struct stat st;
     void *map = MAP_FAILED;
     if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size == (off_t)size)
-        map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
-    close(fd);
+        map = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
     if (map == MAP_FAILED)
         return false;
     struct header h;
@@ -149,7 +151,7 @@ static bool load(int dir, struct header expected, void *bg, void *glass, size_t 
     bool ok = !memcmp(&h, &expected, offsetof(struct header, bg));
     if (ok) {
         size_t hint = current_budget().prefetch;
-        if (hint) (void)madvise(map, size < hint ? size : hint, MADV_WILLNEED);
+        if (hint) (void)madvise(map, gnu_min(size, hint), MADV_WILLNEED);
         const uint8_t *first = (const uint8_t *)map + sizeof h, *second = first + bytes;
         ok = icon_cache_hash(first, bytes, h.key_hash) == h.bg &&
              icon_cache_hash(second, tail, ~h.key_hash) == h.glass;
@@ -176,15 +178,13 @@ bool scene_cache(const char *directory, const int32_t *key, size_t count,
     size_t tail = glass.stride * glass.height;
     if (bg.capacity < bytes || glass.capacity < tail || (x < y ? y - x < bytes : x - y < tail))
         return false;
-    int dir = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    [[gnu::cleanup(close_fd)]] int dir = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (dir < 0)
         return false;
     struct header h = {.magic = MAGIC, .width = bg.width, .height = bg.height, .count = (uint32_t)count};
     memcpy(h.key, key, count * sizeof *key);
     h.shared = bg.height - glass.height;
     h.key_hash = layout_hash(&h);
-    bool ok = store ? save(dir, h, bg.pixels, glass.pixels, bytes)
-                    : load(dir, h, bg.pixels, glass.pixels, bytes);
-    close(dir);
-    return ok;
+    return store ? save(dir, h, bg.pixels, glass.pixels, bytes)
+                 : load(dir, h, bg.pixels, glass.pixels, bytes);
 }

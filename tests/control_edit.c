@@ -5,7 +5,7 @@
 #include <string.h>
 
 static void editing(void) {
-    int32_t data[CONTROL_SLOTS] = {0};
+    int32_t data[CONTROL_SLOTS] = {};
     for (int i = 0; i < CONTROL_SLOTS; ++i)
         assert(control_change(data, i, CONTROL_SET, i, i + 20) == i + 1);
     assert(control_change(data, 12, CONTROL_SET, 12, 99) == -1);

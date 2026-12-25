@@ -2,8 +2,9 @@
 // Bionic r29 supplies the ABI, API guards and declarations. GCC needs the
 // plain C spelling of ioctl and does not parse these diagnostic annotations.
 #pragma once
-#if !defined(__GNUC__) || defined(__clang__) || !defined(__ANDROID__)
-#error "Expected GCC targeting Android"
+#if !defined(__GNUC__) || defined(__clang__) || !defined(__ANDROID__) || \
+    defined(__STRICT_ANSI__) || !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
+#error "Expected GCC targeting Android in GNU23 mode (-std=gnu23)"
 #endif
 #if defined(__arm__)
 #if !defined(__ARM_ARCH_7A__) || !defined(__ARMEL__) || !defined(__ARM_PCS) || \

@@ -7,5 +7,5 @@
 struct lens {
     float cx, cy, hw, hh, corner, depth, intensity, opacity;
 };
-_Static_assert(sizeof(struct lens) == 32, "glass lens layout");
+static_assert(sizeof(struct lens) == 32, "glass lens layout");
 #endif

@@ -102,7 +102,7 @@ static void malformed(void) {
     sequence(&c, "12+4", "4");
     struct calculator saved;
     memcpy(&saved, &c, sizeof c);
-    assert(!calculator_press(NULL, '0'));
+    assert(!calculator_press(nullptr, '0'));
     assert(!calculator_press(&c, 0));
     assert(!calculator_press(&c, INT_MAX));
     assert(!calculator_press(&c, INT_MIN));

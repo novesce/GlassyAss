@@ -1,30 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_layout.h"
+#include "gnu23.h"
 #include "launcher_math.h"
 #include <math.h>
 
-static int max(int a, int b) { return a > b ? a : b; }
-static int min(int a, int b) { return a < b ? a : b; }
-
 struct control_grid control_grid(int width, int height, bool tablet, int count) {
-    int w = max(1, width), h = max(1, height);
-    int base = min(w, h) / (tablet ? 2 : 1);
+    int w = gnu_max(1, width), h = gnu_max(1, height);
+    int base = gnu_min(w, h) / (tablet ? 2 : 1);
     bool wide = w > h;
     int rows = (count + 3) / 4;
     // Preserve the full short-edge proportions unless a short window
     // would clip the last row. Reserve space beside the vertical indicators.
     if (!wide)
-        base = min(base, (h * 100) / (123 + 22 * rows));
-    base = max(1, base);
-    int small = max(1, base * 18 / 100), gap = base / 25, big = max(1, base * 2 / 5);
+        base = gnu_min(base, (h * 100) / (123 + 22 * rows));
+    base = gnu_max(1, base);
+    int small = gnu_max(1, base * 18 / 100), gap = base / 25, big = gnu_max(1, base * 2 / 5);
     int span = big * 2 + gap;
     int x = (w - span) / 2, y = base / 10 + 4 * gap + small / 2;
     int extent = w;
     if (wide) {
         int strip = span + (2 + (count + 2) / 3) * (small + gap);
-        x = max(3 * gap, (w - strip) / 2);
+        x = gnu_max(3 * gap, (w - strip) / 2);
         y = (h - big - gap - small) / 2;
-        extent = max(w, x + strip + 2 * gap);
+        extent = gnu_max(w, x + strip + 2 * gap);
     }
     return (struct control_grid){w, h, base, gap, small, big, extent, x, y, wide};
 }
@@ -60,36 +58,36 @@ struct control_rect control_rect(const struct control_grid *g, int slot) {
 }
 
 int control_level(int initial, float dy, int height) {
-    float value = initial - 100.f * dy / max(1, height);
+    float value = initial - 100.f * dy / gnu_max(1, height);
     return (int)fmaxf(0, fminf(100, value));
 }
 
 int control_timeout(int seconds) {
-    static const int limits[] = {20, 40, 70, 150, 350, 650};
-    static const int times[] = {15, 30, 60, 120, 300, 600, 1800};
+    static constexpr int limits[] = {20, 40, 70, 150, 350, 650};
+    static constexpr int times[] = {15, 30, 60, 120, 300, 600, 1800};
     int n = 0;
-    while (n < 6 && seconds >= limits[n]) ++n;
+    while (n < (int)gnu_countof(limits) && seconds >= limits[n]) ++n;
     return times[n];
 }
 
 // The vertical pager interchanges touch axes. Drag distance and velocity
 // are measured in widths, while page transforms cover a full height.
 struct control_motion control_drag(float start, float dy, int width) {
-    width = max(1, width);
+    width = gnu_max(1, width);
     float page = (ga_round(start * width) - dy) / width;
     float bounded = fminf(2, fmaxf(0, page));
     return (struct control_motion){bounded, (bounded - page) * width / 3};
 }
 
 struct control_snap control_snap(float page, int start, float dy, int velocity, int width, float density) {
-    width = max(1, width);
+    width = gnu_max(1, width);
     int pos = ga_round(page * width), target = pos / width;
     float speed = fabsf((float)velocity);
     if ((int)fabsf(dy) > (int)(25 * density) && speed > (int)(400 * density))
         target += velocity < 0;
     else
         target += (int)(((float)pos / width - target) + (target >= start ? .4f : .6f));
-    target = min(2, max(0, target));
+    target = gnu_clamp(target, 0, 2);
     float remaining = (float)(target * width - pos) / width;
     int duration = ga_pageTime(remaining);
     if (speed > 0) {
@@ -98,7 +96,7 @@ struct control_snap control_snap(float page, int start, float dy, int velocity, 
         float distance = (float)sin((double)angle) * half + half;
         duration = 4 * ga_round(fabsf(distance / speed) * 1000.f);
     }
-    return (struct control_snap){target, min(duration, 600)};
+    return (struct control_snap){target, gnu_min(duration, 600)};
 }
 
 static int display(struct control_pager *p, float page, float pull) {
@@ -115,7 +113,7 @@ static int display(struct control_pager *p, float page, float pull) {
 }
 
 void control_pager_init(struct control_pager *p, int width, int height, int slop, float density) {
-    *p = (struct control_pager){.width = max(1, width), .height = height, .slop = slop, .density = density};
+    *p = (struct control_pager){.width = gnu_max(1, width), .height = height, .slop = slop, .density = density};
     display(p, 0, 0);
 }
 
@@ -197,7 +195,7 @@ int control_pager_step(struct control_pager *p, enum control_event event, float 
 
 static struct zero_span widget_span(int columns, int cell, int row, int pad) {
     int width = columns * cell, inner = width - 2 * pad;
-    int pitch = inner / columns, half = row - pad, trim = max(0, pitch - half);
+    int pitch = inner / columns, half = row - pad, trim = gnu_max(0, pitch - half);
     struct zero_span span = {.width = width, .inner = inner, .tile_width = pitch,
                              .tile_height = half - trim, .count = columns * 2};
     for (int i = 0; i < span.count; ++i) {
@@ -225,9 +223,9 @@ struct zero_layout zero_layout(struct zero_screen s) {
     return (struct zero_layout){
         .icon = icon, .pad = pad, .button_w = ga_buttonWidth(base, phone), .button_h = button_h,
         .top = top, .columns = ga_columns(s.columns), .tail = tail,
-        .alpha = 204 * tail / max(1, s.inset + tail), .edit_top = max(top, button_h + ga_dp(8, d)),
+        .alpha = 204 * tail / gnu_max(1, s.inset + tail), .edit_top = gnu_max(top, button_h + ga_dp(8, d)),
         .height = 2 * row, .inner_height = 2 * row - 2 * pad,
-        .remove = edge, .margin = max(0, pad - edge / 2),
+        .remove = edge, .margin = gnu_max(0, pad - edge / 2),
         .text = fminf(ga_dp(16, d), button_h * .63f), .clock = icon * .68f, .radius = .474f * icon,
         .two = widget_span(2, cell, row, pad), .four = widget_span(4, cell, row, pad)
     };

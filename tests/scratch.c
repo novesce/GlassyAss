@@ -243,7 +243,7 @@ static void count_rows(void *ctx, int begin, int end) {
 // Multiple owners can trim, restart and exit while another owner is baking.
 // The same coverage is required if the cpuset only allows serial rendering.
 static void tiles(unsigned id) {
-    unsigned rows[63] = {0};
+    unsigned rows[63] = {};
     for (unsigned cycle = 0; cycle < 3; cycle++) {
         start_tiles();
         raster_compute(count_rows, rows, 63, 4096);
@@ -300,19 +300,19 @@ static void *worker(void *arg) {
     // Exercise normal exit both with and without a parked allocation.
     if (id % 2)
         scratch_trim();
-    return NULL;
+    return nullptr;
 }
 
 static void threaded(void) {
     pthread_t threads[THREADS];
     unsigned ids[THREADS];
-    assert(!pthread_barrier_init(&barrier, NULL, THREADS));
+    assert(!pthread_barrier_init(&barrier, nullptr, THREADS));
     for (unsigned i = 0; i < THREADS; i++) {
         ids[i] = i;
-        assert(!pthread_create(&threads[i], NULL, worker, &ids[i]));
+        assert(!pthread_create(&threads[i], nullptr, worker, &ids[i]));
     }
     for (unsigned i = 0; i < THREADS; i++)
-        assert(!pthread_join(threads[i], NULL));
+        assert(!pthread_join(threads[i], nullptr));
     assert(!pthread_barrier_destroy(&barrier));
 }
 

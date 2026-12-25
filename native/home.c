@@ -165,7 +165,7 @@ static struct widget_cells fit_widget(const struct grid *g, struct widget_cells 
     if (want.w * want.h <= budget && !overlaps(want, occupied))
         return want;
 
-    struct widget_cells best = {0};
+    struct widget_cells best = {};
     int area = 0, distance = 0;
     for (int w = want.w; w > 0; --w)
         for (int h = want.h; h > 0; --h) {
@@ -186,7 +186,7 @@ static struct widget_cells fit_widget(const struct grid *g, struct widget_cells 
 }
 
 static struct rect widget_rect(const struct grid *g, struct widget_cells r) {
-    if (!r.w) return (struct rect){0};
+    if (!r.w) return (struct rect){};
     int px = inset(g->cell_w, g->icon), py = inset(g->cell_h, g->icon);
     return (struct rect){g->side + r.col * g->cell_w + px, g->top + r.row * g->cell_h,
                          r.w * g->cell_w - 2 * px, r.h * g->cell_h - 2 * py};
@@ -218,7 +218,7 @@ void grid_widgets(struct grid *g, unsigned mask) {
             want[i] = r;
             custom |= 1u << i;
         }
-        g->slots[i] = (struct widget_cells){0};
+        g->slots[i] = (struct widget_cells){};
     }
     // Preserve the original short-window behavior for the stock layout.
     g->widgets = g->rows < 3 && !custom ? 0 : mask;
@@ -230,7 +230,7 @@ void grid_widgets(struct grid *g, unsigned mask) {
         int a = mask == RIGHT_WIDGET || (mask == BOTH_WIDGETS && right_first);
         int b = 1 - a;
         int budget = g->capacity - 1;
-        g->slots[a] = fit_widget(g, want[a], (struct widget_cells){0}, budget - (mask == BOTH_WIDGETS));
+        g->slots[a] = fit_widget(g, want[a], (struct widget_cells){}, budget - (mask == BOTH_WIDGETS));
         if (mask == BOTH_WIDGETS)
             g->slots[b] = fit_widget(g, want[b], g->slots[a], budget - g->slots[a].w * g->slots[a].h);
 
@@ -866,7 +866,7 @@ int render(struct home *s, struct command *c, int64_t t) {
             emit(c, &n, ICON, slot, icon(s, i, p), 1, 0);
         }
         if (effect)
-            emit(c, &n, PAGE_END, p, (struct rect){0}, 1, 0);
+            emit(c, &n, PAGE_END, p, (struct rect){}, 1, 0);
     }
     emit(c, &n, DOCK, NONE, g->dock, 1, 0);
     bool pin = s->mode == DRAG && s->over == PIN;

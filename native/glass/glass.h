@@ -22,7 +22,7 @@ struct glass_optics {
     float kf_lobe0[4]; // sharp lobe [height, cos(80 deg), 1/0.5 - 2, curvature]
     float kf_lobe1[4]; // diffuse lobe [height, cos(52 deg), 1/0.075 - 2, inset]
 };
-_Static_assert(sizeof(struct glass_optics) == 128, "glass_optics SPIR-V layout");
+static_assert(sizeof(struct glass_optics) == 128, "glass_optics SPIR-V layout");
 
 // Both compositors use exactly the same push constants.
 struct glass_material {

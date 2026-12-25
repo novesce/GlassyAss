@@ -24,7 +24,7 @@ static int end(struct shelf_edge *e, int action, float opacity, bool reduced) {
 }
 
 static void arbitration(void) {
-    struct shelf_edge e = {0};
+    struct shelf_edge e = {};
     assert(touch(&e, SHELF_DOWN, SHELF_BLOCK, 0, 0, false, 0, false).actions == SHELF_CONSUME);
     assert(move(&e, 150, false).actions == SHELF_CONSUME);
     assert(end(&e, SHELF_UP, 1, false) == SHELF_CONSUME);
@@ -46,7 +46,7 @@ static void arbitration(void) {
 }
 
 static void preview(void) {
-    struct shelf_edge e = {0};
+    struct shelf_edge e = {};
     down(&e, SHELF_GROUPS);
     struct shelf_effect r = move(&e, 117, false);
     assert(r.shift == 49.5f && r.preview == 0 && (r.actions & SHELF_PREVIEW));
@@ -77,7 +77,7 @@ static void preview(void) {
 }
 
 static void list_and_cancel(void) {
-    struct shelf_edge e = {0};
+    struct shelf_edge e = {};
     down(&e, SHELF_LIST);
     struct shelf_effect r = move(&e, 200, false);
     assert(r.shift == 91 && !(r.actions & SHELF_PREVIEW));
@@ -125,7 +125,7 @@ static void layers(void) {
             for (int budget = 1; budget <= 9; budget++) {
                 r = shelf_layers(8, 13, budget, top, bottom);
                 assert(0 <= r.first && r.first <= r.end && r.end <= 8 && r.end - r.first <= budget);
-                int actual = 0, coverage[8] = {0};
+                int actual = 0, coverage[8] = {};
                 for (int y = top; y < bottom; y++)
                     if (y >= 0 && y < 8 * 13) coverage[y / 13]++;
                 for (int i = r.first; i < r.end; i++) {

@@ -18,7 +18,7 @@ vector = ["", "-fvect-cost-model=dynamic", "-fvect-cost-model=unlimited"]
 loop = ["", "-funroll-loops"]
 align = ["", "-fno-align-functions -fno-align-jumps -fno-align-loops -fno-align-labels"]
 profiles = [" ".join(f for f in p if f) for p in product(levels,vector,loop,align)]
-common = "-std=c23 -fno-semantic-interposition -fipa-pta -flto=1 -fno-math-errno -ffp-contract=off -D_GNU_SOURCE -DDUMP_PIXELS -Inative -ffunction-sections -fdata-sections -Wl,--gc-sections".split()
+common = "-std=gnu23 -fno-semantic-interposition -fipa-pta -flto=1 -fno-math-errno -ffp-contract=off -D_GNU_SOURCE -DDUMP_PIXELS -Inative -ffunction-sections -fdata-sections -Wl,--gc-sections".split()
 def exe(i):
     return out/f"cc{i:02d}"
 def compile_one(i):

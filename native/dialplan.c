@@ -165,7 +165,7 @@ bool dial_frame(const struct dial_view *v, const struct command *scene, int coun
     if (!v || !scene || !rows || count < 0 || count >= MAX_COMMANDS ||
         v->width <= 0 || v->height <= 0 || !(v->density > 0))
         return false;
-    const struct command *page = NULL;
+    const struct command *page = nullptr;
     int run_end = 0;
     float offset = 0;
     for (int i = 0; i < count; ++i) {
@@ -177,7 +177,7 @@ bool dial_frame(const struct dial_view *v, const struct command *scene, int coun
             continue;
         }
         if (kind == PAGE_END) {
-            page = NULL;
+            page = nullptr;
             continue;
         }
         if (kind == GRID_RUN) {

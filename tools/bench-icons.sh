@@ -10,7 +10,7 @@ export TMPDIR="$tmp" CUDA_CACHE_PATH="$tmp/cuda-cache"
 cc=${CC:-gcc}
 nvcc=${NVCC:-/opt/cuda/bin/nvcc}
 if [[ ! -x $nvcc ]]; then nvcc=nvcc; fi
-flags=(-O3 -std=c23 -Wall -Wextra -Werror -I native)
+flags=(-O3 -std=gnu23 -Wall -Wextra -Werror -I native)
 # Build production C with the host C compiler. The second object exposes
 # the internal scan to the validator and contains the former scalar loop.
 "$cc" "${flags[@]}" -c native/icon.c -o "$tmp/icon.o"

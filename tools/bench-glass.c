@@ -22,8 +22,8 @@ static double median(double *values) {
 enum scene { BENCH_RIM, BENCH_LENS, BENCH_WIDGETS, BENCH_DOCK, BENCH_NIGHT };
 static void measure(int w, int h, enum scene scene) {
     const char *names[] = {"rim", "lens", "glass", "dock", "night"};
-    const int normal[19] = {2, 72, 65, 50, 16, 28, 3, 2, 22, 0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
-    const int custom[19] = {2, 72, 58, 50, 25, 46, 13, 40, 46, 12, 43, 36, 30, 45, 50, 0, 63, 0, 0};
+    static constexpr int normal[19] = {2, 72, 65, 50, 16, 28, 3, 2, 22, 0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
+    static constexpr int custom[19] = {2, 72, 58, 50, 25, 46, 13, 40, 46, 12, 43, 36, 30, 45, 50, 0, 63, 0, 0};
     const int *style = scene == BENCH_DOCK ? normal : custom;
     struct grid grid = grid_make(w, h, 1.95f, 77, 29, 4, true, 100);
     size_t n = (size_t)w * h;

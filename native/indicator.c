@@ -138,7 +138,7 @@ static void touch(struct indicator *s, const struct indicator_input *in, struct 
 struct indicator_frame indicator_update(struct indicator *s, struct indicator_input in) {
     struct indicator_frame f = {.target = -1};
     if (in.pages <= 0 || in.w <= 0 || in.h <= 0 || in.density <= 0) {
-        *s = (struct indicator){0};
+        *s = (struct indicator){};
         return f;
     }
     visibility(s, &in, &f);

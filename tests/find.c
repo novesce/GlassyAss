@@ -14,7 +14,7 @@ static void down(struct find_pull *p) {
 }
 
 static void threshold(void) {
-    struct find_pull p = {0};
+    struct find_pull p = {};
     assert(find_touch(&p, sample(FIND_MOVE, 20, 150)) == FIND_KEEP);
     down(&p);
     assert(find_touch(&p, sample(FIND_MOVE, 20, 108)) == FIND_KEEP);
@@ -36,7 +36,7 @@ static void threshold(void) {
 }
 
 static void scrolling(void) {
-    struct find_pull p = {0};
+    struct find_pull p = {};
     down(&p);
     struct find_input in = sample(FIND_MOVE, 20, 90);
     assert(find_touch(&p, in) == FIND_KEEP); // Empty, non-scrollable list.
@@ -67,7 +67,7 @@ static void scrolling(void) {
 }
 
 static void interruption(void) {
-    struct find_pull p = {0};
+    struct find_pull p = {};
     struct find_input other = sample(FIND_MOVE, 20, 200);
     other.pointer = 4;
     down(&p);
@@ -113,7 +113,7 @@ static void layout(void) {
 
 static void history(void) {
     struct find_grid g = find_grid(4, 100, 56, 400, 800, false, 1);
-    struct find_history h = {0};
+    struct find_history h = {};
     assert(find_chip(&h, &g, 200) == 0);
     assert(find_chip(&h, &g, 188) == 12 && h.used == 400);
     assert(find_chip(&h, &g, 110) == 0 && h.rows == 2);

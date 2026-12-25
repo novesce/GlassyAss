@@ -8,7 +8,7 @@
 enum { EDGE = 192 };
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
-    GError *err = NULL;
+    GError *err = nullptr;
     RsvgHandle *icon = rsvg_handle_new_from_file(argv[1], &err);
     if (!icon) goto bad;
     cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, EDGE, EDGE);
@@ -37,9 +37,9 @@ int main(int argc, char **argv) {
     }
     cairo_surface_destroy(image);
     if (!visible) goto bad;
-    uint8_t *data = NULL;
+    uint8_t *data = nullptr;
     size_t n = WebPEncodeRGBA(rgba, EDGE, EDGE, EDGE * 4, 92, &data);
-    FILE *f = n ? fopen(argv[2], "wb") : NULL;
+    FILE *f = n ? fopen(argv[2], "wb") : nullptr;
     if (!f || fwrite(data, 1, n, f) != n || fclose(f)) goto bad;
     WebPFree(data);
     return 0;

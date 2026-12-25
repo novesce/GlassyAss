@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "find.h"
+#include "gnu23.h"
 #include <stdint.h>
 #include <math.h>
 
@@ -48,10 +49,8 @@ enum find_ime find_touch(struct find_pull *p, struct find_input in) {
     return FIND_KEEP;
 }
 
-static int max(int a, int b) { return a > b ? a : b; }
-
 struct find_grid find_grid(int columns, int cell, int icon, int width, int height, bool tablet, float d) {
-    int count = columns > 4 ? 4 : max(1, columns);
+    int count = gnu_clamp(columns, 1, 4);
     int pitch = cell > 0 ? cell : (int)roundf(86 * d);
     int size = icon > 0 ? icon : (int)roundf(56 * d);
     bool rail = width > height && !tablet;
@@ -59,7 +58,7 @@ struct find_grid find_grid(int columns, int cell, int icon, int width, int heigh
     return (struct find_grid){
         .columns = count, .pitch = pitch, .icon = size,
         .top = (int)roundf((rail ? 10 : 20) * d), .cell_top = (pitch - size) / 2,
-        .gap = (int)(8 * d), .label_width = max(1, count * pitch / 2 - (int)roundf(38 * d)),
+        .gap = (int)(8 * d), .label_width = gnu_max(1, count * pitch / 2 - (int)roundf(38 * d)),
         .chip_gap = (int)roundf(12 * d), .hit_gap = (int)roundf(4 * d), .hit_end = (int)roundf(54 * d)
     };
 }
@@ -69,10 +68,10 @@ struct find_margins find_margins(const struct find_grid *g, struct find_bounds b
     int side = (width - b.left - b.right - g->columns * g->pitch) / 2;
     // The list stays put. Only the field widens as the keyboard rises
     // above the navigation inset, respecting PanelHost's existing padding.
-    int ime = max(b.padding_bottom, b.inset_bottom);
-    int lift = max(0, ime - b.surface_bottom);
-    int shrink = (int)((long long)g->gap * lift / max(1, ime));
-    return (struct find_margins){max(0, side - g->gap), max(g->gap, side - shrink)};
+    int ime = gnu_max(b.padding_bottom, b.inset_bottom);
+    int lift = gnu_max(0, ime - b.surface_bottom);
+    int shrink = (int)((long long)g->gap * lift / gnu_max(1, ime));
+    return (struct find_margins){gnu_max(0, side - g->gap), gnu_max(g->gap, side - shrink)};
 }
 
 int find_hit(const struct find_grid *g, int width, int padding, float text_width) {
@@ -86,7 +85,7 @@ int find_focus(int height, int row_top, int row_height) {
     if (height <= 0 || row_height <= 0 || (int64_t)row_top + row_height <= height)
         return 0;
     int64_t offset = (int64_t)row_top + (row_height - height) / 2;
-    return offset > INT32_MAX ? INT32_MAX : max(0, (int)offset);
+    return offset > INT32_MAX ? INT32_MAX : gnu_max(0, (int)offset);
 }
 
 int find_chip(struct find_history *h, const struct find_grid *g, int width) {

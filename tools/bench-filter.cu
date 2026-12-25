@@ -19,7 +19,7 @@ void cpu_filter(uint32_t *in, uint32_t *out, int w, int h, float spread, int str
         if (strip < 1 || strip > TH) abort();
         for (int y = 0; y < h; y += strip)
             for (int x = 0; x < w; x += TW)
-                reconstruct(&src, &dst, spread, x, min_i(x + TW, w), y, min_i(y + strip, h));
+                reconstruct(&src, &dst, spread, x, gnu_min(x + TW, w), y, gnu_min(y + strip, h));
     }
 }
 void cpu_reduce(uint32_t *in, uint32_t *out, int w, int h, bool optimized) {

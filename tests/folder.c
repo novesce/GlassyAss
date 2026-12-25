@@ -234,7 +234,7 @@ static void placements(void) {
     assert(out[18 * 4 + 3] == -2);
     folder_moves(&g, 1, 0, 0, 17, true, true, out);
     assert(out[38] == -1 && out[39] == -1);
-    int32_t sizes[FOLDER_WORDS / 2] = {0};
+    int32_t sizes[FOLDER_WORDS / 2] = {};
     sizes[18] = 99;
     sizes[19] = 101;
     sizes[20] = 100;

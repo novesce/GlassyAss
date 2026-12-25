@@ -18,11 +18,11 @@ JNIEXPORT jint JNICALL MINI(columns)(JNIEnv *env, jclass cls, jint w, jfloat d, 
     return gallery_columns(w,d,zoom);
 }
 JNIEXPORT jintArray JNICALL MINI(albums)(JNIEnv *env, jclass cls, jintArray ids, jboolean subset, jint target) {
-    if (!ids) return NULL;
+    if (!ids) return nullptr;
     int n=(*env)->GetArrayLength(env,ids);
     if (!n || n > 1<<24) return (*env)->NewIntArray(env,0);
-    int *album = (*env)->GetIntArrayElements(env, ids, NULL);
-    if (!album) return NULL;
+    int *album = (*env)->GetIntArrayElements(env, ids, nullptr);
+    if (!album) return nullptr;
     int count = 0;
     int *temp;
     if (subset) {
@@ -33,7 +33,7 @@ JNIEXPORT jintArray JNICALL MINI(albums)(JNIEnv *env, jclass cls, jintArray ids,
         count *= 2;
     }
     (*env)->ReleaseIntArrayElements(env, ids, album, JNI_ABORT);
-    if (!temp) return NULL;
+    if (!temp) return nullptr;
     jintArray out = (*env)->NewIntArray(env, count);
     if (out && count) (*env)->SetIntArrayRegion(env, out, 0, count, temp);
     free(temp);
@@ -44,9 +44,9 @@ JNIEXPORT jstring JNICALL MINI(forecast)(JNIEnv *env,jclass cls,jfloatArray sour
     float input[COUNT];
     int out[COUNT];
     if (!source || !result || (*env)->GetArrayLength(env,source) != COUNT ||
-        (*env)->GetArrayLength(env,result) != COUNT) return NULL;
+        (*env)->GetArrayLength(env,result) != COUNT) return nullptr;
     (*env)->GetFloatArrayRegion(env,source,0,COUNT,input);
-    if (!weather_plan(input,out,f)) return NULL;
+    if (!weather_plan(input,out,f)) return nullptr;
     (*env)->SetIntArrayRegion(env,result,0,COUNT,out);
     return (*env)->NewStringUTF(env,weather_name((int)input[2], input[3]!=0));
 }
@@ -65,7 +65,7 @@ JNIEXPORT jboolean JNICALL MINI(settingIcon)(JNIEnv *env,jclass cls,jobject bitm
     AndroidBitmapInfo b;
     if (!bitmap || !name || AndroidBitmap_getInfo(env,bitmap,&b) || b.format!=ANDROID_BITMAP_FORMAT_RGBA_8888
         || b.width>2048 || b.width!=b.height) return JNI_FALSE;
-    const char *key=(*env)->GetStringUTFChars(env,name,NULL);
+    const char *key=(*env)->GetStringUTFChars(env,name,nullptr);
     if (!key) return JNI_FALSE;
     void *pixels;
     bool ok=false;

@@ -20,7 +20,7 @@ static void examples(void) {
     assert(batch[8] & DESK_HIDDEN);
     assert(!memcmp(batch + 9, (int32_t[]){5, 2, ~2, 2, 4, 7, 6, 0}, 8 * sizeof *batch));
 
-    int32_t icons[40 * 3] = {0};
+    int32_t icons[40 * 3] = {};
     for (int i = 10; i < 40; ++i) icons[i] = DESK_PRIORITY;
     int32_t empty[] = {~0, ~0};
     assert(desk_plan(icons, LEN(icons), empty, LEN(empty), true, false, true) == 30);
@@ -71,7 +71,7 @@ static void compare(void) {
     }
     for (int mode = 0; mode < 5; ++mode) {
         bool preload = mode == 4, add = mode & 1, has_order = mode & 2;
-        bool used[APPS] = {0}, any = false;
+        bool used[APPS] = {}, any = false;
         int32_t batch[3 * APPS + 1], want[2 * APPS];
         int size = 0;
         memcpy(batch, flags, (size_t)n * sizeof *flags);
@@ -171,15 +171,15 @@ static void drops(void) {
     assert(!desk_drop(MERGE, 2, 0, false, 0, 1, INT_MAX, -1, edit));
     assert(!desk_drop(MERGE, 2, 0, false, 0, 1, -2, 0, edit));
     assert(!desk_drop(APPEND, INT_MIN, 0, false, 0, 1, -1, -1, edit));
-    assert(!desk_drop(SWAP, 2, 0, false, 0, 1, -1, -1, NULL));
+    assert(!desk_drop(SWAP, 2, 0, false, 0, 1, -1, -1, nullptr));
 }
 
 int main(void) {
-    int32_t bad[] = {0, INT_MIN}, batch[3] = {0};
-    assert(desk_plan(NULL, 0, NULL, 0, false, false, false) == 0);
-    assert(desk_plan(NULL, 3, NULL, 0, false, false, false) == -1);
-    assert(desk_plan(batch, 2, NULL, 0, false, false, false) == -1);
-    assert(desk_plan(batch, 3, NULL, 1, true, false, false) == -1);
+    int32_t bad[] = {0, INT_MIN}, batch[3] = {};
+    assert(desk_plan(nullptr, 0, nullptr, 0, false, false, false) == 0);
+    assert(desk_plan(nullptr, 3, nullptr, 0, false, false, false) == -1);
+    assert(desk_plan(batch, 2, nullptr, 0, false, false, false) == -1);
+    assert(desk_plan(batch, 3, nullptr, 1, true, false, false) == -1);
     assert(desk_plan(batch, 3, bad, 2, false, true, false) == -1);
     examples();
     for (int i = 0; i < 10000; i++) compare();

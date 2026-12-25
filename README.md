@@ -2,11 +2,11 @@
 
 [![Android on Azure Linux](https://github.com/novesce/GlassyAss/actions/workflows/android.yml/badge.svg)](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
 
-An Android home screen with a C23 layout, gesture and glass engine.
+An Android home screen with a GNU23 layout, gesture and glass engine.
 
 GlassyAss was inspired by **Super Launcher OS** and its approach to bringing
 an iOS-like experience to Android. Our goal is to explore that experience
-through open-source software, native C23 engineering, and efficient rendering.
+through open-source software, native GNU23 engineering, and efficient rendering.
 
 The main **GlassyAss.apk** supports Android 8 or newer on ARMv7, ARM64 and x86-64. The package
 is `org.glassyass.launcher`. Open it as an app to try it. To make it Home, open
@@ -34,7 +34,7 @@ Swipe sideways to change Home pages. Swipe up for the vertically scrolling
 app list or tap **Search** to type. Hold an app to pin it to the bottom
 dock and hold a pin to remove it. The dock holds four apps. Typical phone
 screens fit four columns, with rows adjusted to the available height.
-The C23 renderer bakes the wallpaper and glass dock at build time. The
+The GNU23 renderer bakes the wallpaper and glass dock at build time. The
 phone loads icons in the background and limits its cache by heap size.
 Android 1.0 and 1.1 use a Java fallback for the native layout calculations.
 
@@ -297,7 +297,7 @@ Icons are loaded once on the worker. Adaptive layers are painted before
 Android masks them. The C fitter examines the alpha channel and checks
 coverage along the tile outline. Artwork that can fill the tile gets one
 mask. Transparent marks retain their proportions on a backing plate.
-The C23 scanner matches WhiteSur by package ID and known app roles.
+The GNU23 scanner matches WhiteSur by package ID and known app roles.
 Unmatched apps keep their Android icons. An active imported pack takes
 priority for its matching apps, and a personal choice takes priority over
 both packs. **Browse WhiteSur** opens the full picker when an imported
@@ -384,11 +384,11 @@ window using a CPU Canvas. Other drivers and failed checks keep window
 acceleration enabled. Mini Apps keep their own rendering settings. No root,
 display device access or system changes are needed.
 
-On a software Canvas, C23 divides a cache budget between the tinted panel
+On a software Canvas, GNU23 divides a cache budget between the tinted panel
 background and the rows in view. Linux reports physical memory and page
 size. The budget is at most 4 MiB, 1/192 of RAM, 1/24 of the app heap limit
 and 1/8 of current heap headroom. The foreground icons move independently
-of the glass. C23 computes the range of scroll positions where the same
+of the glass. GNU23 computes the range of scroll positions where the same
 rows give the most coverage. Within that range Android can skip another
 native call. During a horizontal slide, Full reuses the mesh as long as
 every column still intersects the window and the vertical band is valid.
@@ -411,7 +411,7 @@ still draws normally. The `direct canvas` startup field in
 On the software App Library, a live clock tick can race the first drag.
 If the touch arrives first, the clock can share the first scroll redraw
 or wait up to 64 ms for a stationary finger. If the clock starts first,
-C23 checks both timestamps against Linux `CLOCK_MONOTONIC`. When both
+GNU23 checks both timestamps against Linux `CLOCK_MONOTONIC`. When both
 are at most 12 ms old, the shelf requests immediate touchscreen events
 for that gesture. If successive moves show a clear vertical swipe, the
 list can follow the finger by up to a quarter of Android's drag threshold
@@ -451,7 +451,7 @@ suites against static musl. The Android library links the device's Bionic.
 
 ```sh
 mkdir -p build
-gcc -std=c23 -O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-math-errno -ffp-contract=off \
+gcc -std=gnu23 -O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-math-errno -ffp-contract=off \
     -fno-semantic-interposition -D_GNU_SOURCE -I native native/launcher_glass.c \
     native/mobile.c tools/bench-controls.c -pthread -lm -o build/bench-controls
 taskset -c 0 build/bench-controls
@@ -476,7 +476,7 @@ half-resolution filtering on even, odd and partial tiles. It measures the
 candidates on the host CPU. The refraction harness sweeps 101 corner
 settings by 101 depth settings as well as edge and invalid rectangles.
 
-The shelf harness compares the C23 App Library mesh cache against a CUDA
+The shelf harness compares the GNU23 App Library mesh cache against a CUDA
 scan of the original clipping rules. It verifies every triangle index,
 position and texture coordinate across 10,240 frames at five scroll speeds.
 It also checks the Android 8–9 rectangle batches and compares 40,960
@@ -562,7 +562,7 @@ erases its saved layout. Never upload private artwork or signing credentials.
 
 Use a Linux x86-64 host, JDK 17 or newer, Python 3.11+, Android SDK
 platform 36, Android Build Tools 35.0.1 or compatible and Android NDK r29.
-Install GCC 15 or newer for C23, and GNU binutils for x86-64, AArch64 and ARMv7. On CachyOS the
+Install GCC 15 or newer for GNU23, and GNU binutils for x86-64, AArch64 and ARMv7. On CachyOS the
 packages are `gcc`, `binutils`, `aarch64-linux-gnu-gcc`,
 `aarch64-linux-gnu-binutils`, `arm-none-eabi-gcc` and `arm-none-eabi-binutils`.
 GCC 15 and 16 build the launcher with link-time optimization. ARMv7 uses Thumb,
@@ -601,7 +601,7 @@ Android normally manages compilation of the DEX code with ART. For local
 testing after installing an APK, run `tools/compile-android.sh SERIAL` with
 a specific ADB serial. This asks ART for the speed compiler filter on just
 GlassyAss. It costs extra install time and storage, and updating the APK
-can replace the compiled code. The C23 libraries are already native.
+can replace the compiled code. The GNU23 libraries are already native.
 
 ### Optional private artwork
 
@@ -673,7 +673,7 @@ pack** to use the local theme. There is no import of third-party code, user data
   prepares labels, usage and reusable scratch once per open view. One ranked
   query crosses JNI once. Icon cache reads batch up to 12 activity keys and
   hold one bitmap lock at a time. A single layout call returns the full
-  Control Center grid. C23 also computes handle bounds, swipe decisions,
+  Control Center grid. GNU23 also computes handle bounds, swipe decisions,
   page settling, switch motion and shortcut edits.
 - Java handles Android activities, the widget host, touch delivery, text
   measurement, settings and Canvas drawing. System dialogs and third-party

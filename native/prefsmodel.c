@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
 #include "prefsmodel.h"
 #include <math.h>
 #include <string.h>
@@ -43,8 +44,7 @@ struct prefs_theme prefs_theme(bool dark) {
     };
 }
 
-static int smaller(int a, int b) { return a < b ? a : b; }
-static int larger(int a, int b) { return a > b ? a : b; }
+[[gnu::const]]
 static int dp(int units, float density) { return (int)roundf(units * density); }
 
 struct prefs_layout prefs_layout(int width, int height, int horizontal_insets, int vertical_insets,
@@ -54,34 +54,34 @@ struct prefs_layout prefs_layout(int width, int height, int horizontal_insets, i
     // pixels equally up to the active item cap, then distributes at most
     // one spare pixel per item. The glass outline surrounds both items.
     int border = 2 * dp(4, d);
-    int room = larger(0, w - border);
-    int items = 2 * smaller(room / 2, dp(168, d));
-    int space = smaller(dp(458, d), larger(dp(176, d), h - dp(292, d)));
+    int room = gnu_max(0, w - border);
+    int items = 2 * gnu_min(room / 2, dp(168, d));
+    int space = gnu_clamp(h - dp(292, d), dp(176, d), dp(458, d));
     float scale = width > 0 && height > 0
         ? fminf((width - dp(52, d)) / (float)width, space / (float)height) : 0;
     return (struct prefs_layout){
-        .margin = larger(dp(16, d), (w - dp(640, d)) / 2),
-        .nav_width = larger(1, smaller(w, border + items + smaller(2, room - items))),
-        .function_width = larger(dp(224, d), smaller(dp(640, d), w - dp(32, d)) - dp(42, d)),
-        .preview_width = larger(1, (int)roundf(width * scale)),
-        .preview_height = larger(1, (int)roundf(height * scale)),
+        .margin = gnu_max(dp(16, d), (w - dp(640, d)) / 2),
+        .nav_width = gnu_max(1, gnu_min(w, border + items + gnu_min(2, room - items))),
+        .function_width = gnu_max(dp(224, d), gnu_min(dp(640, d), w - dp(32, d)) - dp(42, d)),
+        .preview_width = gnu_max(1, (int)roundf(width * scale)),
+        .preview_height = gnu_max(1, (int)roundf(height * scale)),
         .pitch = pitch > 0 ? pitch : dp(86, d),
-        .short_edge = smaller(width, height),
+        .short_edge = gnu_min(width, height),
         .compact = smallest_dp < 500 && width_dp < 600 && width <= height,
         .pin_transition = h >= dp(440, d),
     };
 }
 
 struct prefs_grid prefs_grid(unsigned shape, int saved_rows, bool changed_column) {
-    int last = smaller(shape & 255, PREFS_ROWS);
+    int last = gnu_min((int)(shape & 255), PREFS_ROWS);
     int rows = changed_column ? 0 : saved_rows;
     struct prefs_grid grid = {
         .columns = {0, 4, 5, 6},
         .stored_rows = rows,
         .effective_columns = (shape >> 8) & 255,
-        .first = smaller(3, last),
+        .first = gnu_min(3, last),
         .last = last,
-        .current = rows >= 3 ? smaller(rows, last) : last,
+        .current = rows >= 3 ? gnu_min(rows, last) : last,
     };
     // Only a deliberate tap on the last tab resets to automatic. Preserve
     // an out-of-range saved value when the user only moves the offset.
@@ -119,7 +119,7 @@ bool prefs_edit(struct prefs_glass *g, enum prefs_edit action, int key, int valu
         g->preset = value;
         return value < 0;
     case PREFS_STYLE:
-        if ((unsigned)value >= sizeof diffusion / sizeof *diffusion) break;
+        if ((unsigned)value >= gnu_countof(diffusion)) break;
         g->values[STYLE] = value + 2;
         g->values[DIFFUSION] = diffusion[value];
         g->preset = -1;
