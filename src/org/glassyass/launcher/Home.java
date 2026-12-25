@@ -173,6 +173,8 @@ public final class Home extends Activity {
         legacy.attach(R.drawable.pinned_glass, R.drawable.legacy_sky, R.layout.viewport,
                 regular, !prefs.getBoolean("reduced", false));
         Updates.schedule(this);
+        if (prefs.getBoolean("icons", true) && !IconPack.ready(getFilesDir()))
+            fetchIcons(true);
     }
     boolean active;
     private boolean scanPending;
@@ -323,6 +325,40 @@ public final class Home extends Activity {
             }
         return s.toLowerCase(Locale.ROOT);
     }
+    private volatile boolean fetchingIcons;
+    private long lastIconFetch;
+
+    void fetchIcons(boolean legacyMode) {
+        if (fetchingIcons || !prefs.getBoolean("icons", true)) return;
+        long now = SystemClock.elapsedRealtime();
+        if (lastIconFetch != 0 && now - lastIconFetch < 30_000L) return;
+        fetchingIcons = true;
+        lastIconFetch = now;
+        optics.execute(() -> {
+            boolean installed = false;
+            try {
+                installed = IconPack.download(getFilesDir(), getCacheDir());
+            } catch (IOException | RuntimeException ignored) {
+                // Offline or transient network error; retry on next resume.
+            } finally {
+                fetchingIcons = false;
+            }
+            if (!installed) return;
+            ui.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (legacyMode) {
+                    recreate();
+                    return;
+                }
+                if (ptr == 0) return;
+                art = new Artwork(this);
+                themed = art.local && prefs.getBoolean("icons", true);
+                scan();
+                if (surface != null) surface.layoutScene(true);
+            });
+        });
+    }
+
     private void migrateBundledIcons() {
         if (prefs.getBoolean("bundledIconsV1", false)) return;
         SharedPreferences.Editor ed = prefs.edit()
@@ -332,16 +368,6 @@ public final class Home extends Activity {
             if (key.startsWith("ws.") || key.equals("whiteSur"))
                 ed.remove(key);
         ed.apply();
-        // Clean up any old imported icon pack directory left from earlier builds.
-        File stale = new File(getFilesDir(), "local-icons-v1");
-        if (stale.isDirectory()) {
-            icons.execute(() -> {
-                File[] files = stale.listFiles();
-                if (files != null)
-                    for (File f : files) f.delete();
-                stale.delete();
-            });
-        }
     }
 
     @Override
@@ -387,6 +413,8 @@ public final class Home extends Activity {
 
         // Start package I/O while Android constructs the window and widget host.
         scan();
+        if (!art.local && prefs.getBoolean("icons", true))
+            fetchIcons(false);
         surface = new Surface(this);
         slots = new WidgetSlots(this, state);
         guard = new Guard(this);
@@ -407,6 +435,8 @@ public final class Home extends Activity {
         registerReceiver(presence, unlock);
         loaded("created", launchNs);
         Updates.schedule(this);
+        if (prefs.getBoolean("icons", true) && !IconPack.ready(getFilesDir()))
+            fetchIcons(true);
     }
     @Override
     protected void onStart() {
@@ -474,6 +504,8 @@ public final class Home extends Activity {
         super.onResume();
         if (legacy != null) {
             Updates.announce(this);
+            if (prefs.getBoolean("icons", true) && !IconPack.ready(getFilesDir()))
+                fetchIcons(true);
             return;
         }
         if (zoom != null) zoom.remove();
@@ -482,6 +514,8 @@ public final class Home extends Activity {
         refreshMode();
         SettingsHub.applyNavigation(this);
         Updates.announce(this);
+        if (!art.local && prefs.getBoolean("icons", true))
+            fetchIcons(false);
         boolean oldMotion = reduced;
         refreshMotion();
         surface.syncTime();
@@ -1772,8 +1806,9 @@ public final class Home extends Activity {
                 ed.apply();
             }
             if (key.equals("icons")) {
-                themed = value;
-                scan();
+                themed = art.local && value;
+                if (value && !art.local) fetchIcons(false);
+                else scan();
             }
             if (key.equals("labels"))
                 labels = value;
@@ -1822,8 +1857,7 @@ public final class Home extends Activity {
             percent = 80 + i * 10;
             applyOptions();
         });
-        if (art.local)
-            toggle(box, "Original icon pack", "icons", themed);
+        toggle(box, "Original icon pack", "icons", prefs.getBoolean("icons", true));
         group(
             box, "Home columns", new String[] {"Auto", "4", "5", "6"}, columns == 0 ? 0 : columns - 3, i -> {
                 columns = i == 0 ? 0 : i + 3;

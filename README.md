@@ -147,11 +147,13 @@ different on Home. Use Undo and Redo while editing.
   for display under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
   The [public endpoints](https://open-meteo.com/en/terms) are for
   noncommercial use.
-- The bundled adaptive icon pack and live clock are on by default. **Settings
-  Launcher → Change App Icon** lets you pick from the built-in icon styles for
-  any app, and **Reset** restores automatic role matching. Turn **Original icon
-  pack** off under **Homescreen Style** to use Android's original artwork. Your
-  individual choices are kept for next time.
+- The default adaptive icon pack and live clock are downloaded automatically on
+  first launch from [GlassyAss-icons](https://github.com/novesce/GlassyAss-icons)
+  and verified against a pinned SHA-256 checksum. **Settings Launcher → Change
+  App Icon** lets you pick from the icon styles for any app, and **Reset**
+  restores automatic role matching. Turn **Original icon pack** off under
+  **Homescreen Style** to use Android's original artwork. Your individual
+  choices are kept for next time.
 - Hold an icon for 300 ms to see its shortcut menu. Release to choose a
   command, or keep moving past 16 dp to start dragging. Drop it on the center of
   another Home icon to make a folder. Drop near the edge of the destination
@@ -311,8 +313,10 @@ index off the UI thread and publishes the dock and first page before decoding
 uncached offscreen icons in small batches. Labels, shortcut actions and live
 clock hands stay independent of cached pixels.
 
-The APK includes pre-rendered adaptive WebP layers and live clock images under
-`assets/local/`, so there is no SVG renderer or theme download at startup.
+The APK contains only GPL-3.0-only code and GNU FreeFont; on first launch,
+GlassyAss downloads the verified 61-file adaptive WebP + live clock pack from
+the separate [GlassyAss-icons](https://github.com/novesce/GlassyAss-icons)
+repository into app-private storage, so there is no SVG renderer at startup.
 Home, the dock, App Library and the picker share a continuous corner mask
 applied at decode time, including on the live clock and calendar faces.
 
@@ -596,17 +600,23 @@ a specific ADB serial. This asks ART for the speed compiler filter on just
 GlassyAss. It costs extra install time and storage, and updating the APK
 can replace the compiled code. The GNU23 libraries are already native.
 
-### Optional private artwork
+### Separate icon pack & optional private artwork
 
-The standard APK already bundles the 57 adaptive icon layers and four live
-clock images under `assets/local/`. Optionally, a private build can also read
-the eight starter wallpapers from a verified 1.0.1 base APK by setting
-`GLASSYASS_ICON_APK` when running `./build.sh` to create
-`build/GlassyAss-local-icons.apk`. For matching launcher settings graphics,
-also point `GLASSYASS_SETTINGS_ART` at the matching local
+The main `GlassyAss` repository and public signed APK contain **only**
+GPL-3.0-only source code and GNU FreeFont—no third-party artwork is bundled in
+the repo or APK. At runtime, GlassyAss downloads `GlassyAss-icons.zip` (57
+adaptive icon layers and four live clock images) from the separate
+[GlassyAss-icons](https://github.com/novesce/GlassyAss-icons) repository over
+HTTPS, verifies its pinned SHA-256 content digest before extracting, and stores
+the images in app-private storage across updates.
+
+Optionally, a private local build can also read the eight starter wallpapers
+from a verified 1.0.1 base APK by setting `GLASSYASS_ICON_APK` when running
+`./build.sh` to create `build/GlassyAss-local-icons.apk`. For matching launcher
+settings graphics, also point `GLASSYASS_SETTINGS_ART` at the matching local
 `decompiled/base/resources/res` directory. Choose **Home Settings → Homescreen
-Style → Original icon pack** to toggle the bundled icon pack. There is no
-import of third-party code, user data or fonts.
+Style → Original icon pack** to toggle the icon pack. There is no import of
+third-party code, user data or fonts.
 
 ## Implementation and notices
 

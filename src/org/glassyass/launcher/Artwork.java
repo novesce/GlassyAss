@@ -14,6 +14,7 @@ import java.util.*;
 final class Artwork {
     final Context context;
     final boolean local, bundled, starters;
+    final File downloaded;
     final Typeface font, bold;
     final Bitmap[] face = new Bitmap[4];
     Artwork(Context c) {
@@ -23,10 +24,17 @@ final class Artwork {
         context = c;
         clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
         if (iconsOnly) {
+            downloaded = null;
             local = bundled = starters = false;
             font = bold = Typeface.DEFAULT;
             return;
         }
+        boolean hasAsset = false;
+        try (InputStream ignored = c.getAssets().open("local/clock_bg.png")) {
+            hasAsset = true;
+        } catch (IOException ignored) {}
+        File dir = IconPack.directory(c.getFilesDir());
+        downloaded = !hasAsset && dir.isDirectory() ? dir : null;
         font = c.getResources().getFont(R.font.freesans);
         bold = c.getResources().getFont(R.font.freesans_bold);
         String[] parts = {"clock_bg", "hour", "minute", "second"};
@@ -38,7 +46,7 @@ final class Artwork {
             face[loaded++] = part;
         }
         local = loaded == face.length;
-        bundled = local;
+        bundled = local && downloaded == null;
         boolean hasStarters = false;
         if (bundled) {
             try (InputStream ignored = c.getAssets().open("local/start_wallpaper_1.webp")) {
@@ -58,7 +66,8 @@ final class Artwork {
     }
     private Bitmap read(String path, int subsample) {
         if (path.indexOf('/') >= 0) return null;
-        try (InputStream stream = context.getAssets().open("local/" + path)) {
+        try (InputStream stream = downloaded == null ? context.getAssets().open("local/" + path)
+                                                     : new FileInputStream(new File(downloaded, path))) {
             if (subsample == 1)
                 return BitmapFactory.decodeStream(stream);
             BitmapFactory.Options options = new BitmapFactory.Options();

@@ -1069,8 +1069,7 @@ final class SettingsHub {
                     () -> h.slots.change(slot));
             }
         }
-        if (h.art.local)
-            option("Original icon pack", "icons", h.themed);
+        option("Original icon pack", "icons", h.prefs.getBoolean("icons", true));
         item("Wallpaper", null, h::appearance);
         item("Liquid Glass", null, h.glass::panel);
     }
