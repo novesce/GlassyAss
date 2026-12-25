@@ -1373,22 +1373,33 @@ public final class Home extends Activity {
     }
     final class Library extends BaseAdapter {
         final ArrayList<Item> source, visible = new ArrayList<>();
-        private final Catalog.SearchIndex index;
+        private Catalog.SearchIndex index;
         boolean rows, forceRows;
         Library(ArrayList<Item> source) {
             this.source = source;
-            index = catalog.new SearchIndex(source, false);
-            visible.addAll(source);
+            // LibraryShelf.attach applies the initial filter after the
+            // grid, its headings and the visibility rules are in place.
+        }
+        private void showAll() {
+            visible.clear();
+            for (Item item : source)
+                if (Home.this.visible(item)) visible.add(item);
         }
         void filter(String value, GridView grid) {
-            String q = fold(value.trim());
+            String q = value.isEmpty() ? "" : fold(value.trim());
             if (rows != (forceRows || !q.isEmpty())) {
                 rows = forceRows || !q.isEmpty();
                 grid.setNumColumns(rows ? 1 : GridView.AUTO_FIT);
                 grid.setVerticalSpacing(rows ? 0 : dp(8));
                 grid.setSelection(0);
             }
-            index.find(q, visible);
+            // Browsing the shelf needs only the ordered app references.
+            // Allocate and pack the native text index once, on first use.
+            if (q.isEmpty()) showAll();
+            else {
+                if (index == null) index = catalog.new SearchIndex(source, false);
+                index.find(q, visible);
+            }
             notifyDataSetChanged();
         }
         public int getCount() {

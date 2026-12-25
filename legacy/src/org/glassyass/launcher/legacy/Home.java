@@ -90,6 +90,9 @@ public final class Home extends Activity {
         worker = new Handler(thread.getLooper());
 
         LinearLayout page = new LinearLayout(this);
+        // Early software canvases can reuse the window buffer on a partial
+        // redraw. Erase the dirty rectangle before drawing updated text.
+        page.setBackgroundColor(0xff0a142c);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(8), dp(8), dp(8), 0);
         page.setFocusableInTouchMode(true);
@@ -116,6 +119,7 @@ public final class Home extends Activity {
         empty.setTextColor(0xffd8f3fa);
         empty.setText("Loading apps…");
         grid = new GridView(this);
+        grid.setCacheColorHint(0xff0a142c);
         grid.setNumColumns(sizes & 255);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setAdapter(adapter);

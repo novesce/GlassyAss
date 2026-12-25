@@ -707,7 +707,10 @@ final class LibraryShelf extends ScrollView {
             overview.resetEdge();
             root.requestFocus();
             field.clearFocus();
-            field.setText("");
+            // Clearing an already empty field would refilter and rebind
+            // the entire alphabetical list during the closing animation.
+            if (field.length() != 0) field.setText("");
+            else results.setSelection(0);
             keyboard.hideSoftInputFromWindow(field.getWindowToken(), 0);
         }
         field.setCursorVisible(false);
@@ -1166,11 +1169,12 @@ final class LibraryShelf extends ScrollView {
         Index index = parent.getTag() instanceof Index ? (Index) parent.getTag() : null;
         String section = index != null && index.getVisibility() == VISIBLE && position < index.headings.length
             ? index.headings[position] : null;
-        cell.heading.setText(section);
+        if (section != null && !TextUtils.equals(section, cell.heading.getText()))
+            cell.heading.setText(section);
         cell.heading.setVisibility(section == null ? GONE : VISIBLE);
         cell.image.item = item;
         cell.image.invalidate();
-        cell.name.setText(item.name);
+        if (!TextUtils.equals(item.name, cell.name.getText())) cell.name.setText(item.name);
         cell.rule.setVisibility(position + 1 < count ? VISIBLE : INVISIBLE);
         return cell;
     }
