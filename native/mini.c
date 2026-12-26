@@ -6,6 +6,31 @@
 #include <stdlib.h>
 #include <string.h>
 
+static const char key_actions[] = "<C%/789*456-123+~0.=";
+static_assert(sizeof key_actions == MINI_KEYS + 1);
+
+static bool operator_key(int i) {
+    return i % 4 == 3;
+}
+
+void keypad_keys(int keys[MINI_KEYS][KEY_FIELDS], const char *labels[MINI_KEYS]) {
+    static const char *const titles[MINI_KEYS] = {
+        "⌫","AC","%","÷","7","8","9","×","4","5","6","−","1","2","3","+","±","0",".","="
+    };
+    for (int i=0; i<MINI_KEYS; ++i) {
+        labels[i] = titles[i];
+        keys[i][KEY_ACTION] = key_actions[i];
+        keys[i][KEY_HOLD] = i<2 ? '!' : key_actions[i]=='0' ? 'Z' : 0;
+        keys[i][KEY_FILL] = operator_key(i) ? 0xffff9200 : i<3 ? 0xff5a5a5a : 0xff2f2f2f;
+        keys[i][KEY_EDGE] = operator_key(i) ? 0x65ffffff : 0x22ffffff;
+    }
+}
+
+void keypad_sizes(int side, float sizes[MINI_KEYS]) {
+    for (int i=0; i<MINI_KEYS; ++i)
+        sizes[i] = side * (operator_key(i) ? .6f : i<2 ? .36f : .46f);
+}
+
 // Geometry is calculated once per viewport, including a split landscape layout.
 // 20 keys, result pane, then the toolbar. All rectangles are x, y, width, height.
 bool keypad_layout(int w, int h, float d, int boxes[MINI_BOXES][4]) {
@@ -101,10 +126,13 @@ int *gallery_groups(const int *album, int n, int *count) {
     return first;
 }
 
-int gallery_subset(const int *album, int n, int target, int *index) {
+int gallery_subset(const int *album, int n, int target, int *index, int capacity) {
     int count = 0;
-    for (int i = 0; i < n; ++i)
-        if (album[i] == target) index[count++] = i;
+    for (int i=0;i<n;++i) {
+        if (album[i]!=target) continue;
+        if (index && count<capacity) index[count]=i;
+        ++count;
+    }
     return count;
 }
 
@@ -186,8 +214,15 @@ static int weather_wind(double speed) {
     return (int)(int64_t)(whole + (speed - whole >= .5));
 }
 
-bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
-                    struct weather_report *r) {
+// The renderer has only three different sky rasters. Share identical bitmaps
+// even for different weather codes, without merging the foreground symbols.
+int weather_background(int symbol) {
+    if (symbol==MOON || symbol==PARTLY_NIGHT) return MOON;
+    return symbol>=CLOUDS ? CLOUDS : SUN;
+}
+
+static bool build_report(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
+                         struct weather_report *r, bool compact) {
     if (!source || !r) return false;
     bool fresh = (uint64_t)now - (uint64_t)fetched < 900000;
     bool day = source[3] == 1;
@@ -197,9 +232,11 @@ bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int6
     float *row = raw + WEATHER_FIELDS;
     for (int i=0; i<FORECAST_HOURS; ++i, p+=5, row+=WEATHER_FIELDS) {
         if (!(p[4]>=0 && p[4]<24) || p[4]!=floor(p[4])) return false;
-        int hour = (int)p[4];
-        if (i==0 && fresh) strcpy(r->hours[i],"Now");
-        else snprintf(r->hours[i],sizeof r->hours[i],"%d%s",hour%12 ? hour%12 : 12,hour<12?"AM":"PM");
+        if (!compact) {
+            int hour = (int)p[4];
+            if (i==0 && fresh) strcpy(r->hours[i],"Now");
+            else snprintf(r->hours[i],sizeof r->hours[i],"%d%s",hour%12 ? hour%12 : 12,hour<12?"AM":"PM");
+        }
         row[0]=p[0]; row[1]=0; row[2]=p[1]; row[3]=p[2]; row[4]=p[3];
     }
     for (int i=0; i<FORECAST_DAYS; ++i, p+=4, row+=WEATHER_FIELDS) {
@@ -213,17 +250,67 @@ bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int6
     r->condition = weather_name((int)raw[2],day);
     out[3] = fresh;
     out[4] = day ? out[2] : MOON;
+    int *today = out + (1+FORECAST_HOURS)*WEATHER_FIELDS;
+    snprintf(r->compact,sizeof r->compact,"H:%d° L:%d°",today[1],today[0]);
+    if (compact) return true;
     out[WEATHER_FIELDS] = out[0];
     out[WEATHER_FIELDS+2] = out[2];
     for (int i=1; i<=FORECAST_HOURS; ++i) {
         int *chance = out + i*WEATHER_FIELDS + 3;
         if (*chance < 20) *chance = 0;
     }
-    int *today = out + (1+FORECAST_HOURS)*WEATHER_FIELDS;
-    snprintf(r->compact,sizeof r->compact,"H:%d° L:%d°",today[1],today[0]);
     snprintf(r->range,sizeof r->range,"H:%d°  L:%d°",today[1],today[0]);
     snprintf(r->details,sizeof r->details,"Feels like %d°   ·   Humidity %d%%   ·   Wind %d km/h",
              out[1],(int)source[4],weather_wind(source[5]));
+    return true;
+}
+
+// weather_plan bounds the converted temperatures to [-328,392] and probability
+// to [0,100]. Emit ASCII digits and the same UTF-8 suffix used in the labels.
+static void reading(char text[8], int value, bool rain) {
+    if (value<0) { *text++='-'; value=-value; }
+    if (value>=100) *text++='0'+value/100;
+    if (value>=10) *text++='0'+value/10%10;
+    *text++='0'+value%10;
+    if (rain) *text++='%';
+    else { *text++=(char)0xc2; *text++=(char)0xb0; }
+    *text=0;
+}
+
+bool weather_summary(const double *source, bool fahrenheit, struct weather_summary *out) {
+    struct weather_report r;
+    if (!out || !build_report(source,fahrenheit,0,0,&r,true)) return false;
+    out->sky=weather_background(r.rows[4]);
+    out->condition=r.condition;
+    strcpy(out->compact,r.compact);
+    reading(out->degrees,r.rows[0],false);
+    return true;
+}
+
+bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
+                    struct weather_report *r) {
+    if (!build_report(source,fahrenheit,fetched,now,r,false)) return false;
+    bool day=source[3]==1;
+    r->art[WEATHER_SKY]=weather_background(r->rows[4]);
+    r->art[WEATHER_CARD]=day ? 0x48104d91 : 0x4d11182f;
+    r->art[WEATHER_CONTROLS]=day ? 0xe33c87cc : 0xf123395d;
+    int mask=0;
+    reading(r->readings[0],r->rows[0],false);
+    for (int i=0;i<FORECAST_HOURS;++i) {
+        const int *row=r->rows+(1+i)*WEATHER_FIELDS;
+        mask|=1<<row[2];
+        reading(r->readings[1+i],row[0],false);
+        char *chance=r->readings[WEATHER_RAIN-WEATHER_TEMP+i];
+        if (row[3]) reading(chance,row[3],true);
+        else chance[0]=0;
+    }
+    for (int i=0;i<FORECAST_DAYS;++i) {
+        const int *row=r->rows+(1+FORECAST_HOURS+i)*WEATHER_FIELDS;
+        mask|=1<<row[2];
+        reading(r->readings[WEATHER_LOW-WEATHER_TEMP+i],row[0],false);
+        reading(r->readings[WEATHER_HIGH-WEATHER_TEMP+i],row[1],false);
+    }
+    r->art[WEATHER_ICONS]=mask;
     return true;
 }
 
@@ -269,21 +356,36 @@ void weather_sky(uint32_t *p, int w, int h, int stride, int symbol) {
     bool grey = symbol >= CLOUDS;
     uint32_t top = night ? rgb(11,17,47) : grey ? rgb(57,79,103) : rgb(34,92,148);
     uint32_t bottom = night ? rgb(55,85,137) : grey ? rgb(126,153,177) : rgb(110,167,226);
+    // Both screen (220) and card (360) fit this fixed scratch space.
+    // Preserve each float division and multiplication before reuse.
+    float dx2[360], fade[360];
+    for (int x=0; x<w && x<360; ++x) {
+        float u=x/(float)w, dx=u-.205f;
+        dx2[x]=dx*dx;
+        fade[x]=clamp(1.62f-1.85f*u);
+    }
     uint32_t seed = 8323;
     for (int y=0; y<h; ++y, p+=stride) {
         float v = y/(float)h;
         uint32_t base = night || grey ? mix(top,bottom,v) : clear_sky(v);
+        float dy=(v-.105f)*h/w;
         for (int x=0; x<w; ++x) {
-            float u = x/(float)w, dx = u - .205f, dy = (v - .105f)*h/w;
-            float r = dx*dx + dy*dy;
-            seed = seed*1664525u + 1013904223u;
+            float horizontal, falloff;
+            if (x<360) {
+                horizontal=dx2[x];
+                falloff=fade[x];
+            } else {
+                float u=x/(float)w, dx=u-.205f;
+                horizontal=dx*dx;
+                falloff=clamp(1.62f-1.85f*u);
+            }
+            float r=horizontal+dy*dy;
             if (night) {
+                seed = seed*1664525u + 1013904223u;
                 p[x] = mix(base, 0xffffffffu, (seed>>23)==0 ? .65f : .11f/(1+8*r));
             } else {
-                float glow = .69f/(1+16*r) + .48f/(1+520*r);
-                glow *= clamp(1.62f - 1.85f*u);
-                if (grey) glow = .32f/(1+6*r);
-                p[x] = mix(base, rgb(255,247,237), glow);
+                float glow=grey ? .32f/(1+6*r) : (.69f/(1+16*r)+.48f/(1+520*r))*falloff;
+                p[x]=mix(base,rgb(255,247,237),glow);
             }
         }
     }

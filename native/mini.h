@@ -8,10 +8,16 @@ enum { MINI_KEYS = 20, MINI_BOXES = 22, FORECAST_HOURS = 24, FORECAST_DAYS = 10,
        FORECAST_ROWS = 1 + FORECAST_HOURS + FORECAST_DAYS, WEATHER_FIELDS = 5 };
 enum weather_symbol { SUN, MOON, PARTLY, PARTLY_NIGHT, CLOUDS, FOG, RAIN, SNOW, STORM, UNKNOWN };
 bool keypad_layout(int width, int height, float density, int boxes[MINI_BOXES][4]);
+// Key actions, styles and labels are bound once. Sizes depend on the measured side.
+enum { KEY_ACTION, KEY_HOLD, KEY_FILL, KEY_EDGE, KEY_FIELDS };
+void keypad_keys(int keys[MINI_KEYS][KEY_FIELDS], const char *labels[MINI_KEYS]);
+void keypad_sizes(int side, float sizes[MINI_KEYS]);
 int gallery_columns(int width, float density, int zoom);
 // Caller frees the packed array of first indices followed by group sizes.
 int *gallery_groups(const int *album, int n, int *count);
-int gallery_subset(const int *album, int n, int target, int *index);
+// Count all matches, writing at most capacity indices. A private input copy
+// may be compacted in place, or index may be null for counting only.
+int gallery_subset(const int *album, int n, int target, int *index, int capacity);
 int weather_symbol(int code, bool day);
 const char *weather_name(int code, bool day);
 // Input (Celsius, high Celsius, WMO, daylight, precipitation probability).
@@ -25,16 +31,30 @@ bool setting_icon(uint32_t *pixels, int size, int stride, const char *name);
 // humidity, wind), then 24 (temperature, code, day, rain, hour) and ten
 // (low, high, code, ISO weekday). Android parses local dates without UTC shifts.
 enum { WEATHER_INPUTS = 6 + FORECAST_HOURS * 5 + FORECAST_DAYS * 4,
-       WEATHER_CITIES = 8, WEATHER_LABELS = 4 + FORECAST_HOURS + FORECAST_DAYS };
+       WEATHER_CITIES = 8, WEATHER_TEMP = 4 + FORECAST_HOURS + FORECAST_DAYS,
+       WEATHER_LOW = WEATHER_TEMP + 1 + FORECAST_HOURS, WEATHER_HIGH = WEATHER_LOW + FORECAST_DAYS,
+       WEATHER_RAIN = WEATHER_HIGH + FORECAST_DAYS, WEATHER_LABELS = WEATHER_RAIN + FORECAST_HOURS };
+enum { WEATHER_ICONS, WEATHER_SKY, WEATHER_CARD, WEATHER_CONTROLS, WEATHER_ART };
+int weather_background(int symbol);
 struct weather_report {
     // Same geometry as weather_plan. Current slots 3/4 carry freshness and sky.
     // Hour zero uses current readings but retains its own rain probability.
     int rows[FORECAST_ROWS * WEATHER_FIELDS];
+    int art[WEATHER_ART];
+    // Current and hourly degrees, daily lows/highs, then visible rain chances.
+    char readings[WEATHER_LABELS-WEATHER_TEMP][8];
     const char *condition;
     char compact[32], range[32], details[112];
     char hours[FORECAST_HOURS][8];
     const char *days[FORECAST_DAYS];
 };
+// Saved-city cards validate all provider fields, but need only four outputs.
+struct weather_summary {
+    int sky;
+    const char *condition;
+    char compact[32], degrees[8];
+};
+bool weather_summary(const double *source, bool fahrenheit, struct weather_summary *out);
 bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
                     struct weather_report *report);
 // Return old indices to retain in order. Slot zero is the new city on selection.

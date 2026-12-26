@@ -39,6 +39,7 @@ final class WidgetEditor extends View {
     private final float[] bounds = new float[10];
     private final int[] origin = new int[2], offset = new int[2];
     private final TextView hint;
+    private final int buttonHeight, buttonMargin;
     private final int[] preview = new int[9];
     private final int[] initial = new int[2];
     private int selected, pointer = -1;
@@ -88,19 +89,21 @@ final class WidgetEditor extends View {
         root.addView(this, -1, -1);
         LinearLayout controls = h.column();
         controls.setBackground(h.rounded(0xf320222c, 24));
-        controls.setPadding(h.dp(6), h.dp(4), h.dp(6), h.dp(4));
         hint = h.title("", 13);
         hint.setGravity(Gravity.CENTER);
         hint.setMaxLines(1);
         hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        // Side, width, hint, swap, then four (columns, rows, enabled) triples.
-        int[] tools = new int[16];
+        // Side, width, hint, swap, four preset triples and shared control dimensions.
+        int[] tools = new int[21];
         toolbar(surface.screenProfile, h.slots.mask(), h.density, tools);
+        controls.setPadding(tools[16], tools[17], tools[16], tools[17]);
+        buttonHeight = tools[19];
+        buttonMargin = tools[20];
         boolean rail = tools[0] != 0;
-        if (tools[2] != 0) controls.addView(hint, -1, h.dp(20));
+        if (tools[2] != 0) controls.addView(hint, -1, tools[18]);
         LinearLayout sizes = rail ? controls : new LinearLayout(h);
         if (!rail) controls.addView(sizes);
-        for (int at = 4; at < tools.length; at += 3) {
+        for (int at = 4; at < 16; at += 3) {
             int preset = (at - 4) / 3;
             TextView button = action(sizes, tools[at] + "×" + tools[at + 1],
                 () -> edit(RESIZE, preset));
@@ -119,12 +122,12 @@ final class WidgetEditor extends View {
             scroll.addView(controls);
             FrameLayout.LayoutParams bar = new FrameLayout.LayoutParams(tools[1], -2,
                 Gravity.CENTER_VERTICAL | (tools[0] < 0 ? Gravity.LEFT : Gravity.RIGHT));
-            bar.setMargins(surface.left + h.dp(4), surface.top, surface.right + h.dp(4), surface.bottom);
+            bar.setMargins(surface.left + tools[17], surface.top, surface.right + tools[17], surface.bottom);
             root.addView(scroll, bar);
         } else {
             FrameLayout.LayoutParams bar = new FrameLayout.LayoutParams(
                 tools[1], -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            bar.bottomMargin = surface.bottom + h.dp(4);
+            bar.bottomMargin = surface.bottom + tools[17];
             root.addView(controls, bar);
         }
         dialog.setContentView(root);
@@ -149,8 +152,8 @@ final class WidgetEditor extends View {
         button.setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         button.setFocusable(true);
         boolean rail = bar.getOrientation() == LinearLayout.VERTICAL;
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(rail ? -1 : 0, home.dp(39), rail ? 0 : 1);
-        p.setMargins(home.dp(2), home.dp(2), home.dp(2), home.dp(2));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(rail ? -1 : 0, buttonHeight, rail ? 0 : 1);
+        p.setMargins(buttonMargin, buttonMargin, buttonMargin, buttonMargin);
         bar.addView(button, p);
         return button;
     }

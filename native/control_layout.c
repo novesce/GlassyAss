@@ -3,6 +3,7 @@
 #include "gnu23.h"
 #include "launcher_math.h"
 #include <math.h>
+#include <string.h>
 
 struct control_grid control_grid(int width, int height, bool tablet, int count) {
     int w = gnu_max(1, width), h = gnu_max(1, height);
@@ -360,4 +361,152 @@ struct zero_layout zero_layout(struct zero_screen s) {
         .text = fminf(ga_dp(16, d), button_h * .63f), .clock = icon * .68f, .radius = .474f * icon,
         .two = widget_span(2, cell, row, pad), .four = widget_span(4, cell, row, pad)
     };
+}
+
+// The 24-unit controls and 30-unit settings marks use the same Canvas
+// primitives. Keep rotations as individual operations: pre-transforming the
+// vertices or joining adjacent strokes changes antialiasing and round caps.
+
+int control_vectors(float out[CV_CAPACITY]) {
+    // Immutable Android Paths, including opposite winding for the cutouts.
+    static constexpr float paths[] = {
+        12,
+        CP_MOVE,12,22, CP_CUBIC,8,19,1,14,1,8, CP_CUBIC,1,2,8,0,12,6,
+        CP_CUBIC,16,0,23,2,23,8, CP_CUBIC,23,14,16,19,12,22, CP_END,
+        CP_MOVE,1,9, CP_LINE,4,9, CP_LINE,7,11, CP_LINE,10,11, CP_LINE,7,2,
+        CP_LINE,10,2, CP_LINE,16,10, CP_CUBIC,20,10,23,10,23,12,
+        CP_CUBIC,23,14,20,14,16,14, CP_LINE,10,22, CP_LINE,7,22, CP_LINE,10,13,
+        CP_LINE,7,13, CP_LINE,4,15, CP_LINE,1,15, CP_LINE,2,12, CP_CLOSE, CP_END,
+        CP_MOVE,5,6, CP_LINE,17,17, CP_LINE,11,22, CP_LINE,11,2,
+        CP_LINE,17,7, CP_LINE,5,18, CP_END,
+        CP_MOVE,4,17, CP_CUBIC,8,12,3,4,12,3, CP_CUBIC,21,4,16,12,20,17,
+        CP_QUAD,21,19,18,19, CP_LINE,6,19, CP_QUAD,3,19,4,17, CP_END,
+        CP_MOVE,1,4, CP_LINE,12,12, CP_LINE,1,20, CP_CLOSE, CP_END,
+        CP_MOVE,11,4, CP_LINE,23,12, CP_LINE,11,20, CP_CLOSE, CP_END,
+        CP_MOVE,5,2, CP_LINE,21,12, CP_LINE,5,22, CP_CLOSE, CP_END,
+        CP_MOVE,1,9, CP_LINE,5,9, CP_LINE,10,4, CP_LINE,10,20,
+        CP_LINE,5,15, CP_LINE,1,15, CP_CLOSE, CP_END,
+        CP_MOVE,6,5, CP_LINE,18,5, CP_LINE,15,10, CP_LINE,15,22, CP_LINE,9,22,
+        CP_LINE,9,10, CP_CLOSE, CP_HOLE,12,12,1.55f, CP_END,
+        CP_BOX,1,6,23,21,3, CP_HOLE,12,13.5f,4.5f, CP_END,
+        CP_MOVE,15,2, CP_CUBIC,4,1,-1,15,8,21, CP_CUBIC,15,25,22,19,22,15,
+        CP_CUBIC,14,18,9,8,15,2, CP_END,
+        CP_MOVE,2,11, CP_LINE,22,2, CP_LINE,13,22, CP_LINE,11,13, CP_CLOSE, CP_END
+    };
+    int at = CV_PATHS;
+    memcpy(out+at,paths,sizeof paths);
+    at += gnu_countof(paths);
+
+#define GLYPH(index, ...) do { \
+        static constexpr float ops[] = {__VA_ARGS__,CV_END}; \
+        if (at > CV_CAPACITY-(int)gnu_countof(ops)) return 0; \
+        out[index] = at; \
+        memcpy(out+at,ops,sizeof ops); \
+        at += gnu_countof(ops); \
+    } while (0)
+#define TWICE(...) __VA_ARGS__,__VA_ARGS__
+#define FOUR(...) TWICE(__VA_ARGS__),TWICE(__VA_ARGS__)
+#define EIGHT(...) FOUR(__VA_ARGS__),FOUR(__VA_ARGS__)
+
+    GLYPH(0, CV_FILL,FOUR(CV_BOX,2,2,11,11,2,CV_ROTATE,90));
+    GLYPH(1, CV_LINE,3,12,21,12,CV_LINE,12,3,12,21);
+    GLYPH(2, CV_FILL,CV_PATH,0);
+    GLYPH(3, CV_FILL,CV_PATH,1);
+    GLYPH(4, CV_STROKE,2.2f,CV_ARC,1,1,23,23,141,78,CV_ARC,1,1,23,23,-39,78,
+          CV_ARC,5,5,19,19,146,68,CV_ARC,5,5,19,19,-34,68,
+          CV_LINE,12,11,12,22,CV_FILL,CV_CIRCLE,12,11,2.7f);
+    GLYPH(5, CV_STROKE,3,CV_BUTT,CV_ARC,4,14,20,30,230,80,CV_ARC,-1,9,25,35,230,80,
+          CV_ARC,-6,4,30,40,230,80,CV_ROUND,CV_FILL,CV_WEDGE,7,17,17,27,230,80);
+    GLYPH(6, CV_PATH,2);
+    GLYPH(7, TWICE(CV_ARC,3,3,21,21,193,145,CV_LINE,21,3,21,10,CV_LINE,21,10,15,9,CV_ROTATE,180));
+    GLYPH(8, CV_ROTATE,-40,CV_BOX,0,7,14,17,5,CV_BOX,10,7,24,17,5,CV_LINE,7,12,17,12);
+    GLYPH(9, CV_ARC,1.5f,1.5f,22.5f,22.5f,292,317,CV_LINE,6,1,9,3,CV_LINE,9,3,6,6,
+          CV_BOX,9,7,15,14,3,CV_FILL,CV_BOX,7,11,17,18,2);
+    GLYPH(10,CV_FILL,CV_PATH,3,CV_CIRCLE,12,3,1.8f,CV_WEDGE,9,18,15,23,0,180,
+          CV_STROKE,2.2f,CV_LINE,2,2,22,22);
+    GLYPH(11,CV_ROTATE,180,CV_FILL,CV_PATH,4,CV_PATH,5);
+    GLYPH(12,CV_FILL,CV_PATH,4,CV_PATH,5);
+    GLYPH(13,CV_FILL,CV_PATH,6);
+    GLYPH(14,CV_FILL,CV_BOX,4,2,10,22,1,CV_BOX,14,2,20,22,1);
+    GLYPH(15,CV_FILL,CV_OVAL,2,15,10,22,CV_OVAL,14,12,22,19,CV_STROKE,2,
+          CV_LINE,9,18,9,5,CV_LINE,21,16,21,2,CV_STROKE,4,CV_LINE,10,6,20,3.5f);
+    GLYPH(16,CV_FILL,CV_CIRCLE,12,12,5,CV_STROKE,1.6f,EIGHT(CV_RAY,CV_ROTATE,45));
+    GLYPH(17,CV_FILL,CV_BOX,6,1,18,4,1,CV_PATH,8);
+    GLYPH(18,CV_CIRCLE,12,13,9,CV_LINE,10,1,14,1,CV_LINE,19,6,21,4,
+          CV_LINE,12,13,15,7,CV_FILL,CV_CIRCLE,12,13,1.7f);
+#define KEYS(y) CV_CIRCLE,8,y,1.2f,CV_CIRCLE,12,y,1.2f,CV_CIRCLE,16,y,1.2f
+    GLYPH(19,CV_BOX,4,2,20,22,3,CV_FILL,CV_BOX,7,5,17,9,1,KEYS(12),KEYS(15),KEYS(18));
+#undef KEYS
+    GLYPH(20,CV_FILL,CV_PATH,9,CV_BOX,7,3,17,8,2);
+    GLYPH(21,CV_CIRCLE,12,12,10,CV_FILL,CV_CIRCLE,12,12,6.7f);
+    GLYPH(22,FOUR(CV_LINE,2,8,2,3,CV_LINE,2,3,7,3,CV_ROTATE,90),CV_BOX,7,8,17,16,1);
+    GLYPH(23,CV_STROKE,1.6f,CV_BOX,1,6,20,18,3,CV_LINE,23,10,23,14,CV_FILL,CV_CHARGE);
+    GLYPH(24,CV_FILL,CV_BOX,8,1,16,15,4,CV_STROKE,2,CV_ARC,5,5,19,18,0,180,
+          CV_LINE,12,18,12,22,CV_LINE,9,22,15,22);
+    GLYPH(25,CV_CIRCLE,12,12,10,CV_FILL,CV_WEDGE,2,2,22,22,90,180);
+    GLYPH(26,CV_FILL,CV_PATH,10);
+    GLYPH(27,CV_BOX,3,2,21,22,3,CV_LINE,4,8,20,8,CV_LINE,7,12,17,12,CV_LINE,7,16,14,16);
+#define TOOTH CV_LINE,12,2,12,4,CV_ROTATE,36
+    GLYPH(28,CV_STROKE,3,CV_CIRCLE,12,12,7.4f,EIGHT(TOOTH),TWICE(TOOTH),
+          CV_STROKE,1.6f,CV_CIRCLE,12,12,3.4f);
+#undef TOOTH
+    GLYPH(29,CV_FILL,CV_PATH,11);
+    GLYPH(30,CV_FILL,CV_CIRCLE,12,12,5,CV_STROKE,1.6f);
+
+    // ControlSettings.Icon order. Directional mirroring uses the View's RTL.
+#define CHEVRON CV_LINE,12,9,18,15,CV_LINE,18,15,12,21
+    GLYPH(31,CV_STROKE,1.8f,CHEVRON);
+    GLYPH(32,CV_STROKE,2.2f,CHEVRON);
+#undef CHEVRON
+    GLYPH(33,CV_STROKE,3.4f,CV_LINE,3,15,11,23,CV_LINE,11,23,27,7);
+    GLYPH(34,CV_STROKE,1.2f,EIGHT(CV_OVAL,11,4,19,15,CV_ROTATE,45));
+    GLYPH(35,CV_FILL,CV_BOX,5,6,12,24,2,CV_BOX,15,6,25,13,2,CV_BOX,15,16,25,24,2);
+    GLYPH(36,CV_ROTATE,40,CV_FILL,CV_BOX,8,4,22,13,1.8f,CV_BOX,8,14,22,17,1.5f,
+          CV_BOX,12.5f,16,17.5f,26,2.5f,CV_ACCENT,CV_CIRCLE,15,23,1);
+    GLYPH(37,CV_CIRCLE,15,15,9,CV_FILL,CV_CIRCLE,15,15,5);
+    GLYPH(38,CV_STROKE,1.45f,CV_CIRCLE,15,15,10,CV_OVAL,10,5,20,25,
+          CV_LINE,5,15,25,15,CV_LINE,7,10,23,10,CV_LINE,7,20,23,20);
+    GLYPH(39,CV_ARC,6,6,24,24,-55,290,CV_LINE,15,4,15,15);
+    GLYPH(40,CV_BOX,10,6,20,24,2,CV_LINE,14,21,16,21,
+          TWICE(CV_LINE,6,10,6,20,CV_LINE,3,13,3,17,CV_MIRROR));
+
+#define SPEAKER(x) CV_TRANSLATE,x,CV_FILL,CV_PATH,7,CV_STROKE,1.65f
+#define WAVE(r) CV_ARC,10-(r),12-(r),10+(r),12+(r),-41,82
+    GLYPH(41,SPEAKER(4),CV_LINE,-1,4,15,20);
+    GLYPH(42,SPEAKER(2),WAVE(5));
+    GLYPH(43,SPEAKER(2),WAVE(5),WAVE(8));
+    GLYPH(44,SPEAKER(0),WAVE(5),WAVE(8));
+    GLYPH(45,SPEAKER(0),WAVE(5),WAVE(8),WAVE(11));
+    GLYPH(46,SPEAKER(2)); // Negative Drawable level, outside the normal meter range.
+#undef WAVE
+#undef SPEAKER
+#undef EIGHT
+#undef FOUR
+#undef TWICE
+#undef GLYPH
+
+    for (int n=0; n<CV_LEVELS; n++) {
+        int i = CV_SYMBOLS+3*n;
+        out[i] = 4.6f-.04f*n;
+        out[i+1] = 3+15*n/100.f;
+        out[i+2] = out[CV_VOLUME+(n==0 ? 0 : n<=33 ? 1 : n<45 ? 2 : n<=66 ? 3 : 4)];
+    }
+    return at;
+}
+
+int64_t control_position(int64_t position, int64_t updated, int64_t now,
+                         float speed, int64_t duration) {
+    if (position < 0) return -1;
+    if (updated > 0) {
+        // Java promotes the elapsed long to float, then truncates the
+        // product to long. A media provider can report a non-finite speed.
+        float delta = (float)(now > updated ? now-updated : 0) * speed;
+        int64_t advance = isnan(delta) ? 0 : delta >= 0x1p63f ? INT64_MAX :
+                          delta <= -0x1p63f ? INT64_MIN : (int64_t)delta;
+        // A wrapped Java sum is negative in this case, hence clamps to 0.
+        if (advance > INT64_MAX-position) return 0;
+        position += advance;
+    }
+    if (duration > 0 && position > duration) return duration;
+    return position < 0 ? 0 : position;
 }

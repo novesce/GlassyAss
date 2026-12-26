@@ -56,3 +56,23 @@ void setting_swatches(int32_t *colors, int count);
 // Project a normalized workspace once per edit or resize. Radii always
 // follow the horizontal scale, even on tall or landscape previews.
 void setting_project(float *rects, int words, int width, int height);
+
+// SettingsHub.Entry is a live binding only. The order, groups, row styles and
+// optional actions are planned together before constructing Android views.
+enum setting_entry {
+    SET_PROMPT, SET_CUSTOMIZE, SET_GUIDE, SET_DEFAULT, SET_OPTIONS, SET_CHANGE,
+    SET_HOME_STYLE, SET_SCREEN_GRID, SET_EFFECTS, SET_HIDDEN, SET_SHORTCUTS,
+    SET_LIBRARY, SET_RENAME, SET_COLORS, SET_FIND, SET_CONTROLS, SET_LOCK,
+    SET_GLASS, SET_RELEASES, SET_MOTION, SET_RELOAD, SET_RESTORE, SET_ENTRIES
+};
+enum setting_group { SET_CONTINUE, SET_PRIMARY, SET_FUNCTIONS, SET_LAUNCHER };
+enum { SET_HERO = 1, SET_BADGE = 2, SET_READY = 4 };
+struct setting_row { int action, group, flags; };
+int setting_rows(struct setting_row *rows, bool is_home, bool themed, bool seen, int ready);
+
+enum { SET_EFFECT_COUNT = 5 };
+struct setting_effects {
+    int selected, changed, start, vertical, end, check_inset, stroke;
+    int first, joint, last;
+};
+struct setting_effects setting_effects(int saved, int requested, float density);

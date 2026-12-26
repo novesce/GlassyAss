@@ -119,3 +119,22 @@ struct zero_layout {
     struct zero_span two, four;
 };
 struct zero_layout zero_layout(struct zero_screen s);
+
+// Shared vector artwork. Offsets and all path verbs are small exact integers
+// in the same float stream as Canvas coordinates. See ControlGlyphs.Vectors.
+enum control_vector_op {
+    CV_END, CV_FILL, CV_STROKE, CV_LINE, CV_CIRCLE, CV_BOX, CV_OVAL, CV_ARC, CV_WEDGE,
+    CV_PATH, CV_ROTATE, CV_BUTT, CV_ROUND, CV_TRANSLATE, CV_RAY, CV_CHARGE,
+    CV_MIRROR, CV_ACCENT
+};
+enum control_path_op { CP_END, CP_MOVE, CP_LINE, CP_CUBIC, CP_QUAD, CP_CLOSE, CP_HOLE, CP_BOX };
+enum {
+    CV_MARKS=31, CV_VOLUME=41, CV_SYMBOLS=47, CV_LEVELS=101,
+    CV_PATHS=CV_SYMBOLS+3*CV_LEVELS, CV_CAPACITY=1800
+};
+int control_vectors(float out[CV_CAPACITY]);
+
+// Project the session position before deriving the dirty timeline fields.
+// A zero update timestamp freezes stopped, paused and buffering tracks.
+int64_t control_position(int64_t position, int64_t updated, int64_t now,
+                         float speed, int64_t duration);

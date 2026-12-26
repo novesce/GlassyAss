@@ -106,3 +106,37 @@ void setting_project(float *r, int words, int width, int height) {
         r[4] *= width;
     }
 }
+
+int setting_rows(struct setting_row *rows, bool is_home, bool themed, bool seen, int ready) {
+    int n = 0;
+    for (int action = SET_PROMPT; action < SET_ENTRIES; ++action) {
+        if ((action == SET_PROMPT && is_home) || (action == SET_CHANGE && !themed)) continue;
+        struct setting_row row = {.action = action};
+        switch (action) {
+        case SET_CUSTOMIZE: row.group = SET_PRIMARY; break;
+        case SET_FIND: row.group = SET_FUNCTIONS; break;
+        case SET_RELEASES:
+            row.group = SET_LAUNCHER;
+            if (ready > 0) row.flags |= SET_READY;
+            break;
+        case SET_HOME_STYLE: if (!seen) row.flags |= SET_BADGE; break;
+        case SET_PROMPT: case SET_GUIDE: row.flags |= SET_HERO; break;
+        }
+        rows[n++] = row;
+    }
+    return n;
+}
+
+struct setting_effects setting_effects(int saved, int requested, float density) {
+    // Unrecognized saved values leave every row unchecked. Tapping the
+    // current value still plays it, but never writes or relayouts Home.
+    bool choose = requested >= 1 && requested <= SET_EFFECT_COUNT;
+    int effect = choose ? requested : saved;
+    return (struct setting_effects){
+        .selected = effect >= 1 && effect <= SET_EFFECT_COUNT ? effect - 1 : -1,
+        .changed = choose && effect != saved,
+        .start = dp(16, density), .vertical = dp(17, density), .end = dp(40, density),
+        .check_inset = dp(32, density), .stroke = dp(1.75f, density),
+        .first = dp(1, density), .joint = dp(6, density), .last = dp(15, density)
+    };
+}

@@ -26,7 +26,10 @@ final class ControlEditor {
 
     private static native int editStep(int[] order, int count, int action, int index, int value,
         int[] original);
+    private static final int PROBE=-2, RELEASE=-1, BACK=4, FORWARD=8, CAPTURE=16,
+        SCROLL_UP=32, SCROLL_DOWN=64;
     private static native int swipePage(int page, float down, float up, int threshold);
+    private static native int navigate(int page, int request, float down, float y, float density, boolean reduced);
 
     private static Home.Item find(Home h, String id) {
         if (id != null && id.startsWith("app:")) {
@@ -139,8 +142,8 @@ final class ControlEditor {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(board, -1, -2);
         pages.addView(scroll, -1, -1);
-        pages.addView(new ControlEditorPreview(h, 1, grid), -1, -1);
-        pages.addView(new ControlEditorPreview(h, 2, grid), -1, -1);
+        pages.addView(new ControlEditorPreview(h, 1, null), -1, -1);
+        pages.addView(new ControlEditorPreview(h, 2, null), -1, -1);
         h.controlBackground.attach(root);
         root.addView(pages, -1, -1);
         String[] symbols = {"favorites", "music", "network"};
@@ -310,10 +313,19 @@ final class ControlEditor {
         remove.setOnClickListener(v -> edit(REMOVE, index, 0));
         slot.addView(remove, 1, 1);
     }
+    private final class Slot extends FrameLayout {
+        final int index;
+        Slot(int index) {
+            super(ControlEditor.this.h);
+            this.index = index;
+            setOnDragListener((v, e) -> drag(v, e, index));
+        }
+    }
     private boolean drag(View target, DragEvent e, int index) {
-        int from = 0;
-        while (from < count && slots[from] != e.getLocalState()) from++;
-        if (from == count || index >= count) return false;
+        Object source = e.getLocalState();
+        if (!(source instanceof Slot)) return false;
+        int from = ((Slot)source).index;
+        if (from >= count || index >= count || slots[from] != source) return false;
         int action = e.getAction();
         if (action == DragEvent.ACTION_DROP) {
             if (from != index) edit(SWAP, from, index);
@@ -329,16 +341,15 @@ final class ControlEditor {
     private final class Board extends FrameLayout {
         private int lastWidth = -1, lastHeight, lastHeader, lastFooter, lastMargin;
         private boolean lastTablet;
+        final ControlEditorPreview preview = new ControlEditorPreview(h, 0, null);
         final TextView add = text("＋  Add Control", 15);
         Board() {
             super(ControlEditor.this.h);
             setLayoutDirection(LAYOUT_DIRECTION_LTR);
-            addView(new ControlEditorPreview(h, 0, grid), -1, -1);
+            addView(preview, -1, -1);
             for (int i = 0; i < LIMIT; i++) {
-                int index = i;
-                FrameLayout slot = slots[i] = new FrameLayout(h);
-                slot.setOnDragListener((v, e) -> drag(v, e, index));
-                addView(slot, 1, 1);
+                slots[i] = new Slot(i);
+                addView(slots[i], 1, 1);
             }
             add.setTypeface(h.art.bold);
             add.setOnClickListener(v -> pick(count));
@@ -352,6 +363,7 @@ final class ControlEditor {
             if (width != lastWidth || available != lastHeight || tablet != lastTablet ||
                     header != lastHeader || footer != lastFooter || margin != lastMargin) {
                 geometry(grid, width, available, Math.min(width, available), tablet, header, footer, margin);
+                preview.layoutControls(grid);
                 lastWidth = width;
                 lastHeight = available;
                 lastTablet = tablet;
@@ -378,10 +390,14 @@ final class ControlEditor {
     }
 
     private void page(int index) {
-        int old = pages.getDisplayedChild();
-        if (old != index) {
-            if (!h.reduced) {
-                int delta = (index > old ? 1 : -1) * pages.getHeight();
+        display(navigate(pages.getDisplayedChild(), index, 0, 0, h.density, h.reduced));
+    }
+    private void display(int plan) {
+        if (plan < 0) return;
+        int index = plan & 3;
+        if (pages.getDisplayedChild() != index) {
+            if ((plan & (BACK | FORWARD)) != 0) {
+                int delta = (plan & FORWARD) != 0 ? pages.getHeight() : -pages.getHeight();
                 TranslateAnimation in = new TranslateAnimation(0, 0, delta, 0);
                 TranslateAnimation out = new TranslateAnimation(0, 0, 0, -delta);
                 in.setDuration(250);
@@ -408,14 +424,17 @@ final class ControlEditor {
         }
         @Override public boolean onInterceptTouchEvent(MotionEvent e) {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) y = e.getY();
-            if (e.getActionMasked() != MotionEvent.ACTION_MOVE || Math.abs(e.getY() - y) < h.dp(20))
-                return false;
-            return getDisplayedChild() != 0 || !scroll.canScrollVertically(y > e.getY() ? 1 : -1);
+            if (e.getActionMasked() != MotionEvent.ACTION_MOVE) return false;
+            switch (navigate(getDisplayedChild(), PROBE, y, e.getY(), h.density, h.reduced)) {
+            case CAPTURE: return true;
+            case SCROLL_UP: return !scroll.canScrollVertically(-1);
+            case SCROLL_DOWN: return !scroll.canScrollVertically(1);
+            default: return false;
+            }
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
             if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-                int target = swipePage(getDisplayedChild(), y, e.getY(), h.dp(44));
-                if (target >= 0) page(target);
+                display(navigate(getDisplayedChild(), RELEASE, y, e.getY(), h.density, h.reduced));
             }
             return true;
         }

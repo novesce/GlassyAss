@@ -9,27 +9,33 @@
 static void search(void) {
     // A match cannot straddle a filename/folder or folder/next photo.
     int ends[]={1,2,3,4,6,8,8,10};
-    assert(gallery_match(u"ababababab",10,ends,4,u"ab",2)==2);
+    assert(gallery_match(u"ababababab",10,ends,4,u"ab",2,0)==2);
     assert(ends[0]==2 && ends[1]==3);
     int unicode[]={0,2,5,7,7,7};
     const uint16_t text[]={0xd83d,0xde00,0x61,0x69,0x307,0,0x62};
-    assert(gallery_match(text,7,unicode,3,u"i\u0307",2)==1 && unicode[0]==1);
+    assert(gallery_match(text,7,unicode,3,u"i\u0307",2,0)==1 && unicode[0]==1);
     int emoji[]={2,7};
-    assert(gallery_match(text,7,emoji,1,u"😀",2)==1);
+    assert(gallery_match(text,7,emoji,1,u"😀",2,0)==1);
     int nul[]={2,7};
-    assert(gallery_match(text,7,nul,1,u"\0b",2)==1);
+    assert(gallery_match(text,7,nul,1,u"\0b",2,0)==1);
+    int runs[]={1,4,5,-1,6,-1,7,9,10,-1};
+    assert(gallery_match(u"xcatyzaabb",10,runs,5,u"cat",3,512)==3);
+    assert(runs[0]==512 && runs[1]==513 && runs[2]==514);
+    int bad_run[]={0,-1};
+    assert(gallery_match(nullptr,0,bad_run,1,nullptr,0,0)==-1);
+    assert(gallery_match(nullptr,0,bad_run,1,nullptr,0,INT_MAX)==-1);
     int bad[]={3,2};
-    assert(gallery_match(text,7,bad,1,u"a",1)==-1);
+    assert(gallery_match(text,7,bad,1,u"a",1,0)==-1);
     int short_row[]={1,6};
-    assert(gallery_match(text,7,short_row,1,u"a",1)==-1);
+    assert(gallery_match(text,7,short_row,1,u"a",1,0)==-1);
     int empty[]={0,0,0,0};
-    assert(gallery_match(nullptr,0,empty,2,nullptr,0)==2 && empty[1]==1);
+    assert(gallery_match(nullptr,0,empty,2,nullptr,0,0)==2 && empty[1]==1);
     uint16_t repeated[4000], query[140];
     for (int i=0;i<4000;++i) repeated[i]='a';
     for (int i=0;i<140;++i) query[i]='a';
     query[139]=repeated[3999]='b';
     int long_rows[]={1000,2000,3000,4000};
-    assert(gallery_match(repeated,4000,long_rows,2,query,140)==1 && long_rows[0]==1);
+    assert(gallery_match(repeated,4000,long_rows,2,query,140,0)==1 && long_rows[0]==1);
 }
 
 static void decode(void) {
@@ -118,6 +124,25 @@ static void navigation(void) {
             if (start>n-size) start=n-size;
             if (start<0) start=0;
             assert(out[STRIP_COUNT]==size && out[STRIP_START]==start);
+            struct gallery_view view;
+            assert(gallery_view(n,width,-1,i,false,&view));
+            assert(view.plan[STRIP_DIRTY]==(1<<size)-1);
+            assert(view.plan[STRIP_SELECTED]==i-start);
+            char title[32];
+            snprintf(title,sizeof title,"%d of %d",i+1,n);
+            assert(!strcmp(view.title,title));
+            for (int k=0;k<size;++k) {
+                assert(view.plan[STRIP_POSITIONS+k]==start+k);
+                assert(view.alpha[k]==(start+k==i?1.f:.74f));
+                assert(view.scale[k]==(start+k==i?1.f:.83f));
+            }
+            if (i>0) {
+                int old[STRIP_FIELDS];
+                assert(gallery_strip(n,width,-1,i-1,old));
+                assert(gallery_view(n,width,i-1,i,false,&view));
+                int expected=old[STRIP_START]==start ? 3<<(i-1-start) : (1<<size)-1;
+                assert(view.plan[STRIP_DIRTY]==expected);
+            }
             assert(out[STRIP_PREVIOUS]==(i>0) && out[STRIP_NEXT]==(i+1<n));
         }
     }

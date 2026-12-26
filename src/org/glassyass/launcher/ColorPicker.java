@@ -14,12 +14,16 @@ final class ColorPicker {
     private final Home h;
     private final float[] hsv=new float[3], saturation=new float[3], brightness=new float[3];
     private final int[] progress=new int[3];
-    private static native void planColor(float[] hsv,int channel,int value,int[] bars,
+    private static final int SAT_RAMP=8, VALUE_RAMP=16;
+    private static final String[] NAMES={"Hue","Saturation","Brightness"};
+    private final GradientDrawable[] tracks=new GradientDrawable[3];
+    private final int[] satColors={Color.WHITE,Color.WHITE}, valueColors={Color.BLACK,Color.WHITE};
+    private final GradientDrawable sample;
+    private static native int planColor(float[] hsv,int channel,int value,int[] bars,
         float[] saturation,float[] brightness);
     private static native int parseHex(String text);
     private static native void descriptions(int[] colors,String[] out);
     private final EditText hex;
-    private final View swatch;
     private final SeekBar[] bars=new SeekBar[3];
     private final TextView[] values=new TextView[3];
     private final AlertDialog dialog;
@@ -33,7 +37,9 @@ final class ColorPicker {
         box.setPadding(dp(18),dp(10),dp(18),dp(8));
         LinearLayout top=new LinearLayout(h);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        swatch=new View(h);
+        View swatch=new View(h);
+        sample=h.rounded(initial,12);
+        swatch.setBackground(sample);
         top.addView(swatch,dp(66),dp(46));
         hex=h.field("#RRGGBB");
         hex.setTypeface(Typeface.MONOSPACE);
@@ -46,13 +52,12 @@ final class ColorPicker {
         field.leftMargin=dp(12);
         top.addView(hex,field);
         box.addView(top);
-        String[] names={"Hue","Saturation","Brightness"};
         for (int i=0;i<3;i++) {
-            TextView label=values[i]=h.title(names[i],14);
+            TextView label=values[i]=h.title(NAMES[i],14);
             label.setTextColor(0xffe3e8fb);
             box.addView(label,-1,dp(28));
             SeekBar bar=bars[i]=new SeekBar(h);
-            bar.setContentDescription(names[i]);
+            bar.setContentDescription(NAMES[i]);
             bar.setMax(i==0?360:100);
             bar.setSplitTrack(false);
             bar.setThumb(h.rounded(Color.WHITE,9));
@@ -65,12 +70,15 @@ final class ColorPicker {
                 public void onStopTrackingTouch(SeekBar b) {}
                 public void onProgressChanged(SeekBar b,int value,boolean user) {
                     if (!user || updating) return;
-                    planColor(hsv,k,value,progress,saturation,brightness);
-                    setColor(Color.HSVToColor(hsv),true);
+                    int changes=planColor(hsv,k,value,progress,saturation,brightness);
+                    setColor(Color.HSVToColor(hsv),true,changes);
                 }
             });
             box.addView(bar,-1,dp(36));
         }
+        ramp(0,new int[]{Color.RED,Color.YELLOW,Color.GREEN,Color.CYAN,Color.BLUE,Color.MAGENTA,Color.RED});
+        ramp(1,satColors);
+        ramp(2,valueColors);
         int[] swatches={0xfff9f9ff,0xffc0ccd9,0xff444858,0xff212330,0xff0e1016,0xff000000,
             0xffff555f,0xffff9661,0xffffda65,0xffa5ed74,0xff53dfa1,0xff48e5d7,
             0xff5dd8ff,0xff608fff,0xff8474ff,0xffc19aff,0xffff92dc,0xffad6a54};
@@ -119,26 +127,30 @@ final class ColorPicker {
     }
     private void render(int c,boolean write) {
         Color.colorToHSV(c,hsv);
-        planColor(hsv,-1,0,progress,saturation,brightness);
-        setColor(c,write);
+        setColor(c,write,planColor(hsv,-1,0,progress,saturation,brightness));
     }
-    private void setColor(int c,boolean write) {
+    private void setColor(int c,boolean write,int changes) {
         updating=true;
         color=c;
         if(write) hex.setText(code(c));
         if(dialog.isShowing()) dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
-        swatch.setBackground(h.rounded(c,12));
-        for(int i=0;i<3;i++) bars[i].setProgress(progress[i]);
-        values[0].setText("Hue   "+bars[0].getProgress()+"°");
-        values[1].setText("Saturation   "+bars[1].getProgress()+"%");
-        values[2].setText("Brightness   "+bars[2].getProgress()+"%");
-        ramp(0,Color.RED,Color.YELLOW,Color.GREEN,Color.CYAN,Color.BLUE,Color.MAGENTA,Color.RED);
-        ramp(1,Color.WHITE,Color.HSVToColor(saturation));
-        ramp(2,Color.BLACK,Color.HSVToColor(brightness));
+        sample.setColor(c);
+        for(int i=0;i<3;i++) if ((changes & (1<<i))!=0) {
+            bars[i].setProgress(progress[i]);
+            values[i].setText(NAMES[i]+"   "+bars[i].getProgress()+(i==0?"°":"%"));
+        }
+        if ((changes & SAT_RAMP)!=0) {
+            satColors[1]=Color.HSVToColor(saturation);
+            tracks[1].setColors(satColors);
+        }
+        if ((changes & VALUE_RAMP)!=0) {
+            valueColors[1]=Color.HSVToColor(brightness);
+            tracks[2].setColors(valueColors);
+        }
         updating=false;
     }
-    private void ramp(int i,int... colors) {
-        GradientDrawable track=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,colors);
+    private void ramp(int i,int[] colors) {
+        GradientDrawable track=tracks[i]=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,colors);
         track.setCornerRadius(dp(8));
         track.setSize(dp(140),dp(14));
         bars[i].setProgressDrawable(track);

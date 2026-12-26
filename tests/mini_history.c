@@ -35,10 +35,17 @@ int main(void) {
     assert(mini_frame(mini_entry(&restored,0),frame));
     assert(!strcmp(frame,"C83 + 0.333333 =\n83.333333"));
     assert(!mini_entry(&h,50));
+    uint16_t visible[HISTORY_FRAME];
+    strcpy(s.expression,"-1.2E-7 * -3 / 2 =");
+    strcpy(s.display,"-1.8E-7");
+    assert(mini_display(&s,visible)==(int)strlen(s.expression));
+    const uint16_t expected[]=u"−1.2E−7 × −3 ÷ 2 =\n−1.8E−7";
+    assert(!memcmp(visible,expected,sizeof expected));
+    assert(mini_frame(&s,frame) && !strcmp(frame,"C-1.2E-7 * -3 / 2 =\n-1.8E-7"));
     s.total=NAN;
     assert(!mini_record(&h,&s));
     memset(s.display,'1',sizeof s.display);
-    assert(!mini_frame(&s,frame));
+    assert(!mini_frame(&s,frame) && mini_display(&s,visible)<0);
     h.first=HISTORY_LIMIT;
     assert(!mini_entry(&h,0));
     puts("Calculator: history wrap, recall precision, clear and frame validation passed");

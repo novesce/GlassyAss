@@ -12,8 +12,19 @@ final class LookPreview extends View {
     private final Home h;
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     private final RectF r=new RectF();
-    private final Bitmap[] icons=new Bitmap[4];
-    private final String[] labels=new String[4];
+    private final Bitmap[] icons;
+    private final String[] labels;
+    // native/preview.h. Only the main preview has a foreground scene.
+    private static final int CIRCLE=0, MARKS=1, LINE=2, TEXT_RUN=3, BOX=4, BITMAP=5, CAPTION=6;
+    private static final String[] TEXTS={"12","10:10","MON   TUE   WED","16","17","18","Clock",
+        "Calendar","Settings","Appearance","Edit","Search"};
+    private final int[] attrs;
+    private final float[] coords;
+    private int count, width, height, skyWidth, skyHeight;
+    private boolean dirty, night, lite;
+    private float density;
+    private static native int planScene(int[] attrs,float[] coords,int[] draft,int[] defaults,
+        int area,int key,int width,int height,int skyWidth,int skyHeight,float density,boolean night,boolean lite);
     private Look look;
     private int area, key;
     private Coating finish;
@@ -24,6 +35,10 @@ final class LookPreview extends View {
         this.h=h; this.chip=chip;
         setBackground(h.rounded(0xff253656,chip?12:20));
         setClipToOutline(true);
+        icons=chip?null:new Bitmap[4];
+        labels=chip?null:new String[4];
+        attrs=chip?null:new int[3+8*3];
+        coords=chip?null:new float[8+8*5];
         if (chip) return;
         int n=0;
         for (Home.Item it:h.items) {
@@ -36,6 +51,7 @@ final class LookPreview extends View {
     }
     void update(Look look,int area,int key) {
         this.look=look; this.area=area; this.key=key;
+        dirty=true;
         finish=new Coating(h,look,area);
         filter=chip ? null : Coating.filter(look);
         invalidate();
@@ -46,19 +62,44 @@ final class LookPreview extends View {
         p.setTextAlign(Paint.Align.CENTER);
         c.drawText(text,x,y-(p.ascent()+p.descent())/2,p);
     }
+    // Size, font, wash and frame sliders leave the compiled coating and icon
+    // filter intact. A compare gesture can still switch to a different draft.
+    void updateSlider(Look draft,int target,int focus,boolean material) {
+        if (draft!=look || target!=area) {
+            update(draft,target,focus);
+            return;
+        }
+        if (material) finish=new Coating(h,draft,target);
+        key=focus;
+        dirty=true;
+        invalidate();
+    }
     @Override protected void onDraw(Canvas c) {
         if (look==null) return;
-        float w=getWidth(), b=getHeight(), d=h.density;
+        int w=getWidth(), b=getHeight();
         Bitmap sky=h.surface.previewSky();
-        if (sky!=null && !sky.isRecycled()) {
-            float height=Math.max(b,w*sky.getHeight()/sky.getWidth());
-            r.set(0,b-height,w,b);
+        if (sky!=null && sky.isRecycled()) sky=null;
+        int sw=sky==null?0:sky.getWidth(), sh=sky==null?0:sky.getHeight();
+        float d=h.density;
+        if (!chip && (dirty || width!=w || height!=b || skyWidth!=sw || skyHeight!=sh
+                || density!=d || night!=h.night || lite!=h.lite())) {
+            width=w; height=b; skyWidth=sw; skyHeight=sh; density=d;
+            night=h.night; lite=h.lite();
+            count=planScene(attrs,coords,look.v,Look.colors,area,key,w,b,sw,sh,d,night,lite);
+            dirty=false;
+        }
+        // Swatches only paint their backing. They need no foreground buffers
+        // and never cross JNI during a gallery redraw.
+        if (sky!=null) {
+            float top=chip?b-Math.max(b,(float)w*sh/sw):coords[0];
+            r.set(0,top,w,b);
             p.setColor(Color.WHITE);
             c.drawBitmap(sky,null,r,p);
         }
-        c.drawColor(look.wash());
-        float m=(chip ? 4 : 9)*d, rad=chip ? b*.2f : Math.min(24*d,b*.24f);
-        r.set(m,m,w-m,b-m);
+        c.drawColor(chip?look.wash():attrs[0]);
+        float m=chip?4*d:coords[1], rad=chip?b*.2f:coords[6];
+        if (chip) r.set(m,m,w-m,b-m);
+        else r.set(m,m,coords[2],coords[3]);
         if (!finish.replaces()) {
             p.setColor(0x61485770);
             c.drawRoundRect(r,rad,rad,p);
@@ -68,80 +109,56 @@ final class LookPreview extends View {
             c.drawRoundRect(r,rad,rad,p);
             p.setStyle(Paint.Style.FILL);
         }
-        finish.draw(c,m,m,w-2*m,b-2*m,rad);
+        finish.draw(c,m,m,chip?w-2*m:coords[4],chip?b-2*m:coords[5],rad);
         if (chip) return;
         p.setTypeface(h.art.bold);
-        if (area==LEFT || area==RIGHT) {
-            float s=b*.33f;
-            if (area==LEFT && look.v[DIAL]!=2) {
-                float x=w*.27f,y=b*.5f;
-                p.setColor(look.color(FACE)); c.drawCircle(x,y,s,p);
-                p.setColor(look.color(MARK));
+        for (int i=0,j=3,k=8;i<count;i++,j+=3,k+=5) {
+            int color=attrs[j+1], index=attrs[j+2];
+            float x=coords[k], y=coords[k+1], a=coords[k+2], z=coords[k+3], last=coords[k+4];
+            switch (attrs[j]) {
+            case CIRCLE:
+                p.setColor(color);
+                c.drawCircle(x,y,a,p);
+                break;
+            case MARKS:
+                p.setColor(color);
                 c.save();
-                for(int i=0;i<12;i++) {
-                    c.drawCircle(x,y-s*.84f,s*.035f,p);
-                    c.rotate(30,x,y);
+                for (int mark=0;mark<index;mark++) {
+                    c.drawCircle(x,a,z,p);
+                    c.rotate(last,x,y);
                 }
                 c.restore();
-                if (look.v[DIAL]==0)
-                    type(c,"12",x,y-s*.59f,s*.27f,look.color(MARK));
-                p.setColor(look.color(CLOCK)); p.setStrokeWidth(s*.09f);
-                c.drawLine(x,y,x-s*.38f,y-s*.35f,p); c.drawLine(x,y,x+s*.53f,y-s*.45f,p);
-                if (look.v[SECONDS]!=0 && !h.lite()) {
-                    p.setColor(look.color(HAND)); p.setStrokeWidth(d);
-                    c.drawLine(x,y,x+s*.16f,y+s*.86f,p);
-                }
-            } else if (area==LEFT)
-                type(c,"10:10",w*.26f,b*.5f,s*.76f,look.color(CLOCK,Color.WHITE));
-            else {
-                type(c,"MON   TUE   WED",w*.27f,b*.34f,s*.34f,look.color(MONTH));
-                p.setColor(look.color(MONTH)); c.drawCircle(w*.27f,b*.63f,s*.33f,p);
-                type(c,"16",w*.17f,b*.63f,s*.4f,look.color(DAY));
-                type(c,"17",w*.27f,b*.63f,s*.4f,look.color(TODAY));
-                type(c,"18",w*.37f,b*.63f,s*.4f,look.color(WEEKEND));
-            }
-            type(c,area==LEFT?"Clock":"Calendar",w*.71f,b*.5f,16*d,look.color(WIDGET_INK,look.color(INK)));
-            return;
-        }
-        if (key>=ACCENT && key<=METER || key>=PANEL && key<=SUB) {
-            p.setColor(look.settingsBg(PANEL,h.night?Color.BLACK:0xfff2f1f6)); c.drawRoundRect(r,rad,rad,p);
-            p.setColor(look.settingsBg(CARD,h.night?0xff1c1c1e:Color.WHITE)); r.inset(m,m); c.drawRoundRect(r,rad*.6f,rad*.6f,p);
-            type(c,"Settings",w*.32f,b*.4f,16*d,look.settingsInk(h.night?Color.WHITE:Color.BLACK));
-            type(c,"Appearance",w*.32f,b*.64f,12*d,look.color(SUB,0xff8b8b8b));
-            p.setColor(look.color(key==RADIO||key==METER ? key : SWITCH));
-            c.drawRoundRect(w*.64f,b*.31f,w*.8f,b*.55f,b*.12f,b*.12f,p);
-            p.setColor(Color.WHITE); c.drawCircle(w*.8f-b*.12f,b*.43f,b*.10f,p);
-            type(c,"Edit",w*.72f,b*.68f,13*d,look.color(ACCENT));
-            return;
-        }
-        if (area==SEARCH || key==DOT || key==RESULT) {
-            type(c,"Search",w*.5f,b*.4f,18*d,look.color(key==RESULT ? RESULT : PEBBLE));
-            p.setColor(look.color(DOT));
-            for(int i=-1;i<2;i++) c.drawCircle(w*.5f+i*14*d,b*.67f,(i==0?4:3)*d,p);
-            return;
-        }
-        float cell=(w-2*m)/4, side=Math.min(cell*.66f,b*.44f)*look.v[SIZE]/100f;
-        boolean names=look.v[LABELS]!=0;
-        float y=b*(names?.405f:.5f);
-        for(int i=0;i<4;i++) {
-            float x=m+cell*(i+.5f);
-            p.setColor(Color.WHITE);
-            r.set(x-side/2,y-side/2,x+side/2,y+side/2);
-            p.setColorFilter(filter);
-            if (icons[i]!=null && !icons[i].isRecycled()) c.drawBitmap(icons[i],null,r,p);
-            else { p.setColor(0x45ffffff); c.drawRoundRect(r,side*.25f,side*.25f,p); }
-            p.setColorFilter(null);
-            if (names) {
-                p.setTypeface(look.v[WEIGHT]==2?h.art.bold:h.art.font);
-                int shadow=look.v[SHADOW];
-                if (shadow>0) p.setShadowLayer(shadow*d,0,d,look.color(SHADE));
+                break;
+            case LINE:
+                p.setColor(color);
+                p.setStrokeWidth(last);
+                c.drawLine(x,y,a,z,p);
+                break;
+            case TEXT_RUN:
+                type(c,TEXTS[index],x,y,a,color);
+                break;
+            case BOX:
+                p.setColor(color);
+                c.drawRoundRect(x,y,a,z,last,last,p);
+                break;
+            case BITMAP:
+                p.setColor(Color.WHITE);
+                r.set(x,y,a,z);
+                p.setColorFilter(filter);
+                Bitmap icon=icons[index];
+                if (icon!=null && !icon.isRecycled()) c.drawBitmap(icon,null,r,p);
+                else { p.setColor(color); c.drawRoundRect(r,last,last,p); }
+                p.setColorFilter(null);
+                break;
+            case CAPTION:
+                p.setTypeface(attrs[2]!=0?h.art.bold:h.art.font);
+                if (coords[7]>0) p.setShadowLayer(coords[7],0,d,attrs[1]);
                 c.save();
-                c.clipRect(x-cell*.47f,0,x+cell*.47f,b);
-                type(c,labels[i]==null?"App":labels[i],x,b*.77f,
-                    Math.min(12*d,cell*.17f)*look.v[FONT]/100,
-                    look.color(area==SHELF?LIBRARY:area==FOLDERS?FOLDER:INK));
+                c.clipRect(z,0,last,b);
+                type(c,labels[index]==null?"App":labels[index],x,y,a,color);
                 c.restore();
                 p.clearShadowLayer();
+                break;
             }
         }
     }

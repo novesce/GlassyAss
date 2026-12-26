@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_edit.h"
 #include "gnu23.h"
+#include "launcher_math.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -158,4 +159,131 @@ int control_packages(struct control_catalog c, const uint16_t *self, int length)
     }
     free(seen);
     return count;
+}
+
+
+enum preview_symbol {
+    AIRPLANE, WIFI, DATA, BLUETOOTH, HOTSPOT, SYNC, MUSIC, PREVIOUS, PLAY, NEXT,
+    ROTATION, SILENT, BRIGHTNESS, VOLUME
+};
+enum preview_label {
+    UNKNOWN, SECONDS, TIMEOUT, SONG, ARTIST, ELAPSED, REMAINING, NETWORK_LABELS
+};
+static constexpr uint32_t glass = 0x33efefef;
+
+static void box(struct control_preview *p, float x, float y, float w, float h, float r, uint32_t color) {
+    p->items[p->count++] = (struct control_preview_item){PREVIEW_BOX, color, x, y, x+w, y+h, r, 0};
+}
+static void symbol(struct control_preview *p, enum preview_symbol id, float cx, float cy, float size) {
+    // Round origin and diameter separately. Rounding the far corner instead
+    // shifts the centers of odd-sized artwork by half a pixel.
+    int x = ga_round(cx-size/2), y = ga_round(cy-size/2), d = ga_round(size);
+    p->items[p->count++] = (struct control_preview_item){PREVIEW_ICON, id, x, y, x+d, y+d, 0, 0};
+}
+static void caption(struct control_preview *p, int id, float x, float y, float size, bool bold) {
+    p->items[p->count++] = (struct control_preview_item){
+        bold ? PREVIEW_TITLE : PREVIEW_TEXT, id, x, y, 0, 0, size, 0};
+}
+static void bubble(struct control_preview *p, int id, float x, float y, float d, uint32_t color) {
+    box(p, x-d/2, y-d/2, d, d, d/2, color);
+    symbol(p, id, x, y, d*.52f);
+}
+static void meter(struct control_preview *p, float x, float y, float w, float h, float fraction, int id) {
+    p->items[p->count++] = (struct control_preview_item){
+        PREVIEW_METER, 0x55000000, x, y, x+w, y+h, w/2, y+h*(1-fraction)};
+    symbol(p, id, x+w/2, y+h-w*.52f, w*.45f);
+}
+static void transport(struct control_preview *p, float x, float y, float w) {
+    symbol(p, PREVIOUS, x+w*.22f, y, w*.13f);
+    symbol(p, PLAY, x+w*.5f, y, w*.15f);
+    symbol(p, NEXT, x+w*.78f, y, w*.13f);
+}
+
+static void preview_controls(struct control_preview *p, const struct control_edit_grid *g) {
+    float x=g->left, y=g->top, s=g->small, b=g->large, gap=g->gap, step=s+gap;
+    box(p,x,y,b,b,b*.23f,glass);
+    bubble(p,AIRPLANE,x+b*.28f,y+b*.28f,b*.37f,0xd9ca4d02);
+    bubble(p,DATA,x+b*.72f,y+b*.28f,b*.37f,0xd9237d12);
+    bubble(p,WIFI,x+b*.28f,y+b*.72f,b*.37f,0xd90020d3);
+    bubble(p,BLUETOOTH,x+b*.72f,y+b*.72f,b*.37f,glass);
+    float music=x+b+gap;
+    box(p,music,y,b,b,b*.23f,glass);
+    box(p,music+b*.11f,y+b*.1f,b*.32f,b*.32f,b*.07f,glass);
+    symbol(p,MUSIC,music+b*.27f,y+b*.26f,b*.18f);
+    caption(p,UNKNOWN,music+b*.11f,y+b*.59f,b*.095f,true);
+    transport(p,music,y+b*.79f,b);
+    y+=b+gap;
+    bubble(p,ROTATION,x+s/2,y+s/2,s,glass);
+    bubble(p,SILENT,x+step+s/2,y+s/2,s,glass);
+    meter(p,x+2*step,y,s,b,.2f,BRIGHTNESS);
+    meter(p,x+3*step,y,s,b,.4f,VOLUME);
+    y+=b-s;
+    box(p,x,y,b,s,s/2,glass);
+    caption(p,SECONDS,x+s*.39f,y+s*.45f,s*.23f,true);
+    caption(p,TIMEOUT,x+s*.39f,y+s*.72f,s*.18f,false);
+}
+
+static void preview_music(struct control_preview *p) {
+    box(p,0,0,300,506,30,glass);
+    box(p,16,16,268,268,26,0xff4a3879);
+    box(p,37,52,184,184,92,0xffed907e);
+    box(p,90,103,169,156,78,0xff2c6593);
+    symbol(p,MUSIC,156,154,85);
+    caption(p,SONG,18,322,16,true);
+    caption(p,ARTIST,18,343,13,false);
+    box(p,18,359,264,6,3,glass);
+    box(p,18,359,81,6,3,0xffffffff);
+    caption(p,ELAPSED,18,383,11,false);
+    caption(p,REMAINING,253,383,11,false);
+    transport(p,12,422,276);
+    symbol(p,VOLUME,25,475,16);
+    box(p,45,472,218,6,3,glass);
+    box(p,45,472,63,6,3,0xffffffff);
+    symbol(p,VOLUME,278,475,20);
+}
+
+void control_preview(struct control_preview *p, const struct control_edit_grid *g,
+                     int page, int width, int height, float density) {
+    static_assert(PREVIEW_CAPACITY >= 30); // 27 controls, 18 music or 6 x 5 network
+    *p = (struct control_preview){.scale=1};
+    if (!page) {
+        if (g) preview_controls(p,g);
+        return;
+    }
+    if (page != 1 && page != 2) return;
+    float ratio = page == 1 ? 1.69f : 1.41f;
+    float top = ga_dp(64,density), available = height-top-ga_dp(12,density);
+    float w = fminf(width-ga_dp(80,density),available/ratio);
+    if (w <= 0) return;
+    p->x = (width-w)/2;
+    p->y = top+(available-w*ratio)/2;
+    p->scale = w/300;
+    if (page == 1) {
+        preview_music(p);
+        return;
+    }
+    static constexpr uint32_t colors[] = {
+        0x44ffffff,0xff102dd0,0xff287925,0xff102dd0,0xff287925,0xff102dd0};
+    for (int i=0; i<6; ++i) {
+        float y=i*72;
+        box(p,0,y,300,62,31,glass);
+        bubble(p,i,31,y+31,38,colors[i]);
+        caption(p,NETWORK_LABELS+2*i,55,y+26,13,true);
+        caption(p,NETWORK_LABELS+2*i+1,55,y+44,13,false);
+    }
+}
+
+int control_navigate(int page, int request, float down, float y, float density, bool reduced) {
+    if (page < 0 || page > 2) return CONTROL_KEEP;
+    if (request == CONTROL_PROBE) {
+        // Inclusive interception at 20dp, exclusive page change at 44dp.
+        if (fabsf(y-down) < ga_dp(20,density)) return CONTROL_KEEP;
+        if (page) return CONTROL_CAPTURE;
+        return down > y ? CONTROL_SCROLL_DOWN : CONTROL_SCROLL_UP;
+    }
+    int target = request == CONTROL_RELEASE
+        ? control_edit_page(page,down,y,ga_dp(44,density)) : request;
+    if (target < 0 || target > 2) return CONTROL_KEEP;
+    if (target == page || reduced) return target;
+    return target | (target > page ? CONTROL_FORWARD : CONTROL_BACK);
 }

@@ -16,6 +16,10 @@ if [[ ${1:-} == --glass ]]; then
     entry=LensRound
     source=tools/gfx/LensRound.java
     shift
+elif [[ ${1:-} == --shelf ]]; then
+    entry=ShelfRound
+    source=tools/gfx/ShelfRound.java
+    shift
 fi
 apk=${1:-build/GlassyAss.apk}
 abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')

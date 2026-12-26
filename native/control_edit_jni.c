@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_edit.h"
+#include "gnu23.h"
 #include <jni.h>
 #include <string.h>
 #define API(f) Java_org_glassyass_launcher_ControlEditor_##f
@@ -46,6 +47,11 @@ JNIEXPORT jint JNICALL API(swipePage)(JNIEnv *, jclass, jint page, jfloat down, 
     return control_edit_page(page, down, up, threshold);
 }
 
+JNIEXPORT jint JNICALL API(navigate)(JNIEnv *, jclass, jint page, jint request,
+        jfloat down, jfloat y, jfloat density, jboolean reduced) {
+    return control_navigate(page, request, down, y, density, reduced);
+}
+
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlCatalog_scan(
         JNIEnv *env, jclass, jobject buffer, jint count, jstring needle, jintArray order, jint used) {
     if (!buffer || !needle || count < 0 || used < 0 || used > CONTROL_SLOTS) return -1;
@@ -71,4 +77,25 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlCatalog_scan(
                   : control_packages(catalog, query, length);
     (*env)->ReleaseStringChars(env, needle, query);
     return n;
+}
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlEditorPreview_plan(
+        JNIEnv *env, jclass, jintArray out, jintArray grid, jint page, jint width, jint height, jfloat density) {
+    struct control_preview p;
+    jint words[4 + 8*PREVIEW_CAPACITY];
+    static_assert(sizeof words == sizeof p && sizeof(struct control_preview_item) == 8*sizeof(jint));
+    if (!out || (*env)->GetArrayLength(env,out) < (jsize)gnu_countof(words)) return;
+    struct control_edit_grid g = {};
+    if (!page) {
+        if (!grid || (*env)->GetArrayLength(env,grid) < 5) return;
+        jint fields[5];
+        (*env)->GetIntArrayRegion(env,grid,0,5,fields);
+        if ((*env)->ExceptionCheck(env)) return;
+        g = (struct control_edit_grid){.left=fields[0], .top=fields[1], .small=fields[2],
+                                       .large=fields[3], .gap=fields[4]};
+    }
+    control_preview(&p,&g,page,width,height,density);
+    int n = 4+8*p.count;
+    memcpy(words,&p,n*sizeof(jint));
+    (*env)->SetIntArrayRegion(env,out,0,n,words);
 }

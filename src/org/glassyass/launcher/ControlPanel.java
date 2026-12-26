@@ -7,6 +7,7 @@ import android.content.res.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.media.AudioManager;
+import android.media.session.PlaybackState;
 import android.os.*;
 import android.provider.Settings;
 import android.telephony.TelephonyManager;
@@ -29,6 +30,9 @@ final class ControlPanel {
     private static native int layout(ByteBuffer bounds, int width, int height, boolean tablet);
     private static native int sample(ByteBuffer state, int active, int battery, int timeoutMs,
         int volume, int maximum, boolean playing, long position, long duration);
+    private static native int samplePlayback(ByteBuffer state, int active, int battery, int timeoutMs,
+        int volume, int maximum, boolean playing, long position, long duration,
+        long updated, long now, float speed);
     private static native int timeout(int seconds);
     private static native int level(int start, float dy, int height);
     private static native int meterStep(ByteBuffer state, int action, float y, int progress,
@@ -261,9 +265,13 @@ final class ControlPanel {
         if (pager != null && root.isAttachedToWindow()) updateMusic(-1,0,0,0,false);
     }
     private void updateMusic(int flags,int delay,int volume,int maximum,boolean initial) {
-        playing = music.hasState() ? music.playing() : audio != null && audio.isMusicActive();
-        changed = sample(snapshot,flags,battery,delay,volume,maximum,playing,
-            music.position(),music.duration);
+        PlaybackState state = music.state();
+        playing = state != null ? music.playing() : audio != null && audio.isMusicActive();
+        long position = state == null ? -1 : state.getPosition();
+        long updated = position >= 0 && state.getState() == PlaybackState.STATE_PLAYING
+            ? state.getLastPositionUpdateTime() : 0;
+        changed = samplePlayback(snapshot,flags,battery,delay,volume,maximum,playing,position,music.duration,
+            updated,updated > 0 ? SystemClock.elapsedRealtime() : 0,updated > 0 ? state.getPlaybackSpeed() : 0);
         if (initial) changed = -1;
         for (int i=0;i<musicRefresh.size();i++) musicRefresh.get(i).run();
         if (timeline != null) {

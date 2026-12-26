@@ -31,7 +31,14 @@ void custom_code(char *dst, uint32_t color) {
 // that moved. Reconstructing from the three bar positions loses hue at gray,
 // saturation at black, and precision on every subsequent drag.
 struct custom_picker custom_picker(const float *hsv, int channel, int progress) {
-    struct custom_picker p = {};
+    // Hue affects both ramps. Saturation affects only the value ramp.
+    // Moving brightness needs neither gradient to be rebuilt.
+    static constexpr int changes[] = {
+        CUSTOM_HUE | CUSTOM_SAT_RAMP | CUSTOM_VALUE_RAMP,
+        CUSTOM_SATURATION | CUSTOM_VALUE_RAMP, CUSTOM_BRIGHTNESS
+    };
+    struct custom_picker p = {.changed = (unsigned)channel < 3 ? changes[channel] :
+        changes[0] | changes[1] | changes[2]};
     for (int i = 0; i < 3; ++i) {
         int scale = i == 0 ? 1 : 100, max = i == 0 ? 360 : 100;
         float value = channel == i ? gnu_clamp(progress, 0, max) / (float)scale : hsv[i];
@@ -87,4 +94,72 @@ struct custom_panel custom_panel(const int32_t *draft, unsigned area, int flags,
         p.sliders[i] = (struct custom_slider){r.op, r.key, min, r.max - min, values[r.key]};
     }
     return p;
+}
+
+static void add_ink(struct custom_swatch *out, int *count, const int32_t *v,
+                    const int32_t *defaults, int key) {
+    int32_t value = v[key] ? v[key] : defaults[key - LK_INK];
+    out[(*count)++] = (struct custom_swatch){value, key, LK_GLOBAL, LK_GLOBAL, !v[key]};
+}
+
+static void add_surface(struct custom_swatch *out, int *count, const int32_t *s, int field) {
+    bool automatic = (field == LK_LIGHT || field == LK_PIGMENT) && !s[field];
+    out[(*count)++] = (struct custom_swatch){automatic ? -1 : s[field], field, LK_SET,
+                                           LK_DEFAULT_FIELD, automatic};
+}
+
+int custom_swatches(struct custom_swatch *out, const int32_t *v, const int32_t *defaults,
+                    int page, unsigned area, int flags, int slot, bool active) {
+    if (area >= LK_AREAS) return 0;
+    int n = 0;
+    switch (page) {
+    case LK_COLORS: {
+        static constexpr uint8_t fields[] = {
+            LK_SKY, LK_INK, LK_SHADE, LK_PEBBLE, LK_DOT, LK_FOLDER, LK_LIBRARY, LK_RESULT,
+            LK_RADIO, LK_METER, LK_ACCENT, LK_SWITCH, LK_PANEL, LK_CARD, LK_TEXT, LK_SUB
+        };
+        static_assert(1 + gnu_countof(fields) == CUSTOM_SWATCHES);
+        int32_t accent = v[LK_ACCENT] ? v[LK_ACCENT] : defaults[LK_ACCENT - LK_INK];
+        out[n++] = (struct custom_swatch){accent, 0, LK_MATCH, LK_MATCH, false};
+        for (unsigned i = 0; i < gnu_countof(fields); ++i)
+            add_ink(out, &n, v, defaults, fields[i]);
+        break;
+    }
+    case LK_MATERIALS: {
+        const int32_t *s = look_surface(v, area);
+        if (!(flags & LK_EDGES)) break;
+        if (flags & LK_PALETTE) {
+            add_surface(out, &n, s, LK_TINT);
+            if (flags & LK_SECOND) add_surface(out, &n, s, LK_END);
+            if (flags & LK_HAS_TEXTURE) add_surface(out, &n, s, LK_PIGMENT);
+            add_surface(out, &n, s, LK_LIGHT);
+        }
+        add_surface(out, &n, s, LK_EDGE);
+        break;
+    }
+    case LK_WIDGETS:
+        if (!active && !slot) {
+            if (flags & LK_CLOCK_FACE) {
+                add_ink(out, &n, v, defaults, LK_FACE);
+                add_ink(out, &n, v, defaults, LK_MARK);
+            }
+            add_ink(out, &n, v, defaults, LK_CLOCK);
+            if (flags & LK_SECOND_HAND) add_ink(out, &n, v, defaults, LK_HAND);
+        } else if (!active) {
+            add_ink(out, &n, v, defaults, LK_MONTH);
+            add_ink(out, &n, v, defaults, LK_TODAY);
+            add_ink(out, &n, v, defaults, LK_DAY);
+            add_ink(out, &n, v, defaults, LK_WEEKEND);
+        }
+        if (flags & LK_WIDGET_NAMES) add_ink(out, &n, v, defaults, LK_WIDGET_INK);
+        break;
+    case LK_ICONS:
+        if (flags & LK_ICON_TINT) add_ink(out, &n, v, defaults, LK_ICON);
+        if (flags & LK_ICON_NAMES) {
+            add_ink(out, &n, v, defaults, LK_INK);
+            if (flags & LK_SHADOW_COLOR) add_ink(out, &n, v, defaults, LK_SHADE);
+        }
+        break;
+    }
+    return n;
 }

@@ -9,6 +9,8 @@
 
 // Check the offsets used by the Java FloatBuffer consumers, not just the stride.
 #define WORD(field, n) static_assert(offsetof(struct dial_row, field) == (n) * sizeof(float), #field)
+WORD(op, 0);
+WORD(page.alpha, 9);
 WORD(pose, 2);
 WORD(cx, 5);
 WORD(caption_y, 8);
@@ -20,6 +22,8 @@ WORD(widget.pivot_x, 13);
 WORD(widget.corner, 19);
 WORD(widget.radius, 21);
 WORD(widget.minute_inset, 28);
+WORD(widget.left, 30);
+WORD(widget.top, 31);
 WORD(pane.crop, 10);
 WORD(pane.target, 14);
 WORD(pane.small, 20);
@@ -112,7 +116,7 @@ static void pages(void) {
     memcpy(original, scene, sizeof scene);
     assert(dial_frame(&v, scene, 9, p));
     assert(!memcmp(original, scene, sizeof scene));
-    assert(p[1].visible && p[1].moving);
+    assert(p[1].op && p[1].moving);
     float pose[3];
     edit_pose(OPEN_CLOCK ^ v.seed, true, v.elapsed, pose);
     assert(!memcmp(pose, p[1].pose, sizeof pose));
@@ -130,7 +134,7 @@ static void pages(void) {
     assert(p[1].widget.minute_inset == 8 && p[1].widget.second_inset == 13);
     assert(p[3].widget.pivot_x == -15 && p[3].widget.scale == 1 && p[3].widget.alpha == 1);
     assert(p[3].caption_x == 115 && p[3].caption_y == 287);
-    assert(!p[5].visible && p[6].app.x == 29.75f);
+    assert(!p[5].op && p[6].app.x == 29.75f);
     assert(p[7].app.x == 61 && p[7].app.size == 93 && p[7].caption_y == 1733.5f);
     assert(p[7].moving && !p[8].moving && p[8].app.size == 140);
     edit_pose(v.seed, false, v.elapsed, pose);
@@ -142,7 +146,7 @@ static void pages(void) {
     assert(!p[1].moving && !p[7].moving);
     assert(p[1].pose[0] == 0 && p[1].pose[1] == 0 && p[1].pose[2] == 0);
     assert(p[1].widget.rotation == -17 && p[1].widget.rotation_y == 0);
-    assert(p[5].visible && p[5].app.x == -1 && p[6].app.x == 331 && p[7].app.x == 61);
+    assert(p[5].op && p[5].app.x == -1 && p[6].app.x == 331 && p[7].app.x == 61);
     assert(p[6].caption_x == 381 && p[6].caption_y == 217);
     float tile = (100 - 150 * .20f) / 3;
     assert(p[6].app.tile == tile);
@@ -152,7 +156,7 @@ static void pages(void) {
         assert(p[6].app.rows[i] == 80 + 150 * .075f + shift);
     }
     // A truncated grid cannot be recorded. Keep its screen-space positions.
-    assert(dial_frame(&v, scene, 6, p) && !p[5].visible);
+    assert(dial_frame(&v, scene, 6, p) && !p[5].op);
 }
 
 static void simple_icons(void) {
@@ -194,7 +198,7 @@ static void overlays(void) {
     assert(!p[1].pane.small && p[1].pane.radius == 70 && p[1].pane.crop[0] == -1);
     assert(p[2].dot.alpha == 127 && p[2].dot.radius == 2.5f && p[2].cx == 125.5f);
     assert(p[3].drop.left == 100 && p[3].drop.bottom == 370 && p[3].drop.stroke == 7.5f);
-    assert(p[4].visible && p[5].visible);
+    assert(p[4].op && p[5].op);
     struct dial_row lite[6] = {};
     v.glass_width = v.glass_height = 0;
     assert(dial_frame(&v, scene, 6, lite));
@@ -208,7 +212,7 @@ static void overlays(void) {
     scene[5].x += .01f;
     assert(dial_frame(&v, scene, 6, p));
     assert(p[0].pane.crop[0] == 200 && p[1].pane.crop[0] == 5 && p[1].pane.radius == 100);
-    assert(!p[4].visible && !p[5].visible);
+    assert(!p[4].op && !p[5].op);
     assert(!dial_frame(nullptr, scene, 1, p) && !dial_frame(&v, nullptr, 1, p));
     assert(!dial_frame(&v, scene, -1, p) && !dial_frame(&v, scene, MAX_COMMANDS, p));
     assert(dial_frame(&v, scene, 0, p));
@@ -216,7 +220,71 @@ static void overlays(void) {
     assert(!dial_frame(&v, scene, 1, p));
 }
 
+// Android reads the opcode as a float. The hot loop previously chose
+// these operations inside Canvas. Exercise every independent layer switch
+// and reuse the same rows across frames to catch a stale command.
+static void canvas(void) {
+    struct dial_view v = view;
+    struct command scene[] = {
+        {PAGE_START, 0, 40, 20, .75f, -14, .5f, 3},
+        {ICON, 1, 101, 160, 100, 100, 1, 0},
+        {CLOCK, OPEN_CLOCK, 15, 11, 150.5f, 100, 1, 0},
+        {MONTH, OPEN_MONTH, 22, 31, 120, 151, 1, 0},
+        {.kind=PAGE_END}, {DOCK, -1, 10, 1650, 980, 200, 1, 0},
+        {SEARCH, -4, 400, 1924, 200, 70, .5f, 0},
+        {DROP, 1, 50, 20, 80, 80, 1, 1},
+        {ICON, 0, 28, 90, 96, 96, 1, 1}
+    };
+    struct dial_row out[9];
+    memset(out, 0xff, sizeof out);
+    for (int m = 0; m < 5; ++m)
+        for (unsigned bits = 0; bits < 512; ++bits)
+            for (unsigned lens = 0; lens < 3; ++lens) {
+                v.controls = bits | (m << MODE_SHIFT);
+                v.glass_width = lens ? 500 : 0;
+                v.launcher = lens == 2;
+                v.focus = 2;
+                assert(dial_frame(&v, scene, 9, out));
+                assert(out[0].op == (PAGE_START | DRAW_FLIP) && out[0].page.alpha == 128);
+                assert(out[4].op == PAGE_END && out[7].op == (DROP | DRAW_GROUP));
+                assert(out[8].op == (ICON | DRAW_DRAG));
+                assert(out[1].op == (ICON | DRAW_MOVE | DRAW_FOCUS | (bits & 16 ? DRAW_BADGE : 0)));
+                assert(out[2].widget.left == 40.25f && out[2].widget.top == 11);
+                assert(out[3].widget.left == 22 && out[3].widget.top == 46.5f);
+                for (int i=0; i<2; ++i) {
+                    const unsigned widget = out[2+i].op;
+                    assert(!!(widget & DRAW_TITLE) == !!(bits & (4u << i)));
+                    assert(!!(widget & DRAW_HOSTED) == !!(bits & (1u << i)));
+                    assert(!!(widget & DRAW_BADGE) == (!(bits & (1u << i)) && !!(bits & 16)));
+                    assert(!!(widget & DRAW_SECONDS) == (!i && !(bits & 1) && !!(bits & 256)));
+                    unsigned pane = i ? SEARCH | DRAW_SEARCH : DOCK;
+                    if (m == 4) pane |= DRAW_FAST;
+                    else if (m == 3) pane |= DRAW_AERO;
+                    else if (m == 2) pane |= DRAW_FROST;
+                    else if (!lens) pane |= DRAW_FLAT;
+                    else {
+                        pane |= DRAW_LENS;
+                        if (bits & 128) pane |= DRAW_CLIP;
+                        if (lens == 2) pane |= DRAW_LAUNCHER;
+                        else if (i && (bits & 32)) pane |= DRAW_FLAT;
+                        else if (bits & 64) pane |= DRAW_ACCENT;
+                    }
+                    assert(out[5+i].op == pane);
+                }
+            }
+    scene[0].alpha = 1;
+    scene[0].flags = 4;
+    scene[6].alpha = 0;
+    assert(dial_frame(&v, scene, 9, out));
+    assert(out[0].op == (PAGE_START | DRAW_SCALE) && out[0].page.alpha == -1);
+    assert(!((int)out[6].op & DRAW_SEARCH));
+    scene[0].flags = 2;
+    assert(dial_frame(&v, scene, 9, out));
+    assert(out[0].op == (PAGE_START | DRAW_ROTATE));
+}
+
 int main(void) {
+    canvas();
     time_and_date();
     layout();
     pages();

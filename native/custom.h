@@ -7,7 +7,12 @@ enum { CUSTOM_HEX = 7 };
 uint32_t custom_parse(const uint16_t *text, size_t n);
 void custom_code(char *dst, uint32_t color);
 
+enum {
+    CUSTOM_HUE = 1, CUSTOM_SATURATION = 2, CUSTOM_BRIGHTNESS = 4,
+    CUSTOM_SAT_RAMP = 8, CUSTOM_VALUE_RAMP = 16,
+};
 struct custom_picker {
+    int changed;
     float hsv[3], saturation[3], brightness[3];
     int progress[3];
 };
@@ -36,3 +41,15 @@ struct custom_panel {
     struct custom_slider sliders[CUSTOM_SLIDERS];
 };
 struct custom_panel custom_panel(const int32_t *draft, unsigned area, int flags, int overrides);
+
+// Only visible color rows are emitted. Key zero is the "Match accents"
+// action, distinct from the individual accent swatch. Material and global
+// fields share indices, but never appear together on the same page.
+enum { CUSTOM_SWATCHES = 17 };
+struct custom_swatch {
+    int32_t value;
+    int key, op, reset;
+    bool automatic;
+};
+int custom_swatches(struct custom_swatch *out, const int32_t *draft, const int32_t *defaults,
+                    int page, unsigned area, int flags, int slot, bool active);

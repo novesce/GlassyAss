@@ -11,11 +11,13 @@ final class Coating {
     private static final int STYLE=0, BASE=1, SECOND=2, ALPHA=3, ROTATION=4,
         TILE=5, PHOTO_ID=6, DYE=7, PATTERN_ALPHA=8, BORDER=9, BORDER_ALPHA=10,
         PIXELS=11, STOPS=12, FILL=13, GLOSS_RAMP=18, GLOSS_ALPHA=22,
-        BEVEL=23, BEVEL_ALPHA=24, FLAGS=27;
+        BEVEL=23, BEVEL_ALPHA=24, FLAGS=27, OPS=28, OPS_TEXTURED=29;
+    private static final int BASE_LAYER=1, LINES_LAYER=2, PATTERN_LAYER=3, GLOSS_LAYER=4,
+        BEVEL_LAYER=5, BORDER_LAYER=6;
     private static final int X=0, Y=1, SCALE=2, RADIUS=3, WIDTH=4, LINE=5, STEP=6, STOP=7;
-    private static final int HIGHLIGHT=1, RAISED=2, RIM=4;
+    private static final int HIGHLIGHT=1, RAISED=2;
     private static final float[] CLAY_STOPS={0,.55f,1};
-    private final int[] plan=new int[28];
+    private final int[] plan=new int[30];
     private final float[] dim=new float[8];
     private static native void compile(int[] v,int area,float density,int[] plan,float[] dim);
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
@@ -71,37 +73,37 @@ final class Coating {
         }
     }
     void draw(Canvas c,float left,float top,float w,float h,float radius) {
-        int mode=plan[STYLE];
-        if (mode==BARE || mode==ORIGINAL || w<=0 || h<=0) return;
+        if ((plan[OPS]|plan[OPS_TEXTURED])==0 || w<=0 || h<=0) return;
         if (w!=width || h!=height) prepare(w,h);
+        int ops=plan[pattern==null ? OPS : OPS_TEXTURED];
+        if (ops==0) return;
         c.save();
         c.translate(left,top);
-        float r=Math.min(Math.min(w,h)*.5f,radius*dim[RADIUS]);
+        float half=Math.min(w,h)*.5f;
+        float r=Math.min(half,radius*dim[RADIUS]);
         box.set(0,0,w,h);
         paint.setStyle(Paint.Style.FILL);
-        int alpha=plan[ALPHA];
-        if (mode!=OUTLINE && (alpha>0 || (mode==GLASS && pattern!=null))) {
-            paint.setShader(fill);
-            paint.setColor(plan[BASE]);
-            paint.setAlpha(alpha);
-            c.drawRoundRect(box,r,r,paint);
-            if (texture!=null) {
+        for (;ops!=0;ops>>>=4) {
+            int op=ops&15;
+            switch (op) {
+            case BASE_LAYER:
+                paint.setShader(fill);
+                paint.setColor(plan[BASE]);
+                paint.setAlpha(plan[ALPHA]);
+                break;
+            case LINES_LAYER:
                 paint.setShader(texture);
-                c.drawRoundRect(box,r,r,paint);
-            }
-            if (pattern!=null) {
+                break;
+            case PATTERN_LAYER:
                 paint.setShader(pattern);
                 paint.setColorFilter(pigment);
                 paint.setAlpha(plan[PATTERN_ALPHA]);
-                c.drawRoundRect(box,r,r,paint);
-                paint.setColorFilter(null);
-            }
-            if (gloss!=null) {
+                break;
+            case GLOSS_LAYER:
                 paint.setShader(gloss);
                 paint.setAlpha(plan[GLOSS_ALPHA]);
-                c.drawRoundRect(box,r,r,paint);
-            }
-            if (bevel!=null) {
+                break;
+            case BEVEL_LAYER:
                 paint.setShader(bevel);
                 paint.setStyle(Paint.Style.STROKE);
                 float step=Math.min(dim[STEP],Math.min(w,h)/12f);
@@ -110,22 +112,26 @@ final class Coating {
                     float pad=(i+.5f)*step;
                     box.set(pad,pad,w-pad,h-pad);
                     paint.setAlpha(plan[BEVEL_ALPHA+i]);
-                    c.drawRoundRect(box,Math.max(0,r-pad),Math.max(0,r-pad),paint);
+                    float corner=Math.max(0,r-pad);
+                    c.drawRoundRect(box,corner,corner,paint);
                 }
                 box.set(0,0,w,h);
+                continue;
+            case BORDER_LAYER:
+                float stroke=Math.min(dim[WIDTH],half);
+                box.inset(stroke/2,stroke/2);
+                paint.setShader(null);
+                paint.setColor(plan[BORDER]);
+                paint.setAlpha(plan[BORDER_ALPHA]);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(stroke);
+                r=Math.max(0,r-stroke/2);
+                break;
             }
-            paint.setShader(null);
-        }
-        if ((plan[FLAGS]&RIM)!=0) {
-            float width=Math.min(dim[WIDTH],Math.min(w,h)*.5f);
-            box.inset(width/2,width/2);
-            paint.setColor(plan[BORDER]);
-            paint.setAlpha(plan[BORDER_ALPHA]);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(width);
-            r=Math.max(0,r-width/2);
             c.drawRoundRect(box,r,r,paint);
+            if (op==PATTERN_LAYER) paint.setColorFilter(null);
         }
+        paint.setShader(null);
         c.restore();
     }
     Drawable over(Drawable base,float radius) {

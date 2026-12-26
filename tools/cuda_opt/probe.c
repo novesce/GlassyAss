@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Small Linux CPU probe. Never substitute these measurements for Android data.
 #include "home.h"
+#include "dialplan.h"
 #include "search.h"
 #include <assert.h>
 #include <inttypes.h>
@@ -66,16 +67,27 @@ int main(void) {
     int64_t index_ns = now() - start;
     struct home state = {0};
     struct command commands[MAX_COMMANDS];
+    struct dial_row rows[MAX_COMMANDS] = {};
+    unsigned char folders[items] = {};
+    for (int i = 4; i < items; i += 13) folders[i] = 1;
+    struct dial_view view = {.width = 1080, .height = 2340, .glass_width = 756, .glass_height = 1638,
+        .density = 2.8125f, .baseline = 37, .folder_unit = 1.5f, .roundness = 50,
+        .search_width = 110, .search_baseline = 7, .folders = folders, .item_count = items,
+        .controls = LIVE_SECONDS | TITLE_LEFT | TITLE_RIGHT | HAS_ACCENT | PAN_SKY};
     struct grid grid = grid_make(1080, 2340, 2.8125f, 111, 42, 4, true, 100);
     home_resize(&state, grid, items, false);
     for (int i = 0; i < samples; i++) {
         int64_t tick = 1000000000LL + 8333333LL * i;
         if (i % 100 == 0) input(&state, PAGE, i % 200 ? 1 : -1, 0, tick);
+        view.retained = i >= samples / 2;
+        view.elapsed = i % 100 < 90 ? -1 : (i % 100 - 90) * 8;
         start = now();
         int n = render(&state, commands, tick);
+        bool ok = dial_frame(&view, commands, n, rows);
         frame[i] = now() - start;
-        assert(n > 0 && n < MAX_COMMANDS);
+        assert(ok && n > 0 && n < MAX_COMMANDS);
         observe(commands, n * sizeof(*commands));
+        observe(rows, n * sizeof(*rows));
         query[0] = '0' + i % 10;
         query[1] = '0' + (i / 10) % 10;
         query[2] = i % 2 ? 'x' : '2';

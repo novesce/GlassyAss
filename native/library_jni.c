@@ -17,6 +17,22 @@ JNIEXPORT void JNICALL SHELF(metrics)(JNIEnv *env, jclass, jintArray out, jfloat
     (*env)->SetIntArrayRegion(env, out, 0, count < LIB_METRICS ? count : LIB_METRICS, plan);
 }
 
+JNIEXPORT void JNICALL SHELF(groupPlan)(JNIEnv *env, jclass, jintArray groups, jint columns) {
+    int count = (*env)->GetArrayLength(env, groups) / LIB_GROUP_WORDS;
+    jint *data = (*env)->GetPrimitiveArrayCritical(env, groups, nullptr);
+    if (!data) return;
+    library_groups(data, count, columns);
+    (*env)->ReleasePrimitiveArrayCritical(env, groups, data, 0);
+}
+
+JNIEXPORT void JNICALL SHELF(iconPlan)(JNIEnv *env, jclass, jintArray plan, jint first) {
+    int words = (*env)->GetArrayLength(env, plan);
+    jint *data = (*env)->GetPrimitiveArrayCritical(env, plan, nullptr);
+    if (!data) return;
+    library_icons(data, words, first);
+    (*env)->ReleasePrimitiveArrayCritical(env, plan, data, 0);
+}
+
 JNIEXPORT void JNICALL SHELF(categoryLayout)(JNIEnv *env, jclass, jintArray out, jfloat density,
         jint columns, jint root, jint cell_width, jint cell_height, jint icon, jint count) {
     struct library_category c = library_category(density, columns, root, cell_width,
@@ -77,12 +93,29 @@ JNIEXPORT jint JNICALL GLASS(layoutBatch)(JNIEnv *env, jclass, jobject buffer,
     return needed;
 }
 
-JNIEXPORT jboolean JNICALL GLASS(viewportFrame)(JNIEnv *env, jclass, jobject buffer,
+// Share the cards_jni.c publisher with spill batches. Calling this C entry
+// directly keeps a viewport change and first fill in one VM transition.
+JNIEXPORT jlong JNICALL GLASS(batch)(JNIEnv *, jclass, jobject, jobject, jint, jint, jint,
+        jint, jint, jfloatArray, jfloatArray, jshortArray);
+
+JNIEXPORT jlong JNICALL GLASS(paintFrame)(JNIEnv *env, jclass cls, jobject buffer,
+        jobject mesh, jobject positions, jfloatArray vertices, jfloatArray coords, jshortArray faces,
         jint width, jint height, jint bitmap_w, jint bitmap_h, jint left, jint top,
         jint x, jint y, jint clip_top, jint clip_bottom, jfloat zoom, jfloat subpixel,
-        jfloat shift, jint min_dy, jint max_dy, jboolean flat, jlong retained) {
+        jfloat shift) {
     struct library_viewport *v = viewport(env, buffer);
-    return v && library_frame(v, (struct library_sample){width, height, bitmap_w, bitmap_h,
-        left, top, x, y, clip_top, clip_bottom, zoom, subpixel, shift},
-        min_dy, max_dy, flat, retained);
+    if (!v) return 0;
+    struct library_sample s = {width, height, bitmap_w, bitmap_h, left, top, x, y,
+        clip_top, clip_bottom, zoom, subpixel, shift};
+    uint64_t hit = library_frame(v, s, !coords);
+    if (hit) return hit;
+    jlong result = GLASS(batch)(env, cls, mesh, positions, 0, v->dx, v->dy,
+                                v->width, v->height, vertices, coords, faces);
+    if (result && !(result >> 32)) {
+        // batch validated the direct buffer and wrote its trailing pair.
+        jlong words = (*env)->GetDirectBufferCapacity(env, positions);
+        const int32_t *p = (*env)->GetDirectBufferAddress(env, positions);
+        if (p && words >= 2) library_retain(v, s, result, p[words - 2], p[words - 1]);
+    }
+    return result;
 }

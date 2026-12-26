@@ -46,8 +46,8 @@ public final class Gallery extends Activity {
     private static final int LIBRARY=0, COLLECTIONS=1, ALBUM=2, RESULTS=3, BACK=4, SEARCH=5;
     private static native int pageFor(int current,int request,boolean loaded,boolean empty);
     private static native int findPhoto(long[] ids,int[] subset,int count,long id);
-    private static native boolean selectPhoto(int count,int widthDp,int current,int target,
-                                               int[] strip,float[] viewport);
+    static native String selectPhoto(int count,int widthDp,int current,int target,boolean widget,
+                                     int[] strip,float[] style,float[] viewport);
     private int mode, zoom, album;
     private int[] groups, subset;
     private String query="";
@@ -577,25 +577,31 @@ public final class Gallery extends Activity {
     private void searchPhotos(int request,Library source,String needle) {
         final int batch=512;
         int[] ends=new int[batch*2];
-        StringBuilder names=new StringBuilder();
+        char[] names=new char[8192];
         int total=source.ids.length, used=0;
         int[] matches=new int[0];
-        String prior=null, folder=null;
         for (int start=0;start<total;start+=batch) {
             if (request!=searchId) return;
             int rows=Math.min(batch,total-start);
-            names.setLength(0);
+            int units=0;
+            String prior=null;
             for (int i=0;i<rows;i++) {
-                names.append(source.names[start+i].toLowerCase(java.util.Locale.ROOT));
-                ends[2*i]=names.length();
-                if (prior!=source.folders[start+i]) {
-                    prior=source.folders[start+i];
-                    folder=prior.toLowerCase(java.util.Locale.ROOT);
-                }
-                names.append(folder);
-                ends[2*i+1]=names.length();
+                String name=source.names[start+i].toLowerCase(java.util.Locale.ROOT);
+                String folder=source.folders[start+i];
+                // The query interns adjacent folders. A run can reuse both
+                // the folded text and its match, even across filename hits.
+                String area=folder==prior ? null : folder.toLowerCase(java.util.Locale.ROOT);
+                int end=units+name.length()+(area==null?0:area.length());
+                if (end>names.length) names=java.util.Arrays.copyOf(names,Math.max(end,names.length*2));
+                name.getChars(0,name.length(),names,units);
+                units+=name.length();
+                ends[2*i]=units;
+                if (area!=null) area.getChars(0,area.length(),names,units);
+                ends[2*i+1]=area==null ? -1 : end;
+                units=end;
+                prior=folder;
             }
-            int count=Mini.photoMatches(names.toString(),ends,rows,needle);
+            int count=Mini.photoMatches(names,units,ends,rows,needle,start);
             if (count<0) {
                 main.post(() -> {
                     if (request==searchId) message("Can’t load photos","Try again.","Search",this::search);
@@ -604,7 +610,8 @@ public final class Gallery extends Activity {
             }
             if (used+count>matches.length) matches=java.util.Arrays.copyOf(matches,
                 Math.min(total,Math.max(used+count,Math.max(16,used*2))));
-            for (int i=0;i<count;i++) matches[used++]=start+ends[i];
+            System.arraycopy(ends,0,matches,used,count);
+            used+=count;
         }
         int[] result=matches;
         int size=used;
@@ -782,7 +789,10 @@ public final class Gallery extends Activity {
         final TextView count = label("", 13, Color.WHITE, false);
         final TextView status = label("", 16, Color.LTGRAY, false);
         final int widthDp = getResources().getConfiguration().screenWidthDp;
-        final int[] window = new int[4]; // Count, start, has previous, has next.
+        // gallery_view: count, start, arrows, changed mask, selected slot, positions.
+        final int[] window=new int[6+5];
+        final float[] style=new float[5+5]; // Per-cell alpha, then scale.
+        String counter;
         final Cell[] strip;
         final Button previous, next, zoom;
         final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -791,14 +801,15 @@ public final class Gallery extends Activity {
         final GestureDetector taps;
         Bitmap bitmap;
         Runnable pending;
-        int index = -1, start;
+        int index = -1;
+        boolean dirty=true;
         // Same event and state order as gallery.h. No allocations on MOVE or DRAW.
         static final int DOWN=1, CANCEL=2, UP=3, PAN=4, SCALE=5, TOGGLE=6, DRAW=7;
         final float[] viewport=new float[10];
 
         Viewer(int position) {
             super(Gallery.this);
-            selectPhoto(photoCount,widthDp,index,position,window,viewport);
+            counter=selectPhoto(photoCount,widthDp,index,position,widgetSlot>=0,window,style,viewport);
             strip=new Cell[window[0]];
             FrameLayout frame = new FrameLayout(Gallery.this);
             frame.setBackgroundColor(Color.BLACK);
@@ -834,7 +845,7 @@ public final class Gallery extends Activity {
                 Cell cell = strip[i] = new Cell();
                 cell.setBackground(rounded(0xff333336, 5));
                 cell.setClipToOutline(true);
-                cell.setOnClickListener(v -> go(start + slot));
+                cell.setOnClickListener(v -> go(window[6+slot]));
                 // Shrink thumbnails inside the inset-safe width before clipping either arrow.
                 nav.addView(cell, new LinearLayout.LayoutParams(dp(36),dp(36),1));
             }
@@ -904,18 +915,23 @@ public final class Gallery extends Activity {
         }
 
         void go(int i) {
-            if (viewer == this && selectPhoto(photoCount,widthDp,index,i,window,viewport)) display(i);
+            if (viewer!=this) return;
+            String title=selectPhoto(photoCount,widthDp,index,i,widgetSlot>=0,window,style,viewport);
+            if (title==null) return;
+            counter=title;
+            display(i);
         }
 
         void display(int i) {
             if (pending != null) worker.removeCallbacks(pending);
             index = i;
+            dirty=true;
             int item = row(i);
             long taken = widgetSlot>=0 ? 0 : library.dates[item];
             date.setText(taken > 0 ? DateUtils.formatDateTime(Gallery.this, taken,
                 DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_YEAR | DateUtils.FORMAT_ABBREV_MONTH) : "");
             date.setVisibility(taken > 0 ? VISIBLE : GONE);
-            count.setText(widgetSlot >= 0 ? "Photos" : (i + 1) + " of " + photoCount);
+            count.setText(counter);
             previous.setVisibility(window[2]!=0 ? VISIBLE : INVISIBLE);
             next.setVisibility(window[3]!=0 ? VISIBLE : INVISIBLE);
             zoom.setText("2×");
@@ -925,18 +941,19 @@ public final class Gallery extends Activity {
             pending = load(item, false, b -> {
                 if (viewer != this || index != i) return;
                 bitmap = b;
+                dirty=true;
                 status.setText(b == null ? "Photo unavailable" : "");
                 invalidate();
             });
-            start = window[1];
-            for (int j = 0; j < strip.length; j++) {
-                Cell cell = strip[j];
-                cell.bind(row(start + j), start + j);
-                boolean current = start + j == i;
-                cell.setSelected(current);
-                cell.setAlpha(current ? 1 : .74f);
-                cell.setScaleX(current ? 1 : .83f);
-                cell.setScaleY(current ? 1 : .83f);
+            for (int j=0;j<strip.length;j++) {
+                if ((window[4] & (1<<j))==0) continue;
+                Cell cell=strip[j];
+                int position=window[6+j];
+                cell.bind(row(position),position);
+                cell.setSelected(window[5]==j);
+                cell.setAlpha(style[j]);
+                cell.setScaleX(style[5+j]);
+                cell.setScaleY(style[5+j]);
             }
         }
 
@@ -960,6 +977,7 @@ public final class Gallery extends Activity {
         }
 
         private int event(int action,float x,float y,float value) {
+            if (action==PAN || action==SCALE || action==TOGGLE) dirty=true;
             return Mini.photoEvent(viewport,action,x,y,value,getWidth(),getHeight());
         }
 
@@ -975,10 +993,17 @@ public final class Gallery extends Activity {
             invalidate();
         }
 
+        @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
+            dirty=true;
+        }
+
         @Override protected void onDraw(Canvas c) {
             if (bitmap == null) return;
-            event(DRAW,bitmap.getWidth(),bitmap.getHeight(),0);
-            bounds.set(viewport[6],viewport[7],viewport[8],viewport[9]);
+            if (dirty) {
+                event(DRAW,bitmap.getWidth(),bitmap.getHeight(),0);
+                bounds.set(viewport[6],viewport[7],viewport[8],viewport[9]);
+                dirty=false;
+            }
             c.drawBitmap(bitmap, null, bounds, paint);
         }
     }

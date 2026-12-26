@@ -13,20 +13,24 @@ import static android.view.ViewGroup.LayoutParams.*;
 
 final class Mini {
     static { System.loadLibrary("glassyass"); }
+    static native String[] keyStyles(int[] keys);
     static native void keypad(int w, int h, float density, int[] out);
+    static native void keypadPlan(int w, int h, float density, int[] out, float[] sizes);
     static native byte[] historyBuffer(byte[][] saved);
-    static native String calculate(byte[] state, byte[] history, char key);
+    static native String calculate(byte[] state, byte[] history, char key, String[] face);
+    static native String recall(byte[] history, int index, byte[] state, String[] face);
     static native String[] historyRows(byte[] history, byte[][] states);
     static native int columns(int width, float density, int zoom);
     static native int[] albums(int[] ids, boolean subset, int target);
-    static native int photoMatches(String names, int[] ends, int rows, String needle);
+    static native int photoMatches(char[] names, int units, int[] ends, int rows, String needle, int base);
     static native int[] photoDecode(int width, int height, int edge, boolean legacy);
     static native int photoEvent(float[] state, int event, float a, float b, float value, int width, int height);
     static native String forecast(float[] data, boolean fahrenheit, int[] result);
     static native String[] weatherReport(double[] source, boolean fahrenheit, long fetched, long now,
-                                         int[] result, boolean compact);
+                                         int[] result);
     static native int[] cityOrder(long[] ids, long selected, int removeAt);
     static native void paintWeather(Bitmap bitmap, int symbol, boolean sky);
+    static native void paintWeatherBatch(Bitmap[] images, int mask, boolean sky);
     static native boolean settingIcon(Bitmap bitmap, String name);
     static native int taskPlan(boolean ready, int owner, boolean sameHome, int revision, int priorRevision,
                                boolean opened, int parked, int controls);

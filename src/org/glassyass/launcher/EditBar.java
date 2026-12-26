@@ -15,7 +15,14 @@ import android.widget.*;
 // Only the end controls consume taps, leaving the middle to the workspace.
 final class EditBar extends FrameLayout {
     private final Home h;
-    private final boolean dark;
+    private static native void barPlan(int[] out, float density, int width, int height,
+        int left, int right, int fallbackWidth, int fallbackHeight, int smallestDp, int widthDp,
+        boolean landscape, boolean hinge, boolean dark, boolean launcher);
+    private static final int LEFT = 0, TOP = 1, RIGHT = 2, WIDTH = 3, HEIGHT = 4,
+        PAD_X = 5, PAD_Y = 6, FILL = 7, RADIUS = 8, STROKE = 9, INK = 10,
+        MENU_FILL = 11, MENU_WIDTH = 12, MENU_PAD = 13, MENU_RADIUS = 14, GAP = 15,
+        MARGIN = 16, ICON = 17, ELEVATION = 18;
+    private final int[] plan = new int[19];
     private PopupWindow options;
     private boolean finishing;
 
@@ -27,22 +34,18 @@ final class EditBar extends FrameLayout {
         super(home);
         h = home;
         Configuration config = getResources().getConfiguration();
-        dark = h.look.darkSurface(Look.MENU,h.night);
-        boolean tablet = config.smallestScreenWidthDp >= 500 || config.screenWidthDp >= 600;
-        boolean spread = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-            || (config.smallestScreenWidthDp >= 600
-                && h.getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle"));
-        int shortSide = Math.min(h.surface.getWidth(), h.surface.getHeight());
-        if (shortSide <= 0)
-            shortSide = Math.min(getResources().getDisplayMetrics().widthPixels,
-                getResources().getDisplayMetrics().heightPixels);
-        int base = (int) (shortSide * (spread || tablet ? .10f : .153f));
-        int width = (int) (base * (tablet ? 1.1f : 1.2f));
-        int height = (int) (base * (tablet ? .4f : .5f));
-        int margin = h.dp(tablet || spread ? 20 : 28);
-        setPadding(h.surface.left + margin, h.dp(12), h.surface.right + margin, 0);
-        control("Edit", Gravity.START, width, height, this::showOptions);
-        control("Done", Gravity.END, width, height, v -> {
+        boolean dark = h.look.darkSurface(Look.MENU, h.night);
+        boolean landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        boolean hinge = !landscape && config.smallestScreenWidthDp >= 600
+            && h.getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle");
+        android.util.DisplayMetrics fallback = getResources().getDisplayMetrics();
+        Surface s = h.surface;
+        barPlan(plan, h.density, s.getWidth(), s.getHeight(), s.left, s.right,
+            fallback.widthPixels, fallback.heightPixels, config.smallestScreenWidthDp,
+            config.screenWidthDp, landscape, hinge, dark, dark && h.glass.launcher());
+        setPadding(plan[LEFT], plan[TOP], plan[RIGHT], 0);
+        control("Edit", Gravity.START, this::showOptions);
+        control("Done", Gravity.END, v -> {
             dismissOptions();
             if (finishing)
                 return;
@@ -57,19 +60,18 @@ final class EditBar extends FrameLayout {
         });
     }
 
-    private void control(String title, int side, int width, int height, OnClickListener listener) {
+    private void control(String title, int side, OnClickListener listener) {
         TextView button = h.title(title, 14);
         button.setTypeface(h.art.bold);
         button.setGravity(Gravity.CENTER);
         button.setIncludeFontPadding(false);
         button.setSingleLine();
-        button.setTextColor(dark ? Color.WHITE : Color.BLACK);
-        button.setMinWidth(width);
-        button.setMinHeight(height);
-        button.setPadding(h.dp(10), h.dp(3), h.dp(10), h.dp(3));
-        int color = dark ? (h.glass.launcher() ? 0xbf27272c : 0xbf535356) : 0xb8ffffff;
-        GradientDrawable fill = GlassPane.frost(h, button, color, h.dp(20));
-        fill.setStroke(Math.max(1, h.dp(.5f)), 0x70ffffff);
+        button.setTextColor(plan[INK]);
+        button.setMinWidth(plan[WIDTH]);
+        button.setMinHeight(plan[HEIGHT]);
+        button.setPadding(plan[PAD_X], plan[PAD_Y], plan[PAD_X], plan[PAD_Y]);
+        GradientDrawable fill = GlassPane.frost(h, button, plan[FILL], plan[RADIUS]);
+        fill.setStroke(plan[STROKE], 0x70ffffff);
         button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1a000000), fill, null));
         button.setOnClickListener(listener);
         addView(button, new LayoutParams(-2, -2, Gravity.TOP | side));
@@ -99,14 +101,13 @@ final class EditBar extends FrameLayout {
         if (finishing || (options != null && options.isShowing()))
             return;
         LinearLayout menu = h.column();
-        menu.setPadding(0, h.dp(6), 0, h.dp(6));
-        int color = dark ? 0xf21c1c1e : 0xf2fbf9f9;
-        menu.setBackground(GlassPane.wallpaper(h, menu, color, h.dp(24), .2f));
+        menu.setPadding(0, plan[MENU_PAD], 0, plan[MENU_PAD]);
+        menu.setBackground(GlassPane.wallpaper(h, menu, plan[MENU_FILL], plan[MENU_RADIUS], .2f));
         menu.setClipToOutline(true);
-        PopupWindow popup = new PopupWindow(menu, h.dp(200), LayoutParams.WRAP_CONTENT, true);
+        PopupWindow popup = new PopupWindow(menu, plan[MENU_WIDTH], LayoutParams.WRAP_CONTENT, true);
         options = popup;
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        popup.setElevation(h.dp(10));
+        popup.setElevation(plan[ELEVATION]);
         popup.setOutsideTouchable(true);
         popup.setAnimationStyle(0);
         // An outside tap closes the menu without reaching an icon beneath it.
@@ -114,10 +115,11 @@ final class EditBar extends FrameLayout {
             if (options == popup)
                 options = null;
         });
-        option(menu, "Add Widget", 0, this::widgetSlots);
-        option(menu, "Customize", 1, () -> new Customize(h).show());
-        option(menu, "Mini Apps", 1, () -> new SettingsHub(h).miniApps());
-        option(menu, "Edit Wallpaper", 2, h::appearance);
+        Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        option(menu, pen, "Add Widget", EditMotion.WIDGET, this::widgetSlots);
+        option(menu, pen, "Customize", EditMotion.GRID, () -> new Customize(h).show());
+        option(menu, pen, "Mini Apps", EditMotion.GRID, () -> new SettingsHub(h).miniApps());
+        option(menu, pen, "Edit Wallpaper", EditMotion.WALLPAPER, h::appearance);
         if (!h.reduced) {
             popup.setExitTransition(new android.transition.Visibility() {
                 @Override
@@ -143,57 +145,38 @@ final class EditBar extends FrameLayout {
                 reveal.start();
             });
         }
-        popup.showAsDropDown(anchor, 0, h.dp(8), Gravity.START);
+        popup.showAsDropDown(anchor, 0, plan[GAP], Gravity.START);
     }
 
-    private void option(LinearLayout menu, String label, int icon, Runnable action) {
+    private void option(LinearLayout menu, Paint pen, String label, int icon, Runnable action) {
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x1a000000),
             h.rounded(Color.TRANSPARENT, 16), h.rounded(Color.WHITE, 16)));
-        int ink = dark ? Color.WHITE : Color.BLACK;
+        int ink = plan[INK];
         View symbol = new View(h) {
-            final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override
             protected void onDraw(Canvas c) {
                 c.scale(getWidth() / 20f, getHeight() / 20f);
-                pen.setStyle(Paint.Style.STROKE);
-                pen.setStrokeWidth(1.5f);
-                pen.setStrokeCap(Paint.Cap.ROUND);
-                pen.setColor(ink);
-                if (icon == 0) {
-                    c.drawRoundRect(2, 2, 18, 18, 4, 4, pen);
-                    c.drawLine(6, 10, 14, 10, pen);
-                    c.drawLine(10, 6, 10, 14, pen);
-                } else if (icon == 1) {
-                    for (int i = 0; i < 4; i++) {
-                        int x = 2 + (i % 2) * 9, y = 2 + (i / 2) * 9;
-                        c.drawRoundRect(x, y, x + 7, y + 7, 2, 2, pen);
-                    }
-                } else {
-                    c.drawRoundRect(1, 3, 19, 17, 3, 3, pen);
-                    c.drawCircle(6, 8, 1.5f, pen);
-                    c.drawLine(5, 16, 12, 9, pen);
-                    c.drawLine(12, 9, 18, 15, pen);
-                }
+                EditMotion.drawGlyph(c, pen, icon, ink);
             }
         };
-        LinearLayout.LayoutParams image = new LinearLayout.LayoutParams(h.dp(20), h.dp(20));
-        image.setMarginStart(h.dp(8));
+        LinearLayout.LayoutParams image = new LinearLayout.LayoutParams(plan[ICON], plan[ICON]);
+        image.setMarginStart(plan[GAP]);
         row.addView(symbol, image);
         TextView text = h.title(label, 14);
         text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         text.setTextColor(ink);
         text.setSingleLine();
         text.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        text.setPadding(h.dp(8), h.dp(8), h.dp(8), h.dp(8));
+        text.setPadding(plan[GAP], plan[GAP], plan[GAP], plan[GAP]);
         row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
         row.setOnClickListener(v -> {
             dismissOptions();
             action.run();
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(h.dp(8), h.dp(2), h.dp(8), h.dp(2));
+        lp.setMargins(plan[GAP], plan[MARGIN], plan[GAP], plan[MARGIN]);
         menu.addView(row, lp);
     }
 

@@ -249,7 +249,11 @@ struct widget_toolbar widget_toolbar(struct widget_view v, int cols, int rows, u
     float d = v.density;
     // Move the controls into a dock gutter only if the bottom grips
     // would be obscured. Resolve equal gutters to the right.
-    struct widget_toolbar t = {.hint = below >= ga_dp(118, d), .swap = mask == BOTH_WIDGETS};
+    struct widget_toolbar t = {
+        .hint = below >= ga_dp(118, d), .swap = mask == BOTH_WIDGETS,
+        .pad_x = ga_dp(6, d), .pad_y = ga_dp(4, d), .hint_height = ga_dp(20, d),
+        .button_height = ga_dp(39, d), .margin = ga_dp(2, d)
+    };
     if (!t.hint && ga_max(l, r) >= ga_dp(64, d)) {
         t.side = l > r ? -1 : 1;
         t.width = ga_min(ga_dp(104, d), ga_max(l, r) - ga_dp(8, d));
@@ -367,6 +371,13 @@ bool widget_pickable(int category, int features) {
     return (category & HOME_SCREEN) && !(features & HIDE_FROM_PICKER);
 }
 
+int widget_providers(int32_t *pairs, int count) {
+    int used = 0;
+    for (int i = 0; i < count; ++i)
+        if (widget_pickable(pairs[2*i], pairs[2*i + 1])) pairs[used++] = i;
+    return used;
+}
+
 unsigned widget_menu(int slot, unsigned mask, int id, bool attached, bool configure, int features) {
     if ((unsigned)slot > 1) return 0;
     bool visible = mask & (1u << slot);
@@ -406,6 +417,43 @@ struct widget_style widget_style(int mode, int curve, int inset, float density) 
 
 struct widget_size widget_content(int width, int height, int inset) {
     return (struct widget_size){ga_max(1, width - 2 * inset), ga_max(1, height - 2 * inset)};
+}
+
+unsigned widget_frames(struct widget_host *host, const float *plan, int length,
+                       const struct widget_slot_sample slots[2], unsigned shown, unsigned previous) {
+    if (!host || !plan || length < 10) return 0;
+    unsigned changes = 0;
+    for (int i = 0; i < 2; ++i) {
+        unsigned bit = 1u << i;
+        if (!(shown & bit)) continue;
+        struct widget_slot_sample s = slots[i];
+        if ((unsigned)s.at > (unsigned)(length - 10) ||
+            (unsigned)s.pose > (unsigned)(length - 3)) continue;
+        const float *row = plan + s.at, *pose = plan + s.pose;
+        auto old = &host->last[i];
+        unsigned dirty = WH_ALL;
+        if (previous & bit) {
+            dirty = 0;
+            if (old->inset != s.inset || memcmp(old->row, row, 4 * sizeof(float))) dirty |= WH_SIZE;
+            if (old->x != s.x || old->y != s.y) dirty |= WH_POSITION;
+            if (old->row[4] != row[4] || old->row[5] != row[5]) dirty |= WH_PIVOT;
+            if (old->row[6] != row[6]) dirty |= WH_ROTATION;
+            if (old->row[7] != row[7]) dirty |= WH_TILT;
+            if (old->row[8] != row[8]) dirty |= WH_SCALE;
+            if (old->row[9] != row[9]) dirty |= WH_ALPHA;
+            if (memcmp(old->pose, pose, sizeof old->pose)) dirty |= WH_POSE;
+        }
+        if (!dirty) continue;
+        if (dirty & WH_SIZE)
+            host->content[i] = widget_content((int)row[2], (int)row[3], s.inset);
+        memcpy(old->row, row, sizeof old->row);
+        memcpy(old->pose, pose, sizeof old->pose);
+        old->x = s.x;
+        old->y = s.y;
+        old->inset = s.inset;
+        changes |= dirty << (8 * i);
+    }
+    return changes;
 }
 
 bool widget_editable(int slot, int rows, unsigned mask) {

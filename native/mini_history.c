@@ -22,6 +22,26 @@ bool mini_frame(const struct calculator *s, char out[HISTORY_FRAME]) {
     return n>0 && n<HISTORY_FRAME;
 }
 
+static uint16_t glyph(char ch) {
+    switch (ch) {
+    case '*': return u'×';
+    case '/': return u'÷';
+    case '-': return u'−';
+    default: return ch;
+    }
+}
+
+int mini_display(const struct calculator *s, uint16_t out[HISTORY_FRAME]) {
+    if (!s || !out || !valid_text(s)) return -1;
+    int n=0;
+    for (const char *p=s->expression; *p; ++p) out[n++]=glyph(*p);
+    int split=n;
+    out[n++]='\n';
+    for (const char *p=s->display; *p; ++p) out[n++]=glyph(*p);
+    out[n]=0;
+    return split;
+}
+
 // Snapshots, not rendered strings, preserve the unrounded accumulator across
 // recall and configuration changes. Only completed equations enter the ring.
 bool mini_record(struct mini_history *h, const struct calculator *s) {

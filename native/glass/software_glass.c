@@ -223,16 +223,19 @@ static void reconstruct(const struct image *src, struct image *dst, float step,
             rows[j][k].a -= base;
             rows[j][k].b -= base;
         }
-    // src is at most as tall as dst. Allow four extra rows on either
-    // side, the bilinear neighbour and one row for coordinate rounding.
-    alignas(GA_ALIGNMENT) color stripe[TH + 10][5];
+    // Both dimensions are ceil(dst / 2). The centers of TH consecutive
+    // samples span at most TH / 2 source rows (also for an odd final
+    // level). Allow four taps on each side, the bilinear neighbour,
+    // and outward rounding. Keep columns on the same small stack frame.
+    enum { source_rows = (TH + 1) / 2 + 11 };
+    alignas(GA_ALIGNMENT) color stripe[source_rows][5];
 #if GA_STRIP
     // A scan of neighbouring output columns repeatedly reads the same
     // packed texels. Widen each source texel once per strip. Store columns
     // together so a vertical walk hits consecutive cache lines. Each level
     // is ceil(dst/2); allow 8 halo texels, the neighbour and rounding.
     enum { capacity = GA_STRIP / 2 + 11 };
-    alignas(GA_ALIGNMENT) color texels[capacity][TH + 10];
+    alignas(GA_ALIGNMENT) color texels[capacity][source_rows];
     int left = 0;
 #endif
     for (int x = x0; x < end; x++) {
@@ -245,7 +248,7 @@ static void reconstruct(const struct image *src, struct image *dst, float step,
             taps(last, gnu_min(x + GA_STRIP, end) - 1, dst->w, src->w, (1.f / src->w) * step, true);
             int width = last[4].b - left + 1;
 #ifdef COMPARE_GLASS
-            assert(width <= capacity && span <= TH + 10);
+            assert(width <= capacity && span <= source_rows);
 #endif
             for (int r = 0; r < span; r++) {
                 const uint32_t *p = src->pixels + (base + r) * src->w + left;
@@ -313,7 +316,8 @@ static inline void filter_range(void *ctx, int first, int last, bool shortcuts) 
             if (*state != NEEDED) continue;
             int x0 = bx * TW, end = gnu_min(x0 + TW, dst->w), bottom = gnu_min((by + 1) * TH, dst->h);
 #ifndef GLASS_BENCH_REFERENCE
-            bool cached = up && step >= 0 && step <= 2 && src->h <= dst->h && src->w <= (dst->w + 1) / 2;
+            bool cached = up && step >= 0 && step <= 2 && src->h <= (dst->h + 1) / 2 &&
+                          src->w <= (dst->w + 1) / 2;
             if (cached) {
                 reconstruct(src, dst, step, x0, end, by * TH, bottom);
 #ifndef COMPARE_GLASS
@@ -813,10 +817,16 @@ static void light_tiles(void *ctx, int first, int last) {
                 }
                 int right = gnu_min((bx + 1) * TW, bg->w);
                 int bottom = gnu_min((by + 1) * TH, bg->h);
-                for (int y = by * TH; y < bottom; ++y) {
-                    int i = y * bg->w + left;
-                    memcpy(job->dst + i, bg->pixels + i, (right - left) * sizeof(uint32_t));
-                }
+                int i = by * TH * bg->w + left;
+                // Home usually has full-width empty bands above the dock.
+                // The output is disjoint. Let libc copy one contiguous span
+                // per band rather than setting up a copy for every scanline.
+                if (left == 0 && right == bg->w)
+                    memcpy(job->dst + i, bg->pixels + i,
+                           (size_t)(bottom - by * TH) * bg->w * sizeof(uint32_t));
+                else
+                    for (int y = by * TH; y < bottom; ++y, i += bg->w)
+                        memcpy(job->dst + i, bg->pixels + i, (right - left) * sizeof(uint32_t));
                 continue;
             }
             uint32_t old = t->mask;

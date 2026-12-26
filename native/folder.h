@@ -21,6 +21,8 @@ struct folder_screen {
 struct folder_layout {
     struct folder_grid grid;
     int pitch, panel_bottom;
+    int widths[4], heights[4];
+    int label_inset, label_top, dot_side, panel_radius;
 };
 struct folder_layout folder_layout(int count, struct folder_screen s);
 int folder_first_dot(const struct folder_grid *grid, int page);
@@ -54,6 +56,26 @@ bool folder_close_tap(float x, float y, bool editing, struct folder_rect title, 
 bool folder_badge(float x, float y, float left, float top, int width);
 float folder_badge_y(float top, int width);
 
+// Android masked action values. Capture belongs to the badge until UP
+// or CANCEL, even if the window or editing state changes mid-gesture.
+enum folder_touch { FC_DOWN, FC_UP, FC_MOVE, FC_CANCEL };
+enum folder_touch_result {
+    FC_CAPTURE = 1, FC_CONSUME = 2, FC_REMOVE = 4, FC_ARM = 8, FC_STOP = 16
+};
+struct folder_cell {
+    int width, height, slop;
+    bool captured, editing, closing, dragging, renaming;
+    float left, top;
+    int icon;
+};
+int folder_touch(struct folder_cell cell, int action, float x, float y);
+enum folder_request { FC_LAUNCH, FC_HOLD, FC_TIMEOUT };
+enum folder_response { FC_IGNORE, FC_OPEN, FC_DRAG, FC_MENU, FC_LONG_CLICK };
+struct folder_input {
+    bool closing, dragging, renaming, current, attached, focused, paging, editing, editable;
+};
+enum folder_response folder_input(enum folder_request request, struct folder_input input);
+
 struct folder_snap {
     int pixel, duration;
 };
@@ -79,6 +101,21 @@ struct folder_animation {
 struct folder_animation folder_animation(struct folder_panel panel,
                                          const struct folder_tile tiles[FOLDER_MINIS]);
 float folder_radius(float small, float large, float initial, bool open, float fraction);
+
+// The edit buffer begins with three changing pose floats per populated
+// tile. Only a layout change rewrites its pivot and badge geometry tail.
+enum { FB_PIVOT_X, FB_PIVOT_Y, FB_MIN_Y, FB_RADIUS, FB_HALF, FB_STROKE, FB_STRIDE };
+void folder_edit_layout(int count, const int32_t *sizes, float *out);
+int folder_badge_alpha(int64_t elapsed);
+
+// The panel and miniature tiles share a single expanded transform. A
+// transition can start at the collapsed pose or keep interrupted properties.
+// Keep the original transforms binding's 41-float prefix intact.
+enum { FA_PANEL, FA_RADIUS = FA_PANEL + 4, FA_TILE,
+       FA_TRANSFORMS = FA_TILE + FOLDER_MINIS * 4,
+       FA_ALPHA = FA_TRANSFORMS, FA_DELAY, FA_DURATION, FA_POP_START, FA_POP_STEP,
+       FA_POP_DURATION, FA_EXPANDED, FA_WORDS = FA_EXPANDED + 4 };
+void folder_motion(const struct folder_animation *animation, bool open, float out[FA_WORDS]);
 
 enum folder_event { FOLDER_START, FOLDER_MOVE, FOLDER_EXIT, FOLDER_ALARM, FOLDER_DROP, FOLDER_END };
 enum folder_action {
@@ -145,5 +182,36 @@ struct folder_edit { int kind, position; };
 struct folder_edit folder_member_edit(int slot, int slots, int pins, int members,
     int from, int target, bool stale, int page_size, int width);
 int folder_saved_pins(int action, int dock, int saved, int from, int to);
+
+// Edit controls and shortcut card. Both menus use the same vector
+// command format, in their original local coordinate systems.
+enum { EB_LEFT, EB_TOP, EB_RIGHT, EB_WIDTH, EB_HEIGHT, EB_PAD_X, EB_PAD_Y,
+       EB_FILL, EB_RADIUS, EB_STROKE, EB_INK, EB_MENU_FILL, EB_MENU_WIDTH, EB_MENU_PAD,
+       EB_MENU_RADIUS, EB_GAP, EB_MARGIN, EB_ICON, EB_ELEVATION, EB_WORDS };
+void edit_bar_plan(struct folder_screen s, int fallback_w, int fallback_h,
+                   bool dark, bool launcher, int32_t out[EB_WORDS]);
+
+enum menu_glyph { MG_INFO, MG_RENAME, MG_EDIT, MG_REMOVE, MG_MORE,
+                  MG_WIDGET, MG_GRID, MG_WALLPAPER, MG_COUNT };
+enum menu_primitive { MG_RECT = 1, MG_CIRCLE, MG_LINE, MG_POINT };
+enum { MG_ROTATION, MG_STROKE, MG_COUNT_OPS, MG_FIRST,
+       MG_STEP = 6, MG_STRIDE = MG_FIRST + 4 * MG_STEP, MG_WORDS = MG_COUNT * MG_STRIDE };
+void menu_glyphs(float out[MG_WORDS]);
+
+// First ten words go straight to shortcut_rect after Android measures
+// the ScrollView. Reuse its four unused tail words for the reveal clip.
+enum { SM_LEFT = 4, SM_TOP, SM_RIGHT, SM_BOTTOM, SM_WIDTH, SM_HEIGHT, SM_LIMIT,
+       SM_PADDING, SM_RADIUS, SM_COLOR, SM_ELEVATION, SM_START, SM_END, SM_ROW,
+       SM_MARGIN_X, SM_MARGIN_Y, SM_LTR_LEFT, SM_ICON_INSET, SM_MASK_DP,
+       SM_COUNT, SM_ROWS, SM_ROW_WORDS = 3, SM_WORDS = SM_ROWS + 5 * SM_ROW_WORDS };
+enum shortcut_action { SM_APP_INFO, SM_RENAME_APP, SM_EDIT_HOME, SM_REMOVE_APP,
+                       SM_MORE, SM_RENAME_FOLDER, SM_REMOVE_FOLDER };
+void shortcut_menu_plan(struct folder_screen s, bool dark, bool modern, bool folder,
+                        int32_t out[SM_WORDS]);
+enum shortcut_transition { SM_DETACH = -1, SM_SHOW = 0, SM_ANIMATE = 280 };
+int shortcut_transition(float shown, bool open, bool reduced);
+struct shortcut_frame { float alpha; struct folder_rect clip; };
+struct shortcut_frame shortcut_frame(int width, int height, int x, int y,
+                                     float start, float target, float fraction);
 
 #endif

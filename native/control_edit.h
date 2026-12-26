@@ -38,3 +38,29 @@ struct control_catalog {
 int control_filter(struct control_catalog c, const uint16_t *query, int length,
                    const int32_t *order, int used);
 int control_packages(struct control_catalog c, const uint16_t *self, int length);
+
+// Editor drawings in paint order. Keep fractional Canvas coordinates until
+// rasterization, except for Drawable bounds which Android takes as integers.
+enum control_preview_op { PREVIEW_BOX, PREVIEW_METER, PREVIEW_ICON, PREVIEW_TITLE, PREVIEW_TEXT };
+enum { PREVIEW_CAPACITY = 30 };
+struct control_preview_item {
+    int op;
+    uint32_t value; // ARGB, symbol index or text index
+    float x, y, right, bottom, size, clip;
+};
+struct control_preview {
+    float x, y, scale;
+    int count;
+    struct control_preview_item items[PREVIEW_CAPACITY];
+};
+void control_preview(struct control_preview *, const struct control_edit_grid *,
+                     int page, int width, int height, float density);
+
+// A nonnegative request is a tapped page. A probe asks whether the scroll
+// view gets first refusal and in which direction. No view access from C.
+enum control_page_request { CONTROL_PROBE = -2, CONTROL_RELEASE = -1 };
+enum control_page_result {
+    CONTROL_KEEP = -1, CONTROL_BACK = 4, CONTROL_FORWARD = 8,
+    CONTROL_CAPTURE = 16, CONTROL_SCROLL_UP = 32, CONTROL_SCROLL_DOWN = 64
+};
+int control_navigate(int page, int request, float down, float y, float density, bool reduced);

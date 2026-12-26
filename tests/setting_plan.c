@@ -106,7 +106,44 @@ static void projection(void) {
     }
 }
 
+static void rows(void) {
+    for (int bits = 0; bits < 16; ++bits) {
+        bool home = bits & 1, themed = bits & 2, seen = bits & 4, ready = bits & 8;
+        struct setting_row menu[SET_ENTRIES];
+        int n = setting_rows(menu, home, themed, seen, ready ? 6 : -2);
+        assert(n == 20 + !home + themed);
+        int groups = 0, hero = 0, badges = 0, updates = 0;
+        for (int i = 0; i < n; ++i) {
+            struct setting_row r = menu[i];
+            assert(!i || menu[i-1].action < r.action);
+            assert(r.action != SET_PROMPT || (!home && !i));
+            assert(r.action != SET_CHANGE || themed);
+            if (r.group) assert(r.group == ++groups);
+            assert(groups == (r.action < SET_CUSTOMIZE ? 0 : r.action < SET_FIND ? 1 :
+                              r.action < SET_RELEASES ? 2 : 3));
+            if (r.flags & SET_HERO) { assert(r.action == SET_PROMPT || r.action == SET_GUIDE); ++hero; }
+            if (r.flags & SET_BADGE) { assert(r.action == SET_HOME_STYLE); ++badges; }
+            if (r.flags & SET_READY) { assert(r.action == SET_RELEASES); ++updates; }
+        }
+        assert(groups == 3 && hero == 1 + !home && badges == !seen && updates == ready);
+    }
+    for (int saved = -1; saved <= 6; ++saved)
+        for (int tap = 0; tap <= 5; ++tap)
+            for (int i = 7; i <= 80; ++i) {
+                float d = i / 16.f;
+                struct setting_effects p = setting_effects(saved, tap, d);
+                int value = tap ? tap : saved;
+                assert(p.selected == (value >= 1 && value <= 5 ? value - 1 : -1));
+                assert(p.changed == (tap && tap != saved));
+                assert(p.start == floor(16*d+.5) && p.end == floor(40*d+.5));
+                assert(p.vertical == floor(17*d+.5) && p.check_inset == floor(32*d+.5));
+                assert(p.stroke == floor(1.75f*d+.5) && p.first == floor(d+.5));
+                assert(p.joint == floor(6*d+.5) && p.last == floor(15*d+.5));
+            }
+}
+
 int main(void) {
+    rows();
     projection();
     navigation();
     controls();

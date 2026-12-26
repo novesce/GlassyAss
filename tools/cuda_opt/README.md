@@ -84,8 +84,10 @@ python3 -B tools/cuda_opt/tune.py --telemetry build/cuda-opt/host.csv --verify
 
 This sequential GCC GNU23 probe measures six builds across strict GCC profiles
 and prefetch distances. Each process constructs a synthetic packed UTF-16
-index of 2048 entries, times 400 scene command generations and search_direct
-queries, reads Linux PSS when available, and records executable size. It
+index of 2048 entries and times 400 Home scene and drawing plans alongside
+search_direct queries. The plans cover software and retained pages, folders,
+editing and the glass dock. The digest includes the same per-frame instructions
+consumed by Android. The probe records Linux PSS and executable size. It
 compares command and result digests across builds. The reserved host- device
 prefix keeps these diagnostics separate from Android. They measure neither
 display presentation nor device startup, GPU atlas costs or APK size.

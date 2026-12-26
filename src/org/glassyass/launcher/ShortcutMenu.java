@@ -18,13 +18,25 @@ import android.widget.*;
 // continue into a drag. Only the next DOWN belongs to the menu.
 final class ShortcutMenu extends FrameLayout {
     private static native void place(int[] rect, float density);
+    private static native void menuPlan(int[] box, float density, int width, int height,
+        int left, int top, int right, int bottom, boolean dark, boolean modern, boolean folder);
+    private static native int transitionPlan(float shown, boolean opening, boolean reduced);
+    private static native float revealFrame(int[] box, int width, int height, int x, int y,
+        float start, float target, float fraction);
+    // Words 0..9 are shared with the existing shortcut_rect placement API.
+    private static final int WIDTH = 8, HEIGHT = 9, LIMIT = 10, PADDING = 11, RADIUS = 12,
+        COLOR = 13, ELEVATION = 14, PAD_START = 15, PAD_END = 16, ROW = 17,
+        MARGIN_X = 18, MARGIN_Y = 19, LTR_LEFT = 20, ICON_INSET = 21, MASK_DP = 22,
+        COUNT = 23, ROWS = 24, ROW_WORDS = 3;
+    private static final int APP_INFO = 0, RENAME_APP = 1, EDIT_HOME = 2, REMOVE_APP = 3,
+        MORE = 4, RENAME_FOLDER = 5, REMOVE_FOLDER = 6;
     private final Home h;
     final Home.Item item;
-    private final boolean dark, modern;
+    private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final LinearLayout rows;
     private final ScrollView card;
     private final Rect reveal = new Rect();
-    private final int[] box = new int[10];
+    private final int[] box = new int[ROWS + 5 * ROW_WORDS];
     private ValueAnimator animator;
     private float shown;
     private boolean leaving;
@@ -33,14 +45,16 @@ final class ShortcutMenu extends FrameLayout {
         super(home);
         h = home;
         item = selected;
-        dark = h.look.darkSurface(Look.MENU,SettingsHub.isDark(h));
-        modern = h.glass.active();
+        Surface s = h.surface;
+        System.arraycopy(bounds, 0, box, 0, 4);
+        menuPlan(box, h.density, s.getWidth(), s.getHeight(), s.left, s.top, s.right, s.bottom,
+            h.look.darkSurface(Look.MENU, SettingsHub.isDark(h)), h.glass.active(), item.folder());
         rows = h.column();
-        rows.setPadding(0, h.dp(4), 0, h.dp(4));
+        rows.setPadding(0, box[PADDING], 0, box[PADDING]);
         card = new ScrollView(h);
         card.addView(rows, -1, -2);
-        int radius = h.dp(modern ? 24 : 14);
-        card.setBackground(GlassPane.wallpaper(h, card, dark ? 0xf21c1c1e : 0xf2fbf9f9, radius, .2f));
+        int radius = box[RADIUS];
+        card.setBackground(GlassPane.wallpaper(h, card, box[COLOR], radius, .2f));
         card.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View view, Outline out) {
                 if (!reveal.isEmpty()) out.setRoundRect(reveal, radius);
@@ -48,33 +62,18 @@ final class ShortcutMenu extends FrameLayout {
             }
         });
         card.setClipToOutline(true);
-        card.setElevation(h.dp(9));
+        card.setElevation(box[ELEVATION]);
         card.setVerticalScrollBarEnabled(false);
         setOnClickListener(v -> dismiss(true));
         setFocusableInTouchMode(true);
-        if (!item.folder()) {
-            option("App info", 0, () -> h.safe(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.fromParts("package", item.component.getPackageName(), null))));
-            option("Rename", 1, () -> h.catalog.renameApp(item));
-        } else {
-            option("Rename", 1, () -> h.menu(item));
+        for (int i = 0; i < box[COUNT]; i++) {
+            LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, box[ROW]);
+            row.setMargins(box[MARGIN_X], box[MARGIN_Y], box[MARGIN_X], box[MARGIN_Y]);
+            rows.addView(new Option(ROWS + i * ROW_WORDS), row);
         }
-        option("Edit Home Screen", 2, () -> h.edit(true));
-        option(item.folder() ? "Remove Folder" : "Remove App", 3, () -> h.catalog.removeFromHome(item));
-        option("More", 4, () -> h.menu(item));
-        Surface s = h.surface;
-        int w = Math.max(1, s.getWidth() - s.left - s.right);
-        int ht = Math.max(1, s.getHeight() - s.top - s.bottom);
-        int width = Math.min(w, h.dp(modern ? 200 : 184));
-        card.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-                     MeasureSpec.makeMeasureSpec(ht, MeasureSpec.AT_MOST));
-        System.arraycopy(bounds, 0, box, 0, 4);
-        box[4] = s.left;
-        box[5] = s.top;
-        box[6] = s.left + w;
-        box[7] = s.top + ht;
-        box[8] = width;
-        box[9] = card.getMeasuredHeight();
+        card.measure(MeasureSpec.makeMeasureSpec(box[WIDTH], MeasureSpec.EXACTLY),
+                     MeasureSpec.makeMeasureSpec(box[LIMIT], MeasureSpec.AT_MOST));
+        box[HEIGHT] = card.getMeasuredHeight();
         place(box, h.density);
         LayoutParams lp = new LayoutParams(box[2], box[3], Gravity.TOP | Gravity.LEFT);
         lp.leftMargin = box[0];
@@ -82,66 +81,63 @@ final class ShortcutMenu extends FrameLayout {
         addView(card, lp);
     }
 
-    private void option(String title, int symbol, Runnable run) {
-        int ink = symbol == 3 ? (dark ? 0xffff6961 : 0xffc62521) : dark ? Color.WHITE : 0xff161618;
-        TextView text = new TextView(h) {
-            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-            @Override protected void onDraw(Canvas c) {
-                super.onDraw(c);
-                c.save();
-                boolean left = modern != (getLayoutDirection() == LAYOUT_DIRECTION_RTL);
-                c.translate(left ? h.dp(18) : getWidth() - h.dp(18), getHeight() * .5f);
-                c.scale(h.density, h.density);
-                p.setColor(ink);
-                p.setStrokeCap(Paint.Cap.ROUND);
-                p.setStrokeWidth(1.45f);
-                p.setStyle(Paint.Style.STROKE);
-                switch (symbol) {
-                case 0:
-                    c.drawCircle(0, 0, 8, p);
-                    c.drawLine(0, 0, 0, 4, p);
-                    c.drawPoint(0, -4, p);
-                    break;
-                case 1:
-                    c.rotate(45);
-                    c.drawRoundRect(-2,-8,2,6,1,1,p);
-                    c.drawLine(-2,-5,2,-5,p);
-                    c.drawLine(-2,6,0,9,p);
-                    c.drawLine(2,6,0,9,p);
-                    break;
-                case 2:
-                    for (int x = -8; x <= 2; x += 10)
-                        for (int y = -8; y <= 2; y += 10) c.drawRoundRect(x,y,x+6,y+6,1.5f,1.5f,p);
-                    break;
-                case 3:
-                    c.drawCircle(0, 0, 8, p);
-                    c.drawLine(-4, 0, 4, 0, p);
-                    break;
-                default:
-                    p.setStyle(Paint.Style.FILL);
-                    for (int i = -6; i <= 6; i += 6) c.drawCircle(i, 0, 1.5f, p);
-                }
-                c.restore();
+    private final class Option extends TextView implements OnClickListener {
+        private final int symbol, action, ink;
+
+        Option(int offset) {
+            super(ShortcutMenu.this.h);
+            symbol = box[offset];
+            action = box[offset + 1];
+            ink = box[offset + 2];
+            setTypeface(h.art.font);
+            switch (action) {
+                case APP_INFO: setText("App info"); break;
+                case RENAME_APP:
+                case RENAME_FOLDER: setText("Rename"); break;
+                case EDIT_HOME: setText("Edit Home Screen"); break;
+                case REMOVE_APP: setText("Remove App"); break;
+                case REMOVE_FOLDER: setText("Remove Folder"); break;
+                case MORE: setText("More"); break;
             }
-        };
-        text.setTypeface(h.art.font);
-        text.setText(title);
-        text.setTextColor(ink);
-        text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        text.setSingleLine();
-        text.setEllipsize(TextUtils.TruncateAt.END);
-        text.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        text.setPaddingRelative(h.dp(modern ? 36 : 12), 0, h.dp(modern ? 8 : 36), 0);
-        text.setBackground(new RippleDrawable(ColorStateList.valueOf(0x20000000), null,
-            h.rounded(Color.WHITE, modern ? 16 : 0)));
-        text.setOnClickListener(v -> {
+            setTextColor(ink);
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            setSingleLine();
+            setEllipsize(TextUtils.TruncateAt.END);
+            setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            setPaddingRelative(box[PAD_START], 0, box[PAD_END], 0);
+            setBackground(new RippleDrawable(ColorStateList.valueOf(0x20000000), null,
+                h.rounded(Color.WHITE, box[MASK_DP])));
+            setOnClickListener(this);
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            c.save();
+            boolean left = (box[LTR_LEFT] != 0) != (getLayoutDirection() == LAYOUT_DIRECTION_RTL);
+            int inset = box[ICON_INSET];
+            c.translate(left ? inset : getWidth() - inset, getHeight() * .5f);
+            c.scale(h.density, h.density);
+            EditMotion.drawGlyph(c, pen, symbol, ink);
+            c.restore();
+        }
+
+        @Override public void onClick(View v) {
             if (leaving) return;
             dismiss(false);
-            if (h.items.contains(item)) run.run();
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, h.dp(modern ? 38 : 42));
-        if (modern) lp.setMargins(h.dp(8), h.dp(2), h.dp(8), h.dp(2));
-        rows.addView(text, lp);
+            if (!h.items.contains(item)) return;
+            switch (action) {
+                case APP_INFO:
+                    h.safe(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", item.component.getPackageName(), null)));
+                    break;
+                case RENAME_APP: h.catalog.renameApp(item); break;
+                case EDIT_HOME: h.edit(true); break;
+                case REMOVE_APP:
+                case REMOVE_FOLDER: h.catalog.removeFromHome(item); break;
+                case RENAME_FOLDER:
+                case MORE: h.menu(item); break;
+            }
+        }
     }
 
     void open() {
@@ -157,11 +153,10 @@ final class ShortcutMenu extends FrameLayout {
         if (animate) transition(0);
         else detach();
     }
-    private void frame(float p) {
-        shown = p;
-        setAlpha(p);
-        reveal.set((int)(box[4]*(1-p)), (int)(box[5]*(1-p)),
-                   (int)(box[4]+(box[2]-box[4])*p), (int)(box[5]+(box[3]-box[5])*p));
+    private void frame(float start, float target, float fraction) {
+        shown = revealFrame(box, box[2], box[3], box[4], box[5], start, target, fraction);
+        setAlpha(shown);
+        reveal.set(box[6], box[7], box[8], box[9]);
         card.invalidateOutline();
     }
     private void detach() {
@@ -180,17 +175,18 @@ final class ShortcutMenu extends FrameLayout {
     }
     private void transition(float target) {
         stop();
-        if (h.reduced || target == shown) {
-            if (target == 0) detach();
-            else frame(1);
+        int duration = transitionPlan(shown, target == 1, h.reduced);
+        if (duration <= 0) {
+            if (duration < 0) detach();
+            else frame(1, 1, 0);
             return;
         }
-        frame(shown);
-        animator = ValueAnimator.ofFloat(shown, target);
-        animator.setDuration(280);
-        animator.setInterpolator(new AccelerateDecelerateInterpolator());
         float start = shown;
-        animator.addUpdateListener(a -> frame(a.getAnimatedFraction() * (target - start) + start));
+        frame(start, target, 0);
+        animator = ValueAnimator.ofFloat(start, target);
+        animator.setDuration(duration);
+        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.addUpdateListener(a -> frame(start, target, a.getAnimatedFraction()));
         animator.addListener(new AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(Animator animation) {
                 animator = null;

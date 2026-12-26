@@ -97,3 +97,56 @@ JNIEXPORT void JNICALL PREVIEW(projectGrid)(JNIEnv *env, jclass, jfloatArray rec
     setting_project(r, words, width, height);
     (*env)->ReleasePrimitiveArrayCritical(env, rects, r, 0);
 }
+
+JNIEXPORT jint JNICALL HUB(planRows)(JNIEnv *env, jclass, jintArray out, jboolean home,
+        jboolean themed, jboolean seen, jint ready) {
+    struct setting_row rows[SET_ENTRIES];
+    static_assert(sizeof(*rows) == 3 * sizeof(jint));
+    int n = setting_rows(rows, home, themed, seen, ready);
+    if (!out || (*env)->GetArrayLength(env, out) < 3 * n) return 0;
+    jint data[3 * SET_ENTRIES];
+    __builtin_memcpy(data, rows, n * sizeof(*rows));
+    write_plan(env, out, data, 3 * n);
+    return n;
+}
+
+JNIEXPORT void JNICALL HUB(planEffects)(JNIEnv *env, jclass, jintArray out, jint saved,
+        jint requested, jfloat density) {
+    struct setting_effects p = setting_effects(saved, requested, density);
+    jint data[] = {p.selected, p.changed, p.start, p.vertical, p.end, p.check_inset,
+                   p.stroke, p.first, p.joint, p.last};
+    write_plan(env, out, data, gnu_countof(data));
+}
+
+#ifdef __ANDROID__
+#include "mini.h"
+#include <android/bitmap.h>
+
+// The two menus share a construction pass. Local drawables and live tiles
+// never enter this batch. Each unique missing glyph is rasterized once.
+JNIEXPORT void JNICALL HUB(paintMenu)(JNIEnv *env, jclass, jobjectArray images, jobjectArray names) {
+    if (!images || !names) return;
+    jsize n = (*env)->GetArrayLength(env, images);
+    if (n != (*env)->GetArrayLength(env, names)) return;
+    for (jsize i = 0; i < n; ++i) {
+        jobject image = (*env)->GetObjectArrayElement(env, images, i);
+        if (!image) return;
+        jstring name = (*env)->GetObjectArrayElement(env, names, i);
+        if (!name) return;
+        const char *key = (*env)->GetStringUTFChars(env, name, nullptr);
+        if (!key) return;
+        AndroidBitmapInfo b;
+        void *pixels;
+        if (!AndroidBitmap_getInfo(env, image, &b) && b.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+            b.width == b.height && b.width <= 128 && !AndroidBitmap_lockPixels(env, image, &pixels)) {
+            if (!setting_icon(pixels, b.width, b.stride / 4, key))
+                setting_icon(pixels, b.width, b.stride / 4, "ic_settings_icon");
+            AndroidBitmap_unlockPixels(env, image);
+        }
+        (*env)->ReleaseStringUTFChars(env, name, key);
+        (*env)->DeleteLocalRef(env, name);
+        (*env)->DeleteLocalRef(env, image);
+        if ((*env)->ExceptionCheck(env)) return;
+    }
+}
+#endif

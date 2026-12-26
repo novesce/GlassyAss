@@ -107,6 +107,14 @@ struct shelf_band {
 };
 struct shelf_band shelf_canvas(int count, int pitch, int limit, int scroll, int padding,
                                int height, int previous);
+// Retire the old layers before allocating replacements. Each difference
+// consists of at most two disjoint runs, even if the budget also changes.
+struct shelf_update {
+    struct shelf_band band;
+    struct shelf_rows drop[2], add[2];
+};
+struct shelf_update shelf_update(int count, int pitch, int limit, int scroll, int padding,
+                                 int height, struct shelf_rows old);
 struct shelf_rows shelf_slide(int count, int pitch, int layers, int scroll, int padding,
                               float shift, int covered, int height, bool visible);
 

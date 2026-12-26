@@ -4,6 +4,7 @@
 #include "launcher_math.h"
 #include "gnu23.h"
 #include <stdlib.h>
+#include <string.h>
 
 struct folder_grid folder_grid(int count, bool wide, int room, int available,
                                int cell_w, int cell_h, int pad, int min_row,
@@ -18,18 +19,43 @@ struct folder_grid folder_grid(int count, bool wide, int room, int available,
     return (struct folder_grid){cols, rows, size, pages, width, height, pad, dots};
 }
 
+// LinearLayout distributes the remaining pixels among the remaining
+// weights, truncating after each division. Rounding cumulative boundaries
+// instead would move the middle column on odd widths.
+static void shares(int pixels, int count, int out[4]) {
+    int remaining = gnu_max(0, pixels);
+    for (int i = 0; i < count; ++i) {
+        out[i] = (int)((float)remaining / (count - i));
+        remaining -= out[i];
+    }
+}
+
+static bool tablet(struct folder_screen s) {
+    return s.smallest_dp >= 500 || s.width_dp >= 600;
+}
+
+static bool spread(struct folder_screen s) {
+    return s.landscape || (s.smallest_dp >= 600 && s.hinge);
+}
+
 struct folder_layout folder_layout(int count, struct folder_screen s) {
     // A spread display keeps the compact three-column layout even if the
     // unfolded width alone would put it in the tablet tier.
-    bool spread = s.landscape || (s.smallest_dp >= 600 && s.hinge);
-    bool wide = !spread && (s.smallest_dp >= 500 || s.width_dp >= 600);
+    bool wide = !spread(s) && tablet(s);
     float d = s.density;
     int room = s.height - s.top - s.bottom - ga_dp(122, d);
     int available = s.width - s.left - s.right - ga_dp(24, d);
     int pitch = gnu_max(1, ga_dp(9, d));
     struct folder_grid grid = folder_grid(count, wide, room, available, s.cell_w, s.cell_h,
         ga_dp(8, d), ga_dp(56, d), ga_dp(64, d), ga_dp(12, d), pitch);
-    return (struct folder_layout){grid, pitch, ga_dp(grid.pages > 1 ? 5 : 10, d)};
+    struct folder_layout l = {
+        .grid = grid, .pitch = pitch, .panel_bottom = ga_dp(grid.pages > 1 ? 5 : 10, d),
+        .label_inset = ga_dp(1, d), .label_top = ga_dp(5, d),
+        .dot_side = ga_dp(6, d), .panel_radius = ga_dp(30, d)
+    };
+    shares(grid.width - 2 * grid.pad, grid.columns, l.widths);
+    shares(grid.height, grid.rows, l.heights);
+    return l;
 }
 
 int folder_first_dot(const struct folder_grid *g, int page) {
@@ -140,6 +166,27 @@ struct folder_animation folder_animation(struct folder_panel p,
     return a;
 }
 
+static void transform(float *out, struct folder_transform t) {
+    out[0] = t.x;
+    out[1] = t.y;
+    out[2] = t.sx;
+    out[3] = t.sy;
+}
+
+void folder_motion(const struct folder_animation *a, bool open, float out[FA_WORDS]) {
+    out[FA_RADIUS] = a->radius;
+    out[FA_ALPHA] = open;
+    out[FA_DELAY] = 30;
+    out[FA_DURATION] = 350;
+    out[FA_POP_START] = out[FA_DELAY] + out[FA_DURATION] + 300;
+    out[FA_POP_STEP] = 150;
+    out[FA_POP_DURATION] = 400;
+    transform(out + FA_EXPANDED, (struct folder_transform){0, 0, 1, 1});
+    transform(out + FA_PANEL, a->panel);
+    for (int i = 0; i < FOLDER_MINIS; ++i)
+        transform(out + FA_TILE + 4 * i, a->tiles[i]);
+}
+
 struct folder_frame folder_frame(float small, float large, float initial, bool open, float fraction) {
     float t = initial + ((open ? 1.f : 0.f) - initial) * fraction;
     return (struct folder_frame){small + (large - small) * t, ga_round(255.f * t)};
@@ -169,6 +216,52 @@ bool folder_badge(float x, float y, float left, float top, int width) {
     float dx = x - left, dy = y - folder_badge_y(top, width);
     float reach = .235f * width;
     return dx * dx + dy * dy <= reach * reach;
+}
+
+int folder_touch(struct folder_cell c, int action, float x, float y) {
+    if (action == FC_DOWN || (action == FC_UP && c.captured)) {
+        bool hit = c.editing && !c.closing && !c.dragging && !c.renaming &&
+                   folder_badge(x, y, c.left, c.top, c.icon);
+        if (action == FC_DOWN)
+            return hit ? FC_CAPTURE | FC_CONSUME : FC_ARM;
+        return hit ? FC_CONSUME | FC_REMOVE : FC_CONSUME;
+    }
+    if (c.captured)
+        return action == FC_CANCEL ? FC_CONSUME : FC_CONSUME | FC_CAPTURE;
+    if (action != FC_MOVE || x < -c.slop || y < -c.slop ||
+        x >= c.width + c.slop || y >= c.height + c.slop) return FC_STOP;
+    return 0;
+}
+
+enum folder_response folder_input(enum folder_request request, struct folder_input in) {
+    if (in.closing || in.dragging) return FC_IGNORE;
+    // The timer cancels Android's pending click first. The resulting long
+    // click is independently guarded against a stale dialog or open editor.
+    if (request == FC_TIMEOUT)
+        return in.attached && in.focused && !in.paging ? FC_LONG_CLICK : FC_IGNORE;
+    if (in.renaming || !in.current) return FC_IGNORE;
+    if (request == FC_LAUNCH)
+        return in.editable && in.editing ? FC_IGNORE : FC_OPEN;
+    if (request != FC_HOLD || !in.attached) return FC_IGNORE;
+    return in.editable ? FC_DRAG : FC_MENU;
+}
+
+void folder_edit_layout(int count, const int32_t *sizes, float *out) {
+    for (int i = 0; i < count; ++i, sizes += 3, out += FB_STRIDE) {
+        float width = sizes[2];
+        out[FB_PIVOT_X] = sizes[0] * .5f;
+        out[FB_PIVOT_Y] = sizes[1] * .5f;
+        out[FB_MIN_Y] = folder_badge_y(0, sizes[2]);
+        out[FB_RADIUS] = width * .2f;
+        out[FB_HALF] = out[FB_RADIUS] * .45f;
+        out[FB_STROKE] = width * .03f;
+    }
+}
+
+int folder_badge_alpha(int64_t elapsed) {
+    float alpha = elapsed < 0 || elapsed >= 200 ? 1 : elapsed <= 50 ? 0 : (elapsed - 50) / 150.f;
+    // Paint.setAlpha truncates both positive products independently.
+    return ((int)(alpha * 243) << 8) | (int)(alpha * 255);
 }
 
 void folder_start(struct folder_drag *d, int count, int page, int origin) {
@@ -431,4 +524,141 @@ int folder_saved_pins(int action, int dock, int saved, int from, int to) {
     if (action == UNPIN) return dock - 1;
     if ((from >= dock && from < saved) || (to >= dock && to < saved)) return dock;
     return saved;
+}
+
+void edit_bar_plan(struct folder_screen s, int fallback_w, int fallback_h,
+                   bool dark, bool launcher, int32_t out[EB_WORDS]) {
+    int side = gnu_min(s.width, s.height);
+    if (side <= 0) side = gnu_min(fallback_w, fallback_h);
+    // A landscape phone uses the compact base, but still has phone buttons.
+    bool phone = !tablet(s), landscape = spread(s);
+    int base = ga_base(side, side, phone, landscape);
+    float d = s.density;
+    int margin = ga_dp(phone && !landscape ? 28 : 20, d);
+    out[EB_LEFT] = s.left + margin;
+    out[EB_TOP] = ga_dp(12, d);
+    out[EB_RIGHT] = s.right + margin;
+    out[EB_WIDTH] = ga_buttonWidth(base, phone);
+    out[EB_HEIGHT] = ga_buttonHeight(base, phone);
+    out[EB_PAD_X] = ga_dp(10, d);
+    out[EB_PAD_Y] = ga_dp(3, d);
+    out[EB_FILL] = dark ? (launcher ? 0xbf27272c : 0xbf535356) : 0xb8ffffff;
+    out[EB_RADIUS] = ga_dp(20, d);
+    out[EB_STROKE] = gnu_max(1, ga_dp(.5f, d));
+    out[EB_INK] = dark ? 0xffffffff : 0xff000000;
+    out[EB_MENU_FILL] = dark ? 0xf21c1c1e : 0xf2fbf9f9;
+    out[EB_MENU_WIDTH] = ga_dp(200, d);
+    out[EB_MENU_PAD] = ga_dp(6, d);
+    out[EB_MENU_RADIUS] = ga_dp(24, d);
+    out[EB_GAP] = ga_dp(8, d);
+    out[EB_MARGIN] = ga_dp(2, d);
+    out[EB_ICON] = ga_dp(20, d);
+    out[EB_ELEVATION] = ga_dp(10, d);
+}
+
+void shortcut_menu_plan(struct folder_screen s, bool dark, bool modern, bool folder,
+                        int32_t out[SM_WORDS]) {
+    float d = s.density;
+    int width = gnu_max(1, s.width - s.left - s.right);
+    out[SM_LIMIT] = gnu_max(1, s.height - s.top - s.bottom);
+    out[SM_LEFT] = s.left;
+    out[SM_TOP] = s.top;
+    out[SM_RIGHT] = s.left + width;
+    out[SM_BOTTOM] = s.top + out[SM_LIMIT];
+    out[SM_WIDTH] = gnu_min(width, ga_dp(modern ? 200 : 184, d));
+    out[SM_HEIGHT] = 0; // Filled after measuring the scrollable rows.
+    out[SM_PADDING] = ga_dp(4, d);
+    out[SM_RADIUS] = ga_dp(modern ? 24 : 14, d);
+    out[SM_COLOR] = dark ? 0xf21c1c1e : 0xf2fbf9f9;
+    out[SM_ELEVATION] = ga_dp(9, d);
+    out[SM_START] = ga_dp(modern ? 36 : 12, d);
+    out[SM_END] = ga_dp(modern ? 8 : 36, d);
+    out[SM_ROW] = ga_dp(modern ? 38 : 42, d);
+    out[SM_MARGIN_X] = modern ? ga_dp(8, d) : 0;
+    out[SM_MARGIN_Y] = modern ? ga_dp(2, d) : 0;
+    out[SM_LTR_LEFT] = modern;
+    out[SM_ICON_INSET] = ga_dp(18, d);
+    out[SM_MASK_DP] = modern ? 16 : 0;
+    // Capture the type when the menu opens. Folder rename routes through
+    // the full folder menu, while app rename goes directly to the catalog.
+    int n = 0;
+    for (int glyph = folder ? MG_RENAME : MG_INFO; glyph <= MG_MORE; ++glyph) {
+        int32_t *row = out + SM_ROWS + n++ * SM_ROW_WORDS;
+        static constexpr int actions[] = {
+            SM_APP_INFO, SM_RENAME_APP, SM_EDIT_HOME, SM_REMOVE_APP, SM_MORE
+        };
+        row[0] = glyph;
+        row[1] = folder && glyph == MG_RENAME ? SM_RENAME_FOLDER :
+                 folder && glyph == MG_REMOVE ? SM_REMOVE_FOLDER : actions[glyph];
+        row[2] = glyph == MG_REMOVE ? (dark ? 0xffff6961 : 0xffc62521) :
+                                     (dark ? 0xffffffff : 0xff161618);
+    }
+    out[SM_COUNT] = n;
+}
+
+int shortcut_transition(float shown, bool open, bool reduced) {
+    if (!reduced && shown != (float)open) return SM_ANIMATE;
+    return open ? SM_SHOW : SM_DETACH;
+}
+
+struct shortcut_frame shortcut_frame(int width, int height, int x, int y,
+                                     float start, float target, float fraction) {
+    // Use the interpolated Android fraction, including interrupted opens.
+    // Each clip edge narrows toward zero, unlike the rounded page scroll.
+    float p = fraction * (target - start) + start;
+    return (struct shortcut_frame){p, {
+        (int)(x * (1 - p)), (int)(y * (1 - p)),
+        (int)(x + (width - x) * p), (int)(y + (height - y) * p)
+    }};
+}
+
+// Four independent strokes at most. Preserve draw order and the individual
+// round caps at the pencil tip and wallpaper peak (no joined paths).
+void menu_glyphs(float out[MG_WORDS]) {
+    static const float icons[MG_COUNT][MG_STRIDE] = {
+        [MG_INFO] = {0, 1.45f, 3,
+            MG_CIRCLE, 0, 0, 8, 0, 0,
+            MG_LINE, 0, 0, 0, 4, 0,
+            MG_POINT, 0, -4},
+        [MG_RENAME] = {45, 1.45f, 4,
+            MG_RECT, -2, -8, 2, 6, 1,
+            MG_LINE, -2, -5, 2, -5, 0,
+            MG_LINE, -2, 6, 0, 9, 0,
+            MG_LINE, 2, 6, 0, 9, 0},
+        [MG_EDIT] = {0, 1.45f, 4},
+        [MG_REMOVE] = {0, 1.45f, 2,
+            MG_CIRCLE, 0, 0, 8, 0, 0,
+            MG_LINE, -4, 0, 4, 0, 0},
+        [MG_MORE] = {0, 0, 3,
+            MG_CIRCLE, -6, 0, 1.5f, 0, 0,
+            MG_CIRCLE, 0, 0, 1.5f, 0, 0,
+            MG_CIRCLE, 6, 0, 1.5f, 0, 0},
+        [MG_WIDGET] = {0, 1.5f, 3,
+            MG_RECT, 2, 2, 18, 18, 4,
+            MG_LINE, 6, 10, 14, 10, 0,
+            MG_LINE, 10, 6, 10, 14, 0},
+        [MG_GRID] = {0, 1.5f, 4},
+        [MG_WALLPAPER] = {0, 1.5f, 4,
+            MG_RECT, 1, 3, 19, 17, 3,
+            MG_CIRCLE, 6, 8, 1.5f, 0, 0,
+            MG_LINE, 5, 16, 12, 9, 0,
+            MG_LINE, 12, 9, 18, 15, 0}
+    };
+    memcpy(out, icons, sizeof icons);
+    for (int i = 0; i < 4; ++i) {
+        int col = i % 2, row = i / 2;
+        float *edit = out + MG_EDIT * MG_STRIDE + MG_FIRST + MG_STEP * i;
+        float *grid = out + MG_GRID * MG_STRIDE + MG_FIRST + MG_STEP * i;
+        edit[0] = grid[0] = MG_RECT;
+        edit[1] = -8 + row * 10;
+        edit[2] = -8 + col * 10;
+        edit[3] = edit[1] + 6;
+        edit[4] = edit[2] + 6;
+        edit[5] = 1.5f;
+        grid[1] = 2 + col * 9;
+        grid[2] = 2 + row * 9;
+        grid[3] = grid[1] + 7;
+        grid[4] = grid[2] + 7;
+        grid[5] = 2;
+    }
 }

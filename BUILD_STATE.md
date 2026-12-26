@@ -1,5 +1,125 @@
 # GNU23 migration and Home appearance
 
+## GNU23 UI and renderer work since 65e432e
+
+The native toolchains use GCC GNU23 across all three regular and four
+Legacy ABI targets. Six parallel workstreams covered Library and widgets,
+Settings and customization, folders and shortcuts, Legacy and App Lock,
+Control Center, and Mini Apps. The Android layer still implements Views,
+Canvas submission, OS integration and parts of application behavior.
+This is a partial source migration. It does not implement a standalone
+Vulkan renderer or eliminate the Java runtime, JNI or all frame allocations.
+
+### What changed
+
+* Home batches pane composition, clipping, transforms, drag, edit badges,
+  clock and hosted-widget decisions into the existing native scene pass.
+  The last reserved row carries the input flags. A draw row remains 128
+  bytes and its first float carries an exactly representable opcode. The
+  old visibility field is tested as a predicate against the frozen source.
+  The material compiler emits texture and non-texture paint sequences.
+* Full glass upsampling bounds the two RGBA strip arrays using the actual
+  half-resolution source and the tap halo. With the default strip and
+  tile sizes their payload is 10,368 bytes per worker, down from 16,128.
+  Full-width untouched bands use a contiguous copy. Home allocates the
+  lens plane after wallpaper decode and skips it when glass is disabled.
+* The first integration still retained an App Library backdrop of up to
+  about 480,000 pixels before the first visit. Home now holds a recipe
+  referencing the same immutable wallpaper and control blur. The optics
+  executor starts the mix during Library construction. Pre-draw can claim
+  queued work, or defer a frame if the worker already owns the pixels.
+  The worker never writes into the next wallpaper generation. Memory
+  pressure can discard a detached shelf without recycling live bitmaps.
+  This saves memory on Home before Library use. A visited shelf can
+  retain its texture for scrolling and subsequent opens.
+* Native plans now cover more of the Library visibility and hit intervals,
+  folder edits, menus, provider sizing, Settings previews, color picker,
+  App Lock, Control Center, Gallery, Calculator, Weather and Legacy.
+  See [PARITY_MATRIX.md](PARITY_MATRIX.md) for the remaining boundaries.
+
+### Reproduction and measurements
+
+The baseline is published build 10051 at
+`65e432ef78df3887b95d200e3e7196b3352b11df`. The candidate is a locally
+signed build without private assets. Tests used a disposable x86-64 API 35
+emulator, 720 × 1280, two vCPUs, 160% host CPU quota, SwiftShader and
+Full Liquid Glass on the direct software canvas. The same synthetic
+preferences and folder were used throughout. The host throttled under
+build load. The thermal guard recorded no emulator pauses in the reported
+swipe windows. There was no physical-device or battery measurement.
+
+Medians from three process restarts with warm caches and a warmup swipe
+pair before each timed pair. The separate index and search microbenchmarks
+use three fresh Android processes and synthetic data. The candidate native
+image was byte-identical before and after the deferred texture change.
+
+| Measurement | 10051 | Candidate |
+| --- | ---: | ---: |
+| Home PSS, KiB | 36,088 | 34,832 |
+| Home RSS, KiB | 156,932 | 155,228 |
+| Native heap PSS, KiB | 23,793 | 21,865 |
+| Time to arrange Home, ms | 119.32 | 80.61 |
+| Active swipe interval p99, ms | 50.08 | 44.62 |
+| Cold index, ms | 0.355 | 0.228 |
+| Search p99, µs | 13.49 | 10.95 |
+| Stripped x86-64 library, bytes | 605,600 | 706,136 |
+
+The initial port measured 36,742 KiB median Home PSS. Deferring the
+texture saved 1,910 KiB in the same test. The .art mapping alone varied
+by 309 KiB across installs. The candidate library grew and was made with
+the local cross toolchain, so size and speed can also vary with CI.
+
+A separate test warmed up Home and recorded six pairs of 310 ms swipes.
+`tools/cuda_opt/pacing.py` combines the Home layer's SurfaceFlinger
+timestamps. It excludes requested-presentation gaps of at least 100 ms,
+which can also hide long stalls. The first three windows excluded 17 gaps
+each. The repeat excluded 18. Intervals include display scheduling.
+
+| Run | Intervals | p50 / p95 / p99, ms | Above 25 ms | PSS, KiB |
+| --- | ---: | --- | ---: | ---: |
+| 10051 first | 353 | 23.87 / 36.15 / 56.98 | 39.9% | 36,240 |
+| Before shelf deferral | 360 | 20.28 / 34.91 / 39.95 | 33.9% | 36,893 |
+| Candidate | 375 | 20.10 / 34.77 / 39.96 | 28.3% | 35,068 |
+| 10051 repeat | 349 | 20.84 / 35.01 / 40.33 | 33.5% | 36,874 |
+
+The repeat overlaps the candidate closely. Missed frames remain and the
+samples do not establish a universal speedup. First Library pre-draw
+after mount took 27.48 ms on 10051 and 18.38 ms on the candidate in one
+capture each. Timing the first display commit would require further traces.
+
+### Verification
+
+* Normal and fallback GNU23 builds, host tests including musl and
+  sanitizers, cross-GCC checks, Legacy comparisons and Android bridge
+  tests passed. The API 1 boot jar was absent. Legacy compiled with the
+  existing Android 36 jar fallback. All 129 original native declarations
+  remain available. Both the current and reference numeric probes passed
+  330 rows with 1,506 exact fields and 619 bounded fields.
+* `tools/gfx/check.sh --against 65e432e` matched 450 complete planes.
+  The reference and sanitizer comparisons covered 2,812,366 pixels.
+  All twelve APK lens hashes matched across three Android rounds.
+  Median times in µs for the four cases were 4704 → 4546, 982 → 970,
+  8687 → 8438 and 3883 → 3700. The emulator also matched 2,340
+  software Canvas finish cases and 144 shelf comparisons, including
+  concurrent first use and trim recovery.
+* `tools/cuda_opt/probe.py` now times the GNU23 draw planner along with
+  scene generation. Six repetitions of six GCC/prefetch variants produced
+  one drawing and search digest. CUDA and CPU verification agreed on the
+  1,024 model candidates for the host and both Android telemetry sets.
+  Android samples only cover the baseline configuration per build.
+  The separate `tools/gfx/tune.py --runs 3` sweep measured 16 real host
+  kernels, all byte-exact. The fastest host choice scored 0.960 relative
+  CPU time. It did not justify changing defaults for other CPUs.
+  CUDA runs exclusively on the development host.
+* Nine screen pairs were inspected. Second page, Themes, Calculator and
+  settled Settings matched between system bars. One earlier Settings
+  capture caught the navigation glass before it settled. The others
+  include live clocks, folders with blurred live content, recents, icon
+  ordering, keyboard and transition differences. They do not prove
+  universal visual parity. No app crash appeared during these tests.
+  Physical ARM hardware and the minimum and latest Android runtimes
+  were not tested.
+
 ## Home memory and presentation after 66265b3
 
 The comparison uses signed 10050 at

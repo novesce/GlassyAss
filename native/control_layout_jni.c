@@ -59,6 +59,13 @@ JNIEXPORT jint JNICALL API(sample)(JNIEnv *env, jclass, jobject buffer, jint act
     return control_refresh(ptr, active, battery, timeout, volume, maximum, playing, position, duration);
 }
 
+JNIEXPORT jint JNICALL API(samplePlayback)(JNIEnv *env, jclass type, jobject buffer, jint active, jint battery,
+        jint timeout, jint volume, jint maximum, jboolean playing, jlong position, jlong duration,
+        jlong updated, jlong now, jfloat speed) {
+    int64_t ms = control_position(position, updated, now, speed, duration);
+    return API(sample)(env, type, buffer, active, battery, timeout, volume, maximum, playing, ms, duration);
+}
+
 static_assert(sizeof(struct control_meter) == 16 && offsetof(struct control_meter, level) == 0,
               "Meter drag state");
 JNIEXPORT jint JNICALL API(meterStep)(JNIEnv *env, jclass, jobject buffer, jint event, jfloat y,
@@ -119,4 +126,13 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_ZeroPage_measure(
                             smallest_dp, width_dp, columns, landscape, density};
     struct zero_layout layout = zero_layout(s);
     memcpy(out, &layout, sizeof layout);
+}
+
+JNIEXPORT jfloatArray JNICALL Java_org_glassyass_launcher_ControlGlyphs_vectors(JNIEnv *env, jclass) {
+    jfloat data[CV_CAPACITY];
+    int n = control_vectors(data);
+    if (!n) return nullptr;
+    jfloatArray out = (*env)->NewFloatArray(env,n);
+    if (out) (*env)->SetFloatArrayRegion(env,out,0,n,data);
+    return out;
 }

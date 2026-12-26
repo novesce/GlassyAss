@@ -100,7 +100,8 @@ final class ControlBackground {
     }
 
     static void show(Home h) {
-        LinearLayout content = ControlSettings.page(h,"Background",() -> ControlSettings.show(h));
+        ControlSettings settings = new ControlSettings(h);
+        LinearLayout content = settings.page("Background",() -> ControlSettings.show(h));
         content.setGravity(Gravity.CENTER_HORIZONTAL);
         ControlBackground cache = h.controlBackground;
         cache.prepare(h);
@@ -151,7 +152,7 @@ final class ControlBackground {
         content.addView(change,-1,h.dp(54));
         LinearLayout options = ControlPosition.group(h,content);
         Runnable update = () -> { cache.prepare(h); sample.invalidate(); };
-        ControlSettings.option(h,options,"Background Image","cc_image",true,update);
-        ControlSettings.option(h,options,"Blur Effect","cc_blur",true,update);
+        settings.option(options,"Background Image","cc_image",true,update);
+        settings.option(options,"Blur Effect","cc_blur",true,update);
     }
 }

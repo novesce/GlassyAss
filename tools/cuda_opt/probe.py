@@ -23,17 +23,18 @@ def collect(out, rounds):
             key[list(AXES).index("GCC_PROFILE")] = profile
             name = config_id(tuple(key))
             exe = Path(tmp) / name
-            command = [os.environ.get("CC", "gcc"), "-std=gnu23", "-D_POSIX_C_SOURCE=200809L",
+            command = [os.environ.get("CC", "gcc"), "-std=gnu23", "-D_GNU_SOURCE",
                        "-Wall", "-Wextra", "-Werror", "-Inative", *PROFILES[profile].split(),
                        f"-DGA_PREFETCH_DISTANCE={distance}", HERE / "probe.c", "native/home.c",
-                       "native/panels.c", "native/indicator.c", "native/search.c", "-lm", "-o", exe]
+                       "native/panels.c", "native/indicator.c", "native/dialplan.c",
+                       "native/widgets.c", "native/search.c", "-lm", "-o", exe]
             subprocess.run(command, check=True, cwd=ROOT, env=dict(os.environ, TMPDIR=tmp))
             builds.append((name, exe))
         for r in range(rounds):
             for name, exe in (reversed(builds) if r % 2 else builds):
                 frame, search, cold, pss, checksum = map(int, subprocess.check_output([exe]).split())
                 if reference is not None and checksum != reference:
-                    raise RuntimeError(f"scene/search output mismatch in {name}")
+                    raise RuntimeError(f"scene/drawing/search output mismatch in {name}")
                 reference = checksum
                 rows.append([r+1, "host-linux", name, frame/1e6, search/1e3,
                              cold/1e6, pss/1024 if pss else "", exe.stat().st_size/1024])
@@ -41,7 +42,7 @@ def collect(out, rounds):
         writer = csv.writer(stream)
         writer.writerow(FIELDS)
         writer.writerows(rows)
-    print(f"{len(rows)} host probes, matching scene/search digest {reference}")
+    print(f"{len(rows)} host probes, matching scene/drawing/search digest {reference}")
 
 
 if __name__ == "__main__":

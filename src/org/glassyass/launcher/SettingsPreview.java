@@ -110,7 +110,9 @@ final class SettingsPreview extends FrameLayout {
     static native int sizeChange(int[] sizes, int edge, int pitch, float density, boolean compact,
         int progress, boolean fixed, boolean hidden, int saved, boolean live, boolean user, boolean tracking);
     private static native int layoutTiles(float[] out, int w, int h, int columns, int mask);
+    private boolean firstFrame;
     private static native void frame(float[] out, int w, int h, int effect, float progress);
+    private static native int advanceFrame(float[] out, int w, int h, int effect, float progress);
 
     SettingsPreview(Home home, boolean dark, boolean transitions) {
         super(home);
@@ -225,19 +227,31 @@ final class SettingsPreview extends FrameLayout {
         getChildAt(1).setVisibility(VISIBLE);
         motion = ValueAnimator.ofFloat(0, 1);
         motion.setDuration(2000);
+        firstFrame = true;
         motion.addUpdateListener(a -> {
-            frame(transforms, getWidth(), getHeight(), effect, (float) a.getAnimatedValue());
-            for (int i = 0; i < 2; i++) {
+            float progress = (float) a.getAnimatedValue();
+            int changed;
+            if (firstFrame) {
+                // Replays also reset the inactive properties of the previous effect.
+                frame(transforms, getWidth(), getHeight(), effect, progress);
+                changed = (1 << transforms.length) - 1;
+                firstFrame = false;
+            } else {
+                changed = advanceFrame(transforms, getWidth(), getHeight(), effect, progress);
+            }
+            for (int i = 0; changed != 0; i++, changed >>>= 7) {
                 int k = i * 7;
                 View page = getChildAt(i);
-                page.setTranslationX(transforms[k]);
-                page.setPivotX(transforms[k+1]);
-                page.setPivotY(transforms[k+2]);
-                page.setRotation(transforms[k+3]);
-                page.setRotationY(transforms[k+4]);
-                page.setScaleX(transforms[k+5]);
-                page.setScaleY(transforms[k+5]);
-                page.setAlpha(transforms[k+6]);
+                if ((changed & 1) != 0) page.setTranslationX(transforms[k]);
+                if ((changed & 2) != 0) page.setPivotX(transforms[k+1]);
+                if ((changed & 4) != 0) page.setPivotY(transforms[k+2]);
+                if ((changed & 8) != 0) page.setRotation(transforms[k+3]);
+                if ((changed & 16) != 0) page.setRotationY(transforms[k+4]);
+                if ((changed & 32) != 0) {
+                    page.setScaleX(transforms[k+5]);
+                    page.setScaleY(transforms[k+5]);
+                }
+                if ((changed & 64) != 0) page.setAlpha(transforms[k+6]);
             }
         });
         motion.start();

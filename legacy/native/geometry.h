@@ -94,3 +94,32 @@ static bool legacy_surface(jint *v) {
           | (sdk >= 35 ? LEGACY_VIEWPORT : 0);
     return true;
 }
+
+// Display lifetime plan. Words 8..16 are also legacy_geometry's dp inputs.
+// The remaining pixels are shared by attach, glass, style and recycled cells.
+enum {
+    PX_FIRST = 8, PX_NARROW = 28, PX_SHORT, PX_RADIUS, PX_END, PX_WORDS
+};
+
+// Multiply a positive normal binary32 by a small integer, rounding the
+// product to nearest-even *before* Math.round. Using Q8 or rounding the
+// exact product directly moves some fractional-density edges by a pixel.
+// The largest factor is 80, so even the full product fits in 31 bits.
+// This also works on ARMv5 without a soft-float runtime.
+static unsigned legacy_product(unsigned bits, unsigned factor) {
+    unsigned p = ((bits & 0x7fffffu) | 0x800000u) * factor;
+    unsigned shift = 8u - __builtin_clz(p);
+    if (shift) {
+        p += (1u << (shift - 1)) - 1u + ((p >> shift) & 1u);
+        p >>= shift;
+    }
+    // Addition handles a significand carry into the next exponent.
+    return ((bits & 0x7f800000u) + (shift << 23)) + (p - 0x800000u);
+}
+
+static int legacy_pixels(unsigned density, unsigned units) {
+    unsigned product = legacy_product(density, units);
+    unsigned shift = 150u - (product >> 23);
+    unsigned significand = (product & 0x7fffffu) | 0x800000u;
+    return (int)((significand + (1u << (shift - 1))) >> shift);
+}

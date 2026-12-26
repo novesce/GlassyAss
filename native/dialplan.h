@@ -27,6 +27,27 @@ static inline unsigned dial_glass_top(const struct grid *g, unsigned height) {
     return (unsigned)(y * (height / g->height));
 }
 
+// Surface supplies the live Android resources once per frame. All layer
+// selection and transforms are then resolved alongside the geometry.
+enum canvas_input {
+    HAS_LEFT = 1, HAS_RIGHT = 2, TITLE_LEFT = 4, TITLE_RIGHT = 8,
+    EDIT_BADGES = 16, REDUCE_TINT = 32, HAS_ACCENT = 64, PAN_SKY = 128,
+    LIVE_SECONDS = 256, MODE_SHIFT = 9
+};
+// First word of each direct row. The low nibble selects the drawing
+// primitive. All bits are exactly representable by a binary32 value.
+// Reuse the visible word so the draw list needs no second allocation.
+enum draw_op {
+    DRAW_NONE = 0, DRAW_KIND = 15, DRAW_BADGE = 16, DRAW_FOCUS = 32,
+    DRAW_HOSTED = 64, DRAW_TITLE = 128, DRAW_SECONDS = 256,
+    DRAW_FAST = 512, DRAW_AERO = 1024, DRAW_FROST = 2048,
+    DRAW_LENS = 4096, DRAW_LAUNCHER = 8192, DRAW_CLIP = 16384,
+    DRAW_FLAT = 32768, DRAW_ACCENT = 65536, DRAW_SEARCH = 131072,
+    DRAW_ROTATE = 262144, DRAW_FLIP = 524288, DRAW_SCALE = 1048576,
+    DRAW_DRAG = 2097152, DRAW_GROUP = 4194304, DRAW_MOVE = 8388608
+};
+static_assert((int)GRID_RUN <= (int)DRAW_KIND, "canvas opcode overflow");
+
 struct dial_view {
     int width, height, glass_width, glass_height;
     float density, baseline, folder_unit, search_width, search_baseline;
@@ -34,21 +55,23 @@ struct dial_view {
     int64_t elapsed;
     bool retained, launcher;
     const unsigned char *folders;
-    int item_count;
+    int item_count, focus; // focus is the one-based slot, zero while inactive
+    unsigned controls;
 };
 
 // One parallel row per home command. Keep the original scene in screen space
 // for launch and badge hit tests, even when recording a page in local space.
 struct dial_row {
-    float visible, moving, pose[3], cx, cy, caption_x, caption_y;
+    float op, moving, pose[3], cx, cy, caption_x, caption_y;
     union {
+        struct { float alpha; } page;
         struct {
             float x, y, size, radius, columns[3], rows[3], spot_x, spot_y, tile;
         } app;
         struct {
             float width, height, dp_width, dp_height, pivot_x, pivot_y, rotation, rotation_y, scale, alpha;
             float corner, stroke, radius, hand_width, hour_y, minute_y, second_width, tail_y, tip_y;
-            float minute_inset, second_inset;
+            float minute_inset, second_inset, left, top;
         } widget;
         struct {
             float radius, crop[4], target[4], border, inner, small;

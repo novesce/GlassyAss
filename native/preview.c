@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "preview.h"
+#include "look.h"
 #include <math.h>
 
 static void tile(float *out, float x, float y, float side, float radius) {
@@ -45,4 +46,111 @@ void preview_frame(float *out, int width, int height, int effect, float progress
         out[5] = zoom ? pose.scale : 1;
         out[6] = effect == 5 ? pose.alpha : out[5];
     }
+}
+
+
+bool preview_settings(int area, int key) {
+    return area != LK_LEFT && area != LK_RIGHT &&
+        ((key >= LK_ACCENT && key <= LK_METER) || (key >= LK_PANEL && key <= LK_SUB));
+}
+
+static inline void emit(struct preview_scene *plan, int *count, enum preview_verb verb,
+                        int32_t color, int index, float x, float y, float a, float b, float c) {
+    int i = (*count)++;
+    int32_t *attrs = plan->attrs[i];
+    float *p = plan->coords[i];
+    attrs[0] = verb;
+    attrs[1] = color;
+    attrs[2] = index;
+    p[0] = x; p[1] = y; p[2] = a; p[3] = b; p[4] = c;
+}
+
+static inline void text(struct preview_scene *plan, int *count, int index, float x,
+                        float y, float size, int32_t color) {
+    emit(plan, count, PV_TEXT, color, index, x, y, size, 0, 0);
+}
+
+static inline int32_t color(const int32_t *v, const int32_t *defaults, int key) {
+    return v[key] ? v[key] : defaults[key - LK_INK];
+}
+
+int preview_look(struct preview_scene *p, struct preview_sample sample,
+                 const int32_t *v, const int32_t *defaults, struct preview_theme theme) {
+    float w = sample.width, b = sample.height, d = sample.density;
+    int area = sample.area, key = sample.key, n = 0;
+    float m = 9 * d, rad = fminf(24 * d, b * .24f);
+    p->sky_top = sample.sky_width > 0 ? b - fmaxf(b, w * sample.sky_height / sample.sky_width) : 0;
+    p->margin = m;
+    p->right = w - m;
+    p->bottom = b - m;
+    p->inner_w = w - 2 * m;
+    p->inner_h = b - 2 * m;
+    p->radius = rad;
+    p->wash = (color(v, defaults, LK_SKY) & 0xffffff) | ((uint32_t)(v[LK_WASH] * 255 / 100) << 24);
+    p->shadow = color(v, defaults, LK_SHADE);
+    p->blur = v[LK_SHADOW] > 0 ? v[LK_SHADOW] * d : 0;
+    p->bold = v[LK_WEIGHT] == 2;
+
+    if (area == LK_LEFT || area == LK_RIGHT) {
+        float s = b * .33f, x = w * .27f, y = b * .5f;
+        if (area == LK_LEFT && v[LK_DIAL] != 2) {
+            int32_t mark = color(v, defaults, LK_MARK), hands = color(v, defaults, LK_CLOCK);
+            emit(p, &n, PV_CIRCLE, color(v, defaults, LK_FACE), 0, x, y, s, 0, 0);
+            // Preserve twelve incremental Canvas rotations about the same pivot.
+            emit(p, &n, PV_MARKS, mark, 12, x, y, y - s * .84f, s * .035f, 30);
+            if (!v[LK_DIAL]) text(p, &n, PV_TWELVE, x, y - s * .59f, s * .27f, mark);
+            emit(p, &n, PV_LINE, hands, 0, x, y, x - s * .38f, y - s * .35f, s * .09f);
+            emit(p, &n, PV_LINE, hands, 0, x, y, x + s * .53f, y - s * .45f, s * .09f);
+            if (v[LK_SECONDS] && !sample.lite)
+                emit(p, &n, PV_LINE, color(v, defaults, LK_HAND), 0, x, y, x + s * .16f, y + s * .86f, d);
+        } else if (area == LK_LEFT) {
+            text(p, &n, PV_TIME, w * .26f, y, s * .76f, v[LK_CLOCK] ? v[LK_CLOCK] : -1);
+        } else {
+            int32_t month = color(v, defaults, LK_MONTH);
+            text(p, &n, PV_DAYS, x, b * .34f, s * .34f, month);
+            emit(p, &n, PV_CIRCLE, month, 0, x, b * .63f, s * .33f, 0, 0);
+            text(p, &n, PV_16, w * .17f, b * .63f, s * .4f, color(v, defaults, LK_DAY));
+            text(p, &n, PV_17, x, b * .63f, s * .4f, color(v, defaults, LK_TODAY));
+            text(p, &n, PV_18, w * .37f, b * .63f, s * .4f, color(v, defaults, LK_WEEKEND));
+        }
+        text(p, &n, area == LK_LEFT ? PV_CLOCK : PV_CALENDAR, w * .71f, y, 16 * d,
+             v[LK_WIDGET_INK] ? v[LK_WIDGET_INK] : color(v, defaults, LK_INK));
+    } else if (preview_settings(area, key)) {
+        emit(p, &n, PV_BOX, theme.panel, 0, m, m, w - m, b - m, rad);
+        // RectF.inset subtracts the margin again from the rounded outer edges.
+        emit(p, &n, PV_BOX, theme.card, 0, m + m, m + m, w - m - m, b - m - m, rad * .6f);
+        text(p, &n, PV_SETTINGS, w * .32f, b * .4f, 16 * d, theme.ink);
+        text(p, &n, PV_APPEARANCE, w * .32f, b * .64f, 12 * d, v[LK_SUB] ? v[LK_SUB] : (int32_t)0xff8b8b8b);
+        int toggle = key == LK_RADIO || key == LK_METER ? key : LK_SWITCH;
+        emit(p, &n, PV_BOX, color(v, defaults, toggle), 0, w * .64f, b * .31f, w * .8f, b * .55f, b * .12f);
+        emit(p, &n, PV_CIRCLE, -1, 0, w * .8f - b * .12f, b * .43f, b * .10f, 0, 0);
+        text(p, &n, PV_EDIT, w * .72f, b * .68f, 13 * d, color(v, defaults, LK_ACCENT));
+    } else if (area == LK_SEARCH || key == LK_DOT || key == LK_RESULT) {
+        text(p, &n, PV_SEARCH, w * .5f, b * .4f, 18 * d, color(v, defaults, key == LK_RESULT ? key : LK_PEBBLE));
+        for (int i = -1; i < 2; ++i)
+            emit(p, &n, PV_CIRCLE, color(v, defaults, LK_DOT), 0, w * .5f + i * 14 * d,
+                 b * .67f, (i ? 3 : 4) * d, 0, 0);
+    } else {
+        float cell = p->inner_w / 4, side = fminf(cell * .66f, b * .44f) * v[LK_SIZE] / 100;
+        float y = b * (v[LK_LABELS] ? .405f : .5f);
+        int label = area == LK_SHELF ? LK_LIBRARY : area == LK_FOLDERS ? LK_FOLDER : LK_INK;
+        float size = fminf(12 * d, cell * .17f) * v[LK_FONT] / 100;
+        for (int i = 0; i < 4; ++i) {
+            float x = m + cell * (i + .5f);
+            emit(p, &n, PV_ICON, 0x45ffffff, i, x - side / 2, y - side / 2,
+                 x + side / 2, y + side / 2, side * .25f);
+            if (v[LK_LABELS])
+                emit(p, &n, PV_LABEL, color(v, defaults, label), i, x, b * .77f, size,
+                     x - cell * .47f, x + cell * .47f);
+        }
+    }
+    return n;
+}
+
+unsigned preview_changes(const float *before, const float *after) {
+    if (!before) return (1u << PREVIEW_FRAME) - 1;
+    unsigned mask = 0;
+    for (int i = 0; i < PREVIEW_FRAME; ++i)
+        if (before[i] != after[i]) mask |= 1u << i;
+    return mask;
 }

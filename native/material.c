@@ -14,6 +14,20 @@ static inline int32_t blend(uint32_t a,uint32_t b,unsigned mix) {
     unsigned green=((a>>8&255)*(100-mix)+(b>>8&255)*mix)/100;
     return (int32_t)(0xff000000u|((pair>>16)/100<<16)|(green<<8)|((pair&65535)/100));
 }
+// At most six commands fit in one word. Construct from the rim inward,
+// so execution can shift off commands from the least significant end.
+static int32_t coating_ops(const int32_t *p, bool textured) {
+    const int mode = p[MAT_MODE], flags = p[MAT_FLAGS];
+    unsigned ops = (flags & MAT_BORDER) ? COAT_RIM : 0;
+    if (mode == LK_OUTLINE || (!p[MAT_ALPHA] && !(mode == LK_GLASS && textured)))
+        return ops;
+    if (flags & MAT_RAISED) ops = (ops << 4) | COAT_BEVEL;
+    if (flags & MAT_HIGHLIGHT) ops = (ops << 4) | COAT_GLOSS;
+    if (textured) ops = (ops << 4) | COAT_PATTERN;
+    if (p[MAT_PIXELS]) ops = (ops << 4) | COAT_LINES;
+    return (ops << 4) | COAT_FILL;
+}
+
 bool material_compile(const int32_t *restrict p,float density,Material *restrict plan) {
     if(!(density>0 && density<=128) || (unsigned)p[LK_MODE]>LK_CLAY ||
         (unsigned)p[LK_GRAIN]>128 || (unsigned)p[LK_OPACITY]>100 ||
@@ -76,6 +90,8 @@ bool material_compile(const int32_t *restrict p,float density,Material *restrict
         out[MAT_PIXELS]=px;
         f[MAT_LINE]=mode==LK_GRID ? fmaxf(1,px*.06f) : mode==LK_DOTS ? px*.14f : px*.38f;
     }
+    out[MAT_OPS] = coating_ops(out, false);
+    out[MAT_OPS_TEXTURED] = coating_ops(out, true);
     return true;
 }
 

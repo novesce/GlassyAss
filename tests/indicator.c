@@ -102,7 +102,75 @@ static void touch(void) {
     assert(f.consumed && !f.search && !f.wait_ms && !f.holding_dots);
 }
 
+static void sections(void) {
+    int8_t plan[130];
+    for (int n = 0; n < 130; ++n)
+        for (int split = 0; split <= n && split <= 4; ++split)
+            for (int pick = 0; pick <= 1; ++pick) {
+                plan[n] = -1;
+                lock_rows(plan, n, split, pick);
+                assert(plan[n] == -1);
+                for (int i = 0; i < n; ++i) {
+                    bool first = i == 0 || i == split;
+                    bool last = i == n - 1 || i == split - 1;
+                    assert((plan[i] & 3) == first + 2 * last);
+                    assert(!!(plan[i] & 4) == (first && pick));
+                    assert(!!(plan[i] & 8) == (i < split));
+                    assert(!!(plan[i] & 16) == (i > 0));
+                }
+            }
+}
+
+static void overlays(void) {
+    int32_t v[LOCK_OVERLAY_WORDS] = {1080, 1920, 760, 900, 400};
+    lock_overlay(v, 2.8125f, false, 600, 360);
+    assert(v[5] == 900 && v[6] == 1875 && v[7] == 563 && v[8] == 788);
+    assert(v[9] == 1 && v[10] == 2);
+    assert(v[11] == 300 && v[12] == 546 && v[13] == 600 && !v[14]);
+    lock_overlay(v, 2.8125f, true, 600, 360);
+    assert(v[11] == 457 && !v[13]);
+    v[4] = 1391; // Exact fit below. One more pixel flips the pivot.
+    lock_overlay(v, 2.8125f, false, 600, 360);
+    assert(v[12] == 1537 && !v[14]);
+    ++v[4];
+    lock_overlay(v, 2.8125f, false, 600, 360);
+    assert(v[12] == 1009 && v[14] == 360);
+    v[0] = v[1] = 0;
+    lock_overlay(v, 3, false, 1, 1);
+    assert(v[5] == 1 && v[6] == 1 && v[7] == 1 && v[8] == 1);
+    assert(v[9] == 2 && v[10] == 3 && v[11] == 24 && v[12] == 24);
+}
+
+static void lock_art(void) {
+    float art[LOCK_MARK_WORDS];
+    int end = lock_marks(art);
+    assert(end == 317 && art[10] == end && art[0] == 11);
+    const char *ops[] = {"10", "00", "444", "100", "20300", "2030", "2222",
+                         "56745", "00000", "110808080808080808"};
+    for (int i = 0; i < LOCK_MARKS; ++i) {
+        int at = (int)art[i];
+        for (const char *p = ops[i]; *p; ++p, at += LOCK_COMMAND)
+            assert(art[at] == *p - '0');
+        assert(at == art[i+1]);
+    }
+    int lock = (int)art[7];
+    assert(art[lock+1] == -12 && art[lock+7] == -3.5f && art[lock+25] == -.7f);
+    assert(art[end-5] == 45);
+    for (int i = 0; i <= 65536; ++i) {
+        float progress = i / 65536.f;
+        double bounds[4];
+        lock_thumb(progress, bounds);
+        for (int rtl = 0; rtl < 2; ++rtl) {
+            float left = -28 + 21 * (rtl ? 1 - progress : progress);
+            assert(bounds[2*rtl] == left && bounds[2*rtl+1] == left + 35);
+        }
+    }
+}
+
 int main(void) {
+    sections();
+    overlays();
+    lock_art();
     fades();
     geometry();
     touch();

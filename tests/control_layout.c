@@ -310,7 +310,80 @@ static void widgets(void) {
     assert(z.icon == 1 && z.four.width == 4 && !z.button_h && !z.button_w);
 }
 
+static void playback(void) {
+    assert(control_position(-1,100,200,1,300)==-1);
+    assert(control_position(97,0,5000,1,0)==97);
+    assert(control_position(100,10,20,.75f,0)==107);
+    assert(control_position(100,10,20,-.75f,0)==93);
+    assert(control_position(100,10,20,-20,0)==0);
+    assert(control_position(100,10,20,2,107)==107);
+    assert(control_position(100,20,10,2,0)==100);
+    assert(control_position(0,1,16777218,1,0)==16777216); // long -> float before multiply
+    assert(control_position(1,1,10,NAN,0)==1);
+    assert(control_position(1,1,10,INFINITY,0)==0);
+    assert(control_position(0,1,10,INFINITY,0)==INT64_MAX);
+    assert(control_position(10,1,10,-INFINITY,0)==0);
+    assert(control_position(INT64_MAX-5,1000,1006,1,0)==0);
+}
+
+static void vectors(void) {
+    float v[CV_CAPACITY];
+    int n=control_vectors(v);
+    assert(n>CV_PATHS && n<=CV_CAPACITY);
+    int i=CV_PATHS;
+    const int verbs[]={0,2,2,6,4,0,3,5};
+    const int args[]={0,0,1,4,3,5,4,6,6,1,1,0,0,1,0,0,0,0};
+    int paths=(int)v[i++], holes=0;
+    assert(paths==12);
+    for (int p=0; p<paths; p++) {
+        assert(i<n && (v[i]==CP_MOVE || v[i]==CP_BOX));
+        while (i<n && v[i]!=CP_END) {
+            int op=(int)v[i++];
+            assert(op>=CP_MOVE && op<=CP_BOX);
+            holes+=op==CP_HOLE;
+            i+=verbs[op];
+        }
+        assert(i<n);
+        i++;
+    }
+    assert(holes==2);
+    int arcs[CV_SYMBOLS]={}, rays=0, teeth=0, charge=0;
+    unsigned used=0;
+    for (int id=0; id<CV_SYMBOLS; id++) {
+        assert(v[id]==i);
+        while (i<n && v[i]!=CV_END) {
+            int op=(int)v[i++];
+            assert(op>=CV_FILL && op<=CV_ACCENT && i+args[op]<n);
+            if (op==CV_PATH) {
+                assert(v[i]>=0 && v[i]<paths);
+                used |= 1u<<(int)v[i];
+            }
+            if (op==CV_ARC) arcs[id]++;
+            if (op==CV_RAY) { assert(id==16); rays++; }
+            if (op==CV_CHARGE) { assert(id==23); charge++; }
+            if (op==CV_ROTATE && id==28) { assert(v[i]==36); teeth++; }
+            i+=args[op];
+        }
+        assert(i<n);
+        i++;
+    }
+    assert(i==n && used==(1u<<paths)-1);
+    assert(rays==8 && teeth==10 && charge==1 && arcs[4]==4 && arcs[5]==3);
+    for (int level=0; level<=100; level++) {
+        int j=CV_SYMBOLS+3*level;
+        assert(v[j]==4.6f-.04f*level && v[j+1]==3+15*level/100.f);
+        int index=CV_VOLUME;
+        while (index<CV_SYMBOLS && v[index]!=v[j+2]) index++;
+        assert(index<CV_SYMBOLS);
+        int start=(int)v[index];
+        assert(v[start]==CV_TRANSLATE && v[start+1]==(level==0 ? 4 : level<45 ? 2 : 0));
+        assert(arcs[index]==(level>0)+(level>33)+(level>66));
+    }
+}
+
 int main(void) {
+    playback();
+    vectors();
     geometry();
     parts();
     refresh();

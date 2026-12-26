@@ -99,7 +99,8 @@ final class ControlPosition {
     }
 
     static void show(Home h) {
-        LinearLayout page = ControlSettings.page(h, "Position", () -> ControlSettings.show(h));
+        ControlSettings settings = new ControlSettings(h);
+        LinearLayout page = settings.page("Position", () -> ControlSettings.show(h));
         heading(h, page, "Change The Location Of Control Center");
         LinearLayout choices = new LinearLayout(h);
         group(h, page).addView(choices, -1, -2);
@@ -161,7 +162,7 @@ final class ControlPosition {
         colors.addView(swatch,h.dp(32),h.dp(32));
         colors.setOnClickListener(v -> pickColor(h, tint));
         block.addView(colors, -1, h.dp(58));
-        ControlSettings.option(h, block, "Hide Edge", "cc_hide", false, h.panels::updateControlEdge);
+        settings.option(block, "Hide Edge", "cc_hide", false, h.panels::updateControlEdge);
         slider(h, block, "Width", "cc_width", 8);
         slider(h, block, "Length", "cc_length", 65);
         slider(h, block, "Opacity", "cc_opacity", OPACITY);

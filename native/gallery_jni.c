@@ -3,24 +3,24 @@
 #include <jni.h>
 #define MINI(name) Java_org_glassyass_launcher_Mini_##name
 
-JNIEXPORT jint JNICALL MINI(photoMatches)(JNIEnv *env, jclass, jstring names, jintArray bounds,
-                                          jint rows, jstring needle) {
-    if (!names || !bounds || !needle || rows < 0 || rows > (*env)->GetArrayLength(env,bounds)/2)
-        return -1;
-    int units = (*env)->GetStringLength(env,names), length = (*env)->GetStringLength(env,needle);
-    const jchar *text = (*env)->GetStringChars(env,names,nullptr);
-    if (!text) return -1;
-    const jchar *query = (*env)->GetStringChars(env,needle,nullptr);
-    int count = -1;
-    if (query) {
-        jint *ends = (*env)->GetIntArrayElements(env,bounds,nullptr);
+JNIEXPORT jint JNICALL MINI(photoMatches)(JNIEnv *env, jclass, jcharArray names, jint units,
+                                          jintArray bounds, jint rows, jstring needle, jint base) {
+    if (!names || !bounds || !needle || rows<0 || rows>(*env)->GetArrayLength(env,bounds)/2 ||
+        units<0 || units>(*env)->GetArrayLength(env,names)) return -1;
+    int length=(*env)->GetStringLength(env,needle);
+    const jchar *query=(*env)->GetStringChars(env,needle,nullptr);
+    if (!query) return -1;
+    jchar *text=(*env)->GetCharArrayElements(env,names,nullptr);
+    int count=-1;
+    if (text) {
+        jint *ends=(*env)->GetIntArrayElements(env,bounds,nullptr);
         if (ends) {
-            count = gallery_match(text,units,ends,rows,query,length);
+            count=gallery_match(text,units,ends,rows,query,length,base);
             (*env)->ReleaseIntArrayElements(env,bounds,ends,0);
         }
-        (*env)->ReleaseStringChars(env,needle,query);
+        (*env)->ReleaseCharArrayElements(env,names,text,JNI_ABORT);
     }
-    (*env)->ReleaseStringChars(env,names,text);
+    (*env)->ReleaseStringChars(env,needle,query);
     return count;
 }
 
@@ -63,16 +63,25 @@ JNIEXPORT jint JNICALL GALLERY(findPhoto)(JNIEnv *env, jclass, jlongArray ids, j
     return position;
 }
 
-JNIEXPORT jboolean JNICALL GALLERY(selectPhoto)(JNIEnv *env, jclass, jint total, jint width,
-        jint current, jint target, jintArray strip, jfloatArray viewport) {
-    int out[STRIP_FIELDS];
-    if (!strip || !viewport || (*env)->GetArrayLength(env,strip) != STRIP_FIELDS ||
-        (*env)->GetArrayLength(env,viewport) != PHOTO_STATE ||
-        !gallery_strip(total,width,current,target,out)) return JNI_FALSE;
-    (*env)->SetIntArrayRegion(env,strip,0,STRIP_FIELDS,out);
+JNIEXPORT jstring JNICALL GALLERY(selectPhoto)(JNIEnv *env, jclass, jint total, jint width,
+        jint current, jint target, jboolean widget, jintArray strip, jfloatArray style,
+        jfloatArray viewport) {
+    struct gallery_view view;
+    if (!strip || !style || !viewport || (*env)->GetArrayLength(env,strip)!=STRIP_PLAN ||
+        (*env)->GetArrayLength(env,style)!=2*STRIP_MAX ||
+        (*env)->GetArrayLength(env,viewport)!=PHOTO_STATE ||
+        !gallery_view(total,width,current,target,widget,&view)) return nullptr;
+    jstring title=(*env)->NewStringUTF(env,view.title);
+    if (!title) return nullptr;
+    int n=view.plan[STRIP_COUNT];
+    (*env)->SetIntArrayRegion(env,strip,0,STRIP_POSITIONS+n,view.plan);
+    if (n) {
+        (*env)->SetFloatArrayRegion(env,style,0,n,view.alpha);
+        (*env)->SetFloatArrayRegion(env,style,STRIP_MAX,n,view.scale);
+    }
     // Reset only the transform. Keep the in-progress touch and draw slots.
     float reset[PHOTO_STATE]={};
     gallery_event(reset,PHOTO_RESET,0,0,0,0,0);
     (*env)->SetFloatArrayRegion(env,viewport,0,PHOTO_DOWN_X,reset);
-    return JNI_TRUE;
+    return title;
 }

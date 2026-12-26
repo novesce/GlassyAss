@@ -4,9 +4,10 @@
 #include <stdint.h>
 
 // Pairs of exclusive UTF-16 offsets delimit each folded filename and folder.
-// Returns matching row indices in the prefix of ends, in provider order.
+// A -1 folder end reuses the preceding folder without copying or rescanning it.
+// Returns absolute row indices in the prefix of ends, in provider order.
 int gallery_match(const uint16_t *text, int units, int *ends, int rows,
-                  const uint16_t *query, int length);
+                  const uint16_t *query, int length, int base);
 
 // Exact target size for ImageDecoder (false if unnecessary), or power of two
 // sample factor in result[0] for BitmapFactory.
@@ -30,3 +31,15 @@ int gallery_reopen(const int64_t *ids, int rows, const int *subset, int count, i
 // Thumbnail window and selection. An unchanged or out-of-bounds move is ignored.
 enum { STRIP_COUNT, STRIP_START, STRIP_PREVIOUS, STRIP_NEXT, STRIP_FIELDS };
 bool gallery_strip(int total, int width_dp, int current, int target, int out[STRIP_FIELDS]);
+
+// A slide updates selection on two cells, or rebinds the whole strip if its
+// origin moves. The selected row and every cell position refer to the subset.
+enum { STRIP_MAX=5, STRIP_DIRTY=STRIP_FIELDS, STRIP_SELECTED, STRIP_POSITIONS,
+       STRIP_PLAN=STRIP_POSITIONS+STRIP_MAX, STRIP_TITLE=32 };
+struct gallery_view {
+    int plan[STRIP_PLAN];
+    float alpha[STRIP_MAX], scale[STRIP_MAX];
+    char title[STRIP_TITLE];
+};
+bool gallery_view(int total, int width_dp, int current, int target, bool widget,
+                  struct gallery_view *view);

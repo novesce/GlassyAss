@@ -138,6 +138,15 @@ static void toolbar(void) {
     assert(t.side == -1 && !t.swap);
     t = widget_toolbar(v, 4, 4, 3, 404, 426, 10, 10, 0);
     assert(t.side == 0 && t.width == 364 && t.hint);
+    for (int dpi = 120; dpi <= 640; ++dpi) {
+        v.density = dpi / 160.f;
+        t = widget_toolbar(v, 4, 4, 3, 1000, 1200, 0, 0, 0);
+        assert(t.pad_x == floor((double)(6 * v.density) + .5));
+        assert(t.pad_y == floor((double)(4 * v.density) + .5));
+        assert(t.hint_height == floor((double)(20 * v.density) + .5));
+        assert(t.button_height == floor((double)(39 * v.density) + .5));
+        assert(t.margin == floor((double)(2 * v.density) + .5));
+    }
     for (int cols = 4; cols <= GRID_MAX_COLS; ++cols)
         for (int rows = 1; rows <= GRID_MAX_ROWS; ++rows)
             for (int mask = 0; mask < 4; ++mask) {
@@ -151,6 +160,10 @@ static void toolbar(void) {
 }
 
 static void picker(void) {
+    int32_t pairs[] = {0, 0, 1, 2, 3, 1, 2, 0, 1, 0, 1, 5};
+    assert(widget_providers(pairs, 6) == 3);
+    assert(pairs[0] == 2 && pairs[1] == 4 && pairs[2] == 5);
+    assert(!widget_providers(nullptr, 0));
     uint16_t text[] = {'a','b','c',0,'d',0xd83d,0xde00,'a','b'};
     int ends[] = {2, 2, 7, 9};
     uint8_t visible[4];
@@ -254,7 +267,52 @@ static void decoration(void) {
     assert(out[8] == 10 && out[9] == 8);
 }
 
+static void hosted_frames(void) {
+    struct widget_host host = {};
+    struct widget_slot_sample slots[] = {{10, 2, 3, -.5f, 10}, {42, 34, 0, 80, 25}};
+    float plan[64] = {};
+    for (int i = 0; i < 2; ++i) {
+        float *p = plan + slots[i].at;
+        p[0] = 105;
+        p[1] = 201;
+        p[2] = 5;
+        p[3] = 101;
+        p[8] = p[9] = 1;
+    }
+    assert(widget_frames(&host, plan, 64, slots, 3, 0) == 0xffff);
+    assert(host.content[0].width == 1 && host.content[0].height == 95);
+    assert(host.content[1].width == 5 && host.content[1].height == 101);
+    assert(!widget_frames(&host, plan, 64, slots, 3, 3));
+    const unsigned fields[] = {WH_SIZE, WH_SIZE, WH_SIZE, WH_SIZE, WH_PIVOT,
+        WH_PIVOT, WH_ROTATION, WH_TILT, WH_SCALE, WH_ALPHA};
+    for (int i = 0; i < 2; ++i) {
+        for (int k = 0; k < 10; ++k) {
+            plan[slots[i].at + k] += .25f;
+            assert(widget_frames(&host, plan, 64, slots, 3, 3) == fields[k] << (8 * i));
+            assert(!widget_frames(&host, plan, 64, slots, 3, 3));
+        }
+        for (int k = 0; k < 3; ++k) {
+            plan[slots[i].pose + k] = -.125f;
+            assert(widget_frames(&host, plan, 64, slots, 3, 3) == (unsigned)WH_POSE << (8 * i));
+            plan[slots[i].pose + k] = 0;
+            assert(widget_frames(&host, plan, 64, slots, 3, 3) == (unsigned)WH_POSE << (8 * i));
+        }
+    }
+    slots[0].x += .25f;
+    slots[1].y -= .75f;
+    slots[1].inset = 1;
+    assert(widget_frames(&host, plan, 64, slots, 3, 3) == (WH_POSITION | ((WH_POSITION | WH_SIZE) << 8)));
+    assert(host.content[1].width == 3 && host.content[1].height == 99);
+    // Replacement or re-entry must replay even an identical pose.
+    assert(widget_frames(&host, plan, 64, slots, 3, 2) == WH_ALL);
+    assert(widget_frames(&host, plan, 64, slots, 2, 0) == WH_ALL << 8);
+    slots[0].at = -1;
+    slots[1].pose = 62;
+    assert(!widget_frames(&host, plan, 64, slots, 3, 0));
+}
+
 int main(void) {
+    hosted_frames();
     host_inventory();
     activity_results();
     decoration();

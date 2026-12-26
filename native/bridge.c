@@ -281,7 +281,8 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
             (jlong)(MAX_COMMANDS * sizeof(struct dial_row)))
         return 0;
     struct command *frames = commands(env, buf);
-    if (!frames)
+    struct dial_row *draw = (*env)->GetDirectBufferAddress(env, rows);
+    if (!frames || !draw)
         return 0;
     int64_t now = frame_ns > 0 ? frame_ns : tick();
     int count = render(STATE, frames, now);
@@ -302,14 +303,20 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
             meta->y = p.dim;
         }
     }
+    // emit() reserves the last row. Receive one frame's live Android
+    // settings there, preserving both the JNI signature and row size.
+    uint32_t controls;
+    memcpy(&controls, &draw[MAX_COMMANDS - 1], sizeof controls);
+    struct wallpaper_pan pan = wallpaper_position(STATE->pages, STATE->page, controls & PAN_SKY, STATE->reduced);
+    if (!(pan.extra > 0)) controls &= ~PAN_SKY;
     struct dial_view view = {.width = w, .height = h, .glass_width = gw, .glass_height = gh,
         .density = density, .baseline = baseline, .folder_unit = unit, .search_width = search_width,
         .search_baseline = search_baseline, .roundness = roundness, .seed = seed, .elapsed = elapsed,
         .retained = retained && meta->slot < 0, .launcher = launcher,
-        .folders = STATE->folders, .item_count = STATE->count};
-    if (!dial_frame(&view, frames, count, (*env)->GetDirectBufferAddress(env, rows)))
+        .folders = STATE->folders, .item_count = STATE->count,
+        .focus = (int)meta->slot + 1, .controls = (unsigned)controls};
+    if (!dial_frame(&view, frames, count, draw))
         return 0;
-    struct wallpaper_pan pan=wallpaper_position(STATE->pages,STATE->page,true,STATE->reduced);
     meta->w=pan.left;
     meta->h=pan.extra;
     meta->flags = wait_ms(STATE, now);

@@ -2,6 +2,7 @@
 package org.glassyass.launcher;
 
 import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.view.View;
 import android.view.ViewGroup;
 import java.nio.FloatBuffer;
@@ -12,8 +13,7 @@ import java.util.concurrent.ThreadLocalRandom;
 final class EditMotion {
     private EditMotion() {}
 
-    // Reused on the Android UI thread. No array or object per tile.
-    private static final float[] transform = new float[5];
+    // Keep the original bridge declarations for the shared launcher library.
     private static int sessionSeed;
     private static native void pose(int slot, boolean widget, long elapsedMs, float[] out);
 
@@ -53,24 +53,53 @@ final class EditMotion {
         }
     }
 
-    static void begin(Canvas c, int slot, float x, float y, float w, float h,
-        boolean widget, long elapsedMs) {
-        tilePose(slot, sessionSeed, widget, elapsedMs, x, y, w, h, transform);
-        c.save();
-        c.translate(transform[0], transform[1]);
-        c.rotate(transform[2], transform[3], transform[4]);
+    private static native void menuGlyphs(float[] commands);
+    static final int WIDGET = 5, GRID = 6, WALLPAPER = 7;
+
+    // Loaded only on first menu draw. Both menus replay the same immutable
+    // batch with their own Canvas transform and one Paint per menu.
+    private static final class Glyphs {
+        static final int STRIDE = 27, STEP = 6;
+        static final float[] data = new float[8 * STRIDE];
+        static { menuGlyphs(data); }
+    }
+
+    static void drawGlyph(Canvas c, Paint pen, int symbol, int ink) {
+        float[] a = Glyphs.data;
+        int base = symbol * Glyphs.STRIDE;
+        if (a[base] != 0) c.rotate(a[base]);
+        float stroke = a[base + 1];
+        pen.setColor(ink);
+        pen.setStrokeCap(Paint.Cap.ROUND);
+        pen.setStyle(stroke == 0 ? Paint.Style.FILL : Paint.Style.STROKE);
+        if (stroke != 0) pen.setStrokeWidth(stroke);
+        int end = base + 3 + (int)a[base + 2] * Glyphs.STEP;
+        for (int i = base + 3; i < end; i += Glyphs.STEP) {
+            float x = a[i + 1], y = a[i + 2];
+            switch ((int)a[i]) {
+                case 1: c.drawRoundRect(x, y, a[i + 3], a[i + 4], a[i + 5], a[i + 5], pen); break;
+                case 2: c.drawCircle(x, y, a[i + 3], pen); break;
+                case 3: c.drawLine(x, y, a[i + 3], a[i + 4], pen); break;
+                case 4: c.drawPoint(x, y, pen); break;
+            }
+        }
     }
 
     static int seed() {
         return sessionSeed;
     }
 
-    // Surface batches the home grid. FolderPages still draws individual views
-    // through the single-slot entry point above.
+    // The home grid and folder page both supply batched Canvas poses.
     static void begin(Canvas c, FloatBuffer plan, int pose) {
         c.save();
         c.translate(plan.get(pose), plan.get(pose + 1));
         c.rotate(plan.get(pose + 2), plan.get(pose + 3), plan.get(pose + 4));
+    }
+
+    static void begin(Canvas c, float[] plan, int pose, int geometry) {
+        c.save();
+        c.translate(plan[pose], plan[pose + 1]);
+        c.rotate(plan[pose + 2], plan[geometry], plan[geometry + 1]);
     }
 
     static void place(View child, FloatBuffer plan, int pose) {

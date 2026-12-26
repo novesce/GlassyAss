@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "dialplan.h"
 #include "widgets.h"
+#include "power.h"
 #include <math.h>
 #include <stddef.h>
 
@@ -110,6 +111,8 @@ static void widget_plan(const struct dial_view *v, const struct command *c,
     p->widget.scale = page ? page->w : 1;
     p->widget.alpha = page ? page->alpha : 1;
     float edge = fminf(w, h);
+    p->widget.left = c->x + (w - edge) * .5f;
+    p->widget.top = c->y + (h - edge) * .5f;
     p->widget.corner = edge * .19f;
     p->widget.stroke = fmaxf(1, d * .5f);
     float r = edge * .45f;
@@ -161,6 +164,22 @@ static void pane_plan(const struct dial_view *v, const struct command *c, struct
     }
 }
 
+// The lens always draws before the tint. A moving backdrop clips away
+// its stationary border. Launcher glass supplies its own rim instead.
+static unsigned pane_layers(const struct dial_view *v, bool small) {
+    switch (v->controls >> MODE_SHIFT) {
+        case FAST: return DRAW_FAST;
+        case AERO: return DRAW_AERO;
+        case FROST: return DRAW_FROST;
+    }
+    if (!v->glass_width || !v->glass_height) return DRAW_FLAT;
+    unsigned layers = DRAW_LENS;
+    if (v->controls & PAN_SKY) layers |= DRAW_CLIP;
+    if (v->launcher) return layers | DRAW_LAUNCHER;
+    if (small && (v->controls & REDUCE_TINT)) return layers | DRAW_FLAT;
+    return layers | ((v->controls & HAS_ACCENT) ? DRAW_ACCENT : 0);
+}
+
 bool dial_frame(const struct dial_view *v, const struct command *scene, int count, struct dial_row *rows) {
     if (!v || !scene || !rows || count < 0 || count >= MAX_COMMANDS ||
         v->width <= 0 || v->height <= 0 || !(v->density > 0))
@@ -172,16 +191,24 @@ bool dial_frame(const struct dial_view *v, const struct command *scene, int coun
         const struct command *c = scene + i;
         struct dial_row *p = rows + i;
         int kind = (int)c->kind;
+        p->op = DRAW_NONE;
+        p->moving = 0;
         if (kind == PAGE_START) {
+            unsigned transform = c->flags == 2 ? DRAW_ROTATE : c->flags == 3 ? DRAW_FLIP :
+                                 c->flags == 4 ? DRAW_SCALE : 0;
+            p->op = PAGE_START | transform;
+            p->page.alpha = c->alpha < 1 ? pixel(c->alpha * 255) : -1;
             page = c;
             continue;
         }
         if (kind == PAGE_END) {
+            p->op = PAGE_END;
             page = nullptr;
             continue;
         }
         if (kind == GRID_RUN) {
             if (v->retained && c->flags > 0 && c->flags < count - i) {
+                p->op = GRID_RUN;
                 run_end = i + 1 + (int)c->flags;
                 offset = c->alpha;
             }
@@ -189,22 +216,34 @@ bool dial_frame(const struct dial_view *v, const struct command *scene, int coun
         }
         float x = c->x, y = c->y, w = c->w, h = c->h;
         float pad = kind == ICON ? w * .5f : 0;
-        p->visible = page || i < run_end || !(x + w + pad < 0 || x - pad > v->width);
-        if (!p->visible)
+        if (!page && i >= run_end && (x + w + pad < 0 || x - pad > v->width))
             continue;
+        unsigned op = kind;
         p->cx = x + w * .5f;
         p->cy = y + h * .5f;
         bool widget = kind == CLOCK || kind == MONTH;
         p->moving = v->elapsed >= 0 && (widget || (kind == ICON && !c->flags));
         if (p->moving || widget)
             edit_pose((int)c->slot ^ v->seed, widget, v->elapsed, p->pose);
-        if (kind == ICON)
+        if (kind == ICON) {
             app_plan(v, c, i < run_end ? pixel(x - offset) : x, p);
-        else if (widget)
+            if (v->focus && c->slot == v->focus - 1) op |= DRAW_FOCUS;
+            if (c->flags) op |= DRAW_DRAG;
+            else if (v->controls & EDIT_BADGES) op |= DRAW_BADGE;
+        } else if (widget) {
             widget_plan(v, c, page, p);
-        else if (kind == SEARCH || kind == DOCK)
+            int slot = kind - CLOCK;
+            if (v->controls & (HAS_LEFT << slot)) op |= DRAW_HOSTED;
+            else {
+                if (v->controls & EDIT_BADGES) op |= DRAW_BADGE;
+                if (!slot && (v->controls & LIVE_SECONDS)) op |= DRAW_SECONDS;
+            }
+            if (v->controls & (TITLE_LEFT << slot)) op |= DRAW_TITLE;
+        } else if (kind == SEARCH || kind == DOCK) {
             pane_plan(v, c, p);
-        else if (kind == DOT) {
+            op |= pane_layers(v, p->pane.small != 0);
+            if (kind == SEARCH && c->alpha > 0) op |= DRAW_SEARCH;
+        } else if (kind == DOT) {
             p->dot.radius = w * .5f;
             p->dot.alpha = (int)(c->alpha * 255);
         } else if (kind == DROP) {
@@ -215,7 +254,9 @@ bool dial_frame(const struct dial_view *v, const struct command *scene, int coun
             p->drop.bottom = y + h + gap;
             p->drop.radius = w * .26f;
             p->drop.stroke = c->flags ? 3 * v->density : v->density;
+            if (c->flags) op |= DRAW_GROUP;
         }
+        p->op = op | (p->moving ? DRAW_MOVE : 0);
     }
     return true;
 }

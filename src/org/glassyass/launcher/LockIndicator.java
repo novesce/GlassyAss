@@ -13,10 +13,18 @@ final class LockIndicator extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static native int configure(int[] light, int[] dark);
     private static native int sample(double[] frame, float start, double velocity, boolean on, float fraction);
+    private static native int drawSample(double[] frame, float start, double velocity, boolean on, float fraction);
     private static final int[] LIGHT = new int[256], DARK = new int[256];
     private static final int DURATION_MS = configure(LIGHT, DARK);
     private final int[] track;
-    private final double[] frame = new double[3]; // Position, velocity, displayed knob progress.
+    // Position, velocity and LTR/RTL knob bounds. Resting rows never
+    // sample the spring individually or allocate a private animation frame.
+    private static final double[] OFF = new double[6], ON = new double[6];
+    static {
+        drawSample(OFF, 0, 0, false, 1);
+        drawSample(ON, 0, 0, true, 1);
+    }
+    private double[] frame = OFF, moving;
     private int trackIndex;
     private boolean selection, on;
     private float start;
@@ -52,7 +60,14 @@ final class LockIndicator extends View {
     }
 
     private void update(float fraction) {
-        trackIndex = sample(frame, start, startVelocity, on, fraction);
+        if (fraction >= 1) {
+            frame = on ? ON : OFF;
+            trackIndex = on ? 255 : 0;
+        } else {
+            if (moving == null) moving = new double[6];
+            frame = moving;
+            trackIndex = drawSample(frame, start, startVelocity, on, fraction);
+        }
         invalidate();
     }
 
@@ -85,11 +100,11 @@ final class LockIndicator extends View {
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(track[trackIndex]);
         canvas.drawRoundRect(-30, -13, 30, 13, 13, 13, paint);
-        float progress = (float)frame[2];
-        float left = -28 + 21 * (getLayoutDirection() == LAYOUT_DIRECTION_RTL ? 1 - progress : progress);
+        int side = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? 4 : 2;
+        float left = (float)frame[side], right = (float)frame[side + 1];
         paint.setColor(0x18000000);
-        canvas.drawRoundRect(left, -10, left + 35, 12, 11, 11, paint);
+        canvas.drawRoundRect(left, -10, right, 12, 11, 11, paint);
         paint.setColor(Color.WHITE);
-        canvas.drawRoundRect(left, -11, left + 35, 11, 11, 11, paint);
+        canvas.drawRoundRect(left, -11, right, 11, 11, 11, paint);
     }
 }

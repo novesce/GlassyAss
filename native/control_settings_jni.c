@@ -33,3 +33,11 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlSettings_switchFrame(
     values[4] = f.bottom;
     return (jint)f.track;
 }
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlSettings_switchFrames(
+        JNIEnv *env, jclass, jobject rows, jint count, jfloat density, jboolean dark) {
+    if (!rows || count <= 0 ||
+        (*env)->GetDirectBufferCapacity(env,rows) < (jlong)count*(jlong)sizeof(struct control_slide)) return;
+    void *data = (*env)->GetDirectBufferAddress(env,rows);
+    if (data) control_slides(data,count,density,dark);
+}

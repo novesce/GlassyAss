@@ -9,6 +9,15 @@
 
 static void controls(void) {
     int box[MINI_BOXES][4];
+    int styles[MINI_KEYS][KEY_FIELDS];
+    const char *labels[MINI_KEYS];
+    keypad_keys(styles,labels);
+    for (int i=0;i<MINI_KEYS;++i) {
+        assert(styles[i][KEY_ACTION]=="<C%/789*456-123+~0.="[i]);
+        assert(styles[i][KEY_HOLD]==(i<2?'!':i==17?'Z':0));
+        assert(labels[i] && *labels[i]);
+    }
+    assert(!strcmp(labels[0],"⌫") && !strcmp(labels[11],"−"));
     assert(!keypad_layout(0, 1000, 1, box));
     assert(!keypad_layout(512, 512, NAN, box));
     const int sizes[][2]={{320,420},{320,600},{390,814},{768,1024},{800,360},{1080,2400},{2400,1080},
@@ -17,6 +26,10 @@ static void controls(void) {
         int w=sizes[k][0],h=sizes[k][1];
         for (int scale=2;scale<=8;scale++) {
             assert(keypad_layout(w,h,scale*.5f,box));
+            float sizes[MINI_KEYS];
+            keypad_sizes(box[0][2],sizes);
+            for (int i=0;i<MINI_KEYS;++i)
+                assert(sizes[i]==box[i][2]*(i%4==3?.6f:i<2?.36f:.46f));
             int end = box[20][2] + 2*box[20][0];
             assert(box[21][2] >= (end < 46*scale ? end : 46*scale));
             for (int i=0;i<MINI_BOXES;i++) {
@@ -67,8 +80,11 @@ static void library(void) {
     for (int i = 0; i < n; ++i) assert(result[i] == i && result[n+i] == 1);
     free(result);
     free(photos);
-    assert(gallery_subset(ids,9,INT_MIN,first)==2 && first[0]==1 && first[1]==6);
-    assert(gallery_subset(ids,9,42,first)==0);
+    assert(gallery_subset(ids,9,INT_MIN,first,9)==2 && first[0]==1 && first[1]==6);
+    assert(gallery_subset(ids,9,42,first,9)==0);
+    assert(gallery_subset(ids,9,0,nullptr,0)==3);
+    memcpy(first,ids,sizeof ids);
+    assert(gallery_subset(first,9,0,first,2)==3 && first[0]==0 && first[1]==3 && first[2]==INT_MAX);
 }
 static void forecast(void) {
     assert(weather_symbol(0,true)==SUN && weather_symbol(0,false)==MOON);
@@ -116,15 +132,39 @@ static void report(void) {
     assert(!strcmp(r.details,"Feels like -8°   ·   Humidity 79%   ·   Wind 13 km/h"));
     assert(r.rows[5]==-3 && r.rows[7]==RAIN && r.rows[8]==100);
     assert(r.rows[10]==1 && r.rows[12]==PARTLY && !r.rows[13] && r.rows[18]==20);
+    assert(r.art[WEATHER_SKY]==MOON && r.art[WEATHER_CONTROLS]==(int)0xf123395d);
+    assert(r.art[WEATHER_ICONS]==((1<<RAIN)|(1<<PARTLY)|(1<<SUN)));
+    assert(!strcmp(r.readings[0],"-3°") && !strcmp(r.readings[1],"-3°"));
+    assert(!strcmp(r.readings[WEATHER_LOW-WEATHER_TEMP],"-5°"));
+    assert(!strcmp(r.readings[WEATHER_HIGH-WEATHER_TEMP+9],"15°"));
+    assert(!strcmp(r.readings[WEATHER_RAIN-WEATHER_TEMP],"100%"));
+    assert(!*r.readings[WEATHER_RAIN-WEATHER_TEMP+1]);
+    assert(!strcmp(r.readings[WEATHER_RAIN-WEATHER_TEMP+2],"20%"));
+    struct weather_summary card;
+    assert(weather_summary(raw,false,&card));
+    assert(!strcmp(card.condition,r.condition) && !strcmp(card.compact,r.compact));
+    assert(!strcmp(card.degrees,r.readings[0]) && card.sky==MOON);
     assert(r.rows[128]==0 && r.rows[129]==550 && r.rows[174]==1000);
     raw[3]=1;
     raw[5]=-2.5;
     assert(weather_report(raw,true,100,900100,&r));
+    assert(r.art[WEATHER_SKY]==CLOUDS && r.art[WEATHER_CONTROLS]==(int)0xe33c87cc);
     assert(!r.rows[3] && r.rows[4]==RAIN && r.rows[0]==28 && r.rows[5]==28);
     assert(!strcmp(r.hours[0],"12AM") && !strcmp(r.days[0],"Mon"));
     assert(!strcmp(r.details,"Feels like 17°   ·   Humidity 79%   ·   Wind -2 km/h"));
     assert(weather_report(raw,false,100,99,&r) && !r.rows[3]);
+    for (int v=-400;v<=400;v++) {
+        raw[0]=v*.5;
+        for (int unit=0;unit<2;unit++) {
+            assert(weather_report(raw,unit,0,0,&r));
+            assert(weather_summary(raw,unit,&card));
+            char expected[32];
+            snprintf(expected,sizeof expected,"%d°",r.rows[0]);
+            assert(!strcmp(expected,r.readings[0]) && !strcmp(expected,card.degrees));
+        }
+    }
     raw[WEATHER_INPUTS-1]=0;
+    assert(!weather_summary(raw,false,&card));
     assert(!weather_report(raw,false,0,0,&r));
     raw[WEATHER_INPUTS-1]=3;
     raw[10]=24;
@@ -156,6 +196,9 @@ static void paint(void) {
     for (int s=SUN;s<=UNKNOWN;++s) {
         memset(bitmap,0,sizeof bitmap);
         weather_sky(bitmap,N,N,STRIDE,s);
+        uint32_t other[N*STRIDE]={};
+        weather_sky(other,N,N,STRIDE,weather_background(s));
+        assert(!memcmp(bitmap,other,sizeof bitmap));
         for (int i=0;i<N*STRIDE;i++)
             assert((bitmap[i]>>24)==(i%STRIDE==N ? 0 : 255));
         weather_icon(bitmap,N,STRIDE,s);

@@ -37,6 +37,32 @@ static void layout(void) {
     assert(g.height == 64 && g.width == 1 && g.rows == 1 && g.dots == 1);
 }
 
+static void cell_sizes(void) {
+    // Compare against LinearLayout's remaining weight after every child.
+    for (int wide = 0; wide <= 1; ++wide)
+        for (int w = 1; w < 850; ++w) {
+            struct folder_screen screen = {
+                .density = 1.5f, .width = w, .height = 1000 - w, .left = 7, .right = 13,
+                .cell_w = 200, .cell_h = 199, .width_dp = wide ? 600 : 599
+            };
+            struct folder_layout l = folder_layout(99, screen);
+            assert(l.label_inset == 2 && l.label_top == 8 && l.dot_side == 9 && l.panel_radius == 45);
+            for (int axis = 0; axis < 2; ++axis) {
+                int count = axis ? l.grid.rows : l.grid.columns;
+                int pixels = axis ? l.grid.height : l.grid.width - 2 * l.grid.pad;
+                int *sizes = axis ? l.heights : l.widths;
+                float weight = count;
+                for (int i = 0; i < count; ++i) {
+                    int share = (int)(pixels / weight--);
+                    assert(sizes[i] == (share < 0 ? 0 : share));
+                    pixels -= share;
+                }
+                assert(!pixels);
+                for (int i = count; i < 4; ++i) assert(!sizes[i]);
+            }
+        }
+}
+
 static void positioning(void) {
     struct folder_grid g = grid(9);
     assert(folder_icon_side(&g, 64, 4, 22) == 64);
@@ -191,6 +217,23 @@ static void animation(void) {
     assert(fabsf(a.tiles[8].sx * a.panel.sx * 48 - 16) < .0001f);
     assert(fabsf(a.tiles[8].sy * a.panel.sy * 48 - 16) < .0001f);
     assert(a.tiles[3].sx == 0 && a.tiles[3].sy == 0);
+    static_assert(FA_PANEL == 0 && FA_RADIUS == 4 && FA_TILE == 5 && FA_TRANSFORMS == 41);
+    float motion[FA_WORDS];
+    for (int open = 0; open <= 1; ++open) {
+        folder_motion(&a, open, motion);
+        assert(motion[FA_RADIUS] == 75 && motion[FA_ALPHA] == open);
+        assert(motion[FA_DELAY] == 30 && motion[FA_DURATION] == 350);
+        assert(motion[FA_POP_START] == 680 && motion[FA_POP_STEP] == 150 && motion[FA_POP_DURATION] == 400);
+        assert(motion[FA_EXPANDED] == 0 && motion[FA_EXPANDED + 1] == 0);
+        assert(motion[FA_EXPANDED + 2] == 1 && motion[FA_EXPANDED + 3] == 1);
+        assert(motion[FA_PANEL] == a.panel.x && motion[FA_PANEL + 1] == a.panel.y);
+        assert(motion[FA_PANEL + 2] == a.panel.sx && motion[FA_PANEL + 3] == a.panel.sy);
+        for (int i = 0; i < FOLDER_MINIS; ++i) {
+            const float *t = motion + FA_TILE + i * 4;
+            assert(t[0] == a.tiles[i].x && t[1] == a.tiles[i].y);
+            assert(t[2] == a.tiles[i].sx && t[3] == a.tiles[i].sy);
+        }
+    }
     assert(folder_radius(75, 30, .5f, true, 0) == 52.5f);
     assert(folder_radius(75, 30, .5f, true, 1) == 30);
     assert(folder_radius(75, 30, .5f, false, .5f) == 63.75f);
@@ -422,7 +465,181 @@ static void edits(void) {
     assert(folder_saved_pins(APPEND, 4, 6, 6, -1) == 6);
 }
 
+static void cell_input(void) {
+    struct folder_cell c = {.width = 90, .height = 100, .slop = 8,
+        .left = 15, .top = 3, .icon = 60};
+    assert(folder_touch(c, FC_DOWN, 15, 14) == FC_ARM);
+    assert(!folder_touch(c, FC_MOVE, -8, -8));
+    assert(!folder_touch(c, FC_MOVE, 97.999f, 107.999f));
+    assert(folder_touch(c, FC_MOVE, -8.001f, 0) == FC_STOP);
+    assert(folder_touch(c, FC_MOVE, 98, 0) == FC_STOP);
+    assert(folder_touch(c, FC_MOVE, 0, 108) == FC_STOP);
+    assert(folder_touch(c, FC_UP, 0, 0) == FC_STOP);
+    assert(folder_touch(c, FC_CANCEL, 0, 0) == FC_STOP);
+    assert(folder_touch(c, 5, 0, 0) == FC_STOP); // Another pointer.
+    c.editing = true;
+    assert(folder_touch(c, FC_DOWN, 15, 14) == (FC_CAPTURE | FC_CONSUME));
+    c.captured = true;
+    assert(folder_touch(c, FC_MOVE, 500, 500) == (FC_CAPTURE | FC_CONSUME));
+    assert(folder_touch(c, FC_UP, 500, 500) == FC_CONSUME);
+    assert(folder_touch(c, FC_CANCEL, 15, 14) == FC_CONSUME);
+    assert(folder_touch(c, FC_UP, 15, 14) == (FC_CONSUME | FC_REMOVE));
+    c.top = 80; // Opening tile translated between DOWN and UP.
+    assert(folder_touch(c, FC_UP, 15, 14) == FC_CONSUME);
+    for (int state = 0; state < 16; ++state) {
+        c.editing = state & 1;
+        c.renaming = state & 2;
+        c.dragging = state & 4;
+        c.closing = state & 8;
+        assert(folder_touch(c, FC_UP, 15, 80) == (FC_CONSUME | (state == 1 ? FC_REMOVE : 0)));
+        assert(folder_touch(c, FC_DOWN, 15, 80) == (state == 1 ? FC_CAPTURE | FC_CONSUME : FC_ARM));
+    }
+    for (int state = 0; state < 512; ++state) {
+        struct folder_input in = {state & 1, state & 2, state & 4, state & 8, state & 16,
+                                  state & 32, state & 64, state & 128, state & 256};
+        bool blocked = in.dragging || in.closing || in.renaming || !in.current;
+        assert(folder_input(FC_LAUNCH, in) ==
+               (blocked || (in.editable && in.editing) ? FC_IGNORE : FC_OPEN));
+        assert(folder_input(FC_HOLD, in) ==
+               (blocked || !in.attached ? FC_IGNORE : in.editable ? FC_DRAG : FC_MENU));
+        assert(folder_input(FC_TIMEOUT, in) ==
+               (!in.attached || !in.focused || in.paging || in.dragging || in.closing
+                ? FC_IGNORE : FC_LONG_CLICK));
+    }
+}
+
+static void edit_badges(void) {
+    int32_t sizes[16 * 3] = {};
+    float poses[16 * FB_STRIDE] = {};
+    for (int i = 0; i < 16; ++i) {
+        sizes[i * 3 + 2] = i * 11;
+        sizes[i * 3] = 100 + i;
+        sizes[i * 3 + 1] = 2 * i + 1;
+    }
+    folder_edit_layout(16, sizes, poses);
+    for (int ms = -1; ms < 300; ++ms) {
+        float alpha = ms < 0 ? 1 : fmaxf(0, fminf(1, (ms - 50) / 150.f));
+        int packed = folder_badge_alpha(ms);
+        assert((packed >> 8) == (int)(alpha * 243));
+        assert((packed & 255) == (int)(alpha * 255));
+        for (int i = 0; i < 16; ++i) {
+            float *p = poses + i * FB_STRIDE;
+            float w = i * 11;
+            assert(p[FB_PIVOT_X] == 50 + i * .5f);
+            assert(p[FB_PIVOT_Y] == i + .5f && p[FB_MIN_Y] == .23f * w);
+            assert(p[FB_RADIUS] == w * .2f && p[FB_HALF] == w * .2f * .45f);
+            assert(p[FB_STROKE] == w * .03f);
+        }
+    }
+}
+
+static void controls(void) {
+    int32_t bar[EB_WORDS];
+    for (int flags = 0; flags < 32; ++flags) {
+        bool dark = flags & 1, launcher = flags & 2;
+        struct folder_screen s = {
+            .density = 1.25f, .left = 5, .right = 7, .height = 720, .width = 1111,
+            .landscape = flags & 4, .hinge = flags & 8, .smallest_dp = flags & 16 ? 600 : 499
+        };
+        edit_bar_plan(s, 1080, 2240, dark, launcher, bar);
+        bool tablet = s.smallest_dp >= 500;
+        bool compact = tablet || s.landscape;
+        int base = (int)(720 * (compact ? .10f : .153f));
+        assert(bar[EB_WIDTH] == (int)(base * (tablet ? 1.1f : 1.2f)));
+        assert(bar[EB_HEIGHT] == (int)(base * (tablet ? .4f : .5f)));
+        assert(bar[EB_LEFT] == 5 + (compact ? 25 : 35));
+        assert(bar[EB_RIGHT] == 7 + (compact ? 25 : 35));
+        assert(bar[EB_PAD_X] == 13 && bar[EB_PAD_Y] == 4 && bar[EB_STROKE] == 1);
+        assert((uint32_t)bar[EB_FILL] == (dark ? launcher ? 0xbf27272c : 0xbf535356 : 0xb8ffffff));
+        assert(bar[EB_MENU_WIDTH] == 250 && bar[EB_GAP] == 10 && bar[EB_MARGIN] == 3);
+        s.width = 0;
+        s.width_dp = 600;
+        edit_bar_plan(s, 1080, 2240, dark, launcher, bar);
+        assert(bar[EB_WIDTH] == 118 && bar[EB_HEIGHT] == 43);
+    }
+}
+
+static void shortcut_menus(void) {
+    struct folder_screen s = {.width = 861, .height = 1200, .left = 11, .top = 23,
+                              .right = 30, .bottom = 40, .density = 1.5f};
+    for (int flags = 0; flags < 8; ++flags) {
+        bool folder = flags & 1, modern = flags & 2, dark = flags & 4;
+        int32_t a[SM_WORDS] = {1, 2, 3, 4};
+        shortcut_menu_plan(s, dark, modern, folder, a);
+        assert(a[0] == 1 && a[1] == 2 && a[2] == 3 && a[3] == 4);
+        assert(a[SM_LEFT] == 11 && a[SM_RIGHT] == 831 && a[SM_LIMIT] == 1137);
+        assert(a[SM_TOP] == 23 && a[SM_BOTTOM] == 1160);
+        assert(a[SM_COUNT] == (folder ? 4 : 5));
+        const int app[] = {SM_APP_INFO, SM_RENAME_APP, SM_EDIT_HOME, SM_REMOVE_APP, SM_MORE};
+        const int group[] = {SM_RENAME_FOLDER, SM_EDIT_HOME, SM_REMOVE_FOLDER, SM_MORE};
+        for (int i = 0; i < a[SM_COUNT]; ++i) {
+            const int32_t *row = a + SM_ROWS + i * SM_ROW_WORDS;
+            assert(row[0] == i + folder && row[1] == (folder ? group[i] : app[i]));
+            uint32_t ink = row[0] == MG_REMOVE ? (dark ? 0xffff6961 : 0xffc62521)
+                                                : (dark ? 0xffffffff : 0xff161618);
+            assert((uint32_t)row[2] == ink);
+        }
+        assert(a[SM_LTR_LEFT] == modern && a[SM_ICON_INSET] == 27);
+        assert(a[SM_WIDTH] == (modern ? 300 : 276) && a[SM_ROW] == (modern ? 57 : 63));
+        assert(a[SM_START] == (modern ? 54 : 18) && a[SM_END] == (modern ? 12 : 54));
+        assert(a[SM_MARGIN_X] == (modern ? 12 : 0) && a[SM_MARGIN_Y] == (modern ? 3 : 0));
+    }
+    s.width = s.height = 0;
+    int32_t a[SM_WORDS];
+    shortcut_menu_plan(s, false, false, false, a);
+    assert(a[SM_WIDTH] == 1 && a[SM_LIMIT] == 1);
+    assert(shortcut_transition(.2f, true, false) == 280);
+    assert(shortcut_transition(.2f, false, false) == 280);
+    assert(shortcut_transition(.2f, true, true) == SM_SHOW);
+    assert(shortcut_transition(.2f, false, true) == SM_DETACH);
+    assert(shortcut_transition(0, false, false) == SM_DETACH);
+    assert(shortcut_transition(1, true, false) == SM_SHOW);
+    for (int i = 0; i <= 280; ++i)
+        for (int j = 0; j <= 280; j += 7)
+            for (int target = 0; target <= 1; ++target) {
+                float start = j / 280.f, f = i / 280.f;
+                float p = f * (target - start) + start;
+                int x = i % 2 ? 57 : 353, y = i % 3 ? 293 : 0;
+                struct shortcut_frame frame = shortcut_frame(401, 293, x, y, start, target, f);
+                assert(frame.alpha == p && frame.clip.left == (int)(x * (1 - p)));
+                assert(frame.clip.top == (int)(y * (1 - p)));
+                assert(frame.clip.right == (int)(x + (401 - x) * p));
+                assert(frame.clip.bottom == (int)(y + (293 - y) * p));
+            }
+}
+
+static void glyphs(void) {
+    float data[MG_WORDS];
+    menu_glyphs(data);
+    int counts[] = {3, 4, 4, 2, 3, 3, 4, 4};
+    for (int icon = 0; icon < MG_COUNT; ++icon) {
+        float *g = data + icon * MG_STRIDE;
+        assert(g[MG_COUNT_OPS] == counts[icon]);
+        assert(g[MG_ROTATION] == (icon == MG_RENAME ? 45 : 0));
+        assert(g[MG_STROKE] == (icon == MG_MORE ? 0 : icon < MG_WIDGET ? 1.45f : 1.5f));
+        for (int i = 0; i < counts[icon]; ++i) {
+            float *op = g + MG_FIRST + i * MG_STEP;
+            assert(op[0] >= MG_RECT && op[0] <= MG_POINT);
+            if (icon == MG_EDIT || icon == MG_GRID) {
+                bool edit = icon == MG_EDIT;
+                assert(op[0] == MG_RECT && op[5] == (edit ? 1.5f : 2));
+                assert(op[1] == (edit ? -8 + i / 2 * 10 : 2 + i % 2 * 9));
+                assert(op[2] == (edit ? -8 + i % 2 * 10 : 2 + i / 2 * 9));
+                assert(op[3] - op[1] == (edit ? 6 : 7) && op[4] - op[2] == (edit ? 6 : 7));
+            }
+            if (icon == MG_MORE)
+                assert(op[0] == MG_CIRCLE && op[1] == (i - 1) * 6 && op[3] == 1.5f);
+        }
+    }
+}
+
 int main(void) {
+    glyphs();
+    shortcut_menus();
+    controls();
+    cell_input();
+    edit_badges();
+    cell_sizes();
     window_transitions();
     edits();
     layout();

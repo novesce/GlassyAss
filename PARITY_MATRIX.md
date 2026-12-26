@@ -2,9 +2,20 @@
 
 **The GNU23 migration is partial.** The frozen source and numeric contracts
 use `52ef49b37a6c8544feb4fc6981674d7a099f7d7a`. The latest side-by-side
-comparison uses `66265b3530c11ee5187c1d9036f8a361cf68d2bd`. See
+comparison uses `65e432ef78df3887b95d200e3e7196b3352b11df`. See
 [BUILD_STATE.md](BUILD_STATE.md) for the actual APK tests, measurements
 and platform limitations. The acceptance matrix below still applies.
+
+## GNU23 coverage added since 65e432e
+
+| Area | Checks | Remaining boundary |
+| --- | --- | --- |
+| Home and Liquid Glass | `dialplan` covers element selection, page transforms, live controls, hosted widgets and drag poses. `material` checks both packed texture plans. The Android software Canvas comparison covers all 2,340 finish combinations and the glass plane suite compares 450 complete outputs. | Android still executes Canvas commands, bitmap lifecycle and view invalidation. |
+| App Library | `library` and `shelf` cover batched geometry, interval reuse and hit testing. `tools/simd/android.sh --shelf` compares the APK texture against the previous eager draw, including worker races and memory trims. | Platform animations and GPU upload timing on physical devices. |
+| Folders, widgets and shortcuts | `folder` and `widgets` cover badge positions, motion, folder menus, slot transforms and provider sizing. | RemoteViews, IME and actual widget providers. |
+| Preferences and App Lock | `preview`, `setting_plan`, `custom` and `indicator` cover preview draw commands, color selection, panel rows, placement and glyph math. | Android dialogs, accessibility and OEM resources. |
+| Control Center and Mini Apps | `control_layout`, `control_settings`, `control_edit`, `gallery`, `weather_plan`, `mini`, `mini_history` and the bridge checks include native drawing plans, calculator operations and weather summaries. | Device services, real accounts, network and photo permissions. |
+| Legacy | `tools/legacy/test-port.sh` compares native workspace operations with the fallback. Both paths build for all four Legacy ABIs. | API 1 still needs its Dalvik fallback. The oldest images were unavailable for runtime comparison. |
 
 ## GNU23 coverage added since 66265b3
 

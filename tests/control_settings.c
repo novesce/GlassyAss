@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static void colors(void) {
     struct control_switch f = control_switch_frame(60, 26, 1, false, false, 0, true, 0);
@@ -59,7 +60,32 @@ static void setup(void) {
     assert(!(state & (SETUP_PROMPT | SETUP_GRANTED)));
 }
 
+static void batches(void) {
+    // Mixed dimensions, directions, paused reversals and both color schemes.
+    // The fifth slot lies outside the dirty prefix and must remain untouched.
+    static const struct control_slide requests[] = {
+        {165,72,0,1,0,.7f}, {60,26,1,0,.617f,.3f}, {1,2,0,1,1,1},
+        {70,30,1,1,.33f,.5f}, {60,26,0,1,0,1}
+    };
+    for (int dark=0; dark<2; dark++) {
+        for (int count=0; count<=4; count++) {
+            unsigned char rows[sizeof requests];
+            memcpy(rows,requests,sizeof rows);
+            control_slides(rows,count,2.75f,dark);
+            for (int i=0; i<count; ++i) {
+                struct control_slide s = requests[i];
+                struct control_switch expected = control_switch_frame(s.width,s.height,
+                    2.75f,dark,s.rtl,s.start,s.on,s.fraction);
+                assert(!memcmp(rows+i*sizeof expected,&expected,sizeof expected));
+            }
+            assert(!memcmp(rows+count*sizeof *requests,requests+count,
+                           sizeof rows-count*sizeof *requests));
+        }
+    }
+}
+
 int main(void) {
+    batches();
     for (int i=1; i<=64; ++i) {
         float d = i/8.f;
         struct control_options m = control_options(d,1081);

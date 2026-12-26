@@ -13,9 +13,12 @@ import android.text.TextWatcher;
 import android.util.SizeF;
 import android.view.*;
 import android.widget.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.text.Collator;
 import java.util.ArrayList;
+import java.util.List;
 
 // Slot identity survives moves and resizes. The native grid owns placement.
 final class WidgetSlots extends FrameLayout {
@@ -42,6 +45,7 @@ final class WidgetSlots extends FrameLayout {
     private static native int restoreAction(int slot, int id, boolean active, boolean failed, int present);
     private static native int menu(int slot, int mask, int id, boolean active, boolean configure, int features);
     private static native boolean pickable(int category, int features);
+    private static native int providers(int[] pairs);
     private static native int route(int code, boolean ok, int pending, int slot, int allocated);
     private static native int binding(int code, boolean matches, int allocated, int returned,
         boolean configure, int features, int sdk);
@@ -355,10 +359,17 @@ final class WidgetSlots extends FrameLayout {
         home.icons.execute(() -> {
             ArrayList<Choice> choices = new ArrayList<>();
             try {
-                for (AppWidgetProviderInfo info : manager.getInstalledProviders()) {
-                    if (info == null || info.provider == null
-                        || !pickable(info.widgetCategory, features(info)))
-                        continue;
+                List<AppWidgetProviderInfo> installed = manager.getInstalledProviders();
+                int[] pairs = new int[installed.size() * 2];
+                for (int i = 0; i < installed.size(); ++i) {
+                    AppWidgetProviderInfo info = installed.get(i);
+                    if (info == null || info.provider == null) continue;
+                    pairs[2*i] = info.widgetCategory;
+                    pairs[2*i + 1] = features(info);
+                }
+                int count = providers(pairs);
+                for (int i = 0; i < count; ++i) {
+                    AppWidgetProviderInfo info = installed.get(pairs[i]);
                     choices.add(new Choice(info, providerTitle(info)));
                 }
                 Collator order = Collator.getInstance();
@@ -549,6 +560,8 @@ final class WidgetSlots extends FrameLayout {
             return;
         if (children[index] != null)
             removeView(children[index]);
+        shown &= ~(1 << index);
+        previous &= ~(1 << index);
         children[index] = slot;
         if (slot != null)
             addView(slot, new LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT));
@@ -599,7 +612,8 @@ final class WidgetSlots extends FrameLayout {
         final String name;
         private final GestureDetector hold;
         private boolean editing;
-        private int rawWidth, rawHeight;
+        private int at, pose;
+        private float x, y;
         private long lastSize;
         private boolean measured;
         private boolean sizeFailed;
@@ -692,7 +706,7 @@ final class WidgetSlots extends FrameLayout {
                 ? new Coating(home, styled, area).over(home.rounded(0x44282939, 24), home.dp(24)) : null);
             widget.invalidateOutline();
         }
-        void size(int w, int h, int dw, int dh) {
+        void size(int w, int h, int index) {
             LayoutParams lp = (LayoutParams) getLayoutParams();
             if (lp.width != w || lp.height != h) {
                 lp.width = w;
@@ -701,18 +715,17 @@ final class WidgetSlots extends FrameLayout {
             }
             // Let the frame follow the drag locally. Publishing temporary
             // dimensions can reconfigure a provider even if the user cancels.
-            if (provider == null || home.surface.widgetPreview != null ||
-                    (measured && dw == rawWidth && dh == rawHeight)) return;
-            rawWidth = dw;
-            rawHeight = dh;
-            measured = true;
-            long size = contentSize(dw, dh, inset);
+            if (provider == null) return;
+            measured = home.surface.widgetPreview == null;
+            if (!measured) return;
+            int dw = frames.getInt(index * 8), dh = frames.getInt(index * 8 + 4);
+            long size = ((long) dw << 32) | (dh & 0xffffffffL);
             if (size == lastSize) return;
             lastSize = size;
             // Padding is zero here. updateAppWidgetSize would subtract system padding
             // from the grid's already exact content bounds a second time.
             Bundle options = new Bundle();
-            sizeOptions(options, (int)(size >>> 32), (int)size);
+            sizeOptions(options, dw, dh);
             try {
                 provider.updateAppWidgetOptions(options);
                 sizeFailed = false;
@@ -721,36 +734,79 @@ final class WidgetSlots extends FrameLayout {
             }
         }
     }
-    private int shown;
+    // One change mask per hosted view. Surface still owns the direct rows
+    // and paints the two built-ins itself. Allocate nothing for those.
+    private static final int SIZE = 1, POSITION = 2, PIVOT = 4, ROTATION = 8,
+        TILT = 16, SCALE = 32, ALPHA = 64, POSE = 128;
+    private static native int hostBytes();
+    private static native int frameChanges(ByteBuffer state, FloatBuffer plan, int shown, int previous,
+        int at0, int pose0, int inset0, float x0, float y0,
+        int at1, int pose1, int inset1, float x1, float y1);
+    private ByteBuffer frames;
+    private FloatBuffer pendingPlan;
+    private int shown, previous;
     void begin() {
+        previous = shown;
         shown = 0;
     }
-    // Read the page pivot, child motion and provider dimensions from the
-    // same plan as the painted widget, including the idle reset pose.
     void place(int index, float x, float y, FloatBuffer plan, int at, int pose) {
         Slot v = children[index];
-        if (v == null)
-            return;
-        View widget = v.widget;
+        if (v == null) return;
         v.style(index);
         shown |= 1 << index;
-        v.size((int) plan.get(at), (int) plan.get(at + 1), (int) plan.get(at + 2), (int) plan.get(at + 3));
-        v.editMode(home.panels.editing());
-        EditMotion.place(widget, plan, pose);
-        v.setTranslationX(x);
-        v.setTranslationY(y);
-        v.setPivotX(plan.get(at + 4));
-        v.setPivotY(plan.get(at + 5));
-        v.setRotation(plan.get(at + 6));
-        v.setRotationY(plan.get(at + 7));
-        v.setScaleX(plan.get(at + 8));
-        v.setScaleY(plan.get(at + 8));
-        v.setAlpha(plan.get(at + 9));
-        v.setVisibility(VISIBLE);
+        pendingPlan = plan;
+        v.at = at;
+        v.pose = pose;
+        v.x = x;
+        v.y = y;
     }
+    // Finish before dispatchDraw reaches the hosted siblings of Surface.
+    // Never call into JNI for each widget or replay idle View setters.
     void finish() {
-        for (int i = 0; i < 2; i++)
-            if (children[i] != null && (shown & (1 << i)) == 0)
-                children[i].setVisibility(INVISIBLE);
+        int dirty = 0;
+        if (shown != 0) {
+            if (frames == null)
+                frames = ByteBuffer.allocateDirect(hostBytes()).order(ByteOrder.nativeOrder());
+            Slot a = children[0], b = children[1];
+            dirty = frameChanges(frames, pendingPlan, shown, previous,
+                a == null ? 0 : a.at, a == null ? 0 : a.pose, a == null ? 0 : a.inset,
+                a == null ? 0 : a.x, a == null ? 0 : a.y,
+                b == null ? 0 : b.at, b == null ? 0 : b.pose, b == null ? 0 : b.inset,
+                b == null ? 0 : b.x, b == null ? 0 : b.y);
+        }
+        for (int i = 0; i < 2; i++, dirty >>>= 8) {
+            Slot v = children[i];
+            if (v == null) continue;
+            if ((shown & (1 << i)) == 0) {
+                if (v.getVisibility() != INVISIBLE) v.setVisibility(INVISIBLE);
+                continue;
+            }
+            int at = v.at;
+            FloatBuffer plan = pendingPlan;
+            // A preview can finish without a geometry change. Publish the
+            // committed provider size once, including a retry after restore.
+            if ((dirty & SIZE) != 0 || (v.provider != null && !v.measured && home.surface.widgetPreview == null))
+                v.size((int) plan.get(at), (int) plan.get(at + 1), i);
+            v.editMode(home.panels.editing());
+            if ((dirty & POSE) != 0) EditMotion.place(v.widget, plan, v.pose);
+            if ((dirty & POSITION) != 0) {
+                v.setTranslationX(v.x);
+                v.setTranslationY(v.y);
+            }
+            if ((dirty & PIVOT) != 0) {
+                v.setPivotX(plan.get(at + 4));
+                v.setPivotY(plan.get(at + 5));
+            }
+            if ((dirty & ROTATION) != 0) v.setRotation(plan.get(at + 6));
+            if ((dirty & TILT) != 0) v.setRotationY(plan.get(at + 7));
+            if ((dirty & SCALE) != 0) {
+                float scale = plan.get(at + 8);
+                v.setScaleX(scale);
+                v.setScaleY(scale);
+            }
+            if ((dirty & ALPHA) != 0) v.setAlpha(plan.get(at + 9));
+            if (v.getVisibility() != VISIBLE) v.setVisibility(VISIBLE);
+        }
+        pendingPlan = null;
     }
 }

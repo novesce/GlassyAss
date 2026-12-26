@@ -50,3 +50,15 @@ struct indicator {
 };
 
 struct indicator_frame indicator_update(struct indicator *state, struct indicator_input in);
+
+// LockPanel sections share four immutable corner profiles. The low two
+// bits select a profile, including a singleton rounded at both ends.
+enum {
+    LOCK_FIRST = 1, LOCK_LAST = 2, LOCK_HEADER = 4, LOCK_RECOMMENDED = 8,
+    LOCK_HEADER_GAP = 16, LOCK_OVERLAY_WORDS = 15,
+    LOCK_MARKS = 10, LOCK_COMMAND = 6, LOCK_MARK_WORDS = 384
+};
+void lock_rows(int8_t *rows, int count, int split, bool picker);
+void lock_overlay(int32_t *v, float density, bool rtl, int w, int h);
+int lock_marks(float *commands);
+void lock_thumb(float progress, double *bounds);

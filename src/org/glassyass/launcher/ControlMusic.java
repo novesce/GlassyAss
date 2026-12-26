@@ -10,7 +10,6 @@ import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.PowerManager;
-import android.os.SystemClock;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.view.KeyEvent;
@@ -147,19 +146,11 @@ public final class ControlMusic extends NotificationListenerService {
             if (manager != null && !allowed()) stop();
         }
 
-        boolean hasState() { return state != null; }
+        PlaybackState state() { return state; }
 
         boolean playing() {
             return state.getState() == PlaybackState.STATE_PLAYING
                 || state.getState() == PlaybackState.STATE_BUFFERING;
-        }
-
-        long position() {
-            if (state == null || state.getPosition() < 0) return -1;
-            long ms = state.getPosition(), then = state.getLastPositionUpdateTime();
-            if (state.getState() == PlaybackState.STATE_PLAYING && then > 0)
-                ms += (long)(Math.max(0, SystemClock.elapsedRealtime() - then) * state.getPlaybackSpeed());
-            return Math.max(0, duration > 0 ? Math.min(ms, duration) : ms);
         }
 
         boolean key(int code) {

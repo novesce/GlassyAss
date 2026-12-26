@@ -3,13 +3,25 @@
 #include "gnu23.h"
 #include <math.h>
 #include <stdlib.h>
+#include <stdio.h>
+
+static bool contains(const uint16_t *text, int start, int stop,
+                     const uint16_t *query, int length, const int *prefix) {
+    if (stop-start < length) return false;
+    for (int p=start, k=0; p<stop; ++p) {
+        while (k && query[k]!=text[p]) k=prefix[k-1];
+        if (query[k]==text[p] && ++k==length) return true;
+    }
+    return false;
+}
 
 int gallery_match(const uint16_t *text, int units, int *ends, int rows,
-                  const uint16_t *query, int length) {
+                  const uint16_t *query, int length, int base) {
     if (rows < 0 || rows > INT32_MAX/2 || units < 0 || length < 0 ||
-        (!ends && rows) || (!text && units) || (!query && length)) return -1;
+        base < 0 || base > INT32_MAX-rows || (!ends && rows) || (!text && units) || (!query && length)) return -1;
     int last = 0, longest = 0;
     for (int i = 0; i < rows * 2; i++) {
+        if (i>=3 && (i&1) && ends[i]==-1) continue;
         if (ends[i] < last || ends[i] > units) return -1;
         longest = gnu_max(longest, ends[i] - last);
         last = ends[i];
@@ -17,7 +29,7 @@ int gallery_match(const uint16_t *text, int units, int *ends, int rows,
     if (last != units) return -1;
     if (length > longest) return 0;
     if (!length) {
-        for (int i = 0; i < rows; ++i) ends[i] = i;
+        for (int i = 0; i < rows; ++i) ends[i] = base+i;
         return rows;
     }
 
@@ -31,22 +43,13 @@ int gallery_match(const uint16_t *text, int units, int *ends, int rows,
         if (query[k] == query[i]) k++;
         prefix[i] = k;
     }
-    int count = 0, start = 0;
-    for (int i = 0; i < rows; ++i) {
-        int end = ends[2*i + 1];
-        bool hit = false;
-        for (int j = 0; j < 2 && !hit; ++j) {
-            int stop = ends[2*i + j];
-            if (stop - start >= length) {
-                for (int p = start, k = 0; p < stop; ++p) {
-                    while (k && query[k] != text[p]) k = prefix[k - 1];
-                    if (query[k] == text[p] && ++k == length) { hit = true; break; }
-                }
-            }
-            start = stop;
-        }
-        start = end;
-        if (hit) ends[count++] = i;
+    int count=0, start=0;
+    bool folder=false;
+    for (int i=0; i<rows; ++i) {
+        int name=ends[2*i], end=ends[2*i+1];
+        if (end!=-1) folder=contains(text,name,end,query,length,prefix);
+        if (folder || contains(text,start,name,query,length,prefix)) ends[count++]=base+i;
+        start=end==-1 ? name : end;
     }
     if (prefix != local) free(prefix);
     return count;
@@ -150,5 +153,26 @@ bool gallery_strip(int total, int width_dp, int current, int target, int out[STR
     out[STRIP_START] = gnu_clamp(target - n/2, 0, total - n);
     out[STRIP_PREVIOUS] = target > 0;
     out[STRIP_NEXT] = target < total-1;
+    return true;
+}
+
+bool gallery_view(int total, int width_dp, int current, int target, bool widget,
+                  struct gallery_view *view) {
+    if (!view || !gallery_strip(total,width_dp,current,target,view->plan)) return false;
+    int *p=view->plan, n=p[STRIP_COUNT], start=p[STRIP_START];
+    int prior[STRIP_FIELDS];
+    bool rebind=!gallery_strip(total,width_dp,-1,current,prior) || prior[STRIP_START]!=start;
+    p[STRIP_DIRTY]=0;
+    p[STRIP_SELECTED]=target-start;
+    for (int i=0; i<n; ++i) {
+        int position=start+i;
+        bool selected=position==target;
+        if (rebind || selected || position==current) p[STRIP_DIRTY]|=1<<i;
+        p[STRIP_POSITIONS+i]=position;
+        view->alpha[i]=selected ? 1.f : .74f;
+        view->scale[i]=selected ? 1.f : .83f;
+    }
+    if (widget) snprintf(view->title,sizeof view->title,"Photos");
+    else snprintf(view->title,sizeof view->title,"%d of %d",target+1,total);
     return true;
 }

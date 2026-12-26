@@ -164,6 +164,7 @@ final class PanelHost extends FrameLayout {
                 : 0;
             shelf.trimRows(limit);
         }
+        if (shelf == null && h.surface.libraryBackdrop != null) h.surface.libraryBackdrop.trim();
         if (!cachedBackdrop()) return;
         // A running trim can arrive during the opening slide, before the
         // shelf covers Home. Only keep an existing, visible layer.

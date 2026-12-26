@@ -47,6 +47,7 @@ enum { WIDGET_PRESETS = 4 };
 struct widget_toolbar {
     int side, width, hint, swap; // -1 left, 0 bottom, +1 right
     struct { int cols, rows, enabled; } sizes[WIDGET_PRESETS];
+    int pad_x, pad_y, hint_height, button_height, margin;
 };
 struct widget_view {
     int x, y, pitch, row, icon;
@@ -80,6 +81,8 @@ enum widget_menu {
 };
 unsigned widget_menu(int slot, unsigned mask, int id, bool attached, bool configure, int features);
 bool widget_pickable(int category, int features);
+// Compact category/feature pairs to eligible source indices, in source order.
+int widget_providers(int32_t *pairs, int count);
 
 // Activity request codes are persisted across recreation. 273 belongs to Home.
 enum { WIDGET_BIND = 271, WIDGET_SETUP = 272, WIDGET_RECONFIGURE = 274, WIDGET_PICK_PHOTO = 285 };
@@ -96,6 +99,22 @@ struct widget_style { int frame, inset, padding; float curve; };
 struct widget_style widget_style(int mode, int curve, int inset, float density);
 struct widget_size { int width, height; };
 struct widget_size widget_content(int width, int height, int inset);
+// The Surface frame owns the row offsets. The host remembers only the
+// previous values, never a pointer into the reusable frame buffer.
+enum widget_dirty {
+    WH_SIZE = 1, WH_POSITION = 2, WH_PIVOT = 4, WH_ROTATION = 8, WH_TILT = 16,
+    WH_SCALE = 32, WH_ALPHA = 64, WH_POSE = 128, WH_ALL = 255
+};
+struct widget_slot_sample { int at, pose, inset; float x, y; };
+struct widget_host {
+    struct widget_size content[2]; // First four words readable from Java.
+    struct {
+        float row[10], pose[3], x, y;
+        int inset;
+    } last[2];
+};
+unsigned widget_frames(struct widget_host *host, const float *plan, int length,
+                       const struct widget_slot_sample slots[2], unsigned shown, unsigned previous);
 bool widget_editable(int slot, int rows, unsigned mask);
 enum { WIDGET_OUTLINE = 10 };
 void widget_outline(struct widget_view v, struct widget_cells cells, float out[WIDGET_OUTLINE]);

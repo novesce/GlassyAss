@@ -152,6 +152,37 @@ static void bands(void) {
     }
 }
 
+static void updates(void) {
+    // All overlap patterns, including a shrink in the middle of the old
+    // band, jumps in either direction, trims, and changing the budget.
+    for (int first = 0; first <= 10; ++first)
+        for (int end = first; end <= 10; ++end)
+            for (int limit = 0; limit <= 12; ++limit)
+                for (int scroll = -10; scroll <= 150; ++scroll) {
+                    struct shelf_rows old = {first, end};
+                    struct shelf_update u = shelf_update(10, 13, limit, scroll, 7, 41, old);
+                    struct shelf_band b = shelf_canvas(10, 13, limit, scroll, 7, 41, first);
+                    assert(u.band.rows.first == b.rows.first && u.band.rows.end == b.rows.end);
+                    assert(u.band.min_scroll == b.min_scroll && u.band.max_scroll == b.max_scroll);
+                    for (int op = 0; op < 2; ++op) {
+                        struct shelf_rows *runs = op ? u.add : u.drop;
+                        int next = 0;
+                        for (int j = 0; j < 2; ++j) {
+                            assert(runs[j].first >= next && runs[j].end >= runs[j].first);
+                            assert(runs[j].end <= 10);
+                            next = runs[j].end;
+                        }
+                        for (int i = 0; i < 10; ++i) {
+                            bool was = i >= first && i < end;
+                            bool now = i >= b.rows.first && i < b.rows.end;
+                            bool changed = (i >= runs[0].first && i < runs[0].end) ||
+                                           (i >= runs[1].first && i < runs[1].end);
+                            assert(changed == (op ? now && !was : was && !now));
+                        }
+                    }
+                }
+}
+
 static void layers(void) {
     // Opening before layout, a deep dismissal, and the last partial row.
     struct shelf_rows r = shelf_layers(20, 100, 3, -50, 325);
@@ -309,6 +340,7 @@ int main(void) {
     list_and_cancel();
     handoffs();
     bands();
+    updates();
     layers();
     search();
     puts("shelf tests passed");

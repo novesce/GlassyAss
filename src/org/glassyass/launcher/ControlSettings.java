@@ -34,7 +34,7 @@ final class ControlSettings {
     private static final int PLAIN=0, ICON=4, START=8, SYMBOL=9, VERTICAL=10, GAP=11,
         NEXT=12, TRACK_W=13, TRACK_H=14, LINE=15, CHECK_SIZE=16;
     private final int[] metrics;
-    private ByteBuffer frame;
+    private Switches switches;
     private static final int MUTED = 0xff8b8b8b;
 
     static void show(Home h) {
@@ -47,15 +47,15 @@ final class ControlSettings {
 
     // The returned column already has 16 dp side margins and scrolls beneath
     // the fixed navigation bar. Back gestures and the arrow use the same path.
-    static LinearLayout page(Home h, String title, Runnable back) {
-        return new ControlSettings(h).scroll(title, back, null);
+    LinearLayout page(String title, Runnable back) {
+        return scroll(title, back, null);
     }
 
-    static void option(Home h, LinearLayout block, String label, String key, boolean initial, Runnable after) {
-        new ControlSettings(h).toggle(block, null, label, key, initial, after);
+    void option(LinearLayout block, String label, String key, boolean initial, Runnable after) {
+        toggle(block, null, label, key, initial, after);
     }
 
-    private ControlSettings(Home home) {
+    ControlSettings(Home home) {
         h = home;
         int[] theme = new int[18];
         dark = SettingsHub.readMode(h,theme);
@@ -94,6 +94,7 @@ final class ControlSettings {
 
     private LinearLayout screen(String title, Runnable back, View trailing) {
         h.close();
+        switches = null;
         Dialog dialog = new Dialog(h.owner(), android.R.style.Theme_Material_NoActionBar);
         h.popup = dialog;
         Window window = dialog.getWindow();
@@ -239,8 +240,9 @@ final class ControlSettings {
     }
 
     private Slide addSwitch(LinearLayout row, boolean checked, String title) {
-        if (frame == null) frame = ByteBuffer.allocateDirect(20).order(ByteOrder.nativeOrder());
+        if (switches == null) switches = new Switches();
         Slide slide = new Slide(checked);
+        switches.add(slide);
         row.addView(slide, metrics[TRACK_W], metrics[TRACK_H]);
         row.setContentDescription(title);
         row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -470,10 +472,56 @@ final class ControlSettings {
 
     private static native int switchFrame(ByteBuffer out, int width, int height, float density,
         boolean dark, boolean rtl, float start, boolean on, float fraction);
+    private static native void switchFrames(ByteBuffer rows, int count, float density, boolean dark);
+
+    // One batch per page. A focus change can animate all four permissions
+    // together. The first dirty slide samples the others before replay.
+    private final class Switches {
+        private static final int STRIDE = 24;
+        final ArrayList<Slide> slides = new ArrayList<>(4);
+        ByteBuffer rows = ByteBuffer.allocateDirect(4*STRIDE).order(ByteOrder.nativeOrder());
+
+        void add(Slide slide) {
+            slides.add(slide);
+            if (slides.size()*STRIDE > rows.capacity())
+                rows = ByteBuffer.allocateDirect(2*rows.capacity()).order(ByteOrder.nativeOrder());
+        }
+        void sample() {
+            int count = 0;
+            for (int i=0; i<slides.size(); ++i) {
+                Slide s = slides.get(i);
+                if (!s.changed()) continue;
+                int offset = s.pending = STRIDE*count++;
+                rows.putInt(offset, s.lastWidth = s.getWidth());
+                rows.putInt(offset+4, s.lastHeight = s.getHeight());
+                s.lastRtl = s.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+                s.lastDensity = h.density;
+                rows.putInt(offset+8, s.lastRtl ? 1 : 0);
+                rows.putInt(offset+12, s.on ? 1 : 0);
+                rows.putFloat(offset+16, s.start);
+                rows.putFloat(offset+20, s.lastFraction = s.fraction);
+            }
+            switchFrames(rows,count,h.density,dark);
+            for (int i=0; i<slides.size(); ++i) {
+                Slide s = slides.get(i);
+                int offset = s.pending;
+                if (offset < 0) continue;
+                s.pending = -1;
+                s.track = rows.getInt(offset);
+                s.sampled = rows.getFloat(offset+4);
+                s.left = rows.getFloat(offset+8);
+                s.top = rows.getFloat(offset+12);
+                s.right = rows.getFloat(offset+16);
+                s.bottom = rows.getFloat(offset+20);
+            }
+        }
+    }
 
     private final class Slide extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private int track, lastWidth = -1, lastHeight;
+        private final Switches batch = switches;
+        private int pending = -1, track, lastWidth = -1, lastHeight;
+        private float sampled;
         private boolean lastRtl;
         private float lastDensity, lastFraction, progress, left, top, right, bottom;
         private ValueAnimator motion;
@@ -516,25 +564,16 @@ final class ControlSettings {
             super.onDetachedFromWindow();
         }
 
+        private boolean changed() {
+            return fraction != lastFraction || getWidth() != lastWidth || getHeight() != lastHeight ||
+                (getLayoutDirection() == LAYOUT_DIRECTION_RTL) != lastRtl || h.density != lastDensity;
+        }
         @Override protected void onDraw(Canvas c) {
+            if (changed()) batch.sample();
+            // A reversal starts at the last drawn frame, even if a sibling
+            // sampled this slide while it was clipped by the scroll view.
+            progress = sampled;
             int width = getWidth(), height = getHeight();
-            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-            if (fraction != lastFraction || width != lastWidth || height != lastHeight ||
-                    rtl != lastRtl || h.density != lastDensity) {
-                // Each slide retains its own last drawn sample for reversal. Only
-                // the temporary JNI output is shared on the window's UI thread.
-                track = switchFrame(frame, width, height, h.density, dark, rtl, start, on, fraction);
-                progress = frame.getFloat(0);
-                left = frame.getFloat(4);
-                top = frame.getFloat(8);
-                right = frame.getFloat(12);
-                bottom = frame.getFloat(16);
-                lastFraction = fraction;
-                lastWidth = width;
-                lastHeight = height;
-                lastDensity = h.density;
-                lastRtl = rtl;
-            }
             paint.setColor(track);
             c.drawRoundRect(0, 0, width, height, height, height, paint);
             paint.setColor(Color.WHITE);
@@ -687,6 +726,7 @@ final class ControlSettings {
     private final class Mark extends View {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Icon icon;
+        private int program;
         Mark(Icon icon) {
             super(h);
             this.icon = icon;
@@ -713,6 +753,7 @@ final class ControlSettings {
             }
             p.setStrokeCap(Paint.Cap.ROUND);
             p.setStrokeJoin(Paint.Join.ROUND);
+            program = ControlGlyphs.markProgram(icon.ordinal());
             int top, bottom;
             switch (icon) {
             case BACKGROUND: top = 0xff52d7fb; bottom = 0xff12aeed; break;
@@ -734,73 +775,13 @@ final class ControlSettings {
             c.scale(getWidth()/30f, getHeight()/30f);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(1.9f);
-            p.setColor(Color.WHITE);
-            switch (icon) {
-            case BACK:
-            case NEXT:
+            if (icon == Icon.BACK || icon == Icon.NEXT) {
                 boolean back = icon == Icon.BACK;
                 if (back != (getLayoutDirection() == LAYOUT_DIRECTION_RTL))
                     c.scale(-1, 1, 15, 15);
                 p.setColor(back ? ink : MUTED);
-                p.setStrokeWidth(back ? 1.8f : 2.2f);
-                c.drawLine(12, 9, 18, 15, p);
-                c.drawLine(18, 15, 12, 21, p);
-                break;
-            case CHECK:
-                p.setColor(blue);
-                p.setStrokeWidth(3.4f);
-                c.drawLine(3, 15, 11, 23, p);
-                c.drawLine(11, 23, 27, 7, p);
-                break;
-            case BACKGROUND:
-                p.setStrokeWidth(1.2f);
-                for (int i = 0; i < 8; ++i) {
-                    c.drawOval(11, 4, 19, 15, p);
-                    c.rotate(45, 15, 15);
-                }
-                break;
-            case POSITION:
-                p.setStyle(Paint.Style.FILL);
-                c.drawRoundRect(5, 6, 12, 24, 2, 2, p);
-                c.drawRoundRect(15, 6, 25, 13, 2, 2, p);
-                c.drawRoundRect(15, 16, 25, 24, 2, 2, p);
-                break;
-            case EDITOR:
-                c.rotate(40, 15, 15);
-                p.setStyle(Paint.Style.FILL);
-                c.drawRoundRect(8, 4, 22, 13, 1.8f, 1.8f, p);
-                c.drawRoundRect(8, 14, 22, 17, 1.5f, 1.5f, p);
-                c.drawRoundRect(12.5f, 16, 17.5f, 26, 2.5f, 2.5f, p);
-                p.setColor(0xffef9830);
-                c.drawCircle(15, 23, 1, p);
-                break;
-            case RECORD:
-                c.drawCircle(15, 15, 9, p);
-                p.setStyle(Paint.Style.FILL);
-                c.drawCircle(15, 15, 5, p);
-                break;
-            case LANGUAGE:
-                p.setStrokeWidth(1.45f);
-                c.drawCircle(15, 15, 10, p);
-                c.drawOval(10, 5, 20, 25, p);
-                c.drawLine(5, 15, 25, 15, p);
-                c.drawLine(7, 10, 23, 10, p);
-                c.drawLine(7, 20, 23, 20, p);
-                break;
-            case START:
-                c.drawArc(6, 6, 24, 24, -55, 290, false, p);
-                c.drawLine(15, 4, 15, 15, p);
-                break;
-            case VIBRATE:
-                c.drawRoundRect(10, 6, 20, 24, 2, 2, p);
-                c.drawLine(14, 21, 16, 21, p);
-                for (int i = 0; i < 2; ++i) {
-                    c.drawLine(6, 10, 6, 20, p);
-                    c.drawLine(3, 13, 3, 17, p);
-                    c.scale(-1, 1, 15, 15);
-                }
-                break;
-            }
+            } else p.setColor(icon == Icon.CHECK ? blue : Color.WHITE);
+            ControlGlyphs.drawMark(c, p, program);
         }
     }
 

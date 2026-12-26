@@ -33,3 +33,11 @@ enum control_setup_flag {
 int control_setup(int event, bool enable, bool enabled, bool wanted, bool granted);
 
 #endif
+
+// The UI thread stages only changed switches. Each request is overwritten
+// by its corresponding frame in the same six native-order words.
+struct control_slide {
+    int width, height, rtl, on;
+    float start, fraction;
+};
+void control_slides(void *rows, int count, float density, bool dark);

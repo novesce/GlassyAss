@@ -21,18 +21,21 @@ final class Customize {
     private final Look before;
     private final Look look;
     // One native transaction per edit. Keep the arrays local to this sheet.
-    private static final int GLOBAL=11, DEFAULT_FIELD=12, REPLACE=13, PLAN=14, UNDO=15, REDO=16;
+    private static final int GLOBAL=11, REPLACE=13, PLAN=14, UNDO=15, REDO=16;
     private static final int CURSOR=0, FOCUS=1, TARGET=2, FLAGS=3, OVERRIDES=4, COUNT_RECENT=5, RECENT=6;
-    private static final int DIRTY=1, REFLOW=2, LINKED=4, PALETTE=8, SECOND=16,
-        EDGES=32, RADIUS=64, TILE_SIZE=128, HAS_TEXTURE=256, CLOCK_FACE=512, SECOND_HAND=1024,
-        WIDGET_NAMES=2048, LABEL_HINT=4096, ICON_TINT=8192, ICON_NAMES=16384, SHADOW_COLOR=32768;
+    private static final int DIRTY=1, REFLOW=2, LINKED=4, PALETTE=8,
+        EDGES=32, RADIUS=64, TILE_SIZE=128, HAS_TEXTURE=256, CLOCK_FACE=512,
+        WIDGET_NAMES=2048, LABEL_HINT=4096, ICON_NAMES=16384;
     private final int[] session=new int[RECENT+6];
     private int[] slots, controls;
     private static final int FINISH_MODE=0, PATTERN_ID=1, PHOTO_ID=2, ACTIONS=3, SLIDERS=4,
         PROMPT_COLORS=1, PROMPT_TEXTURE=2, LINK_ONE=4, LINK_EVERY=8;
     private static final int S_OPACITY=0, S_SHINE=1, S_ANGLE=2, S_CURVE=3, S_STROKE=4,
         S_DEPTH=5, S_GRAIN=6, S_WASH=7, S_FRAME=8, S_SIZE=9, S_FONT=10, SLIDER_WORDS=5;
-    private static native void planControls(int[] out,int[] draft,int area,int flags,int overrides);
+    private static final int SWATCHES=SLIDERS+(S_FONT+1)*SLIDER_WORDS;
+    private String[] swatchLabels;
+    private static native void planControls(int[] out,int[] draft,int area,int flags,int overrides,
+        int page,int slot,boolean active,int[] defaults,String[] labels);
     private static native void applyDraft(int[] draft,int[] before,int[] slots,int[] session,
         int page,int area,int slot,int op,int key,int value,boolean continuing,boolean remember,int[] replacement);
     private final TextView[] headings=new TextView[tabs.length];
@@ -205,6 +208,9 @@ final class Customize {
     }
     private void refresh() {
         sample(look);
+        refreshActions();
+    }
+    private void refreshActions() {
         back.setEnabled((session[CURSOR]&255)!=0);
         forward.setEnabled((session[CURSOR]&0xff00)!=0);
         back.setAlpha(back.isEnabled()?1:.45f); forward.setAlpha(forward.isEnabled()?1:.45f);
@@ -218,15 +224,20 @@ final class Customize {
     private void populate(int y) {
         body.removeAllViews();
         textureTitle=paletteTitle=edgesTitle=null;
+        boolean active=page==WIDGETS && h.slots.active(slot);
         if (page==MATERIALS || page==COLORS || page==WIDGETS || page==ICONS) {
-            if (controls==null) controls=new int[SLIDERS+(S_FONT+1)*SLIDER_WORDS];
-            planControls(controls,look.v,area,session[FLAGS],session[OVERRIDES]);
+            if (controls==null) {
+                controls=new int[SWATCHES+3*DIAL];
+                swatchLabels=new String[DIAL];
+            }
+            planControls(controls,look.v,area,session[FLAGS],session[OVERRIDES],
+                page,slot,active,Look.colors,swatchLabels);
         }
         switch(page) {
         case LOOKS: looks(); break;
         case MATERIALS: surfaces(); break;
         case COLORS: colors(); break;
-        case WIDGETS: widgets(); break;
+        case WIDGETS: widgets(active); break;
         case ICONS: icons(); break;
         case MOTION: motion(); break;
         case MORE: more(); break;
@@ -291,12 +302,17 @@ final class Customize {
                 transact(op,key,min+progress,drag && recorded,false,null);
                 recorded=true;
                 number.setText((min+progress)+unit);
-                refresh();
+                preview.updateSlider(look,session[TARGET],session[FOCUS],op==SET);
+                refreshActions();
             }
         });
         body.addView(seek,-1,dp(40));
     }
-    private void color(String name,int value,boolean auto,int op,int key) {
+    private void ink(String name,int key) {
+        int at=SWATCHES+3*key;
+        int value=controls[at], op=controls[at+1], reset=controls[at+2];
+        if (op==0) return;
+        String code=swatchLabels[key];
         LinearLayout row=bar();
         row.setBackground(h.rounded(TILE,13));
         row.setPadding(dp(10),dp(7),dp(10),dp(7));
@@ -308,16 +324,13 @@ final class Customize {
         TextView title=label(name,14,Color.WHITE);
         title.setPaddingRelative(dp(8),0,dp(2),0);
         flex(row,title,1);
-        row.addView(label(auto?"Auto":ColorPicker.code(value),13,MUTED));
+        row.addView(label(code==null?"Auto":code,13,MUTED));
         row.setFocusable(true);
         row.setOnClickListener(v->new ColorPicker(h,name,value,
             Arrays.copyOfRange(session,RECENT,RECENT+session[COUNT_RECENT]),
-            c->edit(op,key,c,true,null),()->edit(op==SET?DEFAULT_FIELD:op,key,0)));
+            c->edit(op,key,c,true,null),()->edit(reset,key,0)));
         body.addView(row);
         body.addView(new Space(h),-1,dp(4));
-    }
-    private void ink(String name,int key) {
-        color(name,look.color(key),look.v[key]==0,GLOBAL,key);
     }
     private void tiles(String[] names,Look[] samples,int target,int selected,IntConsumer change) {
         LinearLayout row=null;
@@ -429,15 +442,15 @@ final class Customize {
         if(has(PALETTE)) {
             section(mode==GLASS?"Glass tint":"Palette");
             paletteTitle=body.getChildAt(body.getChildCount()-1);
-            finishColor("Base color",TINT);
-            if(has(SECOND)) finishColor("Second color",END);
+            ink("Base color",TINT);
+            ink("Second color",END);
             if(mode==GLASS) note("Tint overlays your current material. Full rendering with Liquid Ass enabled keeps refraction.");
         }
         slider(mode==GLASS?"Tint strength":"Opacity",S_OPACITY,"%");
         if(has(PALETTE)) {
             textures();
             section("Lighting");
-            lightColor("Highlight color",LIGHT);
+            ink("Highlight color",LIGHT);
             slider(mode==CLAY?"Raised edge":"Shine",S_SHINE,"%");
             slider("Direction",S_ANGLE,"°");
         }
@@ -445,16 +458,9 @@ final class Customize {
         edgesTitle=body.getChildAt(body.getChildCount()-1);
         if(!has(PALETTE)) paletteTitle=edgesTitle;
         if(has(RADIUS)) slider("Corner radius",S_CURVE,"%");
-        finishColor("Rim color",EDGE);
+        ink("Rim color",EDGE);
         slider("Rim width",S_STROKE," × 0.1 dp");
         link("Liquid Ass optics & rendering",h.glass::panel);
-    }
-    private void finishColor(String name,int field) {
-        color(name,look.get(area,field),false,SET,field);
-    }
-    private void lightColor(String name,int field) {
-        int current=look.get(area,field);
-        color(name,current==0?Color.WHITE:current,current==0,SET,field);
     }
     private View textureTitle, paletteTitle, edgesTitle;
     private void jumpTo(View title) {
@@ -514,7 +520,7 @@ final class Customize {
         body.addView(button("＋  Import texture",()->h.textures.pick(h,this::photo)),-1,-2);
         note("Add up to eight images. Small private copies stay here. Press and hold one to delete it.");
         if(has(HAS_TEXTURE)) {
-            lightColor(current==IMAGE?"Image tint":"Texture color",PIGMENT);
+            ink(current==IMAGE?"Image tint":"Texture color",PIGMENT);
             slider("Texture strength",S_DEPTH,"%");
         }
         if(has(TILE_SIZE))
@@ -526,7 +532,7 @@ final class Customize {
             jump(false);
         }),-1,-2);
         section("Quick palette");
-        color("Match accents",look.color(ACCENT),false,MATCH,0);
+        ink("Match accents",0);
         note("Sets highlights, switches, dots, Control Center, calendar and second hand together. Fine-tune them below.");
         section("Home");
         ink("Wallpaper wash",SKY);
@@ -542,7 +548,7 @@ final class Customize {
         note("Auto follows the current theme. Reset any color in its picker.");
         body.addView(button("Reset these colors",()->edit(RESET_COLORS,0,0)),-1,-2);
     }
-    private void widgets() {
+    private void widgets(boolean active) {
         String[] names={h.slots.label(0),h.slots.label(1)};
         choices(new String[]{"1 · "+names[0],"2 · "+names[1]},slot,2,i->{slot=i;render(0);});
         section("Widget finish");
@@ -554,7 +560,7 @@ final class Customize {
         flex(direct,button("Material colors",()->{ area=LEFT+slot; select(MATERIALS); jump(false); }),1);
         flex(direct,button("Texture",()->{ area=LEFT+slot; select(MATERIALS); jump(true); }),1);
         body.addView(direct);
-        if (h.slots.active(slot)) {
+        if (active) {
             note("A finish frames your photo or installed widget. Apps control the contents inside their frames.");
             slider("Frame padding",S_FRAME," dp");
         } else if(slot==0) {
@@ -562,7 +568,7 @@ final class Customize {
             if (has(CLOCK_FACE)) {
                 ink("Face",FACE); ink("Dial markings",MARK); ink("Hands",CLOCK);
                 options("Second hand",SECONDS,"Off","On");
-                if (has(SECOND_HAND)) ink("Second hand color",HAND);
+                ink("Second hand color",HAND);
                 if (h.lite()) note("Lightweight rendering pauses the second hand.");
             } else ink("Time",CLOCK);
         } else {
@@ -583,14 +589,14 @@ final class Customize {
         section("Icon size");
         slider("Size",S_SIZE,"%");
         options("Icon colors",ICON_MODE,"Original","Mono","Tint");
-        if (has(ICON_TINT)) ink("Icon tint",ICON);
+        ink("Icon tint",ICON);
         options("Icon names",LABELS,"Hidden","Show");
         if (has(ICON_NAMES)) {
             slider("Text size",S_FONT,"%");
             options("Weight",WEIGHT,"Default","Regular","Bold");
             ink("Text color",INK);
             options("Shadow",SHADOW,"Off","Soft","Strong","Glow");
-            if (has(SHADOW_COLOR)) ink("Shadow color",SHADE);
+            ink("Shadow color",SHADE);
         }
         section("Apps");
         if(h.themed) link("Change individual icons",()->hub.choose(true));

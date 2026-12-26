@@ -3,6 +3,7 @@
 #include "launcher_math.h"
 #include "gnu23.h"
 #include <math.h>
+#include <string.h>
 
 struct control_options control_options(float d, int screen_width) {
     return (struct control_options){
@@ -61,4 +62,17 @@ struct control_switch control_switch_frame(int width, int height, float density,
     float size = fminf(w - 2 * pad, fmaxf(0, roundf(35 * density)));
     float left = pad + (w - 2 * pad - size) * (rtl ? 1 - progress : progress);
     return (struct control_switch){track, progress, left, pad, left + size, h - pad};
+}
+
+void control_slides(void *rows, int count, float density, bool dark) {
+    static_assert(sizeof(struct control_slide)==24 && sizeof(struct control_switch)==24);
+    unsigned char *ptr = rows;
+    for (int i=0; i<count; ++i) {
+        struct control_slide s;
+        memcpy(&s,ptr,sizeof s);
+        struct control_switch result = control_switch_frame(s.width,s.height,density,dark,
+                                                           s.rtl,s.start,s.on,s.fraction);
+        memcpy(ptr,&result,sizeof result);
+        ptr += sizeof result;
+    }
 }

@@ -2,6 +2,7 @@
 #include "control_edit.h"
 #include <assert.h>
 #include <stdio.h>
+#include <math.h>
 #include <string.h>
 
 static void editing(void) {
@@ -99,7 +100,75 @@ static void catalog(void) {
     assert(control_packages(c,packages,1)==3 && matches[0]==0 && matches[1]==1 && matches[2]==3);
 }
 
+static void navigation(void) {
+    assert(control_navigate(0,CONTROL_PROBE,100,80.01f,1,false)==CONTROL_KEEP);
+    assert(control_navigate(0,CONTROL_PROBE,100,80,1,false)==CONTROL_SCROLL_DOWN);
+    assert(control_navigate(0,CONTROL_PROBE,100,120,1,false)==CONTROL_SCROLL_UP);
+    assert(control_navigate(2,CONTROL_PROBE,100,120,1,false)==CONTROL_CAPTURE);
+    assert(control_navigate(1,CONTROL_RELEASE,100,56,1,false)==CONTROL_KEEP);
+    assert(control_navigate(1,CONTROL_RELEASE,100,55.99f,1,false)==(CONTROL_FORWARD|2));
+    assert(control_navigate(1,CONTROL_RELEASE,100,145,1,false)==CONTROL_BACK);
+    assert(control_navigate(0,CONTROL_RELEASE,100,145,1,false)==0);
+    assert(control_navigate(2,CONTROL_RELEASE,100,55,1,false)==2);
+    // Both thresholds round up from half pixels.
+    assert(control_navigate(1,CONTROL_PROBE,0,42.99f,2.125f,false)==CONTROL_KEEP);
+    assert(control_navigate(1,CONTROL_PROBE,0,43,2.125f,false)==CONTROL_CAPTURE);
+    assert(control_navigate(1,CONTROL_RELEASE,0,94,2.125f,false)==CONTROL_KEEP);
+    assert(control_navigate(1,CONTROL_RELEASE,0,94.01f,2.125f,true)==0);
+    for (int i=0; i<3; ++i) for (int j=0; j<3; ++j) {
+        assert(control_navigate(i,j,0,0,1,true)==j);
+        assert(control_navigate(i,j,0,0,1,false)==
+               (j | (j>i ? CONTROL_FORWARD : j<i ? CONTROL_BACK : 0)));
+    }
+}
+
+static void previews(void) {
+    struct control_preview p;
+    struct control_edit_grid g = {.left=8, .top=35, .small=18, .large=40, .gap=4};
+    control_preview(&p,&g,0,0,0,1);
+    assert(p.count==27 && p.scale==1);
+    const struct control_preview_item *a=p.items;
+    assert(a[0].op==PREVIEW_BOX && a[0].right==48 && a[0].bottom==75);
+    assert(a[1].value==0xd9ca4d02 && a[2].op==PREVIEW_ICON && a[2].value==0);
+    assert(a[2].x==15 && a[2].y==42 && a[2].right==23 && a[2].bottom==50);
+    assert(a[4].value==2 && a[6].value==1 && a[8].value==3);
+    assert(a[12].op==PREVIEW_TITLE && a[12].value==0 && a[12].size==40*.095f);
+    assert(a[20].op==PREVIEW_METER && a[20].clip==111 && a[21].value==12);
+    assert(a[22].op==PREVIEW_METER && a[22].clip==103 && a[23].value==13);
+    assert(a[26].op==PREVIEW_TEXT && a[26].y==101+18*.72f);
+    control_preview(&p,nullptr,1,380,583,1);
+    assert(p.count==18 && p.x==40 && p.y==64+(507-300*1.69f)/2 && p.scale==1);
+    assert(a[4].op==PREVIEW_ICON && a[4].x==114 && a[4].right==199);
+    assert(a[4].y==112 && a[4].bottom==197 && a[4].value==6);
+    assert(a[11].value==7 && a[12].value==8 && a[13].value==9);
+    assert(a[14].right-a[14].x==16 && a[17].right-a[17].x==20);
+    control_preview(&p,nullptr,2,1081,1601,2.625f);
+    float available=1601-168-32, w=fminf(1081-210,available/1.41f);
+    assert(p.count==30 && p.x==(1081-w)/2 && p.y==168+(available-w*1.41f)/2 && p.scale==w/300);
+    for (int i=0; i<6; ++i) {
+        int j=i*5;
+        assert(a[j].y==i*72 && a[j].bottom==i*72+62 && a[j].size==31);
+        assert(a[j+2].op==PREVIEW_ICON && a[j+2].value==(unsigned)i);
+        assert(a[j+3].op==PREVIEW_TITLE && a[j+3].value==7u+2*i);
+        assert(a[j+4].op==PREVIEW_TEXT && a[j+4].value==8u+2*i);
+    }
+    control_preview(&p,nullptr,1,80,900,1);
+    assert(p.count==0);
+    control_preview(&p,nullptr,2,500,76,1);
+    assert(p.count==0);
+    for (int i=1; i<=2000; ++i) {
+        g=control_edit_grid(i,2*i,i,i%2,60,44,16);
+        control_preview(&p,&g,0,i,2*i,1);
+        float s=g.small, b=g.large, x=g.left, d=b*.37f*.52f;
+        float left=x+b*.28f-d/2;
+        assert(a[2].x==floor((double)left+.5) && a[2].right==a[2].x+floor((double)d+.5));
+        assert(a[20].x==x+2*(s+g.gap) && a[20].clip==g.top+(b+g.gap)+b*(1-.2f));
+    }
+}
+
 int main(void) {
+    navigation();
+    previews();
     editing();
     redraw();
     geometry();

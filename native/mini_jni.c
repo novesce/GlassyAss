@@ -5,13 +5,52 @@
 
 #define MINI(name) Java_org_glassyass_launcher_Mini_##name
 
-JNIEXPORT void JNICALL MINI(keypad)(JNIEnv *env, jclass, jint width, jint height, jfloat density, jintArray out) {
-    if (!out || (*env)->GetArrayLength(env, out) != MINI_BOXES*4) return;
-    int boxes[MINI_BOXES][4];
+static bool put_string(JNIEnv *env, jobjectArray out, int at, const char *text) {
+    jstring label=(*env)->NewStringUTF(env,text);
+    if (!label) return false;
+    (*env)->SetObjectArrayElement(env,out,at,label);
+    (*env)->DeleteLocalRef(env,label);
+    return !(*env)->ExceptionCheck(env);
+}
+
+JNIEXPORT jobjectArray JNICALL MINI(keyStyles)(JNIEnv *env, jclass, jintArray out) {
+    if (!out || (*env)->GetArrayLength(env,out)!=MINI_KEYS*KEY_FIELDS) return nullptr;
+    int keys[MINI_KEYS][KEY_FIELDS];
+    const char *labels[MINI_KEYS];
+    keypad_keys(keys,labels);
+    (*env)->SetIntArrayRegion(env,out,0,MINI_KEYS*KEY_FIELDS,&keys[0][0]);
+    jclass string=(*env)->FindClass(env,"java/lang/String");
+    if (!string) return nullptr;
+    jobjectArray result=(*env)->NewObjectArray(env,MINI_KEYS,string,nullptr);
+    if (!result) return nullptr;
+    for (int i=0;i<MINI_KEYS;++i)
+        if (!put_string(env,result,i,labels[i])) return nullptr;
+    return result;
+}
+
+static void measure_keypad(JNIEnv *env, int width, int height, float density,
+                           jintArray out, jfloatArray sizes) {
+    if (!out || (*env)->GetArrayLength(env,out)!=MINI_BOXES*4) return;
     // A transient zero-size measure must not reuse the previous viewport.
-    static const jint empty[MINI_BOXES*4];
-    const jint *layout = keypad_layout(width,height,density,boxes) ? &boxes[0][0] : empty;
-    (*env)->SetIntArrayRegion(env,out,0,MINI_BOXES*4,layout);
+    int boxes[MINI_BOXES][4]={};
+    keypad_layout(width,height,density,boxes);
+    (*env)->SetIntArrayRegion(env,out,0,MINI_BOXES*4,&boxes[0][0]);
+    if (sizes) {
+        float text[MINI_KEYS];
+        keypad_sizes(boxes[0][2],text);
+        (*env)->SetFloatArrayRegion(env,sizes,0,MINI_KEYS,text);
+    }
+}
+
+JNIEXPORT void JNICALL MINI(keypad)(JNIEnv *env, jclass, jint width, jint height, jfloat density,
+                                    jintArray out) {
+    measure_keypad(env,width,height,density,out,nullptr);
+}
+
+JNIEXPORT void JNICALL MINI(keypadPlan)(JNIEnv *env, jclass, jint width, jint height, jfloat density,
+                                        jintArray out, jfloatArray sizes) {
+    if (sizes && (*env)->GetArrayLength(env,sizes)==MINI_KEYS)
+        measure_keypad(env,width,height,density,out,sizes);
 }
 JNIEXPORT jint JNICALL MINI(columns)(JNIEnv *, jclass, jint w, jfloat d, jint zoom) {
     return gallery_columns(w,d,zoom);
@@ -20,21 +59,34 @@ JNIEXPORT jintArray JNICALL MINI(albums)(JNIEnv *env, jclass, jintArray ids, jbo
     if (!ids) return nullptr;
     int n=(*env)->GetArrayLength(env,ids);
     if (!n || n > 1<<24) return (*env)->NewIntArray(env,0);
-    int *album = (*env)->GetIntArrayElements(env, ids, nullptr);
+    jboolean copied=JNI_FALSE;
+    int *album=(*env)->GetIntArrayElements(env,ids,&copied);
     if (!album) return nullptr;
-    int count = 0;
-    int *temp;
+    int count=0;
     if (subset) {
-        temp = malloc(sizeof *temp * (size_t)n);
-        if (temp) count = gallery_subset(album, n, target, temp);
-    } else {
-        temp = gallery_groups(album, n, &count);
-        count *= 2;
+        // Compact a private VM copy in place. With pinned IDs, count first
+        // and fill only the exact-size Java result. Never mutate library IDs.
+        count=gallery_subset(album,n,target,copied ? album : nullptr,n);
+        jintArray out=(*env)->NewIntArray(env,count);
+        if (out && count) {
+            if (copied) (*env)->SetIntArrayRegion(env,out,0,count,album);
+            else {
+                jint *rows=(*env)->GetPrimitiveArrayCritical(env,out,nullptr);
+                if (rows) {
+                    int found=gallery_subset(album,n,target,rows,count);
+                    (*env)->ReleasePrimitiveArrayCritical(env,out,rows,0);
+                    if (found!=count) out=nullptr;
+                } else out=nullptr;
+            }
+        }
+        (*env)->ReleaseIntArrayElements(env,ids,album,JNI_ABORT);
+        return out;
     }
-    (*env)->ReleaseIntArrayElements(env, ids, album, JNI_ABORT);
+    int *temp=gallery_groups(album,n,&count);
+    (*env)->ReleaseIntArrayElements(env,ids,album,JNI_ABORT);
     if (!temp) return nullptr;
-    jintArray out = (*env)->NewIntArray(env, count);
-    if (out && count) (*env)->SetIntArrayRegion(env, out, 0, count, temp);
+    jintArray out=(*env)->NewIntArray(env,2*count);
+    if (out && count) (*env)->SetIntArrayRegion(env,out,0,2*count,temp);
     free(temp);
     return out;
 }
@@ -51,15 +103,31 @@ JNIEXPORT jstring JNICALL MINI(forecast)(JNIEnv *env,jclass,jfloatArray source,j
 }
 #ifdef __ANDROID__
 #include <android/bitmap.h>
-JNIEXPORT void JNICALL MINI(paintWeather)(JNIEnv *env,jclass,jobject bitmap,jint symbol,jboolean sky) {
+static void paint_weather(JNIEnv *env, jobject bitmap, int symbol, bool sky) {
     AndroidBitmapInfo b;
     void *p;
-    if (!bitmap || AndroidBitmap_getInfo(env, bitmap, &b) || b.format != ANDROID_BITMAP_FORMAT_RGBA_8888
-        || b.width>2048 || b.height>2048 || (!sky && b.width!=b.height)
-        || AndroidBitmap_lockPixels(env,bitmap,&p)) return;
+    if (!bitmap || AndroidBitmap_getInfo(env,bitmap,&b) || b.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 ||
+        b.width>2048 || b.height>2048 || (!sky && b.width!=b.height) ||
+        AndroidBitmap_lockPixels(env,bitmap,&p)) return;
     if (sky) weather_sky(p,b.width,b.height,b.stride/4,symbol);
     else weather_icon(p,b.width,b.stride/4,symbol);
     AndroidBitmap_unlockPixels(env,bitmap);
+}
+
+JNIEXPORT void JNICALL MINI(paintWeather)(JNIEnv *env,jclass,jobject bitmap,jint symbol,jboolean sky) {
+    paint_weather(env,bitmap,symbol,sky);
+}
+
+JNIEXPORT void JNICALL MINI(paintWeatherBatch)(JNIEnv *env,jclass,jobjectArray images,jint mask,jboolean sky) {
+    if (!images || (*env)->GetArrayLength(env,images)!=UNKNOWN+1) return;
+    for (int symbol=SUN;symbol<=UNKNOWN;symbol++) {
+        if (!(mask & (1<<symbol))) continue;
+        jobject bitmap=(*env)->GetObjectArrayElement(env,images,symbol);
+        if (!bitmap) return;
+        paint_weather(env,bitmap,symbol,sky);
+        (*env)->DeleteLocalRef(env,bitmap);
+        if ((*env)->ExceptionCheck(env)) return;
+    }
 }
 
 JNIEXPORT jboolean JNICALL MINI(settingIcon)(JNIEnv *env,jclass,jobject bitmap,jstring name) {
@@ -81,30 +149,27 @@ JNIEXPORT jboolean JNICALL MINI(settingIcon)(JNIEnv *env,jclass,jobject bitmap,j
 #endif
 
 JNIEXPORT jobjectArray JNICALL MINI(weatherReport)(JNIEnv *env, jclass, jdoubleArray source, jboolean f,
-        jlong fetched, jlong now, jintArray result, jboolean compact) {
+        jlong fetched, jlong now, jintArray result) {
     enum { COUNT=FORECAST_ROWS*WEATHER_FIELDS };
     if (!source || !result || (*env)->GetArrayLength(env,source)!=WEATHER_INPUTS ||
-        (*env)->GetArrayLength(env,result)!=COUNT) return nullptr;
+        (*env)->GetArrayLength(env,result)!=COUNT+WEATHER_ART) return nullptr;
     double values[WEATHER_INPUTS];
     struct weather_report r;
     (*env)->GetDoubleArrayRegion(env,source,0,WEATHER_INPUTS,values);
     if (!weather_report(values,f,fetched,now,&r)) return nullptr;
     jclass string = (*env)->FindClass(env,"java/lang/String");
     if (!string) return nullptr;
-    int n = compact ? 2 : WEATHER_LABELS;
-    jobjectArray out = (*env)->NewObjectArray(env,n,string,nullptr);
+    jobjectArray out = (*env)->NewObjectArray(env,WEATHER_LABELS,string,nullptr);
     if (!out) return nullptr;
     const char *labels[WEATHER_LABELS] = {r.condition,r.compact,r.range,r.details};
     for (int i=0;i<FORECAST_HOURS;++i) labels[4+i]=r.hours[i];
     for (int i=0;i<FORECAST_DAYS;++i) labels[4+FORECAST_HOURS+i]=r.days[i];
-    for (int i=0;i<n;++i) {
-        jstring label=(*env)->NewStringUTF(env,labels[i]);
-        if (!label) return nullptr;
-        (*env)->SetObjectArrayElement(env,out,i,label);
-        (*env)->DeleteLocalRef(env,label);
-        if ((*env)->ExceptionCheck(env)) return nullptr;
+    for (int i=WEATHER_TEMP;i<WEATHER_LABELS;++i) labels[i]=r.readings[i-WEATHER_TEMP];
+    for (int i=0;i<WEATHER_LABELS;++i) {
+        if (*labels[i] && !put_string(env,out,i,labels[i])) return nullptr;
     }
     (*env)->SetIntArrayRegion(env,result,0,COUNT,r.rows);
+    (*env)->SetIntArrayRegion(env,result,COUNT,WEATHER_ART,r.art);
     return out;
 }
 

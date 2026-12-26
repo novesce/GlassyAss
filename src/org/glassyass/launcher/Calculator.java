@@ -20,9 +20,7 @@ public final class Calculator extends Activity {
     static { System.loadLibrary("glassyass"); }
     private static native byte[] newState();
     private static native String press(byte[] state, char key);
-    private static final String KEYS = "<C%/789*456-123+~0.=";
-    private static final String[] LABELS = {"⌫","AC","%","÷","7","8","9","×","4","5","6","−","1","2","3","+","±","0",".","="};
-    private static final int OP = 0xffff9200, NUM = 0xff2f2f2f, FN = 0xff5a5a5a;
+    private final String[] face=new String[2];
     private byte[] state;
     private String frame;
     private static final int HISTORY_LIMIT=50;
@@ -36,7 +34,11 @@ public final class Calculator extends Activity {
         MiniTask.describe(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         state = b == null ? newState() : b.getByteArray("state");
-        frame = b == null ? "C\n0" : b.getString("frame");
+        frame=Mini.calculate(state,null,(char)0,face);
+        if (frame==null) {
+            state=newState();
+            frame=Mini.calculate(state,null,(char)0,face);
+        }
         ArrayList<String> lines=b==null?null:b.getStringArrayList("lines");
         byte[][] saved=new byte[lines==null?0:Math.min(HISTORY_LIMIT,lines.size())][];
         for (int i=0;i<saved.length;i++) saved[i]=b.getByteArray("at"+i);
@@ -63,20 +65,17 @@ public final class Calculator extends Activity {
         super.onDestroy();
     }
     private void key(char ch) {
-        String next=Mini.calculate(state,history,ch);
+        String next=Mini.calculate(state,history,ch,face);
         if (next==null) return;
         frame=next;
         update();
     }
-    private static String display(String s) {
-        return s.replace('*','×').replace('/','÷').replace('-','−');
-    }
     private void update() {
-        int cut=frame.indexOf('\n');
-        expression.setText(display(frame.substring(1,cut)));
-        value.setText(display(frame.substring(cut+1)));
-        keys[1].setText(frame.charAt(0)=='C'?"AC":"C");
-        keys[1].setContentDescription(frame.charAt(0)=='C'?"All clear":"Clear entry");
+        expression.setText(face[0]);
+        value.setText(face[1]);
+        boolean all=frame.charAt(0)=='C';
+        keys[1].setText(all?"AC":"C");
+        keys[1].setContentDescription(all?"All clear":"Clear entry");
     }
     private void copy(String s) {
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Result",s));
@@ -101,8 +100,7 @@ public final class Calculator extends Activity {
         heading.setAutoSizeTextTypeUniformWithConfiguration(12,32,1,TypedValue.COMPLEX_UNIT_SP);
         heading.setGravity(Gravity.START);
         bar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        byte[][] saved=new byte[HISTORY_LIMIT][];
-        String[] lines=Mini.historyRows(history,saved);
+        String[] lines=Mini.historyRows(history,null);
         if (lines.length>0)
             bar.addView(Mini.button(this,"Clear","Clear history",() -> {
                 history=Mini.historyBuffer(null); dialog.dismiss();
@@ -118,14 +116,13 @@ public final class Calculator extends Activity {
         }
         for (int i=lines.length-1; i>=0; --i) {
             int at=i;
-            String line=lines[i];
-            TextView row=Mini.text(this,display(line.substring(1)),24,Color.WHITE,false);
+            TextView row=Mini.text(this,lines[i],24,Color.WHITE,false);
             row.setGravity(Gravity.END);
             row.setPadding(0,pad,0,pad);
             row.setOnClickListener(v -> {
-                frame=line; state=saved[at]; update(); dialog.dismiss();
+                frame=Mini.recall(history,at,state,face); update(); dialog.dismiss();
             });
-            row.setOnLongClickListener(v -> { copy(line.substring(line.indexOf('\n')+1)); return true; });
+            row.setOnLongClickListener(v -> { copy(Mini.recall(history,at,null,null)); return true; });
             list.addView(row);
         }
         scroll.addView(list); page.addView(scroll);
@@ -135,24 +132,25 @@ public final class Calculator extends Activity {
 
     private final class Keypad extends ViewGroup {
         final int[] boxes=new int[22*4];
+        final float[] sizes=new float[keys.length];
+        int measuredWidth=-1, measuredHeight=-1;
         final float density=getResources().getDisplayMetrics().density;
         Keypad() {
             super(Calculator.this);
             setLayoutDirection(LAYOUT_DIRECTION_LTR);
-            for (int i=0; i<20; ++i) {
-                char key=KEYS.charAt(i);
-                TextView v=keys[i]=Mini.text(getContext(), LABELS[i], 36, Color.WHITE,false);
-                int color=i%4==3 ? OP : i<3 ? FN : NUM;
-                GradientDrawable bg = Mini.glass(getContext(),color,200);
-                bg.setStroke(1, i%4==3?0x65ffffff:0x22ffffff);
+            int[] style=new int[keys.length*4];
+            String[] labels=Mini.keyStyles(style);
+            for (int i=0; i<keys.length; ++i) {
+                int at=i*4;
+                char key=(char)style[at], hold=(char)style[at+1];
+                TextView v=keys[i]=Mini.text(getContext(),labels[i],36,Color.WHITE,false);
+                GradientDrawable bg=Mini.glass(getContext(),style[at+2],200);
+                bg.setStroke(1,style[at+3]);
                 v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),bg,null));
                 v.setOnClickListener(b -> key(key));
                 v.setFocusable(true);
                 if (i==0) v.setContentDescription("Delete digit");
-                if (i<2) v.setOnLongClickListener(b -> {
-                    key('!'); return true;
-                });
-                if (i==17) v.setOnLongClickListener(b -> { key('Z'); return true; });
+                if (hold!=0) v.setOnLongClickListener(b -> { key(hold); return true; });
                 addView(v);
             }
             LinearLayout output=Mini.column(getContext());
@@ -179,13 +177,15 @@ public final class Calculator extends Activity {
         @Override protected void onMeasure(int ws,int hs) {
             int w=MeasureSpec.getSize(ws), h=MeasureSpec.getSize(hs);
             setMeasuredDimension(w,h);
-            Mini.keypad(w,h,density,boxes);
+            if (w!=measuredWidth || h!=measuredHeight) {
+                Mini.keypadPlan(w,h,density,boxes,sizes);
+                measuredWidth=w;
+                measuredHeight=h;
+            }
             for (int i=0;i<getChildCount();i++) {
                 int b=i*4;
-                if (i<20) {
-                    float size=boxes[b+2]*(i%4==3?.6f:i==0||i==1?.36f:.46f);
-                    if (keys[i].getTextSize()!=size) keys[i].setTextSize(TypedValue.COMPLEX_UNIT_PX,size);
-                }
+                if (i<keys.length && keys[i].getTextSize()!=sizes[i])
+                    keys[i].setTextSize(TypedValue.COMPLEX_UNIT_PX,sizes[i]);
                 getChildAt(i).measure(MeasureSpec.makeMeasureSpec(boxes[b+2],MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(boxes[b+3],MeasureSpec.EXACTLY));
             }

@@ -6,7 +6,8 @@
 #define EDIT(f) Java_org_glassyass_launcher_WidgetEditor_##f
 #define SLOTS(f) Java_org_glassyass_launcher_WidgetSlots_##f
 
-enum { PROFILE_WORDS = 41, CELLS = 30, REQUEST_WORDS = 9, TOOLBAR_WORDS = 4 + WIDGET_PRESETS * 3 };
+enum { PROFILE_WORDS = 41, CELLS = 30, REQUEST_WORDS = 9,
+       TOOLBAR_PREFIX = 4 + WIDGET_PRESETS * 3, TOOLBAR_WORDS = TOOLBAR_PREFIX + 5 };
 static_assert(sizeof(struct widget_request) == REQUEST_WORDS * sizeof(jint));
 static_assert(sizeof(struct widget_toolbar) == TOOLBAR_WORDS * sizeof(jint));
 
@@ -92,13 +93,14 @@ static struct widget_view view(const jint *p, float density) {
 
 JNIEXPORT void JNICALL EDIT(toolbar)(JNIEnv *env, jclass, jintArray profile, jint mask,
                                      jfloat density, jintArray out) {
-    if (!fits(env, profile, PROFILE_WORDS) || !fits(env, out, TOOLBAR_WORDS)) return;
+    if (!fits(env, profile, PROFILE_WORDS) || !fits(env, out, TOOLBAR_PREFIX)) return;
     jint p[PROFILE_WORDS], words[TOOLBAR_WORDS];
     (*env)->GetIntArrayRegion(env, profile, 0, PROFILE_WORDS, p);
     struct widget_toolbar t = widget_toolbar(view(p, density), p[17], p[38], mask,
                                              p[0], p[1], p[4], p[5], p[3]);
     memcpy(words, &t, sizeof words);
-    (*env)->SetIntArrayRegion(env, out, 0, TOOLBAR_WORDS, words);
+    int count = fits(env, out, TOOLBAR_WORDS) ? TOOLBAR_WORDS : TOOLBAR_PREFIX;
+    (*env)->SetIntArrayRegion(env, out, 0, count, words);
 }
 
 JNIEXPORT jint JNICALL EDIT(geometry)(JNIEnv *env, jclass, jobject buffer, jintArray profile,
@@ -186,6 +188,16 @@ JNIEXPORT jboolean JNICALL SLOTS(pickable)(JNIEnv *, jclass, jint category, jint
     return widget_pickable(category, features);
 }
 
+JNIEXPORT jint JNICALL SLOTS(providers)(JNIEnv *env, jclass, jintArray pairs) {
+    int count = (*env)->GetArrayLength(env, pairs) / 2;
+    if (!count) return 0;
+    jint *data = (*env)->GetPrimitiveArrayCritical(env, pairs, nullptr);
+    if (!data) return 0;
+    int used = widget_providers(data, count);
+    (*env)->ReleasePrimitiveArrayCritical(env, pairs, data, 0);
+    return used;
+}
+
 JNIEXPORT jint JNICALL SLOTS(route)(JNIEnv *, jclass, jint code, jboolean ok, jint pending,
                                     jint slot, jint allocated) {
     return widget_result(code, ok, pending, slot, allocated);
@@ -208,6 +220,24 @@ JNIEXPORT jfloat JNICALL SLOTS(appearance)(JNIEnv *env, jclass, jint mode, jint 
 JNIEXPORT jlong JNICALL SLOTS(contentSize)(JNIEnv *, jclass, jint width, jint height, jint inset) {
     struct widget_size s = widget_content(width, height, inset);
     return (jlong)s.width << 32 | (uint32_t)s.height;
+}
+
+JNIEXPORT jint JNICALL SLOTS(hostBytes)(JNIEnv *, jclass) {
+    static_assert(sizeof(struct widget_size) == 2 * sizeof(jint));
+    return sizeof(struct widget_host);
+}
+
+JNIEXPORT jint JNICALL SLOTS(frameChanges)(JNIEnv *env, jclass, jobject buffer, jobject plan,
+        jint shown, jint previous, jint at0, jint pose0, jint inset0, jfloat x0, jfloat y0,
+        jint at1, jint pose1, jint inset1, jfloat x1, jfloat y1) {
+    if (!buffer || !plan || (*env)->GetDirectBufferCapacity(env, buffer) != sizeof(struct widget_host))
+        return 0;
+    jlong length = (*env)->GetDirectBufferCapacity(env, plan);
+    if (length < 10 || length > INT32_MAX) return 0;
+    struct widget_host *host = (*env)->GetDirectBufferAddress(env, buffer);
+    const float *rows = (*env)->GetDirectBufferAddress(env, plan);
+    struct widget_slot_sample slots[] = {{at0, pose0, inset0, x0, y0}, {at1, pose1, inset1, x1, y1}};
+    return widget_frames(host, rows, length, slots, shown, previous);
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_PhotoWidget_completion(

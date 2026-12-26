@@ -5,3 +5,35 @@
 enum { PREVIEW_WORDS = 5, PREVIEW_TILES = 6 * 10 + 2, PREVIEW_FRAME = 14 };
 int preview_tiles(float *out, int width, int height, int columns, int widgets);
 void preview_frame(float *out, int width, int height, int effect, float progress);
+
+// LookPreview replays this small display list with Android Paint and Canvas.
+// Each entry has a verb, ARGB, optional string/bitmap index and five floats.
+// Four icons with captions are the longest scene. Keep colors out of floats
+// (opaque colors can be NaN payloads) and never quantize the coordinates.
+enum preview_verb {
+    PV_CIRCLE, PV_MARKS, PV_LINE, PV_TEXT, PV_BOX, PV_ICON, PV_LABEL
+};
+enum preview_text {
+    PV_TWELVE, PV_TIME, PV_DAYS, PV_16, PV_17, PV_18, PV_CLOCK, PV_CALENDAR,
+    PV_SETTINGS, PV_APPEARANCE, PV_EDIT, PV_SEARCH
+};
+enum { PV_MAX = 8, PV_ATTRS = 3, PV_COORDS = 5 };
+struct preview_scene {
+    int32_t wash, shadow, bold;
+    int32_t attrs[PV_MAX][PV_ATTRS];
+    float sky_top, margin, right, bottom, inner_w, inner_h, radius, blur;
+    float coords[PV_MAX][PV_COORDS];
+};
+struct preview_sample {
+    int width, height, sky_width, sky_height, area, key;
+    float density;
+    bool lite;
+};
+struct preview_theme { int32_t panel, card, ink; };
+bool preview_settings(int area, int key);
+int preview_look(struct preview_scene *out, struct preview_sample sample,
+                 const int32_t *look, const int32_t *defaults, struct preview_theme theme);
+
+// Two sets of seven View properties. The first callback must also restore
+// inactive properties (including explicit top-left pivots) after a replay.
+unsigned preview_changes(const float *before, const float *after);

@@ -7,9 +7,50 @@ import java.util.Objects;
 import java.util.Random;
 
 final class MiniBridgeTest {
+    private static String display(String s) {
+        return s.replace('*','×').replace('/','÷').replace('-','−');
+    }
+
+    private static void keypad() {
+        int[] styles=new int[80], boxes=new int[88];
+        int[] original=new int[88];
+        float[] sizes=new float[20];
+        String[] labels=Mini.keyStyles(styles);
+        assert String.join("",labels).equals("⌫AC%÷789×456−123+±0.=");
+        for (int side=0;side<=2400;side+=7) {
+            Mini.keypadPlan(side,1550,2.625f,boxes,sizes);
+            Mini.keypad(side,1550,2.625f,original);
+            assert Arrays.equals(boxes,original);
+            for (int i=0;i<20;i++) {
+                assert styles[i*4]=="<C%/789*456-123+~0.=".charAt(i);
+                assert styles[i*4+1]==(i<2?'!':i==17?'Z':0);
+                assert styles[i*4+2]==(i%4==3?0xffff9200:i<3?0xff5a5a5a:0xff2f2f2f);
+                assert styles[i*4+3]==(i%4==3?0x65ffffff:0x22ffffff);
+                assert sizes[i]==boxes[4*i+2]*(i%4==3?.6f:i<2?.36f:.46f);
+            }
+        }
+        Mini.keypadPlan(0,0,2,boxes,sizes);
+        assert Arrays.equals(boxes,new int[88]) && Arrays.equals(sizes,new float[20]);
+    }
+
     public static void main(String[] args) throws Exception {
+        keypad();
         int[] bounds = {1, 2, 4, 6};
-        assert Mini.photoMatches("ababab", bounds, 2, "ab") == 1 && bounds[0] == 1;
+        assert Mini.photoMatches("ababab".toCharArray(), 6, bounds, 2, "ab", 0) == 1 && bounds[0] == 1;
+        int[] ids={3,5,7,5,6,3,3};
+        assert Arrays.equals(Mini.albums(ids,true,5),new int[]{1,3});
+        assert Arrays.equals(Mini.albums(ids,true,3),new int[]{0,5,6});
+        assert Arrays.equals(ids,new int[]{3,5,7,5,6,3,3});
+        int[] strip=new int[11];
+        float[] style=new float[10], viewport=new float[10];
+        Arrays.fill(viewport,3);
+        assert Gallery.selectPhoto(90,320,0,1,false,strip,style,viewport).equals("2 of 90");
+        assert Arrays.equals(strip,new int[]{5,0,1,1,3,1,0,1,2,3,4});
+        assert style[0]==.74f && style[5]==.83f && style[6]==1 && style[1]==1;
+        assert viewport[0]==1 && viewport[1]==0 && viewport[2]==0 && viewport[3]==3;
+        assert Gallery.selectPhoto(90,320,1,1,false,strip,style,viewport)==null;
+        assert Gallery.selectPhoto(1,320,-1,0,true,strip,style,viewport).equals("Photos");
+        assert strip[0]==0;
         assert Mini.photoDecode(1025, 300, 128, true)[0] == 8;
         float[] view = new float[10];
         Mini.photoEvent(view, 0, 0, 0, 0, 100, 100);
@@ -18,9 +59,37 @@ final class MiniBridgeTest {
         assert Arrays.equals(Mini.cityOrder(new long[]{1, 2, 3}, 2, -1), new int[]{-1, -1, 0, 2});
         double[] raw = new double[166];
         for (int i = 129; i < raw.length; i += 4) raw[i] = 7;
-        String[] report = Mini.weatherReport(raw, false, 0, 0, new int[175], false);
-        assert report.length == 38 && report[4].equals("Now") && report[29].equals("Sun");
+        int[] plan=new int[179];
+        String[] report = Mini.weatherReport(raw, false, 0, 0, plan);
+        assert report.length == 107 && report[4].equals("Now") && report[29].equals("Sun");
         assert report[1].equals("H:0° L:0°");
+        assert plan[175]==3 && plan[176]==1 && plan[177]==0x4d11182f && plan[178]==0xf123395d;
+        assert report[38].equals("0°") && report[83]==null;
+        Random weather=new Random(1);
+        for (int i=0;i<500;i++) {
+            raw[0]=weather.nextInt(401)-200;
+            raw[3]=i%2;
+            for (int k=6;k<126;k+=5) {
+                raw[k]=weather.nextFloat()*400-200;
+                raw[k+1]=weather.nextInt(100);
+                raw[k+3]=weather.nextInt(121);
+            }
+            for (int k=126;k<166;k+=4) {
+                raw[k]=-weather.nextInt(201);
+                raw[k+1]=weather.nextInt(201);
+            }
+            report=Mini.weatherReport(raw,i%3==0,0,i*4500L,plan);
+            int mask=0;
+            assert report[38].equals(plan[0]+"°");
+            for (int j=0;j<34;j++) {
+                int at=5*(j+1);
+                mask|=1<<plan[at+2];
+                assert report[39+j].equals(plan[at]+"°");
+                if (j<24) assert Objects.equals(report[83+j],plan[at+3]>0?plan[at+3]+"%":null);
+                else assert report[73+j-24].equals(plan[at+1]+"°");
+            }
+            assert plan[175]==mask;
+        }
 
         // The old single-key path is an independent oracle for clear-key
         // selection, frame formatting and the state saved after every tap.
@@ -30,17 +99,22 @@ final class MiniBridgeTest {
         press.setAccessible(true);
         byte[] original = (byte[])init.invoke(null);
         byte[] state = original.clone(), ring = Mini.historyBuffer(null);
-        String frame = "C\n0";
+        String[] face=new String[2];
+        String frame = Mini.calculate(state,null,(char)0,face);
+        assert frame.equals("C\n0") && face[0].isEmpty() && face[1].equals("0");
         ArrayList<String> history = new ArrayList<>();
         Random rnd = new Random(14);
         String keys = "0123456789+*-/.C<=%~ZZ===";
         for (int i = 0; i < 30_000; i++) {
             char key = keys.charAt(rnd.nextInt(keys.length()));
             String expected = (String)press.invoke(null, original, key == 'C' ? frame.charAt(0) : key);
-            String next = Mini.calculate(state, ring, key);
+            String next = Mini.calculate(state, ring, key, face);
             assert Objects.equals(next, expected) && Arrays.equals(original, state) : i + " " + key;
             if (next == null) continue;
             frame = next;
+            int cut=frame.indexOf('\n');
+            assert face[0].equals(display(frame.substring(1,cut)));
+            assert face[1].equals(display(frame.substring(cut+1)));
             if (key == '=' && frame.contains("=") && !frame.endsWith("Error")) {
                 if (history.size() == 50) history.remove(0);
                 history.add(frame);
@@ -50,6 +124,15 @@ final class MiniBridgeTest {
         assert history.size() == saved.length;
         assert history.equals(Arrays.asList(Mini.historyRows(ring, saved)));
         assert history.equals(Arrays.asList(Mini.historyRows(Mini.historyBuffer(saved), saved)));
+        String[] visible=Mini.historyRows(ring,null);
+        for (int i=0;i<saved.length;i++) {
+            String line=history.get(i);
+            assert visible[i].equals(display(line.substring(1)));
+            assert Mini.recall(ring,i,null,null).equals(line.substring(line.indexOf('\n')+1));
+            assert Mini.recall(ring,i,state,face).equals(line) && Arrays.equals(saved[i],state);
+            assert visible[i].equals(face[0]+"\n"+face[1]);
+        }
+        assert Mini.recall(ring,50,state,face)==null;
         System.out.println("Mini Apps bridge and 30,000 calculator key comparisons passed");
     }
 }

@@ -40,7 +40,33 @@ static void ink_plans(void) {
     home_ink(ink, base, v, (struct home_theme){.density=1});
     assert(ink[INK_SEARCH]==v[LK_PEBBLE] && ink[INK_DOT]==v[LK_DOT]);
 }
+static void layers(void) {
+    Material m;
+    int32_t p[LK_STRIDE] = {};
+    for (int mode=0;mode<=LK_CLAY;mode++)
+        for (int bits=0;bits<16;bits++) {
+            p[LK_MODE]=mode;
+            p[LK_SHINE]=(bits&1)?73:0;
+            p[LK_OPACITY]=(bits&2)?39:0;
+            p[LK_STROKE]=(bits&4)?12:0;
+            bool image=bits&8;
+            assert(material_compile(p,2.75f,&m));
+            unsigned ops=m.color[image?MAT_OPS_TEXTURED:MAT_OPS];
+            if (mode==LK_BARE || mode==LK_ORIGINAL) { assert(!ops); continue; }
+            #define POP(cmd) do { assert((ops&15)==(cmd)); ops>>=4; } while(0)
+            if (mode!=LK_OUTLINE && (p[LK_OPACITY] || (image && mode==LK_GLASS))) {
+                POP(COAT_FILL);
+                if (m.color[MAT_PIXELS]) POP(COAT_LINES);
+                if (image) POP(COAT_PATTERN);
+                if (p[LK_SHINE]) POP(mode==LK_CLAY?COAT_BEVEL:COAT_GLOSS);
+            }
+            if (p[LK_STROKE]) POP(COAT_RIM);
+            #undef POP
+            assert(!ops);
+        }
+}
 int main(void) {
+    layers();
     ink_plans();
     int32_t colors[HOME_COLORS];
     for (unsigned fill=0;fill<=100;fill++) {

@@ -28,7 +28,12 @@ OFFSET(command, kind, 0); OFFSET(command, slot, 1); OFFSET(command, x, 2);
 OFFSET(command, y, 3); OFFSET(command, w, 4); OFFSET(command, h, 5);
 OFFSET(command, alpha, 6); OFFSET(command, flags, 7);
 static_assert(sizeof(struct dial_row) == 128 && DIAL_WORDS == 32);
-OFFSET(dial_row, visible, 0); OFFSET(dial_row, moving, 1); OFFSET(dial_row, pose, 2);
+#ifdef PINNED_REFERENCE
+OFFSET(dial_row, visible, 0);
+#else
+OFFSET(dial_row, op, 0);
+#endif
+OFFSET(dial_row, moving, 1); OFFSET(dial_row, pose, 2);
 OFFSET(dial_row, cx, 5); OFFSET(dial_row, cy, 6); OFFSET(dial_row, caption_x, 7);
 OFFSET(dial_row, caption_y, 8); OFFSET(dial_row, app, 9); OFFSET(dial_row, pane, 9);
 static_assert(sizeof(struct zero_layout) == 232 && sizeof(struct role_placement) == 8);

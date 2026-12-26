@@ -47,7 +47,7 @@ def measure(tmp, runs):
         if run(path).stdout != expected:
             raise RuntimeError(f'pixel mismatch in {path.name}')
         # Exact payload of the two variable-size on-stack color arrays.
-        size = (rows + 10) * 16 * (5 + (strip // 2 + 11 if strip else 0))
+        size = ((rows + 1) // 2 + 11) * 16 * (5 + (strip // 2 + 11 if strip else 0))
         results[path] = (size, [])
     for n in range(runs):
         for path in (reversed(results) if n % 2 else results):

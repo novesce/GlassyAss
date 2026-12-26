@@ -2,6 +2,7 @@
 #include "weather_plan.h"
 #include "gnu23.h"
 #include "mini.h"
+#include <math.h>
 
 static bool digit(uint16_t c) { return c >= '0' && c <= '9'; }
 
@@ -53,13 +54,26 @@ int weather_local(const uint16_t *s, int length, bool hourly) {
     return hour;
 }
 
-void weather_bands(const int *daily, int width, int inset, float *out) {
+void weather_bands(const int *daily, int width, int height, int inset, float *out) {
     float x=inset, w=(float)width-2*x;
-    out[0]=x;
-    out[1]=x+w;
+    out[BAND_START]=x;
+    out[BAND_END]=x+w;
+    out[BAND_Y]=height*.5f;
+    out[BAND_GRADIENT]=gnu_max(1,width);
     for (int i=0; i<FORECAST_DAYS; ++i, daily+=WEATHER_FIELDS) {
         float left=daily[3]*.001f, right=daily[4]*.001f;
-        out[2+i*2]=x+left*w;
-        out[3+i*2]=x+gnu_max(left*w+.5f,right*w);
+        out[BAND_SEGMENTS+i*2]=x+left*w;
+        out[BAND_SEGMENTS+i*2+1]=x+gnu_max(left*w+.5f,right*w);
     }
+}
+
+bool weather_sizes(float density, int out[WEATHER_SIZES]) {
+    if (!out || !(density>0 && density<=64)) return false;
+    // Apply Math.round to each positive float product, including the half-dp
+    // divider. Never infer a width by adding already rounded neighbors.
+    static const float dp[WEATHER_SIZES]={33,30,36,14,61,112,64,28,30,47,49,52,20,5,3,.5f};
+    for (int i=0;i<WEATHER_SIZES;++i) out[i]=(int)roundf(dp[i]*density);
+    out[WEATHER_SYMBOL_SIZE]=gnu_min(112,out[WEATHER_SYMBOL_SIZE]);
+    out[WEATHER_DIVIDER]=gnu_max(1,out[WEATHER_DIVIDER]);
+    return true;
 }

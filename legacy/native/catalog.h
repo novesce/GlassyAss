@@ -158,6 +158,27 @@ static LegacyText legacy_saved_line(LegacyText saved, unsigned *cursor) {
     return (LegacyText){saved.p + start, end - start};
 }
 
+// A newly pinned activity may be a later alias of the same component.
+// Resolve it to the first sorted entry in the same pass that excludes all
+// aliases from Home. Keep each repetition of an imported pin in its slot.
+static void legacy_project(LegacyCatalog *c, unsigned count) {
+    unsigned *pins = c->scratch;
+    LegacyText keys[4];
+    for (unsigned i = 0; i < count; ++i) keys[i] = legacy_key(c, pins[i]);
+    unsigned desktop = 0;
+    for (unsigned i = 0; i < c->n; ++i) {
+        LegacyText key = legacy_key(c, i);
+        bool pinned = false;
+        for (unsigned j = 0; j < count; ++j) {
+            if (!legacy_key_equal(keys[j], key)) continue;
+            if (i < pins[j]) pins[j] = i;
+            pinned = true;
+        }
+        if (!pinned) c->scratch[5 + desktop++] = i;
+    }
+    c->scratch[4] = desktop;
+}
+
 // Null preferences seed roles. An explicitly empty dock stays empty. Saved
 // components resolve to their first sorted match, but *all* duplicates of
 // a pinned component are excluded from Home. Never persist a reseed here.
@@ -184,14 +205,7 @@ static int legacy_dock(LegacyCatalog *c, LegacyText saved) {
             }
         }
     }
-    unsigned desktop = 0;
-    for (unsigned i = 0; i < c->n; ++i) {
-        LegacyText key = legacy_key(c, i);
-        unsigned j = 0;
-        while (j < count && !legacy_key_equal(legacy_key(c, pins[j]), key)) ++j;
-        if (j == count) c->scratch[5 + desktop++] = i;
-    }
-    c->scratch[4] = desktop;
+    legacy_project(c, count);
     return (int)count;
 }
 

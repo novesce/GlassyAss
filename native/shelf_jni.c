@@ -99,10 +99,13 @@ JNIEXPORT jlong JNICALL API(canvasBand)(JNIEnv *, jclass, jint count, jint pitch
 }
 
 JNIEXPORT void JNICALL API(canvasRows)(JNIEnv *env, jclass, jintArray out, jint count,
-        jint pitch, jint limit, jint scroll, jint padding, jint height, jint previous) {
-    struct shelf_band b = shelf_canvas(count, pitch, limit, scroll, padding, height, previous);
-    jint range[] = {b.rows.first, b.rows.end, b.min_scroll, b.max_scroll};
-    (*env)->SetIntArrayRegion(env, out, 0, 4, range);
+        jint pitch, jint limit, jint scroll, jint padding, jint height, jint first, jint end) {
+    struct shelf_update u = shelf_update(count, pitch, limit, scroll, padding, height,
+                                         (struct shelf_rows){first, end});
+    jint range[] = {u.band.rows.first, u.band.rows.end, u.band.min_scroll, u.band.max_scroll,
+        u.drop[0].first, u.drop[0].end, u.drop[1].first, u.drop[1].end,
+        u.add[0].first, u.add[0].end, u.add[1].first, u.add[1].end};
+    (*env)->SetIntArrayRegion(env, out, 0, sizeof range / sizeof *range, range);
 }
 
 JNIEXPORT jlong JNICALL API(slideRows)(JNIEnv *, jclass, jint count, jint pitch, jint layers,

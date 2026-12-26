@@ -41,7 +41,15 @@ final class SettingsHub {
         PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7, NAV_WIDTH = 8;
     // Welcome and Home also construct a hub solely to query the launcher role.
     private int[] theme, layout, plan;
-    private android.util.ArrayMap<String, Bitmap> menuIcons;
+    private android.util.ArrayMap<String, Bitmap> menuIcons, largeIcons;
+    private static native void paintMenu(Bitmap[] images, String[] names);
+    private enum Entry {
+        PROMPT, CUSTOMIZE, GUIDE, DEFAULT, OPTIONS, CHANGE, HOME_STYLE, SCREEN_GRID, EFFECTS, HIDDEN,
+        SHORTCUTS, LIBRARY, RENAME, COLORS, FIND, CONTROLS, LOCK, GLASS, RELEASES, MOTION, RELOAD, RESTORE
+    }
+    private static final int HERO = 1, NEW_STYLE = 2, READY = 4;
+    private static native int planRows(int[] out, boolean home, boolean themed, boolean seen, int ready);
+    private static native void planEffects(int[] out, int saved, int requested, float density);
     // One batch per dialog. Capture values needed by deferred callbacks locally.
     private static final int ROOT = 0, BACK_ANIMATIONS = 1, TOP = 2, BOTTOM = 3, SAVED = 4,
         NAV_PAD = 5, NAV_HEIGHT = 6, NAV_STROKE = 7, TITLE_INSET = 8, PIN = 9,
@@ -437,7 +445,7 @@ final class SettingsHub {
                 break;
             }
         }
-        row.addView(art != null ? art : image(icon, title, 56), dp(56), dp(56));
+        row.addView(art != null ? art : image(icon, true), plan[HERO_EDGE], plan[HERO_EDGE]);
         LinearLayout labels = h.column();
         labels.setPaddingRelative(dp(8), 0, 0, 0);
         TextView name = text(title, 18, true);
@@ -556,7 +564,7 @@ final class SettingsHub {
         lp.setMarginStart(dp(icon ? 70 : 16));
         block.addView(line, lp);
     }
-    private View image(String id, String label, int side) {
+    private View image(String id, boolean large) {
         int res = h.getResources().getIdentifier("local_" + id, "drawable", h.getPackageName());
         if (res != 0) {
             ImageView img = new ImageView(h);
@@ -580,24 +588,41 @@ final class SettingsHub {
                     return tile;
                 }
         }
-        int edge = plan[side == 56 ? HERO_BITMAP : ICON_BITMAP];
+        int edge = plan[large ? HERO_BITMAP : ICON_BITMAP];
         // Several menu rows use the same generated icon. Only share the
         // pixels within this construction pass, never the drawable or View.
-        Bitmap bitmap = menuIcons == null ? null : menuIcons.get(id);
-        if (bitmap == null || bitmap.getWidth() != edge) {
+        android.util.ArrayMap<String, Bitmap> batch = large ? largeIcons : menuIcons;
+        Bitmap bitmap = batch.get(id);
+        if (bitmap == null) {
             bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
-            if (!Mini.settingIcon(bitmap, id)) Mini.settingIcon(bitmap, "ic_settings_icon");
-            if (menuIcons != null) menuIcons.put(id, bitmap);
+            batch.put(id, bitmap);
         }
         ImageView glyph = new ImageView(h);
-        glyph.setBackground(h.rounded(Color.WHITE,side*.23f));
+        glyph.setBackground(h.rounded(Color.WHITE, (large ? 56 : 34) * .23f));
         glyph.setClipToOutline(true);
         glyph.setImageBitmap(bitmap);
         glyph.setScaleType(ImageView.ScaleType.FIT_XY);
         return glyph;
     }
+    private void paintMenu() {
+        int n = menuIcons.size() + largeIcons.size();
+        if (n == 0) return;
+        String[] names = new String[n];
+        Bitmap[] images = new Bitmap[n];
+        for (int i = 0; i < n; ++i) {
+            boolean large = i >= menuIcons.size();
+            android.util.ArrayMap<String, Bitmap> batch = large ? largeIcons : menuIcons;
+            int j = large ? i - menuIcons.size() : i;
+            names[i] = batch.keyAt(j);
+            images[i] = batch.valueAt(j);
+        }
+        paintMenu(images, names);
+    }
     private void item(String title, String icon, Runnable action) {
-        boolean hero = "icon_logo_rounded".equals(icon);
+        item(title, icon, action, 0);
+    }
+    private void item(String title, String icon, Runnable action, int flags) {
+        boolean hero = (flags & HERO) != 0;
         divider(icon != null);
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -606,15 +631,13 @@ final class SettingsHub {
         row.setBackground(
             new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null, new ColorDrawable(Color.WHITE)));
         if (icon != null) {
-            int side = hero ? 56 : 34;
             int edge = plan[hero ? HERO_EDGE : ICON_EDGE];
-            row.addView(image(icon, title, side), edge, edge);
+            row.addView(image(icon, hero), edge, edge);
             row.addView(new Space(h), dp(hero ? 12 : 20), 1);
         }
         LinearLayout labels = h.column();
         TextView name = text(title, hero ? 18 : 16, hero);
-        if ("ic_homescreen_style".equals(icon) && "Homescreen Style".equals(title)
-                && !h.prefs.getBoolean("styleSeen", false)) {
+        if ((flags & NEW_STYLE) != 0) {
             LinearLayout line = new LinearLayout(h);
             line.setGravity(Gravity.CENTER_VERTICAL);
             line.addView(name);
@@ -685,10 +708,10 @@ final class SettingsHub {
             && Home.class.getName().equals(info.activityInfo.name);
     }
 
-    private void defaultPrompt() {
+    private void defaultPrompt(int flags) {
         stack.addView(new Space(h), -1, dp(16));
         section(null);
-        item("Go To Launcher", "icon_logo_rounded", h::close);
+        item("Go To Launcher", "icon_logo_rounded", h::close, flags);
         stack.addView(new Space(h), -1, dp(24));
         section(null);
         TextView title = text("Set GlassyAss As Default", 16, true);
@@ -717,42 +740,29 @@ final class SettingsHub {
     }
     void show() {
         h.fromFunctions = functionsSelected;
-        open("Settings", Page.ROOT);
         menuIcons = new android.util.ArrayMap<>();
-        TextView title = text("Settings", 28, true);
-        stack.addView(title);
-        if (!isDefaultHome())
-            defaultPrompt();
-        section("General");
-        item("Customize", "ic_appearance", () -> new Customize(h).show());
-        item("Beginner’s Guide", "icon_logo_rounded", () -> Welcome.show(h));
-        item("Select Default Launcher", "ic_set_default", h::chooseDefault);
-        item("General", "ic_settings_icon", this::general);
-        if (plan[CHANGE_ICON] != 0)
-            item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true));
-        item("Homescreen Style", "ic_homescreen_style", this::style);
-        item("Screen Grid", "ic_green_grid", this::grid);
-        item("Page Transition", "ic_page_transition", this::transitions);
-        item("Hidden Apps", "ic_hidden_apps_settings", h.catalog::privatePanel);
-        item("Mini Apps", "ic_app_hub", this::miniApps);
-        item("App Library", "ic_app_library_settings", h.catalog::manage);
-        item("Change App Name", "ic_change_app_name_settings", () -> choose(false));
-        item("Appearance", "ic_appearance", this::appearance);
-        section("App Functions Settings");
-        item("Search", "search", this::search);
-        item("Control Center", "ic_control_center", () -> ControlSettings.show(h));
-        item("App Lock", "ic_app_lock", h.guard::panel);
-        item("Liquid Ass", "ic_appearance", h.glass::panel);
-        section("Launcher");
-        item(Updates.state(h).getInt("ready", 0) > 0 ? "Launcher updates · Ready" : "Launcher updates",
-            "ic_force_reload_settings", this::updates);
-        item("App Animations", "ic_app_animation_settings", this::animations);
-        item("Force Reload", "ic_force_reload_settings", () -> {
-            h.close();
-            h.scan();
-        });
-        item("Restore Home Layout", "ic_homescreen_style", h::restoreLayout);
-        menuIcons = null;
+        largeIcons = new android.util.ArrayMap<>();
+        try {
+            open("Settings", Page.ROOT);
+            stack.addView(text("Settings", 28, true));
+            Entry[] entries = Entry.values();
+            int[] rows = new int[3 * entries.length];
+            int count = planRows(rows, isDefaultHome(), h.themed, h.prefs.getBoolean("styleSeen", false),
+                Updates.state(h).getInt("ready", 0));
+            for (int i = 0; i < 3 * count; i += 3) {
+                switch (rows[i + 1]) {
+                case 1: section("General"); break;
+                case 2: section("App Functions Settings"); break;
+                case 3: section("Launcher"); break;
+                }
+                bindEntry(entries[rows[i]], rows[i + 2]);
+            }
+            // Both lists have been bound. Fill the shared bitmaps before the
+            // first traversal and release the construction maps immediately.
+            paintMenu();
+        } finally {
+            menuIcons = largeIcons = null;
+        }
         String version = "GlassyAss";
         try {
             android.content.pm.PackageInfo app = h.getPackageManager().getPackageInfo(h.getPackageName(), 0);
@@ -763,6 +773,40 @@ final class SettingsHub {
         foot.setTextColor(muted);
         foot.setPadding(0, dp(24), 0, 0);
         stack.addView(foot);
+    }
+    private void bindEntry(Entry entry, int flags) {
+        switch (entry) {
+        case PROMPT: defaultPrompt(flags); break;
+        case CUSTOMIZE: item("Customize", "ic_appearance", () -> new Customize(h).show()); break;
+        case GUIDE: item("Beginner’s Guide", "icon_logo_rounded", () -> Welcome.show(h), flags); break;
+        case DEFAULT: item("Select Default Launcher", "ic_set_default", h::chooseDefault); break;
+        case OPTIONS: item("General", "ic_settings_icon", this::general); break;
+        case CHANGE: item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true)); break;
+        case HOME_STYLE: item("Homescreen Style", "ic_homescreen_style", this::style, flags); break;
+        case SCREEN_GRID: item("Screen Grid", "ic_green_grid", this::grid); break;
+        case EFFECTS: item("Page Transition", "ic_page_transition", this::transitions); break;
+        case HIDDEN: item("Hidden Apps", "ic_hidden_apps_settings", h.catalog::privatePanel); break;
+        case SHORTCUTS: item("Mini Apps", "ic_app_hub", this::miniApps); break;
+        case LIBRARY: item("App Library", "ic_app_library_settings", h.catalog::manage); break;
+        case RENAME: item("Change App Name", "ic_change_app_name_settings", () -> choose(false)); break;
+        case COLORS: item("Appearance", "ic_appearance", this::appearance); break;
+        case FIND: item("Search", "search", this::search); break;
+        case CONTROLS: item("Control Center", "ic_control_center", () -> ControlSettings.show(h)); break;
+        case LOCK: item("App Lock", "ic_app_lock", h.guard::panel); break;
+        case GLASS: item("Liquid Ass", "ic_appearance", h.glass::panel); break;
+        case RELEASES:
+            item((flags & READY) != 0 ? "Launcher updates · Ready" : "Launcher updates",
+                "ic_force_reload_settings", this::updates);
+            break;
+        case MOTION: item("App Animations", "ic_app_animation_settings", this::animations); break;
+        case RELOAD:
+            item("Force Reload", "ic_force_reload_settings", () -> {
+                h.close();
+                h.scan();
+            });
+            break;
+        case RESTORE: item("Restore Home Layout", "ic_homescreen_style", h::restoreLayout); break;
+        }
     }
     void miniApps() {
         open("Mini Apps", Page.MINI);
@@ -1370,7 +1414,10 @@ final class SettingsHub {
         section(null);
         String[] effects = {"Default", "Rotation", "Flip", "Zoom In", "Alpha"};
         TextView[] rows = new TextView[effects.length];
-        int current = h.prefs.getInt("transition", 1);
+        // A single pixel plan for all five rows, including independent
+        // rounding of the two check strokes and both direction anchors.
+        int[] marks = new int[10];
+        planEffects(marks, h.prefs.getInt("transition", 1), 0, h.density);
         for (int i = 0; i < effects.length; i++) {
             int effect = i + 1;
             divider(false);
@@ -1380,29 +1427,30 @@ final class SettingsHub {
                     super.onDraw(canvas);
                     if (!isSelected())
                         return;
-                    float x = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? dp(16) : getWidth() - dp(32);
+                    float x = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? marks[2] : getWidth() - marks[5];
                     float y = getHeight() * .5f;
                     tick.setColor(h.look.color(Look.ACCENT));
-                    tick.setStrokeWidth(dp(1.75f));
+                    tick.setStrokeWidth(marks[6]);
                     tick.setStrokeCap(Paint.Cap.ROUND);
-                    canvas.drawLine(x + dp(1), y, x + dp(6), y + dp(6), tick);
-                    canvas.drawLine(x + dp(6), y + dp(6), x + dp(15), y - dp(6), tick);
+                    canvas.drawLine(x + marks[7], y, x + marks[8], y + marks[8], tick);
+                    canvas.drawLine(x + marks[8], y + marks[8], x + marks[9], y - marks[8], tick);
                 }
             };
             row.setTypeface(h.art.font);
             row.setText(effects[i]);
             row.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
             row.setTextColor(ink);
-            row.setPaddingRelative(dp(16), dp(17), dp(40), dp(17));
+            row.setPaddingRelative(marks[2], marks[3], marks[4], marks[3]);
             row.setSingleLine();
             row.setEllipsize(TextUtils.TruncateAt.END);
             row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null,
                 new ColorDrawable(Color.WHITE)));
-            row.setSelected(current == effect);
+            row.setSelected(marks[0] == i);
             row.setOnClickListener(v -> {
-                for (TextView choice : rows)
-                    choice.setSelected(choice == v);
-                if (h.prefs.getInt("transition", 1) != effect) {
+                planEffects(marks, h.prefs.getInt("transition", 1), effect, h.density);
+                for (int j = 0; j < rows.length; j++)
+                    rows[j].setSelected(j == marks[0]);
+                if (marks[1] != 0) {
                     h.prefs.edit().putInt("transition", effect).apply();
                     h.surface.layoutScene(false);
                 }

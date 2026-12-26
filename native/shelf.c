@@ -137,6 +137,26 @@ struct shelf_band shelf_canvas(int count, int pitch, int limit, int scroll, int 
     return b;
 }
 
+static void difference(struct shelf_rows a, struct shelf_rows b, struct shelf_rows runs[2]) {
+    int left = gnu_clamp(b.first, a.first, a.end);
+    int right = gnu_clamp(b.end, a.first, a.end);
+    runs[0] = (struct shelf_rows){a.first, left};
+    runs[1] = (struct shelf_rows){right, a.end};
+}
+
+struct shelf_update shelf_update(int count, int pitch, int limit, int scroll, int padding,
+                                 int height, struct shelf_rows old) {
+    count = gnu_max(0, count);
+    old.first = gnu_clamp(old.first, 0, count);
+    old.end = gnu_clamp(old.end, old.first, count);
+    struct shelf_update update = {
+        .band = shelf_canvas(count, pitch, limit, scroll, padding, height, old.first)
+    };
+    difference(old, update.band.rows, update.drop);
+    difference(update.band.rows, old, update.add);
+    return update;
+}
+
 struct shelf_rows shelf_slide(int count, int pitch, int layers, int scroll, int padding,
                               float shift, int covered, int height, bool visible) {
     int64_t offset = (int64_t)scroll - padding - ga_round(shift);

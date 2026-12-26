@@ -3,6 +3,7 @@
 #include "mini.h"
 #include <assert.h>
 #include <stdio.h>
+#include <math.h>
 
 #define parse(text,hourly) weather_local(u##text,sizeof(u##text)/sizeof(uint16_t)-1,hourly)
 #define date(text) parse(text,false)
@@ -60,7 +61,7 @@ static void hours(void) {
 
 static void bands(void) {
     int rows[FORECAST_DAYS*WEATHER_FIELDS]={};
-    float out[2+2*FORECAST_DAYS];
+    float out[BAND_SEGMENTS+2*FORECAST_DAYS];
     for (int w=0; w<=2048; ++w) {
         int inset=w%15;
         for (int i=0; i<FORECAST_DAYS; ++i) {
@@ -68,19 +69,29 @@ static void bands(void) {
             rows[i*WEATHER_FIELDS+3]=a;
             rows[i*WEATHER_FIELDS+4]=i%2==0?a:1000;
         }
-        weather_bands(rows,w,inset,out);
+        weather_bands(rows,w,w%101,inset,out);
+        assert(out[BAND_Y]==(w%101)*.5f && out[BAND_GRADIENT]==(w?w:1));
         float x=inset, width=w-2*x;
         assert(out[0]==x && out[1]==x+width);
         for (int i=0; i<FORECAST_DAYS; ++i) {
             float left=rows[i*WEATHER_FIELDS+3]*.001f*width;
             float right=rows[i*WEATHER_FIELDS+4]*.001f*width;
-            assert(out[2+2*i]==x+left);
-            assert(out[3+2*i]==x+(left+.5f>right?left+.5f:right));
+            assert(out[BAND_SEGMENTS+2*i]==x+left);
+            assert(out[BAND_SEGMENTS+2*i+1]==x+(left+.5f>right?left+.5f:right));
         }
     }
 }
 
 int main(void) {
+    int sizes[WEATHER_SIZES];
+    assert(!weather_sizes(0,sizes) && !weather_sizes(NAN,sizes));
+    for (int dpi=80;dpi<=960;++dpi) {
+        float d=dpi/160.f;
+        assert(weather_sizes(d,sizes));
+        assert(sizes[WEATHER_SYMBOL_SIZE]==(int)fminf(112,roundf(33*d)));
+        assert(sizes[WEATHER_DIVIDER]==(int)fmaxf(1,roundf(.5f*d)));
+        assert(sizes[HOUR_W]==(int)roundf(61*d) && sizes[DAY_LOW_W]==(int)roundf(47*d));
+    }
     bands();
     dates();
     hours();

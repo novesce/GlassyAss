@@ -151,3 +151,108 @@ struct indicator_frame indicator_update(struct indicator *s, struct indicator_in
         f.wait_ms = (int)((deadline - in.now_ns + MS - 1) / MS);
     return f;
 }
+
+void lock_rows(int8_t *rows, int count, int split, bool picker) {
+    for (int i = 0; i < count; ++i) {
+        bool first = i == 0 || i == split;
+        bool last = i + 1 == count || i + 1 == split;
+        rows[i] = (first ? LOCK_FIRST : 0) | (last ? LOCK_LAST : 0)
+                | (picker && first ? LOCK_HEADER : 0)
+                | (i < split ? LOCK_RECOMMENDED : 0) | (i ? LOCK_HEADER_GAP : 0);
+    }
+}
+
+static int lock_clamp(int value, int low, int high) {
+    int limited = value < high ? value : high;
+    return limited > low ? limited : low;
+}
+
+// Inputs are inset-relative content width/height and anchor left/right/top.
+// The first pass supplies MeasureSpecs and both modal widths. Placement
+// uses the actual measured panel, including a possible scroll viewport.
+void lock_overlay(int32_t *v, float density, bool rtl, int w, int h) {
+    int gap = (int)roundf(8 * density), inset = (int)roundf(16 * density);
+    int width = v[0], height = v[1], top = v[4];
+    v[5] = lock_clamp(width - inset, 1, (int)roundf(320 * density));
+    v[6] = lock_clamp(height - inset, 1, INT32_MAX);
+    int minimum = (int)roundf(200 * density);
+    v[7] = minimum < v[5] ? minimum : v[5];
+    v[8] = lock_clamp(width - inset, 1, (int)roundf(280 * density));
+    v[9] = lock_clamp((int)roundf(.5f * density), 1, INT32_MAX);
+    v[10] = lock_clamp((int)density, 1, INT32_MAX);
+    int x = rtl ? v[2] : v[3] - w;
+    int y = top + (int)roundf(52 * density);
+    if (y + h + gap > height) y = top - gap - h;
+    v[11] = lock_clamp(x, gap, width - w - gap);
+    v[12] = lock_clamp(y, gap, height - h - gap);
+    v[13] = rtl ? 0 : w;
+    v[14] = y < top ? h : 0;
+}
+
+// Precompute both directions. A layout-direction change between animation
+// and paint must not change the physical spring or need another JNI sample.
+void lock_thumb(float progress, double *bounds) {
+    for (int i = 0; i < 2; ++i) {
+        float left = -28.f + 21.f * (i ? 1.f - progress : progress);
+        bounds[2*i] = left;
+        bounds[2*i+1] = left + 35.f;
+    }
+}
+
+// One shared command stream in canonical 24dp coordinates. Keep separate
+// lines with round caps and the original successive Canvas rotations.
+int lock_marks(float *out) {
+    enum { LINE, CIRCLE, RECT, ARC, DOT, FILL, WHITE_RECT, WHITE_FILL, ROTATE };
+    int n = LOCK_MARKS + 1, mark = 0;
+#define BEGIN() (out[mark++] = n)
+#define DRAW(op,a,b,c,d,r) do { \
+    out[n++] = (op); out[n++] = (a); out[n++] = (b); \
+    out[n++] = (c); out[n++] = (d); out[n++] = (r); \
+} while (0)
+    BEGIN(); // Search
+    DRAW(CIRCLE,-2,-2,7,0,0);
+    DRAW(LINE,3,3,9,9,0);
+    BEGIN(); // Close
+    DRAW(LINE,-6,-6,6,6,0);
+    DRAW(LINE,6,-6,-6,6,0);
+    BEGIN(); // More
+    for (int x = -7; x <= 7; x += 7) DRAW(DOT,x,0,1.6f,0,0);
+    BEGIN(); // Select
+    DRAW(CIRCLE,0,0,9,0,0);
+    DRAW(LINE,-4,0,-1,3,0);
+    DRAW(LINE,-1,3,5,-3,0);
+    for (int secure = 1; secure >= 0; --secure) {
+        BEGIN(); // Secure, Unlock
+        DRAW(RECT,-7,-1,7,10,2);
+        DRAW(LINE,-4,-1,-4,-5,0);
+        DRAW(ARC,-4,-9,4,-1,180);
+        if (secure) DRAW(LINE,4,-5,4,-1,0);
+        DRAW(LINE,0,3,0,6,0);
+    }
+    BEGIN(); // Categories
+    for (int x = -8; x <= 2; x += 10)
+        for (int y = -8; y <= 2; y += 10) DRAW(RECT,x,y,x+6,y+6,1);
+    BEGIN(); // Lock
+    DRAW(FILL,-12,-12,12,12,6);
+    DRAW(WHITE_RECT,-3.5f,-7,3.5f,3,4);
+    DRAW(WHITE_FILL,-6,-2,6,7,2);
+    DRAW(DOT,0,2,1.3f,0,0);
+    DRAW(FILL,-.7f,2,.7f,5,1);
+    BEGIN(); // Home
+    DRAW(LINE,-10,0,0,-9,0);
+    DRAW(LINE,0,-9,10,0,0);
+    DRAW(LINE,-7,-2,-7,8,0);
+    DRAW(LINE,7,-2,7,8,0);
+    DRAW(LINE,-7,8,7,8,0);
+    BEGIN(); // Settings
+    DRAW(CIRCLE,0,0,7,0,0);
+    DRAW(CIRCLE,0,0,2.5f,0,0);
+    for (int i = 0; i < 8; ++i) {
+        DRAW(LINE,0,-7,0,-9,0);
+        DRAW(ROTATE,45,0,0,0,0);
+    }
+    out[mark] = n;
+#undef DRAW
+#undef BEGIN
+    return n;
+}

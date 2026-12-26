@@ -37,12 +37,16 @@ static void hex(void) {
 static void picker(void) {
     float hsv[] = {359.51f, .042937f, .125f};
     struct custom_picker p = custom_picker(hsv, -1, 0);
+    assert(p.changed == 31);
     assert(p.progress[0] == 360 && p.progress[1] == 4 && p.progress[2] == 13);
     for (int i = 0; i < 3; ++i) {
         int max = i ? 100 : 360;
         for (int n = 0; n <= max; ++n) {
             p = custom_picker(hsv, i, n);
             assert(p.progress[i] == n);
+            assert((p.changed & 7) == (1 << i));
+            assert(!!(p.changed & CUSTOM_SAT_RAMP) == (i == 0));
+            assert(!!(p.changed & CUSTOM_VALUE_RAMP) == (i < 2));
             assert(p.hsv[i] == (i ? n / 100.f : n));
             for (int j = 0; j < 3; ++j) if (i != j) assert(hsv[j] == p.hsv[j]);
             assert(p.saturation[0] == p.hsv[0] && p.brightness[0] == p.hsv[0]);
@@ -92,7 +96,53 @@ static void controls(void) {
     assert(!custom_panel(draft, LK_AREAS, 0, 0).actions);
 }
 
+static void swatches(void) {
+    int32_t defaults[LK_DIAL - LK_INK];
+    for (int i = LK_INK; i < LK_DIAL; ++i) defaults[i-LK_INK] = 0xff102000u + i;
+    LookValues v = {};
+    struct custom_swatch s[CUSTOM_SWATCHES];
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) for (int i = LK_INK; i < LK_DIAL; ++i) v[i] = 0xff223300u + i;
+        int n = custom_swatches(s, v, defaults, LK_COLORS, LK_ALL, 0, 0, false);
+        assert(n == 17 && s[0].op == LK_MATCH && s[0].reset == LK_MATCH && !s[0].automatic);
+        assert(s[0].value == (pass ? v[LK_ACCENT] : defaults[LK_ACCENT-LK_INK]));
+        uint64_t used = 0;
+        for (int i = 1; i < n; ++i) {
+            int key = s[i].key;
+            assert(key >= LK_INK && key < LK_DIAL && !(used & (1ull << key)));
+            used |= 1ull << key;
+            assert(s[i].op == LK_GLOBAL && s[i].reset == LK_GLOBAL && s[i].automatic == !pass);
+            assert(s[i].value == (pass ? v[key] : defaults[key-LK_INK]));
+        }
+        assert(s[1].key == LK_SKY && s[9].key == LK_RADIO && s[16].key == LK_SUB);
+    }
+    v[LK_OFFSET+LK_STRIDE] = -1;
+    v[LK_OFFSET+LK_TINT] = 0xff003344;
+    v[LK_OFFSET+LK_PIGMENT] = 0xff203040;
+    int flags = LK_EDGES | LK_PALETTE | LK_SECOND | LK_HAS_TEXTURE;
+    assert(custom_swatches(s, v, defaults, LK_MATERIALS, LK_DOCK, flags, 0, false) == 5);
+    assert(s[0].value == v[LK_OFFSET+LK_TINT] && !s[0].automatic);
+    assert(s[1].key == LK_END && !s[1].automatic && s[1].value == 0);
+    assert(s[2].key == LK_PIGMENT && !s[2].automatic && s[2].value == v[LK_OFFSET+LK_PIGMENT]);
+    assert(s[3].key == LK_LIGHT && s[3].automatic && s[3].value == -1);
+    for (int i = 0; i < 5; ++i) assert(s[i].op == LK_SET && s[i].reset == LK_DEFAULT_FIELD);
+    assert(custom_swatches(s, v, defaults, LK_MATERIALS, LK_DOCK, LK_EDGES, 0, false) == 1);
+    assert(s[0].key == LK_EDGE);
+    assert(!custom_swatches(s, v, defaults, LK_MATERIALS, LK_ALL, 0, 0, false));
+    flags = LK_WIDGET_NAMES | LK_CLOCK_FACE | LK_SECOND_HAND;
+    assert(custom_swatches(s, v, defaults, LK_WIDGETS, 0, flags, 0, false) == 5);
+    assert(s[3].key == LK_HAND && s[4].key == LK_WIDGET_INK);
+    assert(custom_swatches(s, v, defaults, LK_WIDGETS, 0, 0, 0, false) == 1 && s[0].key == LK_CLOCK);
+    assert(custom_swatches(s, v, defaults, LK_WIDGETS, 0, flags, 1, false) == 5 && s[0].key == LK_MONTH);
+    assert(custom_swatches(s, v, defaults, LK_WIDGETS, 0, flags, 1, true) == 1 && s[0].key == LK_WIDGET_INK);
+    flags = LK_ICON_TINT | LK_ICON_NAMES | LK_SHADOW_COLOR;
+    assert(custom_swatches(s, v, defaults, LK_ICONS, 0, flags, 0, false) == 3);
+    assert(s[0].key == LK_ICON && s[1].key == LK_INK && s[2].key == LK_SHADE);
+    assert(!custom_swatches(s, v, defaults, LK_ICONS, 0, 0, 0, false));
+}
+
 int main(void) {
+    swatches();
     controls();
     hex();
     picker();
