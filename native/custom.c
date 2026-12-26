@@ -2,6 +2,7 @@
 #include "gnu23.h"
 #include "custom.h"
 #include "look.h"
+#include "ported.h"
 #include <math.h>
 
 // Only six ASCII digits, with one optional leading '#'. Zero is an invalid
@@ -59,6 +60,27 @@ struct custom_layout custom_layout(int width, int height, int insets, float d, f
         .pinned = pinned,
         .height = pinned ? gnu_min((int)roundf(132 * d), height / 6) : (int)roundf(106 * d),
     };
+}
+
+bool custom_grid(struct custom_cell *cells, int size, int columns, int selected, int sample_base) {
+    static_assert((int)CUSTOM_CELLS == LK_IMAGE && LK_IMAGE > (int)LK_CLAY && LK_IMAGE >= LK_PRESETS);
+    if (!cells || size < 1 || size > CUSTOM_CELLS || columns < 1 || columns > CUSTOM_CELLS)
+        return false;
+    bool tiles = sample_base >= 0;
+    for (int start = 0; port_customize_has_row(start, size); start += columns) {
+        int used = port_customize_used(columns, size, start);
+        for (int i = 0; port_customize_valid(i, used); ++i) {
+            int index = port_customize_index(start, i);
+            bool active = tiles ? port_customize_selected(index, selected) : port_customize_selected(index, selected);
+            cells[index] = (struct custom_cell){
+                .new_row = i == 0, .selected = active,
+                .background = tiles ? port_customize_tile_color(index, selected) : port_customize_color(active),
+                .sample = tiles ? port_customize_index(sample_base, index) : -1,
+            };
+        }
+        if (port_customize_has_gap(used, columns)) cells[start + used - 1].spacer = port_customize_gap(columns, used);
+    }
+    return true;
 }
 
 struct custom_panel custom_panel(const int32_t *draft, unsigned area, int flags, int overrides) {

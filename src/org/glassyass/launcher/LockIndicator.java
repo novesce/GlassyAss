@@ -20,10 +20,9 @@ final class LockIndicator extends View {
     // Position, velocity and LTR/RTL knob bounds. Resting rows never
     // sample the spring individually or allocate a private animation frame.
     private static final double[] OFF = new double[6], ON = new double[6];
-    static {
-        drawSample(OFF, 0, 0, false, 1);
-        drawSample(ON, 0, 0, true, 1);
-    }
+    private static native int[] restPlan(double[] off, double[] on);
+    // Track index, selection color and radius for off, then on.
+    private static final int[] REST = restPlan(OFF, ON);
     private double[] frame = OFF, moving;
     private int trackIndex;
     private boolean selection, on;
@@ -43,7 +42,7 @@ final class LockIndicator extends View {
         if (motion != null)
             motion.cancel();
         this.on = on;
-        if (!animate || h.reduced || select || frame[0] == (on ? 1 : 0)) {
+        if (!animate || h.reduced || select || frame[0] == (on ? ON : OFF)[0]) {
             update(1);
             return;
         }
@@ -62,7 +61,7 @@ final class LockIndicator extends View {
     private void update(float fraction) {
         if (fraction >= 1) {
             frame = on ? ON : OFF;
-            trackIndex = on ? 255 : 0;
+            trackIndex = REST[on ? 3 : 0];
         } else {
             if (moving == null) moving = new double[6];
             frame = moving;
@@ -85,10 +84,11 @@ final class LockIndicator extends View {
         canvas.translate(getWidth() * .5f, getHeight() * .5f);
         canvas.scale(h.density, h.density);
         if (selection) {
-            paint.setColor(on ? BLUE : 0x808b8b8b);
+            int at = on ? 3 : 0;
+            paint.setColor(REST[at + 1]);
             paint.setStyle(on ? Paint.Style.FILL : Paint.Style.STROKE);
             paint.setStrokeWidth(2);
-            canvas.drawCircle(0, 0, on ? 10 : 9, paint);
+            canvas.drawCircle(0, 0, REST[at + 2], paint);
             if (on) {
                 paint.setColor(Color.WHITE);
                 paint.setStrokeCap(Paint.Cap.ROUND);

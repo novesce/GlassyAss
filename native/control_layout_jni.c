@@ -52,11 +52,19 @@ JNIEXPORT jint JNICALL API(layout)(JNIEnv *env, jclass, jobject out, jint w, jin
 JNIEXPORT jint JNICALL API(sample)(JNIEnv *env, jclass, jobject buffer, jint active, jint battery,
         jint timeout, jint volume, jint maximum, jboolean playing, jlong position, jlong duration) {
     static_assert(sizeof(struct control_sample) == 40 && offsetof(struct control_sample, elapsed) == 24);
-    if (!buffer || (*env)->GetDirectBufferCapacity(env, buffer) != sizeof(struct control_sample))
-        return 0;
+    static_assert(offsetof(struct control_panel, pending) == 48 &&
+                  offsetof(struct control_panel, name) == 72 &&
+                  offsetof(struct control_panel, bars) == 88 &&
+                  offsetof(struct control_panel, radios) == 124 &&
+                  sizeof(struct control_panel) == 176, "ControlPanel snapshot");
+    if (!buffer) return 0;
+    jlong bytes = (*env)->GetDirectBufferCapacity(env, buffer);
+    if (bytes != sizeof(struct control_sample) && bytes != sizeof(struct control_panel)) return 0;
     void *ptr = (*env)->GetDirectBufferAddress(env, buffer);
-    if (!ptr || (uintptr_t)ptr % alignof(struct control_sample)) return 0;
-    return control_refresh(ptr, active, battery, timeout, volume, maximum, playing, position, duration);
+    if (!ptr || (uintptr_t)ptr % alignof(struct control_panel)) return 0;
+    int dirty = control_refresh(ptr, active, battery, timeout, volume, maximum, playing, position, duration);
+    if (bytes == sizeof(struct control_panel)) control_present(ptr, dirty);
+    return dirty;
 }
 
 JNIEXPORT jint JNICALL API(samplePlayback)(JNIEnv *env, jclass type, jobject buffer, jint active, jint battery,
@@ -96,6 +104,18 @@ static struct control_pager *pager(JNIEnv *env, jobject buffer) {
         return nullptr;
     void *ptr = (*env)->GetDirectBufferAddress(env, buffer);
     return (uintptr_t)ptr % alignof(struct control_pager) ? nullptr : ptr;
+}
+
+JNIEXPORT jintArray JNICALL API(presets)(JNIEnv *env, jclass) {
+    struct control_presets table;
+    jint words[103 + 3*3*4];
+    static_assert(offsetof(struct control_presets, rail) == 103*4 && sizeof table == sizeof words);
+    control_presets(&table);
+    memcpy(words, &table, sizeof words);
+    jsize count = sizeof words / sizeof *words;
+    jintArray out = (*env)->NewIntArray(env, count);
+    if (out) (*env)->SetIntArrayRegion(env, out, 0, count, words);
+    return out;
 }
 
 JNIEXPORT jint JNICALL API(pagerBytes)(JNIEnv *, jclass) {

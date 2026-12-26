@@ -15,6 +15,12 @@ enum { GALLERY_BLOCK=512, GALLERY_NEEDS_ROOT=-2 };
 int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
                    const uint16_t *query, int length, int base, bool folded, int *matches);
 
+// Activity-wide pixels indexed by whole dp through 84. The wider notice
+// and both image request sizes follow, then the platform decode choices.
+enum { GALLERY_NOTE_WIDTH=85, GALLERY_TILE, GALLERY_PREVIEW,
+       GALLERY_PROVIDER_THUMBS, GALLERY_IMAGE_DECODER, GALLERY_LAYOUT };
+void gallery_layout(float density, int sdk, int out[GALLERY_LAYOUT]);
+
 // Exact target size for ImageDecoder (false if unnecessary), or power of two
 // sample factor in result[0] for BitmapFactory.
 bool gallery_decode(int width, int height, int edge, bool legacy, int result[2]);

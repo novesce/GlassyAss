@@ -1,5 +1,39 @@
 # GNU23 migration and Home appearance
 
+## Batched UI plans since 685aa78
+
+Both integration waves use the [reviewed GNU23 generator](tools/port/README.md).
+The 330 selected expressions share 322 named functions after deduplication.
+The regular launcher and Legacy build use separate generated headers. GCC
+and CUDA each matched 5,275,648 Java results for the shipped functions.
+
+- Home batches folder replay, clock and calendar drawing, icon crop
+  placement, menus, insets and sheet layout. Widget pickers pass one
+  integer for each row whose visibility changes.
+- App Library plans group quadrants, catalog spans, category rows, the
+  alphabetical rail and coverage storage. Pane sampling, edge sizing,
+  gradient endpoints, bevels and metal texture rows use native plans.
+- Control Center, App Lock, welcome pages, customization, Settings,
+  Weather and Gallery consume grouped state or layout results.
+- Legacy batches sizing, cache limits, layout and the initial frame.
+  ARMv5 keeps the integer path. The Java fallback still runs on systems
+  that cannot load the native library.
+
+The Android source scan covers 62 files. It found 331 native declarations,
+four complete scalar return bodies, 575 partially extractable methods and
+1,076 methods without convertible expressions. The 2,112 candidates include
+view-type decisions, color selection, array offsets and touch comparisons.
+Some are cheaper inside their calling Android method. Others could be
+grouped with future icon publication and search work. The scan measures
+source constructs. It gives no estimate of time spent executing Java.
+
+The native comparison matched 450 glass planes against 685aa78. The
+Android emulator matched 12 lens hashes and repeated App Library coverage,
+backdrop and handoff checks. The host also checked 65,536 pane packets,
+65,536 gradient layouts and 10,000 Legacy attach plans. These checks cover
+specific rendering and behavioral cases. They do not establish battery
+life or a frame-time guarantee.
+
 ## App Library and source migration since 8c543a0
 
 The Android libraries still use GCC with GNU23 for all seven targets. The

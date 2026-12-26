@@ -24,6 +24,15 @@ bool catalog_inventory(int32_t *rows, size_t words, const struct catalog_text *c
 int catalog_labels(int32_t *rows, size_t words, const struct catalog_text *names, int count,
                    const struct catalog_text *target);
 
+// Bind label identities and build the sheet in one pass across JNI. The
+// last n scratch words of sections_build double as the presentation plan.
+// Reserve max(n, CAT_HEADER + CAT_STRIDE * (m + SEC_EXTRA)) words there.
+// Returns its absolute word offset or -1. All ranges refer to this batch.
+enum { CAT_GROUPS, CAT_HEADINGS, CAT_HEADINGS_END, CAT_OFFERS, CAT_OFFER_COUNT, CAT_HEADER };
+enum { CAT_GROUP, CAT_OFFSET, CAT_LENGTH, CAT_STRIDE };
+int catalog_sections(int32_t *data, size_t words, int n, const struct catalog_text *names, int m,
+                     const struct catalog_text *target, int mode, bool hidden, int suggestions);
+
 struct catalog_order {
     int32_t *saved;              // desk.h slot stream
     struct catalog_text *names;  // titles by original slot, borrowed from JSON

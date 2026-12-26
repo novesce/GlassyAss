@@ -3,11 +3,27 @@
 #include "gnu23.h"
 #include "launcher_math.h"
 #include "widgets.h"
+#include "ported.h"
 #include <limits.h>
 
 int route_frame(float progress) {
     return (progress > 0 && progress < 1 ? ROUTE_SLIDING : 0)
          | (progress == 1 ? ROUTE_COVER : 0) | (progress < 1 ? ROUTE_REVEAL : 0);
+}
+
+struct route_display route_display(const struct panel_host *p, int kind, struct panel_frame f) {
+    struct route_display view = {
+        .frame = {p->kind, p->progress, f.panel_x, f.panel_y, f.home_x, f.scale,
+                  p->animation.open, p->animation.duration},
+        .tint = port_panel_tint(kind)
+    };
+    int flags = route_frame(p->progress);
+    for (int sampled = 0; sampled <= 1; ++sampled) {
+        bool covered = port_panel_covered(sampled, flags);
+        view.frame[8 + 2 * sampled] = port_panel_sample(sampled, covered) ? 1 : f.home_alpha;
+        view.frame[9 + 2 * sampled] = covered ? flags : flags & ~ROUTE_COVER;
+    }
+    return view;
 }
 
 int route_shortcuts(bool editing, int up, int down) {

@@ -1,13 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "indicator.h"
+#include "lock_plan.h"
 #include "toggle.h"
 #include <jni.h>
 
 #define PANEL(f) Java_org_glassyass_launcher_LockPanel_##f
 
+JNIEXPORT jintArray JNICALL PANEL(layoutPlan)(JNIEnv *env, jclass, jfloat density,
+        jboolean dark, jint card, jint ink, jint line) {
+    jint values[LOCK_LAYOUT_WORDS];
+    lock_layout(values, density, dark, card, ink, line);
+    jintArray plan = (*env)->NewIntArray(env, LOCK_LAYOUT_WORDS);
+    if (plan) (*env)->SetIntArrayRegion(env, plan, 0, LOCK_LAYOUT_WORDS, values);
+    return plan;
+}
+
 JNIEXPORT jfloatArray JNICALL PANEL(markPlan)(JNIEnv *env, jclass) {
-    float commands[LOCK_MARK_WORDS];
-    int n = lock_marks(commands);
+    float commands[LOCK_DRAW_WORDS];
+    int n = lock_draw_plan(commands);
     jfloatArray plan = (*env)->NewFloatArray(env, n);
     if (plan) (*env)->SetFloatArrayRegion(env, plan, 0, n, commands);
     return plan;
@@ -38,13 +47,30 @@ JNIEXPORT void JNICALL PANEL(overlayPlan)(JNIEnv *env, jclass, jintArray plan,
     (*env)->SetIntArrayRegion(env, plan, 5, LOCK_OVERLAY_WORDS - 5, v + 5);
 }
 
-JNIEXPORT jint JNICALL Java_org_glassyass_launcher_LockIndicator_drawSample(
+#define INDICATOR(f) Java_org_glassyass_launcher_LockIndicator_##f
+
+JNIEXPORT jintArray JNICALL INDICATOR(restPlan)(JNIEnv *env, jclass, jdoubleArray off, jdoubleArray on) {
+    if (!off || !on || (*env)->GetArrayLength(env, off) < LOCK_FRAME ||
+            (*env)->GetArrayLength(env, on) < LOCK_FRAME) return nullptr;
+    double frames[2][LOCK_FRAME];
+    jint style[LOCK_REST_WORDS];
+    lock_rest(frames, style);
+    (*env)->SetDoubleArrayRegion(env, off, 0, LOCK_FRAME, frames[0]);
+    if ((*env)->ExceptionCheck(env)) return nullptr;
+    (*env)->SetDoubleArrayRegion(env, on, 0, LOCK_FRAME, frames[1]);
+    if ((*env)->ExceptionCheck(env)) return nullptr;
+    jintArray plan = (*env)->NewIntArray(env, LOCK_REST_WORDS);
+    if (plan) (*env)->SetIntArrayRegion(env, plan, 0, LOCK_REST_WORDS, style);
+    return plan;
+}
+
+JNIEXPORT jint JNICALL INDICATOR(drawSample)(
         JNIEnv *env, jclass, jdoubleArray frame, jfloat start, jdouble velocity,
         jboolean on, jfloat fraction) {
-    if (!frame || (*env)->GetArrayLength(env, frame) < 6) return 0;
+    if (!frame || (*env)->GetArrayLength(env, frame) < LOCK_FRAME) return 0;
     struct toggle_frame f = toggle_sample(start, velocity, on, fraction);
-    double values[6] = {f.position, f.velocity};
+    double values[LOCK_FRAME] = {f.position, f.velocity};
     lock_thumb(f.knob, values + 2);
-    (*env)->SetDoubleArrayRegion(env, frame, 0, 6, values);
+    (*env)->SetDoubleArrayRegion(env, frame, 0, LOCK_FRAME, values);
     return f.index;
 }

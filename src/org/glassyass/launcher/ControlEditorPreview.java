@@ -14,7 +14,8 @@ final class ControlEditorPreview extends View {
     private static final int BOX=0, METER=1, ICON=2, TITLE=3, TEXT=4;
     private static native void plan(int[] out, int[] grid, int page, int width, int height, float density);
     private final int[] commands = new int[4 + 8*30]; // control_preview
-    private final ControlGlyphs[] icons = new ControlGlyphs[SYMBOLS.length];
+    // Each drawing occurrence owns its bounds. Music has two volume glyphs.
+    private final ControlGlyphs[] icons = new ControlGlyphs[30];
     private final Home h;
     private final int page;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -39,14 +40,15 @@ final class ControlEditorPreview extends View {
     }
     private void prepare(int[] grid, int w, int ht) {
         plan(commands,grid,page,w,ht,h.density);
-        for (int i=4; i<4+8*commands[3]; i+=8) {
+        for (int j=0, i=4; j<commands[3]; j++, i+=8) {
             if (commands[i]!=ICON) continue;
-            int id=commands[i+1];
-            if (icons[id]!=null) continue;
-            ControlGlyphs glyph=icons[id]=new ControlGlyphs(h,SYMBOLS[id]);
-            glyph.setLevel(70);
-            if (id==12) glyph.ink(0xffffd60a);
-            if (id==13 && page==0) glyph.ink(0xff64d2ff);
+            ControlGlyphs glyph=icons[j];
+            if (glyph==null) {
+                glyph=icons[j]=new ControlGlyphs(h,SYMBOLS[commands[i+1]]);
+                glyph.setLevel(70);
+                glyph.ink(commands[i+6]);
+            }
+            glyph.setBounds(commands[i+2],commands[i+3],commands[i+4],commands[i+5]);
         }
     }
     private float px(int i) { return Float.intBitsToFloat(commands[i]); }
@@ -57,12 +59,12 @@ final class ControlEditorPreview extends View {
             c.translate(px(0),px(1));
             c.scale(px(2),px(2));
         }
-        for (int i=4; i<4+8*commands[3]; i+=8) {
+        for (int j=0, i=4; j<commands[3]; j++, i+=8) {
             int op=commands[i], value=commands[i+1];
-            float x=px(i+2), y=px(i+3), right=px(i+4), bottom=px(i+5), size=px(i+6);
             switch (op) {
             case BOX:
             case METER:
+                float x=px(i+2), y=px(i+3), right=px(i+4), bottom=px(i+5), size=px(i+6);
                 paint.setColor(value);
                 c.drawRoundRect(x,y,right,bottom,size,size,paint);
                 if (op==METER) {
@@ -74,16 +76,14 @@ final class ControlEditorPreview extends View {
                 }
                 break;
             case ICON:
-                ControlGlyphs glyph=icons[value];
-                glyph.setBounds((int)x,(int)y,(int)right,(int)bottom);
-                glyph.draw(c);
+                icons[j].draw(c);
                 break;
             case TITLE:
             case TEXT:
-                paint.setColor(op==TITLE ? Color.WHITE : 0xcfffffff);
+                paint.setColor(commands[i+7]);
                 paint.setTypeface(op==TITLE ? h.art.bold : h.art.font);
-                paint.setTextSize(size);
-                c.drawText(LABELS[value],x,y,paint);
+                paint.setTextSize(px(i+6));
+                c.drawText(LABELS[value],px(i+2),px(i+3),paint);
                 break;
             }
         }

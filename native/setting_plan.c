@@ -2,7 +2,7 @@
 #include "gnu23.h"
 #include "setting_plan.h"
 #include "prefsmodel.h"
-#include <math.h>
+#include "ported.h"
 #include <stdint.h>
 
 int setting_restore(int page, bool themed, bool profile) {
@@ -13,12 +13,28 @@ int setting_restore(int page, bool themed, bool profile) {
 
 // Home.dp uses Math.round on each positive float product separately.
 static int dp(float units, float density) {
-    return (int)roundf(units * density);
+    return port_dp(units, density);
 }
 
 struct setting_tab setting_tab(bool home, int settings_y, int tools_y) {
     int sign = home ? -1 : 1;
     return (struct setting_tab){home ? settings_y : tools_y, sign, -sign};
+}
+
+void setting_guide(struct setting_guide_page *pages, bool is_home, int library, int search) {
+    for (int page = 0; page < SET_GUIDE_PAGES; ++page) {
+        bool last = page == SET_GUIDE_PAGES - 1;
+        struct setting_guide_page *p = &pages[page];
+        p->previous = port_welcome_has_previous(page) ? port_welcome_previous(page) : -1;
+        p->next = last ? -1 : port_welcome_next(page);
+        p->panel = port_welcome_second(page) ? library : port_welcome_third(page) ? search : 0;
+        p->flags = (port_welcome_last_page(page) ? SET_GUIDE_CONTROLS : 0) |
+                   (port_welcome_done(last, is_home) ? SET_GUIDE_HOME_NOTE : 0) |
+                   (port_welcome_primary_action(page, last, is_home) ? SET_GUIDE_ACTION : 0);
+        p->number = port_welcome_next(page);
+        for (int i = 0; i < SET_GUIDE_PAGES; ++i)
+            p->rail[i] = port_welcome_selected(i, page) ? -1 : 0x60ffffff;
+    }
 }
 
 struct setting_page_plan setting_page_plan(int page, float d, bool pinned,
@@ -44,6 +60,15 @@ struct setting_page_plan setting_page_plan(int page, float d, bool pinned,
     return p;
 }
 
+static struct setting_decoration decoration(bool hero, float d) {
+    // Round only after applying the corner fraction. TextView takes DIP
+    // directly, unlike the gap and GradientDrawable radius in pixels.
+    return (struct setting_decoration){
+        .gap = dp(port_settings_item_inset(hero), d), .title_dp = port_settings_item_size(hero),
+        .radius = dp(port_settings_image_radius(hero), d),
+    };
+}
+
 struct setting_menu setting_menu(bool themed, float d) {
     int hero = dp(56, d), icon = dp(34, d);
     return (struct setting_menu){
@@ -51,6 +76,9 @@ struct setting_menu setting_menu(bool themed, float d) {
         .hero_bitmap = gnu_min(hero, 128), .icon_bitmap = gnu_min(icon, 128),
         .hero_height = dp(80, d), .icon_height = dp(58, d), .text_height = dp(48, d),
         .hero_edge = hero, .icon_edge = icon,
+        .hero = decoration(true, d), .icon = decoration(false, d),
+        .icon_inset = dp(port_settings_divider(true), d), .text_inset = dp(port_settings_divider(false), d),
+        .app_pad = dp(14, d), .app_gap = dp(12, d), .app_height = dp(52, d),
     };
 }
 

@@ -198,7 +198,8 @@ final class Artwork {
     IconCache.Tiles recent;
     private Bitmap scratch;
     private Canvas stage;
-    private final int[] crop = new int[4];
+    private static native boolean iconCrop(Bitmap bitmap, float[] rects);
+    private final float[] crop = new float[8];
     private final Rect previous = new Rect(), from = new Rect();
     private final RectF target = new RectF();
     private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -248,9 +249,7 @@ final class Artwork {
         } finally {
             src.setBounds(previous);
         }
-        boolean fills = Home.iconCrop(scratch, crop);
-        from.set(crop[0], crop[1], crop[2], crop[3]);
-        if (from.isEmpty()) {
+        if (!iconCrop(scratch, crop)) {
             src.setBounds(0, 0, edge, edge);
             try {
                 src.draw(canvas);
@@ -259,9 +258,8 @@ final class Artwork {
             }
             return;
         }
-        float scale = (fills ? edge : .73f * edge) / Math.max(from.width(), from.height());
-        float l = (edge - scale * from.width()) * .5f, t = (edge - scale * from.height()) * .5f;
-        target.set(l, t, edge - l, edge - t);
+        from.set((int) crop[0], (int) crop[1], (int) crop[2], (int) crop[3]);
+        target.set(crop[4], crop[5], crop[6], crop[7]);
         canvas.drawBitmap(scratch, from, target, paint);
     }
     // The local pack keeps the original adaptive layers. Crop their safe area

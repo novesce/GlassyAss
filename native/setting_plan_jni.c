@@ -24,14 +24,30 @@ JNIEXPORT void JNICALL HUB(planPage)(JNIEnv *env, jclass, jintArray out, jint pa
     jint data[] = {p.root, p.back_to_animations, p.top, p.bottom, p.saved, p.nav_pad, p.nav_height,
         p.nav_stroke, p.title_inset, p.pin, p.preview_width, p.preview_height, p.preview_top,
         p.preview_bottom, m.change_icon, m.calculator_second, m.hero_bitmap, m.icon_bitmap, m.hero_height,
-        m.icon_height, m.text_height, m.hero_edge, m.icon_edge, SET_SIZE_MAX - SET_SIZE_MIN, SET_SIZE_MIN};
-    write_plan(env, out, data, gnu_countof(data));
+        m.icon_height, m.text_height, m.hero_edge, m.icon_edge, SET_SIZE_MAX - SET_SIZE_MIN, SET_SIZE_MIN,
+        m.hero.gap, m.hero.title_dp, m.hero.radius, m.icon.gap, m.icon.title_dp, m.icon.radius,
+        m.icon_inset, m.text_inset, m.app_pad, m.app_gap, m.app_height};
+    // Smaller callers still receive exactly the original 25-word plan.
+    if (!out) return;
+    jsize capacity = (*env)->GetArrayLength(env, out);
+    enum { BASE = 25, FULL = gnu_countof(data) };
+    if (capacity >= BASE) (*env)->SetIntArrayRegion(env, out, 0, capacity >= FULL ? FULL : BASE, data);
 }
 
 JNIEXPORT void JNICALL HUB(planTab)(JNIEnv *env, jclass, jintArray out, jboolean home,
         jint settings, jint tools) {
     struct setting_tab tab = setting_tab(home, settings, tools);
     jint data[] = {tab.scroll, tab.ltr, tab.rtl};
+    write_plan(env, out, data, gnu_countof(data));
+}
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Welcome_planGuide(JNIEnv *env, jclass,
+        jintArray out, jboolean is_home, jint library, jint search) {
+    struct setting_guide_page pages[SET_GUIDE_PAGES];
+    jint data[SET_GUIDE_PAGES * (5 + SET_GUIDE_PAGES)];
+    static_assert(sizeof pages == sizeof data);
+    setting_guide(pages, is_home, library, search);
+    __builtin_memcpy(data, pages, sizeof data);
     write_plan(env, out, data, gnu_countof(data));
 }
 

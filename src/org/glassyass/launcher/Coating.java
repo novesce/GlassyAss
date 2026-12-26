@@ -18,8 +18,11 @@ final class Coating {
     private static final int HIGHLIGHT=1, RAISED=2;
     private static final float[] CLAY_STOPS={0,.55f,1};
     private static final int WORDS=30, FLOATS=8, CHIP=WORDS+1;
+    // Only the live instance caches gradient endpoints and three inset rects.
+    private static final int X0=8, Y0=9, X1=10, Y1=11, BEVEL_WIDTH=12, INSETS=13, GEOMETRY=14;
     private final int[] plan=new int[WORDS];
-    private final float[] dim=new float[FLOATS];
+    private final float[] dim=new float[FLOATS+GEOMETRY];
+    private static native void layoutGradient(float[] dim,int mode,float w,float h,float x,float y,float step);
     private static native void compile(int[] v,int area,float density,int[] plan,float[] dim);
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private final RectF box = new RectF();
@@ -73,12 +76,8 @@ final class Coating {
         Shader.TileMode clamp=Shader.TileMode.CLAMP;
         if (count!=0) {
             int[] colors=java.util.Arrays.copyOfRange(plan,FILL,FILL+count);
-            if(mode==CLAY) fill=new LinearGradient(0,0,w*.25f,h,colors,CLAY_STOPS,clamp);
-            else {
-                float x=dim[X], y=dim[Y], span=(w*Math.abs(x)+h*Math.abs(y))*.5f;
-                float xx=w*.5f, yy=h*.5f;
-                fill=new LinearGradient(xx-x*span,yy-y*span,xx+x*span,yy+y*span,colors,null,clamp);
-            }
+            layoutGradient(dim,mode,w,h,dim[X],dim[Y],dim[STEP]);
+            fill=new LinearGradient(dim[X0],dim[Y0],dim[X1],dim[Y1],colors,mode==CLAY?CLAY_STOPS:null,clamp);
         }
         if ((plan[FLAGS]&RAISED)!=0)
             bevel=new LinearGradient(0,0,0,h,plan[BEVEL],0x83000000,clamp);
@@ -139,11 +138,10 @@ final class Coating {
             case BEVEL_LAYER:
                 paint.setShader(bevel);
                 paint.setStyle(Paint.Style.STROKE);
-                float step=Math.min(dim[STEP],Math.min(w,h)/12f);
-                paint.setStrokeWidth(step);
-                for (int i=0;i<3;i++) {
-                    float pad=(i+.5f)*step;
-                    box.set(pad,pad,w-pad,h-pad);
+                paint.setStrokeWidth(dim[BEVEL_WIDTH]);
+                for (int i=0, at=INSETS;i<3;i++,at+=3) {
+                    float pad=dim[at];
+                    box.set(pad,pad,dim[at+1],dim[at+2]);
                     paint.setAlpha(plan[BEVEL_ALPHA+i]);
                     float corner=Math.max(0,r-pad);
                     c.drawRoundRect(box,corner,corner,paint);

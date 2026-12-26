@@ -21,6 +21,15 @@ enum coating_op {
 typedef struct { int32_t color[MAT_COUNT]; float dim[MAT_FLOATS]; } Material;
 bool material_compile(const int32_t *restrict p,float density,Material *restrict plan);
 
+// Appended to a live gradient's dimensions on a size change. The corner
+// radius can animate independently, so it isn't part of the shader cache.
+enum {
+    MAT_X0, MAT_Y0, MAT_X1, MAT_Y1, MAT_BEVEL_WIDTH, MAT_INSETS,
+    MAT_GEOMETRY = MAT_INSETS + 3 * 3 // pad, right, bottom for each bevel
+};
+void material_geometry(float out[static MAT_GEOMETRY], int mode, float w, float h,
+                       float x, float y, float step);
+
 // One contiguous page of swatches. Gallery records only need the header,
 // All and Dock. Surface variants are derived from one complete draft.
 enum {

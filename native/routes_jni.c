@@ -9,24 +9,6 @@
 #define FIND(f) Java_org_glassyass_launcher_HomeSearch_##f
 #define ZOOM(f) Java_org_glassyass_launcher_LaunchZoom_##f
 
-// Reuse panels_jni.c's direct-buffer validation and live workspace lookup.
-// This is a C call, with no VM callback or second gesture state.
-JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *, jclass, jobject, jlong, jint, jint, jint,
-                                        jboolean, jfloat, jfloat, jlong, jboolean);
-
-JNIEXPORT jint JNICALL HOST(routeStep)(JNIEnv *env, jclass cls, jobject buffer, jlong ptr,
-        jint event, jint slop, jint target, jfloat x, jfloat y, jlong ms, jboolean reduced,
-        jboolean editing, jint up, jint down) {
-    if (event == PANEL_MOVE) target = route_shortcuts(editing, up, down);
-    int action = HOST(panelStep)(env, cls, buffer, ptr, event, slop, target, false, x, y, ms, reduced);
-    if (action == PANEL_DRAW || action == PANEL_CAPTURE || action == PANEL_SETTLE) {
-        // The first nine floats are the public PanelHost frame.
-        const jfloat *frame = (*env)->GetDirectBufferAddress(env, buffer);
-        action |= route_frame(frame[1]);
-    }
-    return action;
-}
-
 JNIEXPORT jint JNICALL HOST(bottomInset)(JNIEnv *, jclass, jint kind, jint nav, jint ime) {
     return route_padding(kind, nav, ime);
 }

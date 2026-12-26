@@ -60,3 +60,19 @@ for suite in setting_plan weather_plan look custom feed gallery library mini_his
     "$cc" "${flags[@]}" "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
     "build/test-$suite"
 done
+
+# Batched UI plans, checked against the Android calculations they replaced.
+check_plan() {
+    local name=$1
+    shift
+    "$cc" "${flags[@]}" "$@" "tests/$name.c" -lm -o "build/test-$name"
+    "build/test-$name"
+}
+check_plan surface_plan native/{surface_plan,dialplan,widgets}.c
+check_plan control_presentation native/control_{layout,edit}.c
+check_plan library_layout native/library.c
+check_plan widget_plan native/widgets.c
+check_plan folder_plan native/folder.c
+check_plan lock_plan native/{lock_plan,indicator,toggle}.c
+check_plan catalog_sections native/{catalog,sections}.c
+check_plan launch_shell native/{launch_shell,routes,widgets,find,launch,panels}.c

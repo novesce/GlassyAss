@@ -45,10 +45,10 @@ static bool legacy_geometry(jint *v) {
         if (columns < 2) columns = 2;
     }
     int side = (int)legacy_div(icon * scale, 100);
-    if (requested || scale != 100) {
-        int max = width > d16 ? (int)legacy_div(width - d16, columns < 4 ? 4 : columns) - d6 : 0;
+    if (port_legacy_custom_size(requested, scale)) {
+        int max = width > d16 ? (int)legacy_div(width - d16, port_legacy_min_columns(columns)) - d6 : 0;
         if (max < d24) max = d24;
-        if (side > max) side = max;
+        side = port_legacy_limit_side(side, max);
     }
     int rows = (int)legacy_div(height, side + d36);
     if (rows < 1) rows = 1;
@@ -73,11 +73,13 @@ static bool legacy_geometry(jint *v) {
 // budget. Keep the two decisions separate, including at fractional density.
 enum {
     LEGACY_SURFACE_WORDS = 23, LEGACY_SURFACE_OUTPUTS = 11,
+    // Attach consumes these before the next grid measurement reuses m[12].
+    LEGACY_CACHE_LIMIT = 12, LEGACY_BITMAP_EDGE = 22,
     LEGACY_KEYS = 1, LEGACY_MOTION = 2, LEGACY_VIEWPORT = 4
 };
 static bool legacy_surface(jint *v) {
     const int screen_height = v[17], narrow = v[18], short_screen = v[19];
-    const int sdk = v[20], animate = v[21], edge = v[22];
+    const int sdk = v[20], animate = v[21], edge = v[LEGACY_BITMAP_EDGE];
     const int icon = screen_height < short_screen || v[4] < narrow ? v[15] : v[6];
     const int names = v[7], inset = v[8], label = v[11];
     if (edge < 0 || edge > 80) return false;
@@ -98,7 +100,7 @@ static bool legacy_surface(jint *v) {
 // Display lifetime plan. Words 8..16 are also legacy_geometry's dp inputs.
 // The remaining pixels are shared by attach, glass, style and recycled cells.
 enum {
-    PX_FIRST = 8, PX_NARROW = 28, PX_SHORT, PX_RADIUS, PX_END, PX_WORDS
+    PX_FIRST = 8, PX_CELL_INSET = 18, PX_STEP_WIDTH = 26, PX_NARROW = 28, PX_SHORT, PX_RADIUS, PX_END, PX_WORDS
 };
 
 // Multiply a positive normal binary32 by a small integer, rounding the

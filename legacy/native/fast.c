@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <jni.h>
+#include <stdint.h>
+#include "legacy_kernels.h"
 
 #if !defined(__GNUC__) || defined(__clang__) || defined(__STRICT_ANSI__) || \
     !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
@@ -11,16 +13,11 @@
 // power-of-two byte cost so even ARMv5 needs no runtime division.
 [[gnu::const]]
 static jint layout(jint width, jint height, jint density, jint heap) {
-    unsigned columns = width < 288 ? 3 : width < 460 ? 4 : width < 540 ? 5 :
-                       width < 640 ? 6 : width < 720 ? 7 : 8;
-    unsigned dp = height < 360 || width < 288 ? 36 : 52;
-    unsigned scale = ({ auto _d = density; _d < 64 ? 64u : _d > 2048 ? 2048u : (unsigned)_d; });
-    unsigned max_px = heap < 24 ? 48 : 80;
-    unsigned px = ({ auto _p = (scale * dp + 128) >> 8; _p < 20 ? 20u : _p > max_px ? max_px : _p; });
-    unsigned kb = heap < 16 ? 128 : heap < 32 ? 256 : heap < 64 ? 512 : 1024;
-    unsigned count = kb >> (px <= 32 ? 2 : px <= 45 ? 3 : px <= 64 ? 4 : 5);
-    if (count > 96) count = 96;
-    return (jint)(columns | (px << 8) | (count << 16));
+    const int columns = port_legacy_columns(width);
+    const int dp = port_legacy_icon_dp(height, width);
+    const int px = port_legacy_icon_px(heap, port_legacy_scale(density, dp));
+    const int count = port_legacy_capacity(port_legacy_cache_kb(heap), px);
+    return port_legacy_layout(columns, px, count);
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_plan(
@@ -28,7 +25,6 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_plan(
     return layout(width, height, density, heap);
 }
 
-#include <stdint.h>
 #include <stddef.h>
 #include "catalog.h"
 #include "geometry.h"
@@ -165,17 +161,14 @@ static unsigned float_bits(jfloat f) {
 // One call on attach. Keep the platform's rounded display division and
 // compute the bitmap tier separately from the full-precision UI dimensions.
 // Leave unusual densities (including old VMs' sub-half rounding) to Java.
-JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPixels(
-        JNIEnv *env, jclass, jint w, jint h, jfloat density, jint heap, jintArray metrics) {
+static jint display_pixels(jint w, jint h, jfloat density, jint heap, jint *px) {
     unsigned bits = float_bits(density);
-    if (bits < float_bits(.5f) || bits > float_bits(16.f) ||
-            !metrics || (*env)->GetArrayLength(env, metrics) < PX_WORDS) return 0;
+    if (bits < float_bits(.5f) || bits > float_bits(16.f)) return 0;
     static constexpr unsigned char units[] = {
         4, 6, 16, 20, 24, 28, 32, 36, 50, // geometry
         1, 2, 8, 14, 15, 18, 23, 40, 46, 52, 54
     };
     static_assert(sizeof units == PX_NARROW - PX_FIRST);
-    jint px[PX_WORDS];
     for (unsigned i = 0; i < sizeof units; ++i)
         px[PX_FIRST + i] = legacy_pixels(bits, units[i]);
     // Scaling the exponent by powers of two is exact.
@@ -183,10 +176,19 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPixels
     px[PX_NARROW] = legacy_pixels(eight, 36);
     px[PX_SHORT] = legacy_pixels(eight, 45);
     jint sizes = layout(w, h, legacy_pixels(bits + (8u << 23), 1), heap);
-    int edge = (sizes >> 8) & 255;
+    int edge = port_legacy_icon_size(sizes);
     px[PX_RADIUS] = (jint)legacy_product(float_bits(.23f), edge);
-    px[PX_END] = edge - edge / 10;
-    (*env)->SetIntArrayRegion(env, metrics, PX_FIRST, PX_WORDS - PX_FIRST, px + PX_FIRST);
+    px[PX_END] = port_legacy_icon_end(edge);
+    return sizes;
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPixels(
+        JNIEnv *env, jclass, jint w, jint h, jfloat density, jint heap, jintArray metrics) {
+    if (!metrics || (*env)->GetArrayLength(env, metrics) < PX_WORDS) return 0;
+    jint px[PX_WORDS];
+    jint sizes = display_pixels(w, h, density, heap, px);
+    if (sizes)
+        (*env)->SetIntArrayRegion(env, metrics, PX_FIRST, PX_WORDS - PX_FIRST, px + PX_FIRST);
     return sizes;
 }
 
@@ -247,7 +249,7 @@ enum {
     F_SHADE, F_BACKGROUND, F_ACCENT, F_HINT, F_GLASS_TOP,
     F_GLASS_BOTTOM, F_BAKED, F_SCROLL, FRAME_WORDS,
     FRAME_INPUTS = 11,
-    WAS_LIBRARY = 2, HAS_APPS = 4, LABELS = 8, STAGE = 16,
+    STAGE = 16,
     VISIBLE = 0, INVISIBLE = 4, GONE = 8
 };
 static bool legacy_frame_valid(const jint *v) {
@@ -259,24 +261,23 @@ static bool page(jint *v) {
     const int shadow = v[6], height = v[7], top = v[8];
     const int libraryHeight = v[9], libraryTop = v[10];
     if (!legacy_frame_valid(v)) return false;
-    const bool library = state & LIBRARY, changed = library != !!(state & WAS_LIBRARY);
-    const bool labels = library || (state & LABELS);
+    const bool library = state & LIBRARY, changed = port_legacy_view_changed(library, state);
+    const bool labels = port_legacy_labels(library, state);
     const int total = count ? 1 + (int)legacy_div(count - 1, size) : 1;
     int current = library || offset <= 0 ? 0 : (int)legacy_div(offset, size);
     if (current >= total) current = total - 1;
-    const int first = state & STAGE ? old : current * size;
-    const int remaining = first < count ? count - first : 0;
+    const int first = port_legacy_first(state, old, current, size);
     v[F_FIRST] = first;
     v[F_NUMBER] = current + 1;
     v[F_TOTAL] = total;
-    v[F_COUNT] = library ? count : remaining < size ? remaining : size;
+    v[F_COUNT] = port_legacy_visible(library, count, size, first);
     v[F_PREVIOUS] = current ? VISIBLE : INVISIBLE;
-    v[F_FOLLOWING] = !library && current + 1 < total ? VISIBLE : INVISIBLE;
+    v[F_FOLLOWING] = port_legacy_has_next(library, current, total) ? VISIBLE : INVISIBLE;
     v[F_HEADER] = changed ? (library ? VISIBLE : GONE) : -1;
     v[F_TRAY] = library ? GONE : VISIBLE;
-    v[F_TITLE] = library ? 2 : total == 1 ? 0 : 1;
-    v[F_EMPTY] = !(state & HAS_APPS) ? 0 : library ? 1 : 2;
-    v[F_REVEAL] = changed || old != first ? (count ? 1 : 2) : 0;
+    v[F_TITLE] = port_legacy_nav(library, total);
+    v[F_EMPTY] = port_legacy_app_mode(state, library);
+    v[F_REVEAL] = port_legacy_redraw(changed, old, first, count);
     v[F_HEIGHT] = library ? libraryHeight : height;
     v[F_TOP] = library ? libraryTop : top;
     v[F_INK] = labels ? -1 : 0;
@@ -327,6 +328,14 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_frame(
     return JNI_TRUE;
 }
 
+static bool stage_layout(jint *m, bool initial, jint *v, int first, int count,
+        int state, int shadow) {
+    if (initial ? !legacy_surface(m) : !legacy_geometry(m)) return false;
+    m[11] += m[2]; // Rounded 20dp label space plus the scaled icon.
+    frame_inputs(v, m, first, first, count, state | STAGE, shadow);
+    return frame(v);
+}
+
 // On attach, style changes and GridView remeasurement, stage cell bounds,
 // tray height and the matching adapter frame together. Keep the old anchor
 // until the posted page change. The first surface has a distinct top inset.
@@ -340,14 +349,48 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyLa
     jint m[LEGACY_SURFACE_WORDS];
     (*env)->GetIntArrayRegion(env, measured, 0, inputs, m);
     if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
-    if (initial ? !legacy_surface(m) : !legacy_geometry(m)) return JNI_FALSE;
-    m[11] += m[2]; // Rounded 20dp label space plus the scaled icon.
     jint v[FRAME_WORDS];
-    frame_inputs(v, m, first, first, count, state | STAGE, shadow);
-    if (!frame(v)) return JNI_FALSE;
+    if (!stage_layout(m, initial, v, first, count, state, shadow)) return JNI_FALSE;
     (*env)->SetIntArrayRegion(env, measured, 0, 12, m);
     (*env)->SetIntArrayRegion(env, plan, 0, FRAME_WORDS, v);
     return JNI_TRUE;
+}
+
+// Build the display-lifetime pixels, initial geometry and first frame
+// together. Only publish a complete plan. A rejected style (-1) still
+// permits native catalog/search on a supported density.
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyAttach(
+        JNIEnv *env, jclass, jintArray metrics, jintArray measured, jintArray plan,
+        jint w, jint h, jfloat density, jint heap, jint screen_height, jint sdk,
+        jboolean animate, jint first, jint count, jint state) {
+    if (!metrics || !measured || !plan ||
+            (*env)->GetArrayLength(env, metrics) < PX_WORDS ||
+            (*env)->GetArrayLength(env, measured) < LEGACY_SURFACE_WORDS ||
+            (*env)->GetArrayLength(env, plan) < FRAME_WORDS ||
+            (*env)->IsSameObject(env, metrics, measured) ||
+            (*env)->IsSameObject(env, metrics, plan) ||
+            (*env)->IsSameObject(env, measured, plan)) return 0;
+    jint px[PX_WORDS], m[LEGACY_SURFACE_WORDS], v[FRAME_WORDS];
+    jint sizes = display_pixels(w, h, density, heap, px);
+    if (!sizes) return 0;
+    (*env)->GetIntArrayRegion(env, metrics, 0, PX_FIRST, px);
+    if ((*env)->ExceptionCheck(env)) return 0;
+    px[3] = port_legacy_unpack_columns(sizes); // Automatic columns before user overrides.
+    px[6] = px[PX_STEP_WIDTH];
+    for (int i = 0; i < LEGACY_METRICS; ++i) m[i] = px[i];
+    m[17] = screen_height;
+    m[18] = px[PX_NARROW];
+    m[19] = px[PX_SHORT];
+    m[20] = legacy_platform(sdk);
+    m[21] = animate;
+    m[LEGACY_BITMAP_EDGE] = port_legacy_icon_size(sizes);
+    if (!stage_layout(m, true, v, first, count, state, px[PX_CELL_INSET])) return -1;
+    px[6] = m[8]; // Keep the unscaled icon for later style changes.
+    m[LEGACY_CACHE_LIMIT] = port_legacy_cache_limit(sizes);
+    (*env)->SetIntArrayRegion(env, metrics, 0, PX_WORDS, px);
+    (*env)->SetIntArrayRegion(env, measured, 0, LEGACY_SURFACE_WORDS, m);
+    (*env)->SetIntArrayRegion(env, plan, 0, FRAME_WORDS, v);
+    return 1;
 }
 
 // A changed query produces the projection and the exact corresponding
@@ -419,7 +462,6 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPage(
 // and compute the exact ActivityOptions pivot in the same call.
 enum {
     DEVICE = 0, MEMORY = 1, REVEAL = 2, OPEN = 3,
-    LOW_RAM = 1, LOW_MEMORY = 2, POWER_SERVICE = 4,
     ACCELERATED = 8, SHOWN = 16, SAVING = 32
 };
 
@@ -433,9 +475,9 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_effect(
         jfloat animator, jfloat transition, jint padding, jint edge, jintArray pivot) {
     switch (stage) {
     case DEVICE:
-        return !(flags & LOW_RAM) && a >= 96 && b >= 2;
+        return port_legacy_motion(flags, a, b);
     case MEMORY:
-        return (flags & (POWER_SERVICE | LOW_MEMORY)) == POWER_SERVICE && ram > (1LL << 30);
+        return port_legacy_power(flags) && ram > (1LL << 30);
     case REVEAL:
     case OPEN:
         if ((flags & (ACCELERATED | SHOWN | SAVING)) != (ACCELERATED | SHOWN)
@@ -445,8 +487,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_effect(
                 !pivot || (*env)->GetArrayLength(env, pivot) < 2) return 0;
         // Java subtraction wraps if a corrupt icon preference gives a
         // negative edge. The normal case is a centered, top-padded tile.
-        jint width = (jint)((unsigned)a - edge), height = (jint)((unsigned)b - edge);
-        jint xy[] = {width / 2, padding < height ? padding : height};
+        jint xy[] = {port_legacy_center(a, edge), port_legacy_inset(padding, b, edge)};
         (*env)->SetIntArrayRegion(env, pivot, 0, 2, xy);
         return 1;
     default:

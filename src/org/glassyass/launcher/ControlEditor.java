@@ -19,13 +19,15 @@ final class ControlEditor {
         "appearance", "battery", "voice", "settings"};
     private static final String[] LABELS = {"Flash", "Alarm", "Calculator", "Camera", "Screen Record",
         "Appearance", "Battery", "Voice Memo", "Settings"};
-    private static final int LIMIT = 12, SET = 0, REMOVE = 1, SWAP = 2;
+    private static final int LIMIT = 12, INITIAL = -1, SET = 0, REMOVE = 1, SWAP = 2;
     private static native void geometry(int[] out, int width, int height, int side, boolean tablet,
         int header, int footer, int margin);
     private static native int change(int[] order, int count, int action, int index, int value);
 
     private static native int editStep(int[] order, int count, int action, int index, int value,
         int[] original);
+    private static native boolean bindEdit(int[] order, int count, int action, int index, int value,
+        int[] original, int[] bindings);
     private static final int PROBE=-2, RELEASE=-1, BACK=4, FORWARD=8, CAPTURE=16,
         SCROLL_UP=32, SCROLL_DOWN=64;
     private static native int swipePage(int page, float down, float up, int threshold);
@@ -86,6 +88,9 @@ final class ControlEditor {
     final int[] order = new int[LIMIT];
     int count;
     private final int[] original;
+    // control_bindings contains count, dirty, update count, move targets and (slot, kind) pairs.
+    private static final int EARLIER=3, LATER=EARLIER+LIMIT, UPDATES=LATER+LIMIT, ADD=1, TILE=2;
+    private final int[] bindings = new int[UPDATES + 2*LIMIT];
     private boolean dirty;
     private final Dialog window;
     private Dialog child;
@@ -174,7 +179,7 @@ final class ControlEditor {
         if (Build.VERSION.SDK_INT >= 33)
             window.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::leave);
-        refresh((1 << LIMIT) - 1);
+        edit(INITIAL, 0, 0);
     }
     private TextView text(String value, int size) {
         TextView v = h.title(value, size);
@@ -248,26 +253,26 @@ final class ControlEditor {
     }
     void edit(int action, int index, int value) {
         if (action == SET && value >= catalog.size()) return;
-        int result = editStep(order, count, action, index, value, original);
-        if (result < 0) return;
-        count = result & 15;
-        dirty = (result & (1 << 16)) != 0;
-        refresh((result >>> 4) & 0xfff);
+        if (!bindEdit(order, count, action, index, value, original, bindings)) return;
+        count = bindings[0];
+        dirty = bindings[1] != 0;
+        refresh();
     }
     void select(int index, int value) { edit(SET, index, value); }
-    private void refresh(int mask) {
-        for (int i = 0; i < LIMIT; i++) {
-            if ((mask & (1 << i)) == 0) continue;
+    private void refresh() {
+        for (int j = 0, at = UPDATES; j < bindings[2]; j++, at += 2) {
+            int i = bindings[at], kind = bindings[at+1];
             FrameLayout slot = slots[i];
             slot.removeAllViews();
             slot.setOnClickListener(null);
             slot.setClickable(false);
-            if (i < count) {
+            if (kind == TILE) {
                 bind(slot, i);
+                board.sizeTile(slot);
                 continue;
             }
             slot.setBackground(h.rounded(0x33efefef, 100));
-            if (i == count) {
+            if (kind == ADD) {
                 slot.setContentDescription("Add Control");
                 slot.setOnClickListener(v -> pick(count));
             } else slot.setContentDescription(null);
@@ -289,19 +294,17 @@ final class ControlEditor {
         tile.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
-                if (index > 0) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                if (bindings[EARLIER + index] >= 0) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
                     AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, "Move earlier"));
-                if (index + 1 < count) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                if (bindings[LATER + index] >= 0) info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
                     AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, "Move later"));
             }
             @Override public boolean performAccessibilityAction(View host, int action, android.os.Bundle args) {
-                if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD && index > 0)
-                    edit(SWAP, index, index - 1);
-                else if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD && index + 1 < count)
-                    edit(SWAP, index, index + 1);
-                else return super.performAccessibilityAction(host, action, args);
-                slots[action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? index + 1 : index - 1]
-                    .announceForAccessibility(name + " moved");
+                int target = action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD ? bindings[EARLIER + index]
+                    : action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? bindings[LATER + index] : -1;
+                if (target < 0) return super.performAccessibilityAction(host, action, args);
+                edit(SWAP, index, target);
+                slots[target].announceForAccessibility(name + " moved");
                 return true;
             }
         });
@@ -355,6 +358,13 @@ final class ControlEditor {
             add.setOnClickListener(v -> pick(count));
             addView(add, -1, h.dp(44));
         }
+        // Slot dimensions change only on resize or when a new tile is bound.
+        void sizeTile(FrameLayout slot) {
+            int pad = grid[PAD];
+            slot.getChildAt(0).setPadding(pad, pad, pad, pad);
+            LayoutParams minus = (LayoutParams)slot.getChildAt(1).getLayoutParams();
+            minus.width = minus.height = grid[REMOVE_SIZE];
+        }
         @Override protected void onMeasure(int w, int height) {
             int width = MeasureSpec.getSize(w), available = pages.getHeight();
             if (available <= 0) available = Math.max(h.surface.getHeight(), MeasureSpec.getSize(height));
@@ -370,21 +380,16 @@ final class ControlEditor {
                 lastHeader = header;
                 lastFooter = footer;
                 lastMargin = margin;
+                for (int i = 0; i < LIMIT; i++) {
+                    FrameLayout slot = slots[i];
+                    LayoutParams lp = (LayoutParams)slot.getLayoutParams();
+                    lp.width = lp.height = grid[2];
+                    lp.leftMargin = grid[POSITIONS + 2*i];
+                    lp.topMargin = grid[POSITIONS + 2*i + 1];
+                    if (slot.getChildCount() != 0) sizeTile(slot);
+                }
+                ((LayoutParams)add.getLayoutParams()).topMargin = grid[6];
             }
-            int s = grid[2], pad = grid[PAD];
-            for (int i = 0; i < LIMIT; i++) {
-                FrameLayout slot = slots[i];
-                LayoutParams lp = (LayoutParams) slot.getLayoutParams();
-                lp.width = lp.height = s;
-                lp.leftMargin = grid[POSITIONS + 2*i];
-                lp.topMargin = grid[POSITIONS + 2*i + 1];
-                if (i >= count) continue;
-                View tile = slot.getChildAt(0);
-                tile.setPadding(pad, pad, pad, pad);
-                LayoutParams minus = (LayoutParams) slot.getChildAt(1).getLayoutParams();
-                minus.width = minus.height = grid[REMOVE_SIZE];
-            }
-            ((LayoutParams)add.getLayoutParams()).topMargin = grid[6];
             super.onMeasure(w, MeasureSpec.makeMeasureSpec(grid[HEIGHT], MeasureSpec.EXACTLY));
         }
     }
@@ -407,13 +412,7 @@ final class ControlEditor {
             }
             pages.setDisplayedChild(index);
         }
-        for (int i = 0; i < 3; i++) {
-            View v = indicators.getChildAt(i);
-            v.setSelected(i == index);
-            v.setAlpha(i == index ? 1 : .5f);
-            v.setScaleX(i == index ? 1.5f : 1);
-            v.setScaleY(v.getScaleX());
-        }
+        ControlPanel.selectPage(indicators, null, index);
     }
     private final class Pages extends ViewFlipper {
         float y;

@@ -5,6 +5,12 @@
 enum pane_flags {
     PANE_CELL = 1, PANE_FOLDER = 2, PANE_SOURCE = 4, PANE_NAV = 8, PANE_RIM = 16
 };
+// Coordinates in the source view. Wallpaper pixel dimensions are unused
+// for live captures, which draw the view directly at the sample scale.
+struct pane_view {
+    int x, y, full_width, full_height, image_width, image_height;
+    float radius;
+};
 // Immutable from submission until the result is posted. Keep the original
 // optical settings as a prefix so the worker consumes the same packet.
 struct pane_sample {
@@ -13,8 +19,16 @@ struct pane_sample {
     float scale, density, backing;
     int post_blur, alpha;
     uint32_t tint;
+    int bitmap_width, bitmap_height, capture_fill;
+    float tx, ty, sx, sy, lens_radius, output_x, output_y;
 };
-enum { PANE_WORDS = 28 };
+enum { PANE_WORDS = 38 };
 static_assert(sizeof(struct pane_sample) == PANE_WORDS * sizeof(int32_t));
 bool pane_prepare(struct pane_sample *p, int width, int height, float density,
-                  unsigned flags, uint32_t fill, int minimum);
+                  unsigned flags, uint32_t fill, int minimum, struct pane_view view);
+
+struct rim_sample {
+    int columns, rows;
+    float radius, density;
+};
+struct rim_sample pane_rim(int w, int h, float radius, float density, bool moving);

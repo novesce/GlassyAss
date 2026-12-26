@@ -17,12 +17,33 @@ JNIEXPORT void JNICALL SHELF(metrics)(JNIEnv *env, jclass, jintArray out, jfloat
     (*env)->SetIntArrayRegion(env, out, 0, count < LIB_METRICS ? count : LIB_METRICS, plan);
 }
 
-JNIEXPORT void JNICALL SHELF(groupPlan)(JNIEnv *env, jclass, jintArray groups, jint columns) {
-    int count = (*env)->GetArrayLength(env, groups) / LIB_GROUP_WORDS;
+JNIEXPORT jint JNICALL SHELF(groupPlan)(JNIEnv *env, jclass, jintArray groups, jint columns) {
+    int length = (*env)->GetArrayLength(env, groups);
+    if (length % LIB_GROUP_WORDS) return -1;
+    if (!length) return 0;
     jint *data = (*env)->GetPrimitiveArrayCritical(env, groups, nullptr);
-    if (!data) return;
-    library_groups(data, count, columns);
+    if (!data) return -1;
+    int words = library_groups(data, length / LIB_GROUP_WORDS, columns);
     (*env)->ReleasePrimitiveArrayCritical(env, groups, data, 0);
+    return words;
+}
+
+JNIEXPORT jint JNICALL SHELF(railLabels)(JNIEnv *env, jclass, jfloatArray labels,
+        jint pitch, jint ascent, jint gutter) {
+    int count = (*env)->GetArrayLength(env, labels) - LIB_BASELINES;
+    if (count < 0) return 0;
+    jfloat *data = (*env)->GetPrimitiveArrayCritical(env, labels, nullptr);
+    if (!data) return 0;
+    int width = library_rail(data, count, pitch, ascent, gutter);
+    (*env)->ReleasePrimitiveArrayCritical(env, labels, data, 0);
+    return width;
+}
+
+JNIEXPORT void JNICALL SHELF(clearGlyph)(JNIEnv *env, jclass, jfloatArray out,
+        jint width, jint height, jint size, jint inset, jboolean rtl) {
+    jfloat glyph[LIB_CLEAR_WORDS];
+    library_clear(glyph, width, height, size, inset, rtl);
+    (*env)->SetFloatArrayRegion(env, out, 0, LIB_CLEAR_WORDS, glyph);
 }
 
 JNIEXPORT void JNICALL SHELF(iconPlan)(JNIEnv *env, jclass, jintArray plan, jint first) {
@@ -33,12 +54,18 @@ JNIEXPORT void JNICALL SHELF(iconPlan)(JNIEnv *env, jclass, jintArray plan, jint
     (*env)->ReleasePrimitiveArrayCritical(env, plan, data, 0);
 }
 
-JNIEXPORT void JNICALL SHELF(categoryLayout)(JNIEnv *env, jclass, jintArray out, jfloat density,
+JNIEXPORT jintArray JNICALL SHELF(categoryLayout)(JNIEnv *env, jclass, jfloat density,
         jint columns, jint root, jint cell_width, jint cell_height, jint icon, jint count) {
+    if (count < 0 || count > INT32_MAX - LIB_CATEGORY_HEADER - 1) return nullptr;
     struct library_category c = library_category(density, columns, root, cell_width,
                                                   cell_height, icon, count);
-    jint plan[] = {c.columns, c.width, c.height, c.edge, c.y, c.rows};
-    (*env)->SetIntArrayRegion(env, out, 0, 6, plan);
+    jintArray out = (*env)->NewIntArray(env, LIB_CATEGORY_HEADER + c.rows);
+    if (!out) return nullptr;
+    jint *plan = (*env)->GetPrimitiveArrayCritical(env, out, nullptr);
+    if (!plan) return nullptr;
+    library_category_plan(plan, c, count);
+    (*env)->ReleasePrimitiveArrayCritical(env, out, plan, 0);
+    return out;
 }
 
 JNIEXPORT void JNICALL SHELF(captionInsets)(JNIEnv *env, jclass, jfloatArray row,
@@ -76,7 +103,7 @@ JNIEXPORT void JNICALL GLASS(columns)(JNIEnv *env, jclass, jobject buffer,
 }
 
 JNIEXPORT jint JNICALL GLASS(layoutBatch)(JNIEnv *env, jclass, jobject buffer,
-        jobject positions, jint side, jint height, jobject mesh, jint capacity) {
+        jobject positions, jint side, jint height, jobject mesh, jint capacity, jboolean legacy) {
     struct library_viewport *v = viewport(env, buffer);
     if (!v || !positions || !mesh ||
         (*env)->GetDirectBufferCapacity(env, mesh) != sizeof(struct card_mesh)) return 0;
@@ -85,11 +112,9 @@ JNIEXPORT jint JNICALL GLASS(layoutBatch)(JNIEnv *env, jclass, jobject buffer,
     const int32_t *p = (*env)->GetDirectBufferAddress(env, positions);
     struct card_mesh *m = (*env)->GetDirectBufferAddress(env, mesh);
     if (!p || !m) return 0;
-    int count = (words - 2) / 2;
-    library_columns(v, p, count, side);
-    int needed = library_capacity(p, count, side, height);
+    int needed = library_storage(v, p, (words - 2) / 2, side, height, legacy, capacity);
     // The dirty-prefix optimization in cards_visible belongs to the old arrays.
-    if (needed > capacity) m->valid = 0;
+    if (needed) m->valid = 0;
     return needed;
 }
 

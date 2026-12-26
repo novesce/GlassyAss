@@ -25,6 +25,20 @@ struct folder_layout {
     int label_inset, label_top, dot_side, panel_radius;
 };
 struct folder_layout folder_layout(int count, struct folder_screen s);
+// Immutable FolderPages layout. The swipe bounds and label shadow
+// radius/offset are raw float bits in the otherwise integer plan.
+enum {
+    FL_COLUMNS, FL_ROWS, FL_SIZE, FL_PAGES, FL_WIDTH, FL_HEIGHT, FL_DOTS,
+    FL_PAD, FL_PITCH, FL_PANEL_BOTTOM, FL_WIDTHS, FL_HEIGHTS = FL_WIDTHS + 4,
+    FL_LABEL_INSET = FL_HEIGHTS + 4, FL_LABEL_TOP, FL_DOT_SIDE, FL_PANEL_RADIUS,
+    FL_PANEL_COLOR, FL_LABEL_SHADOW, FL_DOT_COLOR, FL_STRIP_WIDTH, FL_INITIAL,
+    FL_GAP_WORDS, FL_POSE_WORDS, FL_SWIPE_LEFT, FL_SWIPE_RIGHT, FL_TITLE_X,
+    FL_TITLE_Y, FL_PANEL_STROKE, FL_PANEL_TOP, FL_EXIT_HEIGHT, FL_SHADOW_RADIUS,
+    FL_SHADOW_DY, FL_TITLE_BLUR, FL_TITLE_DY, FL_FOOTER_HEIGHT, FL_FOOTER_MARGIN,
+    FL_WORDS
+};
+void folder_open_plan(const struct folder_layout *layout, float density, bool dark,
+                      int initial, int32_t out[FL_WORDS]);
 int folder_first_dot(const struct folder_grid *grid, int page);
 int folder_icon_side(const struct folder_grid *grid, int icon, int gutter, int label);
 
@@ -38,12 +52,13 @@ struct folder_view {
 };
 struct folder_view folder_view(const struct folder_grid *grid, int pixel);
 // Stable pixel interval, dot changes and (on a page change only) a bounded
-// strip edit. Each insertion is {child index, first rank, member limit}.
+// strip edit. Each insertion is {child index, first rank, member limit, populated}.
 enum {
     FP_LOW, FP_HIGH, FP_PAGE, FP_FIRST, FP_LIMIT, FP_DOT_START, FP_SELECTED,
     FP_CLEAR, FP_LIGHT, FP_REBUILD, FP_DOT_WORDS,
-    FP_FRONT = FP_DOT_WORDS, FP_BACK, FP_LEFT, FP_RIGHT, FP_SIDE, FP_INSERT,
-    FP_STRIDE = 3, FP_WORDS = FP_INSERT + 3 * FP_STRIDE
+    FP_FRONT = FP_DOT_WORDS, FP_BACK, FP_LEFT, FP_RIGHT, FP_SIDE,
+    FP_CHILD, FP_PIXEL, FP_NUMBER, FP_RANK, FP_INSERT,
+    FP_STRIDE = 4, FP_WORDS = FP_INSERT + 3 * FP_STRIDE
 };
 int folder_pages(const struct folder_grid *g, int pixel, int previous, int dot_start,
                  int selected, int members, int icon, float density, int32_t out[FP_WORDS]);
@@ -111,12 +126,23 @@ int folder_badge_alpha(int64_t elapsed);
 
 // The panel and miniature tiles share a single expanded transform. A
 // transition can start at the collapsed pose or keep interrupted properties.
-// Keep the original transforms binding's 41-float prefix intact.
+// Panel and tile transforms occupy the first 41 floats.
 enum { FA_PANEL, FA_RADIUS = FA_PANEL + 4, FA_TILE,
        FA_TRANSFORMS = FA_TILE + FOLDER_MINIS * 4,
        FA_ALPHA = FA_TRANSFORMS, FA_DELAY, FA_DURATION, FA_POP_START, FA_POP_STEP,
        FA_POP_DURATION, FA_EXPANDED, FA_WORDS = FA_EXPANDED + 4 };
 void folder_motion(const struct folder_animation *animation, bool open, float out[FA_WORDS]);
+
+// Only Home miniatures need all six measured coordinates. The remaining
+// cells can only fade, so the input tail contains just their widths.
+enum {
+    FA_CELLS = 16, FA_WIDTHS = 6 * FOLDER_MINIS,
+    FA_MEASUREMENTS = FA_WIDTHS + FA_CELLS - FOLDER_MINIS,
+    FA_PANEL_TARGET = FA_WORDS, FA_COMMANDS, FA_STEP = 3,
+    FA_CAPACITY = FA_COMMANDS + FA_CELLS * FA_STEP, FA_FADE = -1
+};
+int folder_motion_plan(struct folder_panel panel, const int32_t *measurements, int count,
+                       bool open, float out[FA_CAPACITY]);
 
 enum folder_event { FOLDER_START, FOLDER_MOVE, FOLDER_EXIT, FOLDER_ALARM, FOLDER_DROP, FOLDER_END };
 enum folder_action {

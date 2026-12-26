@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "catalog.h"
+#include "sections.h"
 #include <jni.h>
 #include <stdlib.h>
 
@@ -87,22 +88,23 @@ JNIEXPORT jboolean JNICALL API(identify)(JNIEnv *env, jclass, jintArray rows, jo
     bool ok = collect(env, columns, length, &strings);
     if (ok && words) {
         jint *data = (*env)->GetIntArrayElements(env, rows, nullptr);
-        ok = data && catalog_inventory(data, words, strings.values, length / 4);
+        ok = data && catalog_inventory(data, words, strings.values, length / 4)
+            && sections_prepare(data, words);
         if (data) (*env)->ReleaseIntArrayElements(env, rows, data, ok ? 0 : JNI_ABORT);
     } else ok = ok && !length;
     release(&strings);
     return ok;
 }
 
-JNIEXPORT jint JNICALL API(identifyLabels)(JNIEnv *env, jclass, jintArray rows,
-        jint start, jobjectArray names, jstring target) {
-    if (!rows || !names || start < 0) return -2;
+JNIEXPORT jint JNICALL API(sectionPlan)(JNIEnv *env, jclass, jintArray rows, jint apps,
+        jobjectArray names, jstring target, jint mode, jboolean hidden, jint suggestions) {
+    if (!rows || !names || apps < 0) return -1;
     int words = (*env)->GetArrayLength(env, rows);
-    int n = (*env)->GetArrayLength(env, names);
-    if (start >= words || !n) return -2;
+    int m = (*env)->GetArrayLength(env, names);
+    if (!words || m < 3) return -1;
     struct strings strings = {};
-    int match = -2;
-    if (!collect(env, names, n, &strings)) goto done;
+    int plan = -1;
+    if (!collect(env, names, m, &strings)) goto done;
     struct catalog_text name = {};
     if (target) {
         name.length = (*env)->GetStringLength(env, target);
@@ -111,13 +113,14 @@ JNIEXPORT jint JNICALL API(identifyLabels)(JNIEnv *env, jclass, jintArray rows,
     }
     jint *data = (*env)->GetIntArrayElements(env, rows, nullptr);
     if (data) {
-        match = catalog_labels(data + start, words - start, strings.values, n, target ? &name : nullptr);
-        (*env)->ReleaseIntArrayElements(env, rows, data, match == -2 ? JNI_ABORT : 0);
+        plan = catalog_sections(data, words, apps, strings.values, m, target ? &name : nullptr,
+                                mode, hidden, suggestions);
+        (*env)->ReleaseIntArrayElements(env, rows, data, plan < 0 ? JNI_ABORT : 0);
     }
     if (target) (*env)->ReleaseStringChars(env, target, name.data);
 done:
     release(&strings);
-    return match;
+    return plan;
 }
 
 JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_HomeOrder_decode(

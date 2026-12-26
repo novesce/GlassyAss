@@ -56,7 +56,9 @@ final class SettingsHub {
         EFFECT_WIDTH = 10, EFFECT_HEIGHT = 11, EFFECT_TOP = 12, EFFECT_BOTTOM = 13,
         CHANGE_ICON = 14, CALCULATOR_SECOND = 15, HERO_BITMAP = 16, ICON_BITMAP = 17,
         HERO_HEIGHT = 18, ICON_HEIGHT = 19, TEXT_HEIGHT = 20, HERO_EDGE = 21, ICON_EDGE = 22,
-        SIZE_RANGE = 23, SIZE_MIN = 24;
+        SIZE_RANGE = 23, SIZE_MIN = 24,
+        HERO_GAP = 25, HERO_TITLE = 26, HERO_RADIUS = 27, ICON_GAP = 28, ICON_TITLE = 29, ICON_RADIUS = 30,
+        ICON_INSET = 31, TEXT_INSET = 32, APP_PAD = 33, APP_GAP = 34, APP_HEIGHT = 35;
     private static native int restorePage(int page, boolean themed, boolean profile);
     private static native void planPage(int[] out, int page, float density, boolean pinned,
         boolean functions, int settings, int tools, boolean themed);
@@ -97,7 +99,7 @@ final class SettingsHub {
         if (theme == null) {
             theme = new int[18];
             layout = new int[9];
-            plan = new int[25];
+            plan = new int[APP_HEIGHT + 1];
         }
         dark = readMode(h, theme);
         ink = theme[0];
@@ -552,7 +554,7 @@ final class SettingsHub {
         View line = new View(h);
         line.setBackgroundColor(icon ? 0x3c3c435c : rule);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1);
-        lp.setMarginStart(dp(icon ? 70 : 16));
+        lp.setMarginStart(plan[icon ? ICON_INSET : TEXT_INSET]);
         block.addView(line, lp);
     }
     private View image(String id, boolean large) {
@@ -589,7 +591,10 @@ final class SettingsHub {
             batch.put(id, bitmap);
         }
         ImageView glyph = new ImageView(h);
-        glyph.setBackground(h.rounded(Color.WHITE, (large ? 56 : 34) * .23f));
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        mask.setCornerRadius(plan[large ? HERO_RADIUS : ICON_RADIUS]);
+        glyph.setBackground(mask);
         glyph.setClipToOutline(true);
         glyph.setImageBitmap(bitmap);
         glyph.setScaleType(ImageView.ScaleType.FIT_XY);
@@ -624,10 +629,10 @@ final class SettingsHub {
         if (icon != null) {
             int edge = plan[hero ? HERO_EDGE : ICON_EDGE];
             row.addView(image(icon, hero), edge, edge);
-            row.addView(new Space(h), dp(hero ? 12 : 20), 1);
+            row.addView(new Space(h), plan[hero ? HERO_GAP : ICON_GAP], 1);
         }
         LinearLayout labels = h.column();
-        TextView name = text(title, hero ? 18 : 16, hero);
+        TextView name = text(title, plan[hero ? HERO_TITLE : ICON_TITLE], hero);
         if ((flags & NEW_STYLE) != 0) {
             LinearLayout line = new LinearLayout(h);
             line.setGravity(Gravity.CENTER_VERTICAL);
@@ -908,12 +913,12 @@ final class SettingsHub {
                 divider(false);
                 LinearLayout row = new LinearLayout(h);
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setPadding(dp(14), 0, dp(14), 0);
+                row.setPadding(plan[APP_PAD], 0, plan[APP_PAD], 0);
                 Home.Tile tile = h.new Tile();
                 tile.item = app;
                 int edge = plan[ICON_EDGE];
                 LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(edge, edge);
-                icon.setMarginEnd(dp(12));
+                icon.setMarginEnd(plan[APP_GAP]);
                 row.addView(tile, icon);
                 TextView label = text(app.name, 16, false);
                 label.setSingleLine();
@@ -925,7 +930,7 @@ final class SettingsHub {
                     else
                         h.catalog.renameApp(app);
                 });
-                block.addView(row, -1, dp(52));
+                block.addView(row, -1, plan[APP_HEIGHT]);
             }
     }
     static void applyNavigation(Home h) {

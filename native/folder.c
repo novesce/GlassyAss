@@ -3,6 +3,7 @@
 #include "home.h"
 #include "launcher_math.h"
 #include "gnu23.h"
+#include "ported.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -62,6 +63,53 @@ struct folder_layout folder_layout(int count, struct folder_screen s) {
     };
     cell_sizes(&grid, l.widths, l.heights);
     return l;
+}
+
+static int32_t float_bits(float value) {
+    int32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+void folder_open_plan(const struct folder_layout *l, float density, bool dark,
+                      int initial, int32_t out[FL_WORDS]) {
+    const struct folder_grid *g = &l->grid;
+    out[FL_COLUMNS] = g->columns;
+    out[FL_ROWS] = g->rows;
+    out[FL_SIZE] = g->size;
+    out[FL_PAGES] = g->pages;
+    out[FL_WIDTH] = g->width;
+    out[FL_HEIGHT] = g->height;
+    out[FL_DOTS] = port_folder_has_pages(g->pages) ? g->dots : 0;
+    out[FL_PAD] = g->pad;
+    out[FL_PITCH] = l->pitch;
+    out[FL_PANEL_BOTTOM] = l->panel_bottom;
+    memcpy(out + FL_WIDTHS, l->widths, sizeof l->widths);
+    memcpy(out + FL_HEIGHTS, l->heights, sizeof l->heights);
+    out[FL_LABEL_INSET] = l->label_inset;
+    out[FL_LABEL_TOP] = l->label_top;
+    out[FL_DOT_SIDE] = l->dot_side;
+    out[FL_PANEL_RADIUS] = l->panel_radius;
+    out[FL_PANEL_COLOR] = port_folder_panel_background(dark);
+    out[FL_LABEL_SHADOW] = port_folder_label_shadow(dark);
+    out[FL_DOT_COLOR] = port_folder_dot_color(dark);
+    out[FL_STRIP_WIDTH] = port_folder_strip_width(g->width, g->pages);
+    out[FL_INITIAL] = port_folder_initial_offset(initial, g->width);
+    out[FL_GAP_WORDS] = port_folder_gap_words(g->pages, g->size);
+    out[FL_POSE_WORDS] = port_folder_pose_words(g->size);
+    out[FL_SWIPE_LEFT] = float_bits(port_folder_min_touch(g->width));
+    out[FL_SWIPE_RIGHT] = float_bits(port_folder_max_touch(g->width));
+    out[FL_TITLE_X] = ga_dp(12, density);
+    out[FL_TITLE_Y] = ga_dp(4, density);
+    out[FL_PANEL_STROKE] = gnu_max(1, ga_dp(.7f, density));
+    out[FL_PANEL_TOP] = ga_dp(16, density);
+    out[FL_EXIT_HEIGHT] = ga_dp(36, density);
+    out[FL_SHADOW_RADIUS] = float_bits(density * 1.6f);
+    out[FL_SHADOW_DY] = float_bits(density * .45f);
+    out[FL_TITLE_BLUR] = ga_dp(5, density);
+    out[FL_TITLE_DY] = ga_dp(1, density);
+    out[FL_FOOTER_HEIGHT] = ga_dp(12, density);
+    out[FL_FOOTER_MARGIN] = ga_dp(5, density);
 }
 
 int folder_first_dot(const struct folder_grid *g, int page) {
@@ -126,13 +174,20 @@ int folder_pages(const struct folder_grid *g, int pixel, int previous, int dot_s
     out[FP_LEFT] = v.first * g->width;
     out[FP_RIGHT] = (g->pages - v.limit) * g->width;
     out[FP_SIDE] = folder_icon_side(g, icon, ga_dp(4, density), ga_dp(22, density));
+    out[FP_CHILD] = port_folder_visible_page(v.page, v.first);
+    out[FP_PIXEL] = port_folder_scroll_origin(v.page, g->width);
+    out[FP_NUMBER] = port_folder_next_page(v.page);
+    out[FP_RANK] = port_folder_page_start(v.page, g->size);
     int n = FP_INSERT;
     for (int page = v.first; page < v.limit; ++page) {
         if (page >= first && page < limit) continue;
         int rank = page * g->size;
+        int end = gnu_min(members, rank + g->size);
         out[n++] = page - v.first;
         out[n++] = rank;
-        out[n++] = gnu_min(members, rank + g->size);
+        out[n++] = end;
+        // A live membership change can empty a still-resident page.
+        out[n++] = gnu_max(0, port_folder_items_left(end, rank));
     }
     return n;
 }
@@ -190,7 +245,35 @@ void folder_motion(const struct folder_animation *a, bool open, float out[FA_WOR
     transform(out + FA_EXPANDED, (struct folder_transform){0, 0, 1, 1});
     transform(out + FA_PANEL, a->panel);
     for (int i = 0; i < FOLDER_MINIS; ++i)
-        transform(out + FA_TILE + 4 * i, a->tiles[i]);
+        transform(out + port_folder_tile_index(i), a->tiles[i]);
+}
+
+int folder_motion_plan(struct folder_panel panel, const int32_t *measurements, int count,
+                       bool open, float out[FA_CAPACITY]) {
+    static_assert(FOLDER_MINIS == 9 && FA_TILE == 5 && FA_EXPANDED == 47);
+    struct folder_tile tiles[FOLDER_MINIS] = {};
+    count = gnu_clamp(count, 0, FA_CELLS);
+    for (int i = 0; i < count && port_folder_is_mini(i); ++i) {
+        const int32_t *p = measurements + port_folder_mini_index(i);
+        tiles[i] = (struct folder_tile){p[0], p[1], p[2], p[3], p[4], p[5]};
+    }
+    struct folder_animation a = folder_animation(panel, tiles);
+    folder_motion(&a, open, out);
+    out[FA_PANEL_TARGET] = port_folder_panel_target(open);
+    // Commands are {slot, collapsed transform, target transform}. A zero
+    // width skips both animations, including the label. A measured tile
+    // with zero height still gets the original all-zero collapsed pose.
+    int n = FA_COMMANDS;
+    for (int i = 0; i < count; ++i) {
+        bool fade = port_folder_after_minis(i);
+        int width = fade ? measurements[FA_WIDTHS + i - FOLDER_MINIS] : tiles[i].width;
+        if (!width) continue;
+        int offset = fade ? FA_FADE : port_folder_tile_index(i);
+        out[n++] = i;
+        out[n++] = offset;
+        out[n++] = fade ? FA_FADE : port_folder_tile_target(open, offset);
+    }
+    return n;
 }
 
 struct folder_frame folder_frame(float small, float large, float initial, bool open, float fraction) {

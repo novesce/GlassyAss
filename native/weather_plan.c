@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "weather_plan.h"
 #include "gnu23.h"
-#include "mini.h"
+#include "ported.h"
 #include <math.h>
 
 static bool digit(uint16_t c) { return c >= '0' && c <= '9'; }
@@ -55,6 +55,7 @@ int weather_local(const uint16_t *s, int length, bool hourly) {
 }
 
 void weather_bands(const int *daily, int width, int height, int inset, float *out) {
+    static_assert(BAND_SEGMENTS==4);
     float x=inset, w=(float)width-2*x;
     out[BAND_START]=x;
     out[BAND_END]=x+w;
@@ -62,8 +63,8 @@ void weather_bands(const int *daily, int width, int height, int inset, float *ou
     out[BAND_GRADIENT]=gnu_max(1,width);
     for (int i=0; i<FORECAST_DAYS; ++i, daily+=WEATHER_FIELDS) {
         float left=daily[3]*.001f, right=daily[4]*.001f;
-        out[BAND_SEGMENTS+i*2]=x+left*w;
-        out[BAND_SEGMENTS+i*2+1]=x+gnu_max(left*w+.5f,right*w);
+        out[port_forecast_min_index(i)]=x+left*w;
+        out[port_forecast_max_index(i)]=x+gnu_max(left*w+.5f,right*w);
     }
 }
 
@@ -72,8 +73,35 @@ bool weather_sizes(float density, int out[WEATHER_SIZES]) {
     // Apply Math.round to each positive float product, including the half-dp
     // divider. Never infer a width by adding already rounded neighbors.
     static const float dp[WEATHER_SIZES]={33,30,36,14,61,112,64,28,30,47,49,52,20,5,3,.5f};
-    for (int i=0;i<WEATHER_SIZES;++i) out[i]=(int)roundf(dp[i]*density);
+    for (int i=0;i<WEATHER_SIZES;++i) out[i]=port_dp(dp[i],density);
     out[WEATHER_SYMBOL_SIZE]=gnu_min(112,out[WEATHER_SYMBOL_SIZE]);
     out[WEATHER_DIVIDER]=gnu_max(1,out[WEATHER_DIVIDER]);
+    return true;
+}
+
+bool weather_layout(float density, int out[WEATHER_LAYOUT]) {
+    if (!weather_sizes(density,out)) return false;
+    for (int dp=0; dp<WEATHER_HOURS_AT-WEATHER_PX; ++dp)
+        out[WEATHER_PX+dp]=port_dp(dp,density);
+
+    // These offsets stay valid when a unit toggle replaces temperature
+    // labels in place. Keep the actual forecast and artwork out of the layout.
+    static_assert(FORECAST_HOURS==24 && FORECAST_DAYS==10 && WEATHER_FIELDS==5);
+    for (int i=0; port_valid_forecast_hour(i); ++i) {
+        int *hour=out+WEATHER_HOURS_AT+i*WEATHER_HOUR_FIELDS;
+        hour[0]=port_forecast_hour(i);
+        hour[1]=port_forecast_condition(port_forecast_hour_row(i));
+        hour[2]=port_forecast_rain(i);
+        hour[3]=port_forecast_temperature(i);
+    }
+    for (int i=0; port_valid_forecast_day(i); ++i) {
+        int *day=out+WEATHER_DAYS_AT+i*WEATHER_DAY_FIELDS;
+        day[0]=port_forecast_day(i);
+        day[1]=port_forecast_condition(port_forecast_day_row(i));
+        day[2]=port_forecast_low(i);
+        day[3]=port_forecast_high(i);
+        day[4]=port_forecast_min_index(i);
+        day[5]=port_forecast_max_index(i);
+    }
     return true;
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "pane.h"
 #include "gnu23.h"
+#include "ported.h"
 #include <math.h>
 
 // Android Math.round(float) resolves the half after the multiplication
@@ -8,9 +9,11 @@
 static int px(float f) { return (int)((double)f + .5); }
 
 bool pane_prepare(struct pane_sample *p, int w, int h, float d,
-                  unsigned flags, uint32_t fill, int minimum) {
+                  unsigned flags, uint32_t fill, int minimum, struct pane_view v) {
     if (!p || w < 2 || h < 2 || !(d > 0 && d <= 128)) return false;
     bool source = flags & PANE_SOURCE, nav = flags & PANE_NAV;
+    if (v.full_width <= 0 || v.full_height <= 0 ||
+        (!source && (v.image_width <= 0 || v.image_height <= 0))) return false;
     bool folder = flags & PANE_FOLDER, launcher = p->optics[0] == PREFS_LAUNCHER_STYLE;
     if (flags & PANE_CELL)
         p->optics[2] = -1;
@@ -33,5 +36,26 @@ bool pane_prepare(struct pane_sample *p, int w, int h, float d,
     unsigned alpha = gnu_min(245u, (fill >> 24) * strength / 45);
     if (minimum > (int)alpha) alpha = gnu_min(minimum, 255);
     p->tint = (fill & 0xffffffu) | alpha << 24;
+
+    // The input transform includes the blur guard band. Undo it on the
+    // published shader using the rounded, unpadded extents on each axis.
+    p->bitmap_width = p->width + port_pane_pad(p->pad);
+    p->bitmap_height = p->height + port_pane_pad(p->pad);
+    p->capture_fill = port_pane_opaque_fill((int32_t)fill);
+    p->tx = port_pane_left(p->pad, k, v.x);
+    p->ty = port_pane_top(p->pad, k, v.y);
+    p->sx = source ? k : port_pane_width(k, v.full_width) / v.image_width;
+    p->sy = source ? k : port_pane_height(k, v.full_height) / v.image_height;
+    p->lens_radius = port_pane_radius(k, v.radius);
+    p->output_x = port_pane_dest_width(w) / p->width;
+    p->output_y = port_pane_dest_height(h) / p->height;
     return true;
+}
+
+// Only on a bitmap cache miss. Keep both divisions and sqrt in double.
+struct rim_sample pane_rim(int w, int h, float radius, float density, bool moving) {
+    if (port_rim_empty(w, h)) return (struct rim_sample){};
+    float k = (float)fmin(1., sqrt((moving ? 150000. : 350000.) / w / h));
+    return (struct rim_sample){port_rim_width(w, k), port_rim_height(h, k),
+                               port_rim_radius(radius, k), port_rim_density(density, k)};
 }

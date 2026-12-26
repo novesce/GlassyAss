@@ -34,6 +34,9 @@ public class Workspace {
 
     static native int platform(int sdk);
     static native int legacyPixels(int width, int height, float density, int heap, int[] metrics);
+    static native int legacyAttach(int[] metrics, int[] measured, int[] plan, int w, int h,
+            float density, int heap, int screenHeight, int sdk, boolean animate,
+            int first, int count, int state);
     static native boolean geometry(int[] metrics);
     static native boolean legacySurface(int[] metrics);
     static native boolean legacyLayout(int[] measured, boolean initial, int[] plan, int first,
@@ -126,7 +129,9 @@ public class Workspace {
             HEADER_HEIGHT=24, RAIL_HEIGHT=25, STEP_WIDTH=26, STYLE_WIDTH=27,
             NARROW=28, SHORT_SCREEN=29, TILE_RADIUS=30, TILE_END=31, PIXEL_WORDS=32;
     private final int[] metrics = new int[PIXEL_WORDS];
-    private static final int TRAY_HEIGHT=11, GRID_INPUTS=17;
+    // The cache limit and bitmap edge are consumed only at attach.
+    static final int TRAY_HEIGHT=11, CACHE_LIMIT=12, BITMAP_EDGE=22;
+    private static final int GRID_INPUTS=17;
     private final int[] measured = new int[23];
     private TextView previous, next, pages;
     private LinearLayout header, page;
@@ -141,7 +146,7 @@ public class Workspace {
     private static final int[] LIGHT={0xffe0f5ff,0xffa3c7ff,0xff9aefd4,0xffe2c5ff,0xffffc49b,0xffd0d4df};
 
     // The API 1 build only needs a few integers and one static backdrop.
-    private void readStyle(DisplayMetrics m, boolean initial, boolean animate) {
+    private void readStyle(DisplayMetrics m) {
         SharedPreferences prefs=home.getPreferences(0);
         names = prefs.getBoolean("labelsLegacy", true);
         metrics[0] = prefs.getInt("paletteLegacy", 0);
@@ -149,21 +154,6 @@ public class Workspace {
         metrics[2] = prefs.getInt("scaleLegacy", 100);
         metrics[4] = m.widthPixels;
         metrics[7] = names ? 1 : 0;
-        if (initial) {
-            measured[17] = m.heightPixels;
-            measured[18] = metrics[NARROW];
-            measured[19] = metrics[SHORT_SCREEN];
-            measured[20] = sdk;
-            measured[21] = animate ? 1 : 0;
-            measured[22] = edge;
-        }
-        measureGrid(0, initial);
-        if (initial) {
-            metrics[6] = measured[8];
-            tileGap = measured[9];
-            tileRadius = Float.intBitsToFloat(metrics[TILE_RADIUS]);
-            features = measured[10];
-        }
     }
 
     static void javaSurface(int[] v) {
@@ -210,19 +200,23 @@ public class Workspace {
         javaFrame(plan);
     }
 
-    private void measureGrid(int h, boolean initial) {
+    private void measureGrid(int h) {
         System.arraycopy(metrics, 0, measured, 0, GRID_INPUTS);
         measured[5] = h;
         int state = frameState(library), count = matches.size(), shadow = metrics[CELL_INSET];
         boolean ready = false;
         if (nativeReady) {
             try {
-                ready = legacyLayout(measured, initial, display, first, count, state, shadow);
+                ready = legacyLayout(measured, false, display, first, count, state, shadow);
             } catch (UnsatisfiedLinkError stale) {
                 nativeReady = false;
             }
         }
-        if (!ready) javaLayout(measured, initial, display, first, count, state, shadow);
+        if (!ready) javaLayout(measured, false, display, first, count, state, shadow);
+        publishGeometry();
+    }
+
+    private void publishGeometry() {
         display[TITLE] = -1; // Staged geometry has not updated the rail yet.
         ++geometryVersion;
         palette = measured[0];
@@ -361,7 +355,8 @@ public class Workspace {
     }
     private void applyStyle(SharedPreferences.Editor prefs) {
         prefs.commit(); // apply() is not available on early Android.
-        readStyle(home.getResources().getDisplayMetrics(), false, false);
+        readStyle(home.getResources().getDisplayMetrics());
+        measureGrid(0);
         paintStyle();
         tray.getLayoutParams().height=measured[TRAY_HEIGHT];
         tray.requestLayout();
@@ -404,23 +399,49 @@ public class Workspace {
         return sizes;
     }
 
-    private int layout(DisplayMetrics m) {
+    static void javaAttach(int[] metrics, int[] measured, int[] plan, int w, int h,
+            float density, int heap, int screenHeight, int sdk, boolean animate,
+            int first, int count, int state) {
+        int sizes = javaPixels(w, h, density, heap, metrics);
+        metrics[3] = sizes & 255;
+        metrics[6] = metrics[STEP_WIDTH];
+        System.arraycopy(metrics, 0, measured, 0, GRID_INPUTS);
+        measured[17] = screenHeight;
+        measured[18] = metrics[NARROW];
+        measured[19] = metrics[SHORT_SCREEN];
+        measured[20] = sdk;
+        measured[21] = animate ? 1 : 0;
+        measured[BITMAP_EDGE] = (sizes >> 8) & 255;
+        javaLayout(measured, true, plan, first, count, state, metrics[CELL_INSET]);
+        metrics[6] = measured[8];
+        measured[CACHE_LIMIT] = sizes >> 16;
+    }
+
+    private void layout(DisplayMetrics m, boolean animate) {
         int w = Math.round(m.widthPixels / m.density), h = Math.round(m.heightPixels / m.density);
         int heap = (int)(Runtime.getRuntime().maxMemory() >> 20);
+        readStyle(m);
+        int state = frameState(library), count = matches.size(), result = 0;
         if (!earlyCanvas) {
             try {
                 if (!embedded) System.loadLibrary("fast");
-                sdk = platform(sdk);
-                int sizes = legacyPixels(w, h, m.density, heap, metrics);
-                if (sizes != 0) {
-                    nativeReady = true;
-                    return sizes;
-                }
+                result = legacyAttach(metrics, measured, display, w, h, m.density, heap,
+                        m.heightPixels, sdk, animate, first, count, state);
+                if (result != 1) sdk = platform(sdk); // Same gates on an unusual display.
             } catch (LinkageError unavailable) {
                 // No matching ABI, incompatible loader, or missing JNI symbol.
             } catch (SecurityException denied) {}
         }
-        return javaPixels(w, h, m.density, heap, metrics);
+        // A rejected style can still use the native catalog and later measurements.
+        nativeReady = result != 0;
+        if (result != 1) javaAttach(metrics, measured, display, w, h, m.density, heap,
+                m.heightPixels, sdk, animate, first, count, state);
+        publishGeometry();
+        edge = measured[BITMAP_EDGE];
+        limit = measured[CACHE_LIMIT];
+        tileGap = measured[9];
+        tileRadius = Float.intBitsToFloat(metrics[TILE_RADIUS]);
+        features = measured[10];
     }
 
     private static final class App implements Comparable<App> {
@@ -583,15 +604,9 @@ public class Workspace {
     }
 
     public final void attach(int stripId, int skyId, int viewportId, View switcher, boolean animate) {
-        DisplayMetrics m = home.getResources().getDisplayMetrics();
-        int sizes = layout(m);
-        edge = (sizes >> 8) & 255;
-        limit = sizes >> 16;
-        metrics[3] = sizes & 255;
-        metrics[6] = metrics[STEP_WIDTH];
+        layout(home.getResources().getDisplayMetrics(), animate);
         stripResource=stripId;
         skyResource=skyId;
-        readStyle(m, true, animate);
         if ((features & MOTION) != 0) initMotion();
         pm = home.getPackageManager();
         HandlerThread thread = new HandlerThread("Legacy icons", android.os.Process.THREAD_PRIORITY_BACKGROUND);
@@ -779,7 +794,7 @@ public class Workspace {
             measureRows(h);
         }
         void measureRows(int h) {
-            measureGrid(h, false);
+            measureGrid(h);
             ui.post(new Runnable() {
                 public void run() { showPage(first, library); }
             });

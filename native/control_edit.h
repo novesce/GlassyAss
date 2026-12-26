@@ -18,6 +18,16 @@ int control_change(int32_t order[CONTROL_SLOTS], int count, enum control_change 
 enum { CONTROL_DIRTY = 1 << 16 };
 int control_edit_step(int32_t order[CONTROL_SLOTS], int count, enum control_change action,
                       int index, int value, const int32_t *original, int saved);
+// Emit just the changed views but refresh all move targets. Appending a
+// tile makes the previous last tile movable without rebinding that view.
+enum control_binding { CONTROL_EMPTY, CONTROL_ADD, CONTROL_TILE };
+struct control_bindings {
+    int count, dirty, updates;
+    int earlier[CONTROL_SLOTS], later[CONTROL_SLOTS];
+    struct { int index, kind; } update[CONTROL_SLOTS];
+};
+bool control_bindings(struct control_bindings *out, int result);
+
 int control_edit_page(int page, float down, float up, int threshold);
 
 // Layout suffix for the board, after the original eight grid words.
@@ -55,6 +65,10 @@ struct control_preview {
 };
 void control_preview(struct control_preview *, const struct control_edit_grid *,
                      int page, int width, int height, float density);
+
+// Drawable bounds are integer words and the unused size/clip fields
+// carry the icon/text colors. The other Canvas operands stay binary32.
+int control_preview_words(int32_t *out, const struct control_preview *p, int page);
 
 // A nonnegative request is a tapped page. A probe asks whether the scroll
 // view gets first refusal and in which direction. No view access from C.

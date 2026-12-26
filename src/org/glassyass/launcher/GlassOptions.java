@@ -52,12 +52,15 @@ final class GlassOptions {
     private String iconKey() { return state[MODE_SELECTED] != 0 ? "launcherIconRims" : "pearIconRims"; }
     private boolean rimsSelected() { return h.prefs.getBoolean(iconKey(), true); }
     boolean iconRims() { return !h.lite() && state[RIMS] != 0 && rimsSelected(); }
-    private static native boolean planPane(int[] state, int offset, int[] out,
-        int w, int height, float density, int flags, int color, int minTint);
-    boolean sample(int[] out, int w, int height, int flags, boolean folder, int color, int minTint) {
-        int record = !h.blur() ? 1 : folder ? 2 : 0;
-        return !h.lite() && planPane(state, FLAGS + record * values.length, out,
-            w, height, h.density, flags, color, minTint);
+    static native void planRim(int[] out, int w, int h, float r, float d, boolean moving);
+    private static native boolean planPane(int[] state, boolean blur, boolean folder, int[] out,
+        int w, int height, float density, int flags, int color, int minTint,
+        int x, int y, int fullW, int fullH, int imageW, int imageH, float radius);
+    boolean sample(int[] out, int w, int height, int flags, boolean folder, int color, int minTint,
+                   int x, int y, int fullW, int fullH, Bitmap wallpaper, float radius) {
+        return !h.lite() && planPane(state, h.blur(), folder, out, w, height, h.density, flags, color,
+            minTint, x, y, fullW, fullH, wallpaper == null ? 0 : wallpaper.getWidth(),
+            wallpaper == null ? 0 : wallpaper.getHeight(), radius);
     }
     int[] snapshot() {
         // Callers can change diffusion on their own copies, including on workers.

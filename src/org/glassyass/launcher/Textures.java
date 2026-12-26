@@ -18,13 +18,13 @@ final class Textures {
     private final Bitmap[] tiles=new Bitmap[Look.IMAGE];
     final SparseArray<Bitmap> images=new SparseArray<>();
     private IntConsumer waiting;
-    private static native int[] tile(int id);
+    private static native int[] tile(int id,int side);
 
     Bitmap get(int type, int photo) {
         if (type==Look.IMAGE) return images.get(photo);
         if (type<=0 || type>=tiles.length) return null;
         if (tiles[type]==null)
-            tiles[type]=Bitmap.createBitmap(tile(type),64,64,Bitmap.Config.ARGB_8888);
+            tiles[type]=Bitmap.createBitmap(tile(type,64),64,64,Bitmap.Config.ARGB_8888);
         return tiles[type];
     }
     // The four overlay families have one cache slot each. Match exact
@@ -36,17 +36,15 @@ final class Textures {
         Bitmap tile=strokes[slot];
         if (tile!=null && tile.getWidth()==px && (mode==Look.METAL || strokeColors[slot]==color))
             return tile;
+        // Only metal uses whole pixel rows. Keep fractional coverage on Canvas.
+        if (mode==Look.METAL)
+            return strokes[slot]=Bitmap.createBitmap(tile(0,px),px,px,Bitmap.Config.ARGB_8888);
         tile=Bitmap.createBitmap(px,px,Bitmap.Config.ARGB_8888);
         Canvas canvas=new Canvas(tile);
         Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);
         brush.setColor(color);
         if(mode==Look.DOTS) canvas.drawCircle(px*.5f,px*.5f,line,brush);
-        else if(mode==Look.METAL) {
-            for(int y=0;y<px;y+=2) {
-                brush.setColor(y%6==0 ? 0x26ffffff : 0x14000000);
-                canvas.drawRect(0,y,px,y+1,brush);
-            }
-        } else {
+        else {
             canvas.drawRect(0,0,px,line,brush);
             if(mode==Look.GRID) canvas.drawRect(0,0,line,px,brush);
         }

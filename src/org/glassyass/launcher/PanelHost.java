@@ -25,17 +25,15 @@ final class PanelHost extends FrameLayout {
     private static final int SHORTCUT_UP=7, SHORTCUT_DOWN=8;
     static final int SEARCH_TINT = 0x99000000;
     private static final int KIND = 0, PROGRESS = 1, PANEL_X = 2, PANEL_Y = 3,
-        HOME_X = 4, SCALE = 5, HOME_ALPHA = 6, OPEN = 7, DURATION = 8;
+        HOME_X = 4, SCALE = 5, OPEN = 6, DURATION = 7, SCRIM = 8, SAMPLED = 10;
+    private static final int TINT_BYTES = 12 * Float.BYTES;
     private static native int stateBytes();
     private static native int panelStep(ByteBuffer state, long home, int event, int slop,
-                                   int target, boolean veto, float x, float y, long ms, boolean reduced);
-    private static native int routeStep(ByteBuffer state, long home, int event, int slop,
-        int target, float x, float y, long ms, boolean reduced, boolean editing, int up, int down);
+        int target, boolean veto, float x, float y, long ms, boolean reduced, boolean editing, int up, int down);
     private static native int bottomInset(int kind, int navigation, int ime);
     private static native int backAction(boolean editing, int kind, boolean text);
     private static final int SLIDING = 256, COVER = 512, REVEAL = 1024;
     private static final int BACK_PASS = 0, BACK_EDIT = 1, BACK_CLEAR = 2;
-    private int frameFlags;
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
     private final java.nio.FloatBuffer frame = state.order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
     private final ControlPosition edge;
@@ -222,7 +220,7 @@ final class PanelHost extends FrameLayout {
         kind = type;
         obscured = false;
         dimmed.setColorFilter(new PorterDuffColorFilter(
-            kind == SEARCH ? SEARCH_TINT : 0x66000000, PorterDuff.Mode.SRC_ATOP));
+            state.getInt(TINT_BYTES), PorterDuff.Mode.SRC_ATOP));
         blur = h.blur() || h.lite();
         panel = h.column();
         panel.setFocusableInTouchMode(true);
@@ -265,14 +263,8 @@ final class PanelHost extends FrameLayout {
         invalidate();
     }
     private int step(int event, float x, float y, long ms, int target, boolean veto) {
-        if (event == DOWN || event == SWITCH)
-            return panelStep(state, h.ptr, event, slop, target, veto, x, y, ms, h.reduced);
-        int result = routeStep(state, h.ptr, event, slop, target, x, y, ms, h.reduced, editBar != null,
-            event == MOVE ? h.look.v[Look.UP] : 0, event == MOVE ? h.look.v[Look.DOWN] : 0);
-        int action = result & 255;
-        if (action == DRAW || action == CAPTURE || action == SETTLE)
-            frameFlags = result;
-        return action;
+        return panelStep(state, h.ptr, event, slop, target, veto, x, y, ms, h.reduced,
+            editBar != null, h.look.v[Look.UP], h.look.v[Look.DOWN]);
     }
     private void step(int event) {
         step(event, 0, 0, 0, 0, false);
@@ -289,14 +281,17 @@ final class PanelHost extends FrameLayout {
     }
     private void updateBackdrop(boolean changed) {
         float value = frame.get(PROGRESS);
+        // A wallpaper can arrive or be trimmed while the panel is stationary.
+        boolean sampled = h.fast() || (blur && (h.aero() ? h.surface.wallpaper : h.surface.softened) != null);
+        int base = sampled ? SAMPLED : SCRIM;
+        int frameFlags = (int)frame.get(base + 1);
         if (h.slots.getAlpha() == 0 && (frameFlags & REVEAL) != 0)
             h.surface.invalidate();
         // The full-screen scrim follows the playhead. With a wallpaper
         // sample it covers Home by itself, so avoid fading the icons twice.
         backdrop.setAlpha(value);
-        boolean sampled = h.fast() || (blur && (h.aero() ? h.surface.wallpaper : h.surface.softened) != null);
-        boolean covered = sampled && (frameFlags & COVER) != 0;
-        h.slots.setAlpha(sampled && !covered ? 1 : frame.get(HOME_ALPHA));
+        boolean covered = (frameFlags & COVER) != 0;
+        h.slots.setAlpha(frame.get(base));
         if (shelf != null) {
             shelf.sliding((frameFlags & SLIDING) != 0, panel.getTranslationX());
             shelf.backdrop(covered, changed);

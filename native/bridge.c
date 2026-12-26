@@ -6,7 +6,7 @@
 #include "contact.h"
 #include "pane.h"
 #include "wallpaper.h"
-#include "dialplan.h"
+#include "surface_plan.h"
 #include "scene_cache.h"
 #include "launch.h"
 #include "widgets.h"
@@ -452,19 +452,21 @@ JNIEXPORT jboolean JNICALL API(lens)(JNIEnv *env, jclass cl, jobject base, jobje
     AndroidBitmap_unlockPixels(env, base);
     return ok;
 }
-JNIEXPORT jboolean JNICALL API(iconCrop)(JNIEnv *env, jclass cl, jobject bitmap, jintArray out) {
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Artwork_iconCrop(
+        JNIEnv *env, jclass cl, jobject bitmap, jfloatArray out) {
     AndroidBitmapInfo info;
     void *pixels;
-    if (!bitmap || !out || (*env)->GetArrayLength(env, out) < 4 ||
+    if (!bitmap || !out || (*env)->GetArrayLength(env, out) < ICON_CROP_WORDS ||
         AndroidBitmap_getInfo(env, bitmap, &info) || info.width != info.height ||
         info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.width > 4096 ||
         AndroidBitmap_lockPixels(env, bitmap, &pixels))
         return JNI_FALSE;
     struct icon_fit box = icon_fit(pixels, info.stride, info.width);
     AndroidBitmap_unlockPixels(env, bitmap);
-    jint coords[] = {box.left, box.top, box.right, box.bottom};
-    (*env)->SetIntArrayRegion(env, out, 0, 4, coords);
-    return box.fill;
+    jfloat crop[ICON_CROP_WORDS];
+    if (!surface_icon(box, info.width, crop)) return JNI_FALSE;
+    (*env)->SetFloatArrayRegion(env, out, 0, ICON_CROP_WORDS, crop);
+    return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL API(rim)(JNIEnv *env, jclass cl, jobject output, jfloat radius,
@@ -509,26 +511,6 @@ JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_LibraryGlass_material(
     jintArray result = (*env)->NewIntArray(env, 3);
     if (result)
         (*env)->SetIntArrayRegion(env, result, 0, 3, values);
-    return result;
-}
-
-JNIEXPORT jfloatArray JNICALL API(dial)(JNIEnv *env, jclass cls, jboolean icon) {
-    float values[DIAL_FLOATS];
-    clock_dial(icon, values);
-    jfloatArray result = (*env)->NewFloatArray(env, DIAL_FLOATS);
-    if (result)
-        (*env)->SetFloatArrayRegion(env, result, 0, DIAL_FLOATS, values);
-    return result;
-}
-
-JNIEXPORT jfloatArray JNICALL API(monthLayout)(JNIEnv *env, jclass cls, jint first, jint days,
-                                               jfloat header, jint width, jint height) {
-    float values[MONTH_FLOATS] = {};
-    if (!month_layout(first, days, header, width, height, values))
-        return nullptr;
-    jfloatArray result = (*env)->NewFloatArray(env, MONTH_FLOATS);
-    if (result)
-        (*env)->SetFloatArrayRegion(env, result, 0, MONTH_FLOATS, values);
     return result;
 }
 

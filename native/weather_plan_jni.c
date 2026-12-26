@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "weather_plan.h"
-#include "mini.h"
+#include "ported.h"
 #include <jni.h>
 
 enum { COUNT = FORECAST_HOURS + FORECAST_DAYS };
@@ -47,25 +47,30 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Weather_localTimes(
 JNIEXPORT jobjectArray JNICALL Java_org_glassyass_launcher_Weather_citySummaries(
         JNIEnv *env, jclass, jobjectArray times, jdoubleArray values, jboolean unit, jintArray skies) {
     if (!times || !values || !skies) return nullptr;
-    int n=(*env)->GetArrayLength(env,skies);
-    if (n>WEATHER_CITIES || (*env)->GetArrayLength(env,times)!=n*COUNT ||
-        (*env)->GetArrayLength(env,values)!=n*WEATHER_INPUTS) return nullptr;
+    int length=(*env)->GetArrayLength(env,times), n=length/COUNT;
+    int slots=(*env)->GetArrayLength(env,skies);
+    // The optional trailing slot is the paint mask for the whole list.
+    static_assert(COUNT==34 && WEATHER_INPUTS==166);
+    if (n>WEATHER_CITIES || length!=port_weather_times(n) || (slots!=n && slots!=n+1) ||
+        (*env)->GetArrayLength(env,values)!=port_weather_inputs(n)) return nullptr;
     jclass string=(*env)->FindClass(env,"java/lang/String");
     if (!string) return nullptr;
     jobjectArray labels=(*env)->NewObjectArray(env,3*n,string,nullptr);
     if (!labels) return nullptr;
-    int kinds[WEATHER_CITIES];
+    int kinds[WEATHER_CITIES+1];
+    kinds[n]=0;
     for (int i=0;i<n;++i) {
         double data[WEATHER_INPUTS];
         struct weather_summary card;
         kinds[i]=-1;
-        (*env)->GetDoubleArrayRegion(env,values,i*WEATHER_INPUTS,WEATHER_INPUTS,data);
-        if (!local_times(env,times,i*COUNT,data)) {
+        (*env)->GetDoubleArrayRegion(env,values,port_weather_input_offset(i),WEATHER_INPUTS,data);
+        if (!local_times(env,times,port_weather_time_offset(i),data)) {
             if ((*env)->ExceptionCheck(env)) return nullptr;
             continue;
         }
         if (!weather_summary(data,unit,&card)) continue;
         kinds[i]=card.sky;
+        if (port_weather_kind_valid(card.sky)) kinds[n]|=port_weather_kind_bit(card.sky);
         const char *texts[]={card.condition,card.degrees,card.compact};
         for (int k=0;k<3;++k) {
             jstring text=(*env)->NewStringUTF(env,texts[k]);
@@ -75,15 +80,18 @@ JNIEXPORT jobjectArray JNICALL Java_org_glassyass_launcher_Weather_citySummaries
             if ((*env)->ExceptionCheck(env)) return nullptr;
         }
     }
-    (*env)->SetIntArrayRegion(env,skies,0,n,kinds);
+    (*env)->SetIntArrayRegion(env,skies,0,slots,kinds);
     return labels;
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Weather_rowSizes(
         JNIEnv *env, jclass, jfloat density, jintArray out) {
-    int sizes[WEATHER_SIZES];
-    if (out && (*env)->GetArrayLength(env,out)==WEATHER_SIZES && weather_sizes(density,sizes))
-        (*env)->SetIntArrayRegion(env,out,0,WEATHER_SIZES,sizes);
+    if (!out) return;
+    int n=(*env)->GetArrayLength(env,out);
+    int sizes[WEATHER_LAYOUT];
+    if ((n==WEATHER_SIZES && weather_sizes(density,sizes)) ||
+        (n==WEATHER_LAYOUT && weather_layout(density,sizes)))
+        (*env)->SetIntArrayRegion(env,out,0,n,sizes);
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Weather_rangeBands(

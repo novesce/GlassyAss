@@ -28,7 +28,14 @@ final class Welcome {
     private final TextView title, note, action, next, skip;
     private final ScrollView scroll;
     private final View[] progress = new View[TITLES.length];
-    private final boolean isHome;
+    // One plan for this dialog. The role is a snapshot, while the control
+    // position and its hint must still be read when entering that page.
+    private static final int PREVIOUS = 0, NEXT = 1, PANEL = 2, FLAGS = 3, NUMBER = 4, RAIL = 5;
+    private static final int CONTROLS = 1, HOME_NOTE = 2, ACTION = 4;
+    private static final int WORDS = RAIL + TITLES.length;
+    private final int[] guide = new int[WORDS * TITLES.length];
+    private static native void planGuide(int[] out, boolean isHome, int library, int search);
+    private int state(int field) { return guide[page * WORDS + field]; }
     private View controls;
     private int page;
 
@@ -62,10 +69,11 @@ final class Welcome {
 
     private Welcome(Home home) {
         h = home;
-        isHome = new SettingsHub(h).isDefaultHome();
+        planGuide(guide, new SettingsHub(h).isDefaultHome(), PanelHost.LIBRARY, PanelHost.SEARCH);
         dialog = new Dialog(h.owner(), android.R.style.Theme_Material_NoActionBar) {
             @Override public void onBackPressed() {
-                if (page > 0) select(page - 1);
+                int previous = state(PREVIOUS);
+                if (previous >= 0) select(previous);
                 else cancel();
             }
         };
@@ -100,7 +108,7 @@ final class Welcome {
             @Override public boolean onTouchEvent(MotionEvent event) {
                 if (event.getActionMasked() == MotionEvent.ACTION_UP && dragging) {
                     float dx = event.getX() - x;
-                    if (Math.abs(dx) >= h.dp(42)) select(page + (dx < 0 ? 1 : -1));
+                    if (Math.abs(dx) >= h.dp(42)) select(state(dx < 0 ? NEXT : PREVIOUS));
                 }
                 return true;
             }
@@ -151,9 +159,9 @@ final class Welcome {
         box.addView(rail, -2, h.dp(24));
         action = button("");
         action.setOnClickListener(v -> {
-            int index = page;
+            boolean setup = (state(FLAGS) & CONTROLS) != 0;
             dialog.dismiss();
-            if (index == 3) ControlSettings.setup(h);
+            if (setup) ControlSettings.setup(h);
             else h.chooseDefault();
         });
         box.addView(action);
@@ -161,8 +169,9 @@ final class Welcome {
         next.setTextColor(0xff101116);
         next.setBackground(h.rounded(Color.WHITE, 28));
         next.setOnClickListener(v -> {
-            if (page == TITLES.length - 1) dialog.dismiss();
-            else select(page + 1);
+            int target = state(NEXT);
+            if (target < 0) dialog.dismiss();
+            else select(target);
         });
         LinearLayout.LayoutParams bottom = new LinearLayout.LayoutParams(h.dp(248), -2);
         bottom.topMargin = h.dp(10);
@@ -183,23 +192,25 @@ final class Welcome {
     private void select(int index) {
         if (index < 0 || index >= TITLES.length) return;
         page = index;
-        boolean last = page == TITLES.length - 1;
-        h.panels.preview(index == 1 ? PanelHost.LIBRARY : index == 2 ? PanelHost.SEARCH : 0);
-        if (page == 3 && controls == null) {
+        int flags = state(FLAGS);
+        boolean last = state(NEXT) < 0, setup = (flags & CONTROLS) != 0;
+        h.panels.preview(state(PANEL));
+        if (setup && controls == null) {
             controls = new ControlPanel(h).preview();
             root.addView(controls, 0, new FrameLayout.LayoutParams(-1, -1));
         }
-        if (controls != null) controls.setVisibility(page == 3 ? View.VISIBLE : View.GONE);
+        if (controls != null) controls.setVisibility(setup ? View.VISIBLE : View.GONE);
         title.setText(TITLES[page]);
-        title.setContentDescription(TITLES[page] + ", " + (page + 1) + " of " + TITLES.length);
-        if (page == 3 && ControlPosition.enabled(h)) note.setText(ControlPosition.hint(h));
-        else note.setText(last && isHome ? "GlassyAss is your Home app. Find this guide again in Settings Launcher." : NOTES[page]);
-        action.setVisibility(page == 3 || (last && !isHome) ? View.VISIBLE : View.GONE);
-        action.setText(page == 3 ? "Set up Control Center" : "Set as default");
+        title.setContentDescription(TITLES[page] + ", " + state(NUMBER) + " of " + TITLES.length);
+        if (setup && ControlPosition.enabled(h)) note.setText(ControlPosition.hint(h));
+        else note.setText((flags & HOME_NOTE) != 0
+            ? "GlassyAss is your Home app. Find this guide again in Settings Launcher." : NOTES[page]);
+        action.setVisibility((flags & ACTION) != 0 ? View.VISIBLE : View.GONE);
+        action.setText(setup ? "Set up Control Center" : "Set as default");
         next.setText(last ? "Done" : "Continue");
         skip.setVisibility(last ? View.INVISIBLE : View.VISIBLE);
         for (int i = 0; i < progress.length; ++i)
-            progress[i].setBackground(h.rounded(i == page ? Color.WHITE : 0x60ffffff, 2));
+            progress[i].setBackground(h.rounded(state(RAIL + i), 2));
         scroll.post(() -> scroll.scrollTo(0, 0));
         if (!h.reduced) {
             title.setAlpha(.25f);

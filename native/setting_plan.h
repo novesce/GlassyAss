@@ -21,12 +21,24 @@ struct setting_page_plan setting_page_plan(int page, float density, bool pinned,
 struct setting_tab { int scroll, ltr, rtl; };
 struct setting_tab setting_tab(bool home, int settings_y, int tools_y);
 
+// Welcome binds one immutable row per title. A missing neighbor dismisses
+// on a button press, but swiping past either end leaves the page alone.
+enum { SET_GUIDE_PAGES = 5, SET_GUIDE_CONTROLS = 1, SET_GUIDE_HOME_NOTE = 2, SET_GUIDE_ACTION = 4 };
+struct setting_guide_page {
+    int previous, next, panel, flags, number;
+    int32_t rail[SET_GUIDE_PAGES];
+};
+void setting_guide(struct setting_guide_page *pages, bool is_home, int library, int search);
+
 // Values shared by Settings and Functions. The two icon actions always
 // appear together and moving Calculator keeps both columns in order.
+struct setting_decoration { int gap, title_dp, radius; };
 struct setting_menu {
     bool change_icon, calculator_second;
     int hero_bitmap, icon_bitmap;
     int hero_height, icon_height, text_height, hero_edge, icon_edge;
+    struct setting_decoration hero, icon;
+    int icon_inset, text_inset, app_pad, app_gap, app_height;
 };
 struct setting_menu setting_menu(bool themed, float density);
 struct setting_bulk { bool hide, show; float hide_alpha, show_alpha; };

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "home.h"
 #include "control_edge.h"
+#include "routes.h"
+#include "ported.h"
+#include <stddef.h>
 #include <jni.h>
 
-// The frame is the first nine native-order floats in the view-owned buffer.
 struct shared_panel {
-    jfloat frame[9];
+    struct route_display display;
     int side;
     struct panel_host host;
 };
-static_assert(sizeof(jfloat) == 4, "Android float layout");
+static_assert(offsetof(struct route_display, tint) == 12 * 4, "PanelHost frame layout");
 
 #define HOST(f) Java_org_glassyass_launcher_PanelHost_##f
 #define SWIPE(f) Java_org_glassyass_launcher_Swipe_##f
@@ -26,14 +28,16 @@ JNIEXPORT jint JNICALL HOST(stateBytes)(JNIEnv *, jclass) {
 }
 
 JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass, jobject buffer, jlong ptr,
-        jint event, jint slop, jint target, jboolean veto, jfloat x, jfloat y, jlong ms, jboolean reduced) {
+        jint event, jint slop, jint target, jboolean veto, jfloat x, jfloat y, jlong ms, jboolean reduced,
+        jboolean editing, jint up, jint down) {
     struct shared_panel *shared = state(env, buffer, sizeof *shared);
     if (!shared)
         return PANEL_BLOCK;
+    if (port_panel_move(event)) target = route_shortcuts(editing, up, down);
     struct panel_host *p = &shared->host;
     struct home *h = (struct home *)(intptr_t)ptr;
     struct panel_surface s = {.edges = -1};
-    if ((event == PANEL_DOWN || event == PANEL_SWITCH || event == PANEL_MOVE || event == PANEL_UP ||
+    if ((port_panel_new_touch(event) || event == PANEL_MOVE || event == PANEL_UP ||
          event == PANEL_CANCEL || event == PANEL_DIRECT)
         && h && h->pages) {
         s = (struct panel_surface){.motion = &h->panel, .width = h->g.width, .height = h->g.height,
@@ -68,12 +72,11 @@ JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass, jobject buffer, jlon
     int kind = p->kind;
     float span = p->span;
     enum panel_action action = panel_step(p, s, in);
-    if (action == PANEL_CAPTURE || action == PANEL_DRAW || action == PANEL_SETTLE) {
-        struct panel_frame f = panel_transform(event == PANEL_RESET ? kind : p->kind,
-                                               event == PANEL_RESET ? span : p->span, p->progress, reduced);
-        jfloat values[] = {p->kind, p->progress, f.panel_x, f.panel_y, f.home_x, f.scale,
-                           f.home_alpha, p->animation.open, p->animation.duration};
-        for (int i = 0; i < 9; ++i) shared->frame[i] = values[i];
+    if (port_panel_draw(action)) {
+        int displayed = event == PANEL_RESET ? kind : p->kind;
+        struct panel_frame f = panel_transform(displayed, event == PANEL_RESET ? span : p->span,
+                                               p->progress, reduced);
+        shared->display = route_display(p, displayed, f);
     }
     return action;
 }

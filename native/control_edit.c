@@ -2,6 +2,7 @@
 #include "control_edit.h"
 #include "gnu23.h"
 #include "launcher_math.h"
+#include "ported.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,6 +77,23 @@ int control_edit_step(int32_t order[CONTROL_SLOTS], int count, enum control_chan
     if (n > count) mask |= 1u << n;
     bool dirty = saved != n || (n && memcmp(order, original, sizeof *order * n));
     return n | (int)((mask & ((1u << CONTROL_SLOTS)-1)) << 4) | (dirty ? CONTROL_DIRTY : 0);
+}
+
+bool control_bindings(struct control_bindings *out, int result) {
+    if (port_edit_failed(result)) return false;
+    int count = port_edit_count(result), mask = port_edit_mask(result);
+    if (count > CONTROL_SLOTS) return false;
+    *out = (struct control_bindings){.count = count, .dirty = port_edit_changed(result)};
+    for (int i = 0; port_edit_in_limit(i); ++i) {
+        bool tile = port_edit_selected(i, count);
+        out->earlier[i] = tile && port_edit_has_previous(i) ? port_edit_previous(i) : -1;
+        out->later[i] = port_edit_has_next(i, count) ? port_edit_next(i) : -1;
+        if (port_edit_available(mask, i)) continue;
+        int j = out->updates++;
+        out->update[j].index = i;
+        out->update[j].kind = tile ? CONTROL_TILE : port_edit_separator(i, count) ? CONTROL_ADD : CONTROL_EMPTY;
+    }
+    return true;
 }
 
 int control_edit_page(int page, float down, float up, int threshold) {
@@ -271,6 +289,27 @@ void control_preview(struct control_preview *p, const struct control_edit_grid *
         caption(p,NETWORK_LABELS+2*i,55,y+26,13,true);
         caption(p,NETWORK_LABELS+2*i+1,55,y+44,13,false);
     }
+}
+
+int control_preview_words(int32_t *out, const struct control_preview *p, int page) {
+    static_assert(sizeof *p == (4 + 8*PREVIEW_CAPACITY)*sizeof *out &&
+                  sizeof(struct control_preview_item) == 8*sizeof *out);
+    int words = 4 + 8*p->count;
+    memcpy(out, p, words*sizeof *out);
+    for (int j = 0, i = 4; j < p->count; ++j, i += 8) {
+        const struct control_preview_item *a = &p->items[j];
+        if (a->op == PREVIEW_ICON) {
+            int id = a->value;
+            out[i+2] = port_preview_left(a->x);
+            out[i+3] = port_preview_top(a->y);
+            out[i+4] = port_preview_right(a->right);
+            out[i+5] = port_preview_bottom(a->bottom);
+            out[i+6] = port_preview_is_control(id) ? 0xffffd60a : port_preview_is_first_page(id, page) ? 0xff64d2ff : 0xffffffff;
+        } else if (a->op == PREVIEW_TITLE || a->op == PREVIEW_TEXT) {
+            out[i+7] = port_preview_title(a->op) ? 0xffffffff : 0xcfffffff;
+        }
+    }
+    return words;
 }
 
 int control_navigate(int page, int request, float down, float y, float density, bool reduced) {

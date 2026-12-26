@@ -38,7 +38,7 @@ final class WidgetSlots extends FrameLayout {
     private static native int replacement(int slot, int previous, int current, int other, int mask, int next);
     private static native int matches(String labels, int[] ends, String query, byte[] visible);
     private static native int filterChanges(String labels, int[] index, int count, String query,
-        boolean narrowing);
+        boolean narrowing, int offset);
     private static final int LOAD_PHOTO = 1, LOAD_PROVIDER = 2, RETRY = 3, MISSING = 4;
     private static final int EDIT = 1, SHOW = 2, CHANGE_PHOTO = 4, SETTINGS = 8, RESTORE = 16, EMPTY = 32;
     private static final int UNHANDLED = 0, CONSUME = 1, ABANDON = 2, FIRST_PHOTO = 4, SECOND_PHOTO = 5;
@@ -120,8 +120,7 @@ final class WidgetSlots extends FrameLayout {
                 break;
             case RETRY:
                 // Retry after a service interruption, never every animation frame.
-                child.lastSize = 0;
-                child.measured = false;
+                child.state |= RETRY_SIZE;
                 home.surface.invalidate();
                 break;
             case LOAD_PHOTO:
@@ -400,9 +399,9 @@ final class WidgetSlots extends FrameLayout {
                     public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                     public void afterTextChanged(Editable s) {}
                     public void onTextChanged(CharSequence s, int start, int before, int count) {
-                        boolean any = labels.apply(rows, 1, s);
+                        int visibility = labels.apply(rows, 1, s);
                         status.setText("No matching widgets");
-                        status.setVisibility(any ? GONE : VISIBLE);
+                        status.setVisibility(visibility);
                         scroll.scrollTo(0, 0);
                     }
                 };
@@ -411,38 +410,40 @@ final class WidgetSlots extends FrameLayout {
             });
         });
     }
-    // Both pickers start with visible rows. Native search keeps two masks
-    // per 32 rows after the label ends, so only changed Views need a visit.
+    // Label ends, two masks per 32 rows, then the empty-state visibility
+    // and one word per change (child << 4 | visibility). All rows start visible.
     static final class PickerFilter {
         private StringBuilder text = new StringBuilder();
         private final int[] index;
         private int used;
         private String labels, previous = "";
-        private boolean any = true;
+        private int empty = GONE;
 
         PickerFilter(int count) {
-            index = new int[count + 2 * ((count + 31) / 32)];
+            index = new int[count + 2 * ((count + 31) / 32) + 1 + count];
         }
         void add(String folded) {
             text.append(folded);
             index[used++] = text.length();
         }
-        boolean apply(LinearLayout rows, int offset, CharSequence input) {
+        int apply(LinearLayout rows, int offset, CharSequence input) {
+            if (used == 0) return VISIBLE;
             if (labels == null) {
                 labels = text.toString();
                 text = null;
             }
             String query = Home.fold(input.toString().trim());
-            if (used == 0 || query.equals(previous)) return used > 0 && any;
-            any = filterChanges(labels, index, used, query, query.startsWith(previous)) > 0;
+            if (query.equals(previous)) return empty;
+            int end = filterChanges(labels, index, used, query, query.startsWith(previous), offset);
+            if (end < 0) return empty;
             previous = query;
-            for (int i = used, left = used; left > 0; i += 2, left -= 32, offset += 32) {
-                for (int bits = index[i + 1]; bits != 0; bits &= bits - 1) {
-                    int bit = Integer.numberOfTrailingZeros(bits);
-                    rows.getChildAt(offset + bit).setVisibility((index[i] & (1 << bit)) == 0 ? VISIBLE : GONE);
-                }
+            int at = index.length - used - 1;
+            empty = index[at++];
+            for (; at < end; ++at) {
+                int change = index[at];
+                rows.getChildAt(change >>> 4).setVisibility(change & 15);
             }
-            return any;
+            return empty;
         }
     }
 
@@ -619,11 +620,9 @@ final class WidgetSlots extends FrameLayout {
         final AppWidgetHostView provider;
         final String name;
         private final GestureDetector hold;
-        private boolean editing;
+        private int state;
         private int at, pose;
         private float x, y;
-        private long lastSize;
-        private boolean measured;
         private boolean sizeFailed;
 
         Slot(int index, int id, AppWidgetProviderInfo info) {
@@ -637,6 +636,7 @@ final class WidgetSlots extends FrameLayout {
             name = title;
             widget = view;
             provider = view instanceof AppWidgetHostView ? (AppWidgetHostView) view : null;
+            state = FRESH | (provider != null ? PROVIDER : 0);
             widget.setPadding(0, 0, 0, 0);
             widget.setOutlineProvider(new ViewOutlineProvider() {
                 public void getOutline(View view, Outline outline) {
@@ -686,13 +686,9 @@ final class WidgetSlots extends FrameLayout {
             return true;
         }
         void editMode(boolean enabled) {
-            if (editing == enabled)
-                return;
-            editing = enabled;
             // Touch uses Surface's badge hit test. Mirror it for TalkBack and keyboard users.
-            widget.setImportantForAccessibility(enabled ? IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                                                         : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-            setDescendantFocusability(enabled ? FOCUS_BLOCK_DESCENDANTS : FOCUS_AFTER_DESCENDANTS);
+            widget.setImportantForAccessibility(frames.getInt(ACCESSIBILITY_OFFSET));
+            setDescendantFocusability(frames.getInt(FOCUS_OFFSET));
             setContentDescription(enabled ? "Remove " + name + " widget" : null);
             setClickable(enabled);
             setFocusable(enabled);
@@ -707,29 +703,22 @@ final class WidgetSlots extends FrameLayout {
             corners = appearance(styled.get(area, Look.MODE), styled.get(area, Look.CURVE),
                 styled.v[Look.FRAME], home.density, frameStyle);
             inset = frameStyle[1];
-            measured = false;
             int p = frameStyle[2];
             setPadding(p, p, p, p);
             setBackground(frameStyle[0] != 0
                 ? new Coating(home, styled, area).over(home.rounded(0x44282939, 24), home.dp(24)) : null);
             widget.invalidateOutline();
         }
-        void size(int w, int h, int index) {
+        void size(int w, int h) {
             LayoutParams lp = (LayoutParams) getLayoutParams();
             if (lp.width != w || lp.height != h) {
                 lp.width = w;
                 lp.height = h;
                 setLayoutParams(lp);
             }
-            // Let the frame follow the drag locally. Publishing temporary
-            // dimensions can reconfigure a provider even if the user cancels.
-            if (provider == null) return;
-            measured = home.surface.widgetPreview == null;
-            if (!measured) return;
+        }
+        void publishSize(int index) {
             int dw = frames.getInt(index * 8), dh = frames.getInt(index * 8 + 4);
-            long size = ((long) dw << 32) | (dh & 0xffffffffL);
-            if (size == lastSize) return;
-            lastSize = size;
             // Padding is zero here. updateAppWidgetSize would subtract system padding
             // from the grid's already exact content bounds a second time.
             Bundle options = new Bundle();
@@ -742,14 +731,17 @@ final class WidgetSlots extends FrameLayout {
             }
         }
     }
-    // One change mask per hosted view. Surface still owns the direct rows
-    // and paints the two built-ins itself. Allocate nothing for those.
+    // widget_host starts with two content sizes, then accessibility and focus.
+    // Geometry and View actions each use one byte per slot in the return word.
+    private static final int ACCESSIBILITY_OFFSET = 16, FOCUS_OFFSET = 20;
+    private static final int PROVIDER = 1, FRESH = 2, RETRY_SIZE = 4;
     private static final int SIZE = 1, POSITION = 2, PIVOT = 4, ROTATION = 8,
-        TILT = 16, SCALE = 32, ALPHA = 64, POSE = 128;
+        TILT = 16, SCALE = 32, ALPHA = 64, POSE = 128, PUBLISH = 1 << 16, EDIT_MODE = 1 << 17;
     private static native int hostBytes();
     private static native int frameChanges(ByteBuffer state, FloatBuffer plan, int shown, int previous,
-        int at0, int pose0, int inset0, float x0, float y0,
-        int at1, int pose1, int inset1, float x1, float y1);
+        boolean preview, boolean editing,
+        int state0, int at0, int pose0, int inset0, float x0, float y0,
+        int state1, int at1, int pose1, int inset1, float x1, float y1);
     private ByteBuffer frames;
     private FloatBuffer pendingPlan;
     private int shown, previous;
@@ -772,13 +764,16 @@ final class WidgetSlots extends FrameLayout {
     // Never call into JNI for each widget or replay idle View setters.
     void finish() {
         int dirty = 0;
+        boolean editing = shown != 0 && home.panels.editing();
         if (shown != 0) {
             if (frames == null)
                 frames = ByteBuffer.allocateDirect(hostBytes()).order(ByteOrder.nativeOrder());
             Slot a = children[0], b = children[1];
-            dirty = frameChanges(frames, pendingPlan, shown, previous,
+            dirty = frameChanges(frames, pendingPlan, shown, previous, home.surface.widgetPreview != null, editing,
+                a == null ? 0 : a.state,
                 a == null ? 0 : a.at, a == null ? 0 : a.pose, a == null ? 0 : a.inset,
                 a == null ? 0 : a.x, a == null ? 0 : a.y,
+                b == null ? 0 : b.state,
                 b == null ? 0 : b.at, b == null ? 0 : b.pose, b == null ? 0 : b.inset,
                 b == null ? 0 : b.x, b == null ? 0 : b.y);
         }
@@ -791,11 +786,10 @@ final class WidgetSlots extends FrameLayout {
             }
             int at = v.at;
             FloatBuffer plan = pendingPlan;
-            // A preview can finish without a geometry change. Publish the
-            // committed provider size once, including a retry after restore.
-            if ((dirty & SIZE) != 0 || (v.provider != null && !v.measured && home.surface.widgetPreview == null))
-                v.size((int) plan.get(at), (int) plan.get(at + 1), i);
-            v.editMode(home.panels.editing());
+            v.state &= PROVIDER;
+            if ((dirty & SIZE) != 0) v.size((int) plan.get(at), (int) plan.get(at + 1));
+            if ((dirty & PUBLISH) != 0) v.publishSize(i);
+            if ((dirty & EDIT_MODE) != 0) v.editMode(editing);
             if ((dirty & POSE) != 0) EditMotion.place(v.widget, plan, v.pose);
             if ((dirty & POSITION) != 0) {
                 v.setTranslationX(v.x);

@@ -26,7 +26,7 @@ javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -source 8 -target 8 -Xlint:-opti
 javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
     -bootclasspath "$jar" -cp "$work/classes" -d "$work/classes" legacy/modern/*.java
 javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -cp "$work/classes:$jar" -d "$work/classes" \
-    legacy/tests/PlanTest.java tests/legacy_port.java
-for test in PlanTest legacy_port; do
+    legacy/tests/{PlanTest,AttachTest}.java tests/legacy_port.java
+for test in PlanTest AttachTest legacy_port; do
     java -Xcheck:jni -cp "$work/classes:$jar" "org.glassyass.launcher.legacy.$test" "$work/fast.so"
 done

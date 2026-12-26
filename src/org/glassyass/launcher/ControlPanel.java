@@ -37,6 +37,7 @@ final class ControlPanel {
     private static native int level(int start, float dy, int height);
     private static native int meterStep(ByteBuffer state, int action, float y, int progress,
         int height, int slop, boolean pressed, boolean sound, boolean expanded);
+    private static native int[] presets();
     private static native int pagerBytes();
     private static native void pagerInit(ByteBuffer state, int width, int height, int slop, float density);
     private static native int pagerStep(ByteBuffer state, int event, float x, float y, int value, boolean reduced);
@@ -48,11 +49,17 @@ final class ControlPanel {
     private final TileArt art;
     private final ArrayList<Runnable> refresh = new ArrayList<>();
     private final ArrayList<Meter> meters = new ArrayList<>();
-    // Native snapshot shared by all copies of a control, including expanded meters.
-    private final ByteBuffer snapshot = ByteBuffer.allocateDirect(40).order(ByteOrder.nativeOrder());
-    private static final int LOCKED=64, MUTED=128, BATTERY=256, DELAY=512,
-        PLAYING=1024, PROGRESS=2048, ELAPSED=4096, REMAINING=8192, HIDE_CLOCK=16384;
-    private int active, changed, pendingTime;
+    // Byte offsets in control_panel. The first 40 bytes are the control_sample.
+    private static final int LOCKED=64, MUTED=128;
+    private static final int RECEPTION=40, INITIAL=44, PENDING=48, PROGRESS=52, CLOCK=56,
+        ELAPSED=60, REMAINING=64, PLAY=68, CARRIER=72, WIFI_STATE=76, LOCK_STATE=80,
+        MUTE_STATE=84, SIGNAL=88, BATTERY_INK=104, BATTERY_LEVEL=108, DELAY=112,
+        MINUTES=116, RADIO_COUNT=120, RADIO_UPDATES=124;
+    private final ByteBuffer snapshot = ByteBuffer.allocateDirect(176).order(ByteOrder.nativeOrder());
+    private interface RadioUpdate { void apply(int state); }
+    private static final String[] RADIO_STATES = {"Off", "On", "Settings"};
+    private final RadioUpdate[] compact = new RadioUpdate[RADIOS.length];
+    private final RadioUpdate[] details = new RadioUpdate[RADIOS.length];
     private Runnable timeline;
     private Dialog dialog;
     private FrameLayout root;
@@ -187,7 +194,7 @@ final class ControlPanel {
         expanded = null;
         musicVolume = null;
         timeline = null;
-        pendingTime = 0;
+        snapshot.putInt(PENDING,0);
         Configuration cfg = h.getResources().getConfiguration();
         String[] items = ControlEditor.items(h);
         int slotWords = 1 + (FIRST + items.length)*4;
@@ -245,8 +252,13 @@ final class ControlPanel {
         int delay = Settings.System.getInt(h.getContentResolver(),Settings.System.SCREEN_OFF_TIMEOUT,30000);
         int volume = audio == null ? 0 : audio.getStreamVolume(MUSIC);
         int maximum = audio == null ? 1 : audio.getStreamMaxVolume(MUSIC);
-        active = flags;
         updateMusic(flags,delay,volume,maximum,initial);
+        int radios = snapshot.getInt(RADIO_COUNT);
+        for (int i=0, at=RADIO_UPDATES; i<radios; ++i, at+=8) {
+            int id = snapshot.getInt(at), state = snapshot.getInt(at+4);
+            compact[id].apply(state);
+            if (details[id]!=null) details[id].apply(state);
+        }
         for (int i=0;i<refresh.size();i++) refresh.get(i).run();
         int level = snapshot.getInt(12);
         int light = -1;
@@ -270,14 +282,12 @@ final class ControlPanel {
         long position = state == null ? -1 : state.getPosition();
         long updated = position >= 0 && state.getState() == PlaybackState.STATE_PLAYING
             ? state.getLastPositionUpdateTime() : 0;
-        changed = samplePlayback(snapshot,flags,battery,delay,volume,maximum,playing,position,music.duration,
+        snapshot.putInt(INITIAL,initial ? 1 : 0);
+        samplePlayback(snapshot,flags,battery,delay,volume,maximum,playing,position,music.duration,
             updated,updated > 0 ? SystemClock.elapsedRealtime() : 0,updated > 0 ? state.getPlaybackSpeed() : 0);
-        if (initial) changed = -1;
         for (int i=0;i<musicRefresh.size();i++) musicRefresh.get(i).run();
-        if (timeline != null) {
-            pendingTime |= changed & (PROGRESS | HIDE_CLOCK | ELAPSED | REMAINING);
-            if (pendingTime!=0 && pager.pages[1].getVisibility()==View.VISIBLE) timeline.run();
-        }
+        if (timeline != null && snapshot.getInt(PENDING)!=0 && pager.pages[1].getVisibility()==View.VISIBLE)
+            timeline.run();
     }
     private void run(String id) {
         run(id, null);
@@ -345,10 +355,18 @@ final class ControlPanel {
         ImageView v = icon(id,small);
         pad(v,parts.get(BUTTON_PAD));
         bind(v,name,glass(100),() -> run(id,v));
+        int field = id.equals("rotation") ? LOCK_STATE : id.equals("silent") ? MUTE_STATE : -1;
         refresh.add(() -> {
-            boolean active = id.equals("rotation") ? (this.active & LOCKED)!=0 :
-                id.equals("silent") ? (this.active & MUTED)!=0 : ControlActions.active(h,id);
-            if (id.equals("battery") && (changed & BATTERY)!=0) glyph(v).setLevel(Math.max(0,battery));
+            boolean active;
+            if (field >= 0) {
+                int visibility = snapshot.getInt(field);
+                if (visibility < 0) return;
+                active = visibility == View.VISIBLE;
+            } else active = ControlActions.active(h,id);
+            if (id.equals("battery")) {
+                int level = snapshot.getInt(BATTERY_LEVEL);
+                if (level >= 0) glyph(v).setLevel(level);
+            }
             if (v.isSelected() == active) return;
             v.setSelected(active);
             glyph(v).ink(!active ? Color.WHITE : id.equals("rotation") ? 0xffec6b69 :
@@ -383,9 +401,9 @@ final class ControlPanel {
         part(tile,label,TIME_LABEL);
         bind(tile,"Screen Timeout",glass(100),() -> run("timeout"));
         refresh.add(() -> {
-            if ((changed & DELAY)==0) return;
-            int sec=snapshot.getInt(8);
-            String s=sec<60 ? sec+"s" : sec/60+"m";
+            int delay=snapshot.getInt(DELAY);
+            if (delay<0) return;
+            String s=delay+(snapshot.getInt(MINUTES)!=0 ? "m" : "s");
             if (!s.contentEquals(value.getText())) {
                 value.setText(s); tile.setContentDescription("Screen Timeout, "+s);
             }
@@ -411,13 +429,13 @@ final class ControlPanel {
                 // Do not request phone permissions for the status strip.
             }
         }
-        final int reception = signal;
+        snapshot.putInt(RECEPTION,signal);
         TextView name = text(carrier,STATUS_TEXT);
         View bars = new View(h) {
             final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas c) {
                 for (int i=0;i<4;i++) {
-                    ink.setColor((active & 1)==0 && i<reception ? Color.WHITE : 0x55ffffff);
+                    ink.setColor(snapshot.getInt(SIGNAL+4*i));
                     int j=BARS+3*i;
                     c.drawRoundRect(px(j),px(j+1),px(j+2),getHeight(),2,2,ink);
                 }
@@ -438,36 +456,41 @@ final class ControlPanel {
         ImageView cell=icon("saver",parts.get(CELL));
         row.addView(cell,parts.get(CELL),parts.get(CELL));
         refresh.add(() -> {
-            if ((changed & 1)!=0) {
+            int carrierVisibility = snapshot.getInt(CARRIER);
+            if (carrierVisibility>=0) {
                 bars.invalidate();
-                name.setVisibility((active & 1)!=0?View.GONE:View.VISIBLE);
+                name.setVisibility(carrierVisibility);
             }
-            if ((changed & 2)!=0) wifi.setVisibility((active & 2)!=0?View.VISIBLE:View.GONE);
-            if ((changed & LOCKED)!=0) lock.setVisibility((active & LOCKED)!=0?View.VISIBLE:View.GONE);
-            if ((changed & MUTED)!=0) mute.setVisibility((active & MUTED)!=0?View.VISIBLE:View.GONE);
-            if ((changed & BATTERY)!=0 && battery>=0) {
+            showStatus(wifi,WIFI_STATE);
+            showStatus(lock,LOCK_STATE);
+            showStatus(mute,MUTE_STATE);
+            int ink=snapshot.getInt(BATTERY_INK);
+            if (ink!=0) {
                 pct.setText(battery+"%");
                 glyph(cell).setLevel(battery);
-                glyph(cell).ink(battery<=15 ? 0xffff514b : Color.WHITE);
+                glyph(cell).ink(ink);
             }
         });
         return row;
+    }
+    private void showStatus(View view, int field) {
+        int visibility=snapshot.getInt(field);
+        if (visibility>=0) view.setVisibility(visibility);
     }
     private ImageView radio(int i, int side, int padding, int on, TextView detail) {
         ImageView v=icon(RADIOS[i],side);
         pad(v,padding);
         GradientDrawable bg=h.rounded(0x30ffffff,100);
         v.setBackground(bg);
-        refresh.add(() -> {
-            if ((changed & (1<<i))==0) return;
-            boolean enabled=(active & (1<<i))!=0;
+        RadioUpdate[] copies = detail==null ? compact : details;
+        copies[i] = index -> {
+            boolean enabled=index==1;
             v.setSelected(enabled);
             bg.setColor(enabled ? h.look.color(Look.RADIO,on) : 0x30ffffff);
-            // Tethering settings are available without privileged state access.
-            String state = enabled ? "On" : RADIOS[i].equals("hotspot") ? "Settings" : "Off";
+            String state = RADIO_STATES[index];
             if(detail!=null) detail.setText(state);
             else v.setContentDescription(LABELS[i]+", "+state);
-        });
+        };
         return v;
     }
     private View network() {
@@ -528,8 +551,9 @@ final class ControlPanel {
             bind(v,i==0?"Previous":i==1?"Play":"Next",h.rounded(0,100),() -> key(code));
             if(!large) v.setOnLongClickListener(t -> { pager.go(1); return true; });
             if(i==1) musicRefresh.add(() -> {
-                if ((changed & PLAYING)==0) return;
-                glyph(v).symbol(playing?"pause":"play"); v.setContentDescription(playing?"Pause":"Play");
+                int play=snapshot.getInt(PLAY);
+                if (play<0) return;
+                glyph(v).symbol(play!=0?"pause":"play"); v.setContentDescription(play!=0?"Pause":"Play");
             });
             keys.addView(v,new LinearLayout.LayoutParams(0,-1,1));
         }
@@ -590,15 +614,14 @@ final class ControlPanel {
             showText(track,trackName());
         });
         timeline=() -> {
-            int pending=pendingTime;
-            pendingTime=0;
-            if ((pending & PROGRESS)!=0) fill.setLevel(snapshot.getInt(20));
+            snapshot.putInt(PENDING,0);
+            int level=snapshot.getInt(PROGRESS), clock=snapshot.getInt(CLOCK);
+            if (level>=0) fill.setLevel(level);
+            if (clock>=0) times.setVisibility(clock);
             long seconds=snapshot.getLong(24), left=snapshot.getLong(32);
-            if ((pending & HIDE_CLOCK)!=0)
-                times.setVisibility(seconds<0 && playing ? View.INVISIBLE : View.VISIBLE);
-            if ((pending & ELAPSED)!=0)
+            if (snapshot.getInt(ELAPSED)!=0)
                 showText(elapsed,seconds<0 ? "0:00" : android.text.format.DateUtils.formatElapsedTime(seconds));
-            if ((pending & REMAINING)!=0)
+            if (snapshot.getInt(REMAINING)!=0)
                 showText(remaining,left>=0 ? "-"+android.text.format.DateUtils.formatElapsedTime(left)
                     : left==-1 ? "-0:00" : "");
         };
@@ -632,6 +655,28 @@ final class ControlPanel {
         } else page.addView(card,new FrameLayout.LayoutParams(parts.get(CARD_WIDTH),-2,Gravity.CENTER));
     }
 
+    // Load control_presets once, after native initialization. SeekBar progress
+    // is bounded to 0..100 even for accessibility and keyboard input.
+    private static final class Presets {
+        static final int LIGHT_INK=101, AUDIO_INK=102, RAIL=103;
+        static final int[] values=presets();
+    }
+    static void selectPage(LinearLayout rail, View[] pages, int index) {
+        int[] values=Presets.values;
+        for (int i=0, at=Presets.RAIL+12*index; i<3; ++i, at+=4) {
+            if (rail!=null) {
+                View dot=rail.getChildAt(i);
+                dot.setSelected(values[at+2]!=0);
+                dot.setAlpha(Float.intBitsToFloat(values[at]));
+                float scale=Float.intBitsToFloat(values[at+1]);
+                dot.setScaleX(scale);
+                dot.setScaleY(scale);
+            }
+            if (pages!=null && pages[i]!=null)
+                pages[i].setImportantForAccessibility(values[at+3]);
+        }
+    }
+
     private final class Meter extends SeekBar {
         final boolean sound;
         final int gauge;
@@ -646,7 +691,7 @@ final class ControlPanel {
             this.sound=sound;
             gauge=expanded==null ? NORMAL : EXPANDED;
             mark=new ControlGlyphs(h,sound?"volume":"brightness");
-            mark.ink(sound?0xff64d2ff:0xffffd60a);
+            mark.ink(Presets.values[sound ? Presets.AUDIO_INK : Presets.LIGHT_INK]);
             setMax(100);
             setContentDescription(sound?"Media volume":"Brightness");
             setBackground(glass(100));
@@ -675,7 +720,7 @@ final class ControlPanel {
         }
         void apply(int n) {
             if(sound) volume(n);
-            else ControlActions.brightness(h,n*255/100);
+            else ControlActions.brightness(h,Presets.values[n]);
         }
         @Override protected synchronized void onDraw(Canvas c) {
             int n=getProgress(), w=getWidth(), ht=getHeight();
@@ -760,21 +805,9 @@ final class ControlPanel {
                 tag.setOnClickListener(v -> go(index));
                 rail.addView(tag,h.dp(13)+parts.get(ICON_H),h.dp(13)+2*gap);
             }
-            select(state==null ? 0 : selected());
+            selectPage(rail,pages,state==null ? 0 : selected());
         }
         int selected() { return state.getInt(SELECTED); }
-        void select(int n) {
-            for(int i=0;i<3;i++){
-                if(rail!=null) {
-                    View t=rail.getChildAt(i);
-                    t.setAlpha(i==n?1:.5f);
-                    t.setScaleX(i==n?1.5f:1); t.setScaleY(t.getScaleX());
-                    t.setSelected(i==n);
-                }
-                if(pages[i]!=null) pages[i].setImportantForAccessibility(i==n?IMPORTANT_FOR_ACCESSIBILITY_AUTO:
-                    IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            }
-        }
         void display(boolean initial) {
             if(state==null) return;
             int mask=state.getInt(VISIBLE_MASK);
@@ -785,7 +818,7 @@ final class ControlPanel {
                 if((moved & bit)!=0) pages[i].setTranslationY(state.getFloat(i*4));
                 if((toggled & bit)!=0) pages[i].setVisibility((mask & bit)!=0 ? VISIBLE : INVISIBLE);
             }
-            if((toggled & mask & 2)!=0 && pendingTime!=0) timeline.run();
+            if((toggled & mask & 2)!=0 && snapshot.getInt(PENDING)!=0) timeline.run();
         }
         void stop() {
             if(animation!=null) animation.cancel();
@@ -802,7 +835,7 @@ final class ControlPanel {
                 return false;
             }
             if((effects & (CAPTURE|SELECT))!=0 && animation!=null) animation.cancel();
-            if((effects & SELECT)!=0) select(selected());
+            if((effects & SELECT)!=0) selectPage(rail,pages,selected());
             if((effects & DISPLAY)!=0) display(false);
             if((effects & ANIMATE)!=0) {
                 animation=ValueAnimator.ofFloat(0,1);

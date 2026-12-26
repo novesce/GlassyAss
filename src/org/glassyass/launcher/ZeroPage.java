@@ -226,8 +226,7 @@ final class ZeroPage {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void afterTextChanged(Editable s) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {
-                boolean any = labels.apply(choices, 0, s);
-                empty.setVisibility(any ? View.GONE : View.VISIBLE);
+                empty.setVisibility(labels.apply(choices, 0, s));
             }
         });
         if (viewport != null)

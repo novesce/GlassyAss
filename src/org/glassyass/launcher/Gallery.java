@@ -60,13 +60,16 @@ public final class Gallery extends Activity {
     private int photoCount, widgetSlot = -1;
 
     private int row(int position) { return subset == null ? position : subset[position]; }
-    private int first, tile, ink, muted, panel;
+    private int first, ink, muted, panel;
     private long reopen = -1;
     private boolean resumed;
 
-    private int dp(int n) {
-        return Math.round(n * getResources().getDisplayMetrics().density);
-    }
+    // gallery_layout reserves slots 0..84 for whole dp, then the notice
+    // width, thumbnail and preview edges, and the available decoder paths.
+    private static final int NOTE_WIDTH=85, TILE=86, PREVIEW=87, PROVIDER_THUMBS=88, IMAGE_DECODER=89;
+    private final int[] layout=new int[IMAGE_DECODER+1];
+    static native void layoutPlan(float density,int sdk,int[] layout);
+    private int dp(int n) { return layout[n]; }
 
     private TextView label(String text, int size, int color, boolean bold) {
         TextView v = new TextView(this);
@@ -126,7 +129,7 @@ public final class Gallery extends Activity {
         }
         thread.start();
         worker = new Handler(thread.getLooper());
-        tile = Math.min(384, dp(128));
+        layoutPlan(getResources().getDisplayMetrics().density,SDK_INT,layout);
         ink = Color.WHITE;
         muted = 0xffaeaeb2;
         panel = 0xff1c1c1e;
@@ -258,7 +261,7 @@ public final class Gallery extends Activity {
         box.setPadding(dp(24), dp(84), dp(24), tabs.getVisibility()==VISIBLE ? dp(82) : dp(44));
         box.addView(label(title, 26, ink, true));
         TextView note = label(detail, 17, muted, false);
-        note.setMaxWidth(dp(340));
+        note.setMaxWidth(layout[NOTE_WIDTH]);
         note.setLineSpacing(dp(3), 1);
         note.setPadding(0, dp(10), 0, dp(24));
         box.addView(note, -2, -2);
@@ -472,11 +475,11 @@ public final class Gallery extends Activity {
         final int[] buckets, rotations;
         final String[] folders;
         final Names[] names;
-        Library(int count) {
+        Library(int count,boolean legacy) {
             ids=new long[count];
             dates=new long[count];
             buckets=new int[count];
-            rotations=SDK_INT<28?new int[count]:null;
+            rotations=legacy?new int[count]:null;
             folders=new String[count];
             names=new Names[(count+BLOCK-1)/BLOCK];
         }
@@ -488,7 +491,7 @@ public final class Gallery extends Activity {
         try (Cursor c = getContentResolver().query(IMAGES, columns, null, null,
                 Media.DATE_ADDED + " DESC, " + Media._ID + " DESC", signal)) {
             if (c == null) return null;
-            Library rows = new Library(c.getCount());
+            Library rows = new Library(c.getCount(),layout[IMAGE_DECODER]==0);
             // Bounded interning during the query. Even rows with the same
             // bucket ID can have distinct names on different volumes.
             String[] folders=new String[256];
@@ -763,9 +766,9 @@ public final class Gallery extends Activity {
         if (slot >= 0) return PhotoWidget.read(this, slot);
         Uri uri = ContentUris.withAppendedId(IMAGES, id);
         ContentResolver resolver = getContentResolver();
-        int edge = small ? tile : 2048;
+        int edge = layout[small ? TILE : PREVIEW];
         try {
-            if (small && SDK_INT >= 29) {
+            if (small && layout[PROVIDER_THUMBS]!=0) {
                 try {
                     return resolver.loadThumbnail(uri, new Size(edge, edge), signal);
                 } catch (IOException unavailable) {
@@ -773,7 +776,7 @@ public final class Gallery extends Activity {
                     // A readable image may have no provider thumbnail. Sample it below.
                 }
             }
-            if (SDK_INT >= 28) {
+            if (layout[IMAGE_DECODER]!=0) {
                 return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri), (d, info, src) -> {
                     Size s = info.getSize();
                     int[] target = Mini.photoDecode(s.getWidth(),s.getHeight(),edge,false);

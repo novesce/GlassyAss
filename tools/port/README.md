@@ -18,11 +18,35 @@ Omit the APK for host tests only. To rerun the behavior and pixel tests
 without regenerating code, run `bash tools/port/check.sh "$base_commit" "$base_apk"`.
 The emulator runner uses temporary files and never installs a package.
 
-## What gets generated
+## Shipped calculations
+
+The first step checks the [regular](../../native/ported.h) and
+[freestanding Legacy](../../legacy/native/legacy_kernels.h) headers.
+Both are generated from [Reviewed.java](Reviewed.java), a host-only set of
+typed references taken from the Android callbacks. Each name describes its
+use in a native batch. Candidate numbers depend on source order and must
+never be used in a batch. Reference functions take their parameters in
+first-use order, declare only compile-time constants, and return one pure
+expression. The generator rejects partial translations and field captures.
+The `port_legacy_` prefix selects the integer-only header. It uses
+`port_int.h` so old ARM targets need no math library.
+
+After reviewing a candidate, move its calculation into a named reference,
+check its parameter order, and call the generated inline function inside
+the native plan. Exercise the plan as a whole in a separate test. Run
+`bash tools/port/review.sh --write` to regenerate both headers after a
+successful differential check. Add `--cpu-only` for hosts without CUDA.
+The normal check regenerates into a temporary directory and fails on any
+header drift in either target. The host JNI suite runs the CPU check in CI. Android only
+builds native plans and the Java platform adapters.
+
+## Finding new candidates
 
 The scanner resolves types with javac, using both Android resource namespaces.
 It walks src, legacy/src and legacy/modern. Results stay in build/gnu23-port.
 
+* `files.tsv` totals the four method categories and expression count per
+  Android source. A partial method can contain many candidate expressions.
 * `methods.tsv` distinguishes native declarations, convertible return bodies,
   partially extracted methods and methods needing manual work.
 * `kernels.tsv` maps each function to a file, line, method, ordered inputs

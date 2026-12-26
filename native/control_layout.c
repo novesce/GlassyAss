@@ -2,6 +2,7 @@
 #include "control_layout.h"
 #include "gnu23.h"
 #include "launcher_math.h"
+#include "ported.h"
 #include <math.h>
 #include <string.h>
 
@@ -154,6 +155,47 @@ int control_refresh(struct control_sample *s, int active, int battery, int timeo
     return dirty;
 }
 
+void control_present(struct control_panel *p, int changed) {
+    enum { VISIBLE = 0, INVISIBLE = 4, GONE = 8 };
+    enum { OFF, ON, SETTINGS };
+    const struct control_sample *s = &p->sample;
+    int active = s->active, battery = s->battery;
+    if (p->initial) {
+        changed = -1;
+        p->initial = 0;
+        p->pending = 0;
+    }
+    p->pending |= port_control_music_changes(changed);
+    p->progress = port_pending_progress(p->pending) ? s->progress : -1;
+    p->clock = port_pending_clock(p->pending) ? (s->elapsed < 0 && s->playing ? INVISIBLE : VISIBLE) : -1;
+    p->elapsed = port_pending_elapsed(p->pending);
+    p->remaining = port_pending_remaining(p->pending);
+    p->play = port_skip_playback(changed) ? -1 : s->playing;
+
+    p->name = port_airplane_changed(changed) ? (port_airplane_active(active) ? GONE : VISIBLE) : -1;
+    p->wifi = port_wifi_changed(changed) ? (port_wifi_active(active) ? VISIBLE : GONE) : -1;
+    p->lock = port_lock_changed(changed) ? (port_lock_active(active) ? VISIBLE : GONE) : -1;
+    p->mute = port_mute_changed(changed) ? (port_mute_active(active) ? VISIBLE : GONE) : -1;
+    if (p->name >= 0) {
+        for (int i = 0; port_valid_signal_bar(i); ++i)
+            p->bars[i] = port_signal_bar_lit(active, i, p->reception) ? 0xffffffff : 0x55ffffff;
+    }
+    // Unknown battery leaves the status strip alone but clears a shortcut.
+    p->battery_ink = port_update_battery(changed, battery) ? (port_low_battery(battery) ? 0xffff514b : 0xffffffff) : 0;
+    p->battery_level = port_battery_changed(changed) ? port_battery_level(battery) : -1;
+    p->minutes = !port_uses_seconds(s->timeout);
+    p->timeout = port_skip_timeout(changed) ? -1 : p->minutes ? port_timeout_minutes(s->timeout) : s->timeout;
+
+    // Both the compact and expanded copies use the same radio index.
+    p->radio_count = 0;
+    for (int i = 0; i < CC_RADIOS; ++i) {
+        if (port_skip_radio(changed, i)) continue;
+        int j = p->radio_count++;
+        p->radios[j].id = i;
+        p->radios[j].state = port_radio_active(active, i) ? ON : i == 4 ? SETTINGS : OFF;
+    }
+}
+
 int control_level(int initial, float dy, int height) {
     float value = initial - 100.f * dy / gnu_max(1, height);
     return (int)fmaxf(0, fminf(100, value));
@@ -224,6 +266,20 @@ struct control_snap control_snap(float page, int start, float dy, int velocity, 
         duration = 4 * ga_round(fabsf(distance / speed) * 1000.f);
     }
     return (struct control_snap){target, gnu_min(duration, 600)};
+}
+
+void control_presets(struct control_presets *out) {
+    for (int level = 0; level <= 100; ++level) out->brightness[level] = port_control_brightness(level);
+    out->ink[0] = port_control_slider_tint(false);
+    out->ink[1] = port_control_slider_tint(true);
+    for (int page = 0; page < 3; ++page) {
+        for (int i = 0; port_control_has_page(i); ++i) {
+            out->rail[page][i].alpha = port_control_dot_alpha(i, page);
+            out->rail[page][i].scale = port_control_dot_scale(i, page);
+            out->rail[page][i].selected = port_control_selected(i, page);
+            out->rail[page][i].accessibility = port_control_page_accessibility(i, page);
+        }
+    }
 }
 
 static int display(struct control_pager *p, float page, float pull) {
@@ -486,9 +542,9 @@ int control_vectors(float out[CV_CAPACITY]) {
 #undef GLYPH
 
     for (int n=0; n<CV_LEVELS; n++) {
-        int i = CV_SYMBOLS+3*n;
-        out[i] = 4.6f-.04f*n;
-        out[i+1] = 3+15*n/100.f;
+        int i = CV_SYMBOLS + port_control_level_angle(n);
+        out[i] = port_control_level_radius(n);
+        out[i+1] = port_control_level_y(n);
         out[i+2] = out[CV_VOLUME+(n==0 ? 0 : n<=33 ? 1 : n<45 ? 2 : n<=66 ? 3 : 4)];
     }
     return at;

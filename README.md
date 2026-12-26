@@ -500,12 +500,17 @@ and synthetic boundary cases, checking every pixel against the full image.
 The counters measure avoided work. Use device display timestamps to
 measure presentation timing.
 
-The port harness inventories Java methods in `build/port/methods.tsv`.
-Only reviewed, bounded scalar expressions in `tools/port/LauncherMath.java`
-are translated. Android framework calls remain in Java. GCC and CUDA both
-check the generated functions against Java over 65,536 input rows. CUDA
-also searches the exact reciprocals for all 48 blur radii. To regenerate
-the two checked-in headers after changing a formula, use `tools/port.sh --write`.
+The [GNU23 migration harness](tools/port/README.md) checks the regular and
+Legacy plans against the Java formulas in `tools/port/Reviewed.java`. Run
+`bash tools/port/review.sh --cpu-only` for the same header and result
+checks as CI. Run `bash tools/port/migrate.sh` for CUDA verification, a
+fresh source inventory and the GCC comparison. The Android app uses the
+generated functions inside native batches. CUDA runs on the host.
+
+The separate `tools/port.sh` harness checks the formulas in
+`tools/port/LauncherMath.java` over 65,536 input rows. It also searches
+exact reciprocals for all 48 blur radii. Use `tools/port.sh --write` to
+regenerate its two headers after changing a formula.
 
 The GCC search compares 48 combinations of optimization level, vector cost,
 loop unrolling and alignment. It measures thread CPU time and text size on

@@ -28,9 +28,6 @@ public final class Home extends Activity {
     static {
         System.loadLibrary("glassyass");
     }
-    static native float[] dial(boolean icon);
-    static native float[] monthLayout(int first, int days, float header, int width, int height);
-    static native boolean iconCrop(Bitmap bitmap, int[] crop);
     static native long create();
     private static native long readLabels(String dir, long context, String[] labels);
     private static native void writeLabels(String dir, long signature, String[] labels);
@@ -1389,6 +1386,14 @@ public final class Home extends Activity {
         box.addView(bar);
         bar.setPadding(0, 0, 0, dp(10));
     }
+    // launch_shell.h. The last two words are refreshed in place on inset changes.
+    private static final int SHEET_W = 0, SHEET_H = 1, SHEET_RADIUS = 2, SHEET_STROKE = 3,
+        SHEET_PAD = 4, SHEET_GAP = 5, SHEET_TOP = 6, SHEET_BOTTOM = 7;
+    private static native float sheetPlan(int[] out, float density, int width, int left, int right,
+        int top, int bottom, boolean tall, boolean floating);
+    private static native void sheetInsets(int[] out, int gap, int top, int bottom,
+        int barTop, int barBottom, int ime);
+
     void sheet(LinearLayout content, boolean tall, EditText focus) {
         sheet(content, tall, focus, false);
     }
@@ -1398,7 +1403,9 @@ public final class Home extends Activity {
         Window win = dialog.getWindow();
         win.setBackgroundDrawable(new ColorDrawable(0));
         win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        win.setDimAmount(floating ? .42f : .26f);
+        int[] plan = new int[8];
+        win.setDimAmount(sheetPlan(plan, density, surface.getWidth(), surface.left, surface.right,
+            surface.top, surface.bottom, tall, floating));
         win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             | (focus == null ? WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
                              : WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE));
@@ -1406,19 +1413,19 @@ public final class Home extends Activity {
         FrameLayout parent = new FrameLayout(this);
         parent.setOnClickListener(v -> dialog.dismiss());
         content.setClickable(true);
-        GradientDrawable g = rounded(0xfc191c25, 30);
-        g.setStroke(Math.max(1, dp(.65f)), 0x52ffffff);
-        if (!floating) {
+        if (plan[SHEET_STROKE] != 0) {
+            GradientDrawable g = new GradientDrawable();
+            g.setColor(0xfc191c25);
+            g.setCornerRadius(plan[SHEET_RADIUS]);
+            g.setStroke(plan[SHEET_STROKE], 0x52ffffff);
             content.setBackground(g);
-            content.setPadding(dp(18), dp(18), dp(18), dp(18));
+            int pad = plan[SHEET_PAD];
+            content.setPadding(pad, pad, pad, pad);
         }
-        int width = Math.max(dp(180), Math.min(dp(560), surface.getWidth() - dp(24)));
-        if (floating)
-            width = surface.getWidth() - surface.left - surface.right;
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(width, tall ? -1 : -2, Gravity.CENTER);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(plan[SHEET_W], plan[SHEET_H], Gravity.CENTER);
         // Center inside the safe area. Centered child margins would shift the
         // whole dialog above the status bar when the IME has a large inset.
-        parent.setPadding(0, surface.top + dp(12), 0, surface.bottom + dp(12));
+        parent.setPadding(0, plan[SHEET_TOP], 0, plan[SHEET_BOTTOM]);
         if (Build.VERSION.SDK_INT >= 30) {
             // Edge-to-edge dialogs no longer resize their content for the IME.
             // The grid can shrink, while the search field stays above the keys.
@@ -1427,9 +1434,8 @@ public final class Home extends Activity {
                 Insets bars =
                     in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 int keyboard = in.getInsets(WindowInsets.Type.ime()).bottom;
-                int bottom = Math.max(keyboard, Math.max(bars.bottom, surface.bottom) + dp(12));
-                int top = Math.max(bars.top, surface.top) + dp(12);
-                v.setPadding(bars.left, top, bars.right, bottom);
+                sheetInsets(plan, plan[SHEET_GAP], surface.top, surface.bottom, bars.top, bars.bottom, keyboard);
+                v.setPadding(bars.left, plan[SHEET_TOP], bars.right, plan[SHEET_BOTTOM]);
                 return in;
             });
         }
@@ -1709,14 +1715,37 @@ public final class Home extends Activity {
         } catch (SecurityException | IllegalStateException ignored) {
         }
     }
+    // Ordered rows from launch_shell.h. Keep Android object identity, permissions
+    // and all checks that need current click-time state on this side.
+    private static final int FOLDER_NAME = 0, FOLDER_EDIT = 1, FOLDER_REMOVE = 2, UNGROUP = 3,
+        TAKE_OUT = 4, RENAME = 5, CATEGORY = 6, REMOVE = 7, ADD = 8, ICON = 9,
+        HIDE_MINI = 10, HIDE_APP = 11, LOCK = 12, SHORTCUTS = 13, INFO = 14,
+        UNPIN = 15, PIN = 16, EDIT = 17, CUSTOMIZE = 18, SETTINGS = 19;
+    private static native int[] itemMenu(int owner, int dock, boolean topLevel, boolean inFolder,
+        boolean folder, boolean hidden, boolean themed, boolean mini, boolean external);
+
     void menu(Item it) {
+        int owner = homeSlot(it);
+        Item parent = owner < 0 ? null : items.get(owner);
+        int[] rows = itemMenu(owner, surface.dockCount, parent == it, parent != null && parent.folder(),
+            it.folder(), hidden.contains(it.key), themed, it.mini,
+            !it.folder() && !it.mini && !it.component.getPackageName().equals(getPackageName()));
+        if (rows.length == 0) return;
         LinearLayout box = column();
         header(box, it.name, null, null);
-        int owner = homeSlot(it);
-        int pos = owner >= 0 && items.get(owner) == it ? owner : -1;
-        if (it.folder()) {
-            if (pos < 0)
-                return;
+        for (int i = 1; i < rows.length; ++i)
+            menuRow(box, it, parent, rows[0], rows[i]);
+        LinearLayout outer = column();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        outer.addView(scroll);
+        sheet(outer, false, null);
+        outer.setBackground(GlassPane.wallpaper(this, outer, 0xc3202028, dp(30), .2f));
+    }
+
+    private void menuRow(LinearLayout box, Item it, Item folder, int pos, int action) {
+        switch (action) {
+        case FOLDER_NAME:
             EditText rename = field("Folder name");
             rename.setFilters(new InputFilter[] {new InputFilter.LengthFilter(30)});
             rename.setText(it.name);
@@ -1729,8 +1758,14 @@ public final class Home extends Activity {
                 save();
                 close();
             });
+            break;
+        case FOLDER_EDIT:
             row(box, "Edit folder contents", () -> catalog.editFolder(it));
+            break;
+        case FOLDER_REMOVE:
             row(box, "Remove folder from Home", () -> catalog.removeFolder(it));
+            break;
+        case UNGROUP:
             row(box, "Ungroup apps", () -> {
                 if (homeSlot(it) != pos) return;
                 // Keep the other pins in place when expanding a dock folder.
@@ -1739,14 +1774,19 @@ public final class Home extends Activity {
                 save();
                 close();
             });
-        } else {
-            boolean remove = !hidden.contains(it.key);
-            if (owner >= 0 && items.get(owner).folder()) {
-                Item folder = items.get(owner);
-                row(box, "Move out of " + folder.name, () -> FolderPages.takeOut(this, folder, it));
-            }
+            break;
+        case TAKE_OUT:
+            row(box, "Move out of " + folder.name, () -> FolderPages.takeOut(this, folder, it));
+            break;
+        case RENAME:
             row(box, "Change app name", () -> catalog.renameApp(it));
+            break;
+        case CATEGORY:
             row(box, "Choose library category", () -> catalog.assign(it));
+            break;
+        case REMOVE:
+        case ADD:
+            boolean remove = action == REMOVE;
             row(box, remove ? "Remove from Home Screen" : "Add to Home Screen", () -> {
                 if (remove)
                     hidden.add(it.key);
@@ -1755,26 +1795,34 @@ public final class Home extends Activity {
                 close();
                 arrange();
             });
-            if (themed)
-                row(box, "Change icon", () -> art.choose(this, it));
-            if (it.mini) {
-                row(box, "Hide mini app", () -> {
-                    close();
-                    miniVisible(it, false);
-                });
-            } else if (!it.component.getPackageName().equals(getPackageName())) {
-                row(box, "Hide app", () -> catalog.hide(it));
-                row(box, guard.requires(it) ? "Remove app lock" : "Require device unlock",
-                    () -> guard.change(it));
-                addShortcuts(box, it);
-            }
+            break;
+        case ICON:
+            row(box, "Change icon", () -> art.choose(this, it));
+            break;
+        case HIDE_MINI:
+            row(box, "Hide mini app", () -> {
+                close();
+                miniVisible(it, false);
+            });
+            break;
+        case HIDE_APP:
+            row(box, "Hide app", () -> catalog.hide(it));
+            break;
+        case LOCK:
+            row(box, guard.requires(it) ? "Remove app lock" : "Require device unlock",
+                () -> guard.change(it));
+            break;
+        case SHORTCUTS:
+            addShortcuts(box, it);
+            break;
+        case INFO:
             row(box, "App info", () -> {
                 close();
                 safe(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", it.component.getPackageName(), null)));
             });
-        }
-        if (pos >= 0 && pos < surface.dockCount)
+            break;
+        case UNPIN:
             row(box, "Move out of dock", () -> {
                 close();
                 if (homeSlot(it) == pos) {
@@ -1782,7 +1830,8 @@ public final class Home extends Activity {
                     surface.locate(homeSlot(it));
                 }
             });
-        if (pos >= surface.dockCount)
+            break;
+        case PIN:
             row(box, "Move to dock", () -> {
                 if (surface.dockCount < dockCapacity()) {
                     close();
@@ -1801,18 +1850,20 @@ public final class Home extends Activity {
                 }
                 sheet(dock, false, null);
             });
-        row(box, "Edit Home Screen", () -> {
-            close();
-            edit(true);
-        });
-        row(box, "Customize", () -> new Customize(this).show());
-        row(box, "Home settings", this::settings);
-        LinearLayout outer = column();
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(box);
-        outer.addView(scroll);
-        sheet(outer, false, null);
-        outer.setBackground(GlassPane.wallpaper(this, outer, 0xc3202028, dp(30), .2f));
+            break;
+        case EDIT:
+            row(box, "Edit Home Screen", () -> {
+                close();
+                edit(true);
+            });
+            break;
+        case CUSTOMIZE:
+            row(box, "Customize", () -> new Customize(this).show());
+            break;
+        case SETTINGS:
+            row(box, "Home settings", this::settings);
+            break;
+        }
     }
     void group(LinearLayout box, String label, String[] options, int selected,
         java.util.function.IntConsumer choose) {
@@ -1897,6 +1948,9 @@ public final class Home extends Activity {
             safe(new Intent(this,MiniTask.Settings.class));
         }
     }
+    private static final int SIZE_SELECTION = 0, GRID_SELECTION = 1, SIZES = 2, GRIDS = 7;
+    private static native int[] appearancePlan(int percent, int columns);
+
     void appearance() {
         LinearLayout sheet = column(), box = column();
         header(sheet, "Appearance", null, null);
@@ -1921,14 +1975,15 @@ public final class Home extends Activity {
             }
         });
         row(box, "Liquid Ass    ›", glass::panel);
-        group(box, "Icon size", new String[] {"80%", "90%", "100%", "110%", "120%"}, percent / 10 - 8, i -> {
-            percent = 80 + i * 10;
+        int[] choices = appearancePlan(percent, columns);
+        group(box, "Icon size", new String[] {"80%", "90%", "100%", "110%", "120%"}, choices[SIZE_SELECTION], i -> {
+            percent = choices[SIZES + i];
             applyOptions();
         });
         toggle(box, "Original icon pack", "icons", prefs.getBoolean("icons", true));
         group(
-            box, "Home columns", new String[] {"Auto", "4", "5", "6"}, columns == 0 ? 0 : columns - 3, i -> {
-                columns = i == 0 ? 0 : i + 3;
+            box, "Home columns", new String[] {"Auto", "4", "5", "6"}, choices[GRID_SELECTION], i -> {
+                columns = choices[GRIDS + i];
                 applyOptions();
             });
         toggle(box, "Clock and calendar", "widgets", widgets);

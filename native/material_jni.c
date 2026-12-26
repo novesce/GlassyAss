@@ -8,7 +8,7 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compile(
     if(!settings || !colors || !dims || (unsigned)area>=LK_AREAS ||
        (*env)->GetArrayLength(env,settings)!=LK_COUNT ||
        (*env)->GetArrayLength(env,colors)!=MAT_COUNT ||
-       (*env)->GetArrayLength(env,dims)!=MAT_FLOATS) return;
+       (*env)->GetArrayLength(env,dims)!=MAT_FLOATS+MAT_GEOMETRY) return;
     // Read just the two possible records, never the complete theme per tile.
     int32_t p[LK_STRIDE];
     (*env)->GetIntArrayRegion(env,settings,LK_OFFSET+area*LK_STRIDE,LK_STRIDE,p);
@@ -17,6 +17,15 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compile(
     if(!material_compile(p,density,&plan)) return;
     (*env)->SetIntArrayRegion(env,colors,0,MAT_COUNT,plan.color);
     (*env)->SetFloatArrayRegion(env,dims,0,MAT_FLOATS,plan.dim);
+}
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_layoutGradient(
+        JNIEnv *env, jclass, jfloatArray dim, jint mode, jfloat w, jfloat h,
+        jfloat x, jfloat y, jfloat step) {
+    if (!dim || (*env)->GetArrayLength(env, dim) != MAT_FLOATS + MAT_GEOMETRY) return;
+    jfloat geometry[MAT_GEOMETRY] = {};
+    material_geometry(geometry, mode, w, h, x, y, step);
+    (*env)->SetFloatArrayRegion(env, dim, MAT_FLOATS, MAT_GEOMETRY, geometry);
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compileSamples(

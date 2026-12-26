@@ -20,25 +20,32 @@ import java.util.*;
 
 final class LibraryShelf extends ScrollView {
     // One native profile for the overview, search header and recycled rows.
-    private static final int PAD = 0, EDGE = 1, MINI_START = 2, CAPTION = 4, PITCH = 5,
+    private static final int PAD = 0, EDGE = 1, CAPTION = 4, PITCH = 5,
         TOP = 6, FIELD_BOTTOM = 7, SHADE = 8, LIST_TOP = 9, SHELF_TOP = 10, BOTTOM = 11,
         LIST_START = 12, LIST_END = 13, EMPTY_TOP = 14, RESULT_SIZE = 15,
         RESULT_HEIGHT = 16, RESULT_INSET = 17, RESULT_TEXT = 18, CAPTION_TOP = 19,
         HEADING_PAD = 20, HEADING_HEIGHT = 21, INSET = 22, RULE = 23, RAIL_PITCH = 24,
         RAIL_ASCENT = 25, RAIL_INSET = 26, PULL = 27, FIELD_START = 28, FIELD_CLEAR = 29,
         CLEAR_SIZE = 30, EMPTY_SIZE = 31, CATEGORY_BOTTOM = 32, TITLE_START = 33,
-        TITLE_TOP = 34, TITLE_BOTTOM = 35, FIELD_HEIGHT = 36;
-    private static native void groupPlan(int[] groups, int columns);
+        TITLE_TOP = 34, TITLE_BOTTOM = 35, FIELD_HEIGHT = 36, QUADRANTS = 37;
+    private static final int GLYPH_CORNER = 0, PAD_START = 1, PAD_TOP = 2, PAD_BOTTOM = 3,
+        MINI_X = 4, MINI_Y = 5, MINI_ITEM = 6, QUAD_WORDS = 7;
+    private static final int[] CORNERS = {Gravity.START | Gravity.TOP, Gravity.END | Gravity.TOP,
+        Gravity.START | Gravity.BOTTOM, Gravity.END | Gravity.BOTTOM};
+    private static final int ROW_START = 0, DIRECT = 1, MINIS = 2, CELLS = 3, OFFSETS = 4, GROUP_WORDS = 8;
+    private static final int CATEGORY_ROWS = 5;
+    private static native int groupPlan(int[] groups, int columns);
     private static native void iconPlan(int[] plan, int first);
     private static native void metrics(int[] out, float density, int width, int top, int bottom,
         int left, int right, int cellWidth, int cellHeight, int icon, int side, int span, int mini);
-    private static native void categoryLayout(int[] out, float density, int columns, int root,
+    private static native int[] categoryLayout(float density, int columns, int root,
         int cellWidth, int cellHeight, int icon, int count);
+    private static native void clearGlyph(float[] out, int width, int height, int size, int inset, boolean rtl);
     private static native void captionInsets(float[] widths, int width, float density);
     private static native int categoryTop(int screen, int inset, int available, int height);
     private static int[] profile(Home h) {
         Surface s = h.surface;
-        int[] layout = new int[FIELD_HEIGHT + 1];
+        int[] layout = new int[QUADRANTS + 4 * QUAD_WORDS];
         metrics(layout, h.density, s.getWidth(), s.top, s.bottom, s.left, s.right,
             s.cellWidth, s.cellHeight, s.iconSize, s.libraryGrid[1], s.libraryGrid[3], s.libraryGrid[5]);
         return layout;
@@ -93,25 +100,26 @@ final class LibraryShelf extends ScrollView {
         positions = sections.positions();
         int count = sections.size();
         ArrayList<List<Item>> groups = new ArrayList<>(count);
-        int[] plan = new int[3 * count];
+        int[] plan = new int[GROUP_WORDS * count];
         for (int i = 0; i < count; ++i) {
             List<Item> apps = sections.items(i, suggestions);
             groups.add(apps);
-            plan[3 * i] = apps.size();
+            plan[GROUP_WORDS * i] = apps.size();
         }
-        groupPlan(plan, grid[0]);
+        int words = groupPlan(plan, grid[0]);
+        if (words < 0) throw new IllegalStateException("Invalid library group plan");
+        icons = new int[words];
+        Arrays.fill(icons, CLIPPED);
         LinearLayout row = null;
-        for (int i = 0; i < count; ++i) {
-            boolean start = plan[3 * i] != 0;
+        for (int i = 0, at = 0; i < count; ++i, at += GROUP_WORDS) {
+            boolean start = plan[at + ROW_START] != 0;
             if (start) {
                 row = new LinearLayout(h);
                 if (h.fast()) row.setBackgroundColor(Surface.FAST_BG);
                 stack.addView(row, -1, -2);
             }
-            group(row, start ? 0 : grid[2], sections.name(i), groups.get(i), plan[3 * i + 1], plan[3 * i + 2]);
+            group(row, start ? 0 : grid[2], sections.name(i), groups.get(i), plan, at);
         }
-        icons = new int[iconWords];
-        Arrays.fill(icons, CLIPPED);
         stack.setOnLongClickListener(v -> {
             h.catalog.manage();
             return true;
@@ -154,15 +162,14 @@ final class LibraryShelf extends ScrollView {
     // from an assumed grid origin. The first word doubles as a dirty link.
     private static final int RECTS = 6, READY = -2, CLIPPED = -3;
     private final int[] icons;
-    private int iconWords, dirtyCell = -1;
+    private int dirtyCell = -1;
 
     private final class IconCell extends FrameLayout {
         final int offset;
 
-        IconCell(int size) {
+        IconCell(int offset) {
             super(LibraryShelf.this.h);
-            offset = iconWords;
-            iconWords += RECTS + 4 * size;
+            this.offset = offset;
         }
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -297,8 +304,9 @@ final class LibraryShelf extends ScrollView {
     private final OnClickListener openApp = this::openCell;
     private final OnLongClickListener holdApp = this::holdCell;
 
-    private void group(LinearLayout row, int margin, String name, List<Item> apps, int direct, int minis) {
-        boolean hidden = direct == 0; // Only the concealed-app card has no members.
+    private void group(LinearLayout row, int margin, String name, List<Item> apps, int[] plan, int at) {
+        int cells = plan[at + CELLS];
+        boolean hidden = cells == 0; // Only the concealed-app card has no members.
         LinearLayout unit = h.column();
         LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(side, -2);
         slot.setMarginStart(margin);
@@ -316,33 +324,29 @@ final class LibraryShelf extends ScrollView {
             card.setContentDescription("Hidden apps");
             card.setOnClickListener(v -> h.catalog.privatePanel());
         }
-        int cells = direct + (minis > 0 ? 1 : 0);
         for (int i = 0; i < cells; i++) {
-            IconCell cell = new IconCell(i == direct ? minis : 1);
-            boolean end = i % 2 == 1, bottom = i >= 2;
-            card.addView(cell, new FrameLayout.LayoutParams(edge, edge,
-                (end ? Gravity.END : Gravity.START) | (bottom ? Gravity.BOTTOM : Gravity.TOP)));
-            if (i == direct) {
-                for (int j = 0; j < minis; j++) {
+            IconCell cell = new IconCell(plan[at + OFFSETS + i]);
+            card.addView(cell, new FrameLayout.LayoutParams(edge, edge, CORNERS[i]));
+            if (i == plan[at + DIRECT]) {
+                for (int j = 0, q = QUADRANTS; j < plan[at + MINIS]; j++, q += QUAD_WORDS) {
                     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(mini, mini, Gravity.START | Gravity.TOP);
-                    lp.setMarginStart(layout[MINI_START + j % 2]);
-                    lp.topMargin = layout[MINI_START + j / 2];
-                    cell.addView(tile(apps.get(j + direct)), lp);
+                    lp.setMarginStart(layout[q + MINI_X]);
+                    lp.topMargin = layout[q + MINI_Y];
+                    cell.addView(tile(apps.get(layout[q + MINI_ITEM])), lp);
                 }
                 cell.setContentDescription("Open " + name + ", " + apps.size() + " apps");
                 cell.setOnClickListener(v -> expand(name, apps));
             } else {
                 Item app = apps.get(i);
+                int q = QUADRANTS + i * QUAD_WORDS;
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(icon, icon,
-                    (end ? Gravity.START : Gravity.END) | (bottom ? Gravity.TOP : Gravity.BOTTOM));
-                if (end)
+                    CORNERS[layout[q + GLYPH_CORNER]]);
+                if (layout[q + PAD_START] != 0)
                     lp.setMarginStart(pad);
                 else
                     lp.setMarginEnd(pad);
-                if (bottom)
-                    lp.topMargin = pad;
-                else
-                    lp.bottomMargin = pad;
+                lp.topMargin = layout[q + PAD_TOP];
+                lp.bottomMargin = layout[q + PAD_BOTTOM];
                 Home.Tile iconView = tile(app);
                 cell.addView(iconView, lp);
                 cell.setContentDescription(app.name);
@@ -365,10 +369,11 @@ final class LibraryShelf extends ScrollView {
         if (category != null || listing || !isAttachedToWindow())
             return;
         overview.resetEdge();
-        int[] plan = new int[6];
-        categoryLayout(plan, h.density, h.surface.gridColumns, root.getWidth(), h.surface.cellWidth,
+        int[] plan = categoryLayout(h.density, h.surface.gridColumns, root.getWidth(), h.surface.cellWidth,
             h.surface.cellHeight, h.surface.iconSize, apps.size());
         int columns = plan[0], width = plan[1], height = plan[2], edge = plan[3], y = plan[4];
+        // Row zero is the title. Starts for rows 1..n follow the row count,
+        // with a final exclusive end for the partially occupied last row.
         float[] widths = new float[columns];
         ListView panel = new ListView(h);
         panel.setDivider(null);
@@ -379,8 +384,8 @@ final class LibraryShelf extends ScrollView {
         panel.setPadding(0, 0, 0, layout[CATEGORY_BOTTOM]);
         panel.setSelector(android.R.color.transparent);
         panel.setAdapter(new BaseAdapter() {
-            public int getCount() { return plan[5]; }
-            public Object getItem(int i) { return i == 0 ? name : apps.get((i - 1) * columns); }
+            public int getCount() { return plan[CATEGORY_ROWS]; }
+            public Object getItem(int i) { return i == 0 ? name : apps.get(plan[CATEGORY_ROWS + i]); }
             public long getItemId(int i) { return i; }
             public int getViewTypeCount() { return 2; }
             public int getItemViewType(int i) { return i == 0 ? 0 : 1; }
@@ -411,18 +416,17 @@ final class LibraryShelf extends ScrollView {
                     }
                 }
                 // Resolve padding for the complete recycled row in one call.
-                int first = (i - 1) * columns;
-                for (int x = 0; x < columns; ++x) {
+                int first = plan[CATEGORY_ROWS + i], filled = plan[CATEGORY_ROWS + i + 1] - first;
+                for (int x = 0; x < filled; ++x) {
                     FrameLayout cell = (FrameLayout) line.getChildAt(x);
                     TextView caption = (TextView) cell.getChildAt(1);
-                    widths[x] = first + x < apps.size()
-                        ? caption.getPaint().measureText(apps.get(first + x).name) : 0;
+                    widths[x] = caption.getPaint().measureText(apps.get(first + x).name);
                 }
+                if (filled < columns) Arrays.fill(widths, filled, columns, 0);
                 captionInsets(widths, width, h.density);
                 for (int x = 0; x < columns; x++) {
-                    int j = first + x;
                     FrameLayout cell = (FrameLayout) line.getChildAt(x);
-                    Item item = j < apps.size() ? apps.get(j) : null;
+                    Item item = x < filled ? apps.get(first + x) : null;
                     Home.Tile image = (Home.Tile) cell.getChildAt(0);
                     image.item = item;
                     image.invalidate();
@@ -727,22 +731,21 @@ final class LibraryShelf extends ScrollView {
         View clear = new View(h) {
             private final Path shape = new Path();
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final float[] glyph = new float[8]; // Center, radius, stroke, diagonal bounds.
             @Override
             protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
-                float radius = layout[CLEAR_SIZE] * .5f;
-                float center = layout[INSET] + radius;
-                float x = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? center : width - center;
-                float y = height * .5f, d = radius * .36f;
+                clearGlyph(glyph, width, height, layout[CLEAR_SIZE], layout[INSET],
+                    getLayoutDirection() == LAYOUT_DIRECTION_RTL);
                 shape.rewind();
-                shape.addCircle(x, y, radius, Path.Direction.CW);
+                shape.addCircle(glyph[0], glyph[1], glyph[2], Path.Direction.CW);
                 Path cross = new Path(), outline = new Path();
-                cross.moveTo(x - d, y - d);
-                cross.lineTo(x + d, y + d);
-                cross.moveTo(x - d, y + d);
-                cross.lineTo(x + d, y - d);
+                cross.moveTo(glyph[4], glyph[5]);
+                cross.lineTo(glyph[6], glyph[7]);
+                cross.moveTo(glyph[4], glyph[7]);
+                cross.lineTo(glyph[6], glyph[5]);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeCap(Paint.Cap.ROUND);
-                paint.setStrokeWidth(radius * .2f);
+                paint.setStrokeWidth(glyph[3]);
                 paint.getFillPath(cross, outline);
                 shape.op(outline, Path.Op.DIFFERENCE);
                 paint.setStyle(Paint.Style.FILL);
@@ -1190,6 +1193,7 @@ final class LibraryShelf extends ScrollView {
     }
 
     private static final int RAIL_REJECT = -1, RAIL_RESET = -3;
+    private static native int railLabels(float[] labels, int pitch, int ascent, int gutter);
     private static native void measureRail(float[] out, int count, int available, int full, int pitch, int inset);
     private static native int touchRail(int action, float y, float step, int count, int last, int ascent, int pitch);
     private static native int jumpRail(int[] positions, int current, boolean next);
@@ -1202,27 +1206,29 @@ final class LibraryShelf extends ScrollView {
         final String[] headings;
         final int[] profile = layout;
         final float[] rail = new float[2];
-        final int ascent, pitch, gutter, screenTop;
-        int widest, last = -1;
-        float step, origin;
+        final float[] labels; // LTR center, RTL center, then unscaled baselines.
+        final int ascent, pitch, railWidth, screenTop;
+        int last = -1;
+        float step, origin, scale;
 
         Index(GridView grid, List<Item> apps, int screenTop) {
             super(LibraryShelf.this.h);
             this.grid = grid;
             this.screenTop = screenTop;
             headings = new String[positions.length];
+            labels = new float[2 + positions.length];
             paint.setTypeface(h.art.font);
             paint.setTextSize(h.density * 10.75f);
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setColor(Color.WHITE);
             pitch = layout[RAIL_PITCH];
             ascent = layout[RAIL_ASCENT];
-            gutter = layout[HEADING_PAD];
             for (int i = 0; i < positions.length; ++i) {
                 String section = apps.get(positions[i]).section;
                 headings[i] = section == null ? "#" : section;
-                widest = Math.max(widest, (int) paint.measureText(headings[i]));
+                labels[2 + i] = paint.measureText(headings[i]);
             }
+            railWidth = railLabels(labels, pitch, ascent, layout[HEADING_PAD]);
             setContentDescription("Jump to letter");
             setFocusable(positions.length != 0);
         }
@@ -1258,17 +1264,16 @@ final class LibraryShelf extends ScrollView {
             measureRail(rail, positions.length, available, h.surface.getHeight() - screenTop, pitch, layout[RAIL_INSET]);
             step = rail[0];
             origin = rail[1];
-            setMeasuredDimension(resolveSize(widest + gutter, w), available);
+            scale = step / pitch;
+            setMeasuredDimension(resolveSize(railWidth, w), available);
         }
         @Override
         protected void onDraw(Canvas c) {
-            float x = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? gutter + widest / 2f : widest / 2f;
             c.save();
-            c.translate(x, origin);
-            float scale = step / pitch;
+            c.translate(labels[getLayoutDirection() == LAYOUT_DIRECTION_RTL ? 1 : 0], origin);
             c.scale(scale, scale);
             for (int i = 0; i < positions.length; i++)
-                c.drawText(headings[i], 0, i * pitch + ascent, paint);
+                c.drawText(headings[i], 0, labels[2 + i], paint);
             c.restore();
         }
         @Override

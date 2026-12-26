@@ -16,7 +16,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 // frame. The shelf can move by scrolling, translation or a panel animation.
 // The cards share both the CPU-generated optics mesh and the source textures.
 final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreDrawListener {
-    private static final int DIVISIONS = 12;
     static int fill(boolean night) { return night ? 0xab333333 : 0x6dfafafa; }
     static native int[] material(int[] settings, int fill);
 
@@ -69,8 +68,8 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         }
     }
 
-    private static final int FLOATS = 2 * (DIVISIONS + 1) * (DIVISIONS + 1);
-    private static final int INDICES = 6 * DIVISIONS * DIVISIONS;
+    // Layout-only byte offsets following the Canvas frame in library_viewport.
+    private static final int FLOATS = 40, INDICES = 44, SLOTS = 48, BOX_BYTES = 52, MASK_BYTES = 56;
     static native int slideLayers(int w, int h, int span, int pitch);
     private static native int meshBytes();
     private static native float mesh(ByteBuffer state, int side, float radius, float density,
@@ -80,7 +79,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private static native int frameBytes();
     private static native void columns(ByteBuffer frame, IntBuffer positions, int side);
     private static native int layoutBatch(ByteBuffer frame, IntBuffer positions, int side, int height,
-        ByteBuffer mesh, int capacity);
+        ByteBuffer mesh, int capacity, boolean legacy);
     private static native long paintFrame(ByteBuffer frame, ByteBuffer mesh, IntBuffer positions,
         float[] vertices, float[] coords, short[] faces, int width, int height,
         int bitmapWidth, int bitmapHeight, int left, int top, int x, int y, int clipTop, int clipBottom,
@@ -101,13 +100,13 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     void prepareCoverage() {
         covered = false;
         exposedIndices = -1;
-        if (legacy || state == null || faces == null || !home.powerBudget.direct || home.surface.iconFilter != null
-                || cards.isEmpty() || cards.size() > 128) return;
-        int slots = cards.size() * 4;
+        if (faces == null || !home.powerBudget.direct || home.surface.iconFilter != null) return;
+        int slots = frame.getInt(SLOTS);
+        if (slots == 0) return;
         if (icons == null || icons.length != slots) {
             icons = new Bitmap[slots];
-            boxes = ByteBuffer.allocateDirect(16 * slots).order(ByteOrder.nativeOrder()).asIntBuffer();
-            masks = ByteBuffer.allocateDirect(cards.size() * DIVISIONS * Short.BYTES);
+            boxes = ByteBuffer.allocateDirect(frame.getInt(BOX_BYTES)).order(ByteOrder.nativeOrder()).asIntBuffer();
+            masks = ByteBuffer.allocateDirect(frame.getInt(MASK_BYTES));
         } else java.util.Arrays.fill(icons, null);
         for (int i = 0; i < cards.size(); ++i) shelf.collectIcons(cards.get(i), icons, boxes, 4 * i);
         covered = coverage(state, icons, boxes, masks);
@@ -262,13 +261,14 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private void planBatch(int height) {
         invalidateInterval();
         plannedHeight = height;
-        int needed = layoutBatch(frame, positions, side, height, state, capacity);
-        if (needed > capacity) {
+        int needed = layoutBatch(frame, positions, side, height, state, capacity, legacy);
+        if (needed > 0) {
             capacity = needed;
-            vertices = new float[(legacy ? 2 : FLOATS) * capacity];
-            if (!legacy) {
+            vertices = new float[frame.getInt(FLOATS)];
+            int indices = frame.getInt(INDICES);
+            if (indices > 0) {
                 coords = new float[vertices.length];
-                faces = new short[INDICES * capacity];
+                faces = new short[indices];
             }
         }
         invalidate();

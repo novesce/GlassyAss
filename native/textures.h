@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <stdint.h>
+#include <string.h>
+#include "ported.h"
 
 // Periodic shading, encoded as black/white alpha over the user's material.
 // A 16 KiB tile is shared across all cards. Never synthesize viewport pixels.
@@ -45,5 +47,16 @@ static inline void texture_tile(int pattern, int32_t *restrict dst) {
             int t=thread_value(pattern,(int)x,(int)y,n>>24);
             dst[y*side+x]=(int32_t)(t<0 ? (unsigned)-t<<24 : t ? ((unsigned)t<<24)|0xffffffu : 0);
         }
+    }
+}
+
+// Straight ARGB for Bitmap.createBitmap. The old metal strokes were
+// integer-aligned, one pixel tall, with a transparent row between them.
+static inline void texture_metal(int px, int32_t *restrict dst) {
+    for (int y = 0; port_texture_row(y, px); y += 2) {
+        int32_t color = port_texture_line_color(y);
+        int32_t *row = dst + y * px;
+        for (int x = 0; x < px; ++x) row[x] = color;
+        if (port_texture_next(y) < px) memset(row + px, 0, px * sizeof *row);
     }
 }

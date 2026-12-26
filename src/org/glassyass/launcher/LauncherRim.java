@@ -20,6 +20,7 @@ final class LauncherRim {
 
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final boolean moving;
+    private final int[] plan = new int[4]; // columns, rows, scaled radius and density
     private Bitmap image;
     private float radius, density;
     private int color, width, height;
@@ -41,11 +42,11 @@ final class LauncherRim {
                 String key = moving ? null : w + ":" + h + ":" + r + ":" + d + ":" + argb;
                 Bitmap next = moving ? null : cache.get(key);
                 if (next == null) {
-                    float k = (float) Math.min(1, Math.sqrt((moving ? 150000.0 : 350000.0) / w / h));
-                    int cols = Math.max(1, Math.round(w * k)), rows = Math.max(1, Math.round(h * k));
+                    GlassOptions.planRim(plan, w, h, r, d, moving);
+                    int cols = plan[0], rows = plan[1];
                     next = moving && image != null && image.getWidth() == cols && image.getHeight() == rows
                         ? image : Bitmap.createBitmap(cols, rows, Bitmap.Config.ARGB_8888);
-                    if (!Home.rim(next, r * k, d * k, argb, false))
+                    if (!Home.rim(next, Float.intBitsToFloat(plan[2]), Float.intBitsToFloat(plan[3]), argb, false))
                         return;
                     if (!moving)
                         cache.put(key, next);

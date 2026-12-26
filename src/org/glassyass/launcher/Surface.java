@@ -1130,13 +1130,6 @@ final class Surface extends View {
         bounds.inset(border * .5f, border * .5f);
         c.drawRoundRect(bounds, plan.get(at + INNER), plan.get(at + INNER), line);
     }
-    private void dialDigit(Canvas c, int number, float x, float y, float size) {
-        c.save();
-        c.translate(x, y);
-        c.scale(size / 64f, size / 64f);
-        c.drawText(days[number], digitLeft[number], digitBaseline[number], dialType);
-        c.restore();
-    }
     // Offsets in dial_row.widget following the ten hosted-view fields.
     private static final int CORNER = 10, EDGE = 11, RADIUS = 12, HAND_WIDTH = 13, HOUR_Y = 14,
         MINUTE_Y = 15, SECOND_WIDTH = 16, TAIL_Y = 17, TIP_Y = 18, MINUTE_INSET = 19, SECOND_INSET = 20;
@@ -1203,25 +1196,31 @@ final class Surface extends View {
     }
     // C computes both normalized dials once. Batching the tick marks
     // reduces sixty separate line draws and rotations to two draw calls.
-    private static final float[] roundDial = Home.dial(false), iconDial = Home.dial(true);
+    private static native float[] dialPlan(boolean icon);
+    private static final float[] roundDial = dialPlan(false), iconDial = dialPlan(true);
+    private static final int DIAL_MARKS = 240, DIAL_DIGITS = DIAL_MARKS + 3, DIGIT_STRIDE = 3;
     private void drawDial(Canvas c, float[] marks, float cx, float cy, float scale, boolean icon, boolean bare) {
         c.save();
         c.translate(cx, cy);
         c.scale(scale, scale);
         line.setColor(icon ? 0xff222225 : host.look.color(Look.MARK));
-        line.setStrokeWidth(icon ? .013f : .018f);
+        line.setStrokeWidth(marks[DIAL_MARKS]);
         c.drawLines(marks, 0, 48, line);
         line.setColor(icon ? 0xff97979c : 0xffaaaaaa);
-        line.setStrokeWidth(icon ? .008f : .018f);
+        line.setStrokeWidth(marks[DIAL_MARKS + 1]);
         c.drawLines(marks, 48, 192, line);
         c.restore();
         if (bare) return;
         dialType.setColor(icon ? 0xff29292a : host.look.color(Look.MARK,Color.BLACK));
-        int step = icon ? 3 : 1;
-        for (int i = step; i <= 12; i += step) {
-            int index = 240 + (i - 1) * 2;
-            dialDigit(c, i, cx + marks[index] * scale, cy + marks[index + 1] * scale,
-                (icon ? .139f : .22f) * scale);
+        // Keep translation in screen space and scale only the 64px glyph.
+        float digitScale = marks[DIAL_MARKS + 2] * scale / 64f;
+        for (int at = DIAL_DIGITS; at < marks.length; at += DIGIT_STRIDE) {
+            int number = (int) marks[at];
+            c.save();
+            c.translate(cx + marks[at + 1] * scale, cy + marks[at + 2] * scale);
+            c.scale(digitScale, digitScale);
+            c.drawText(days[number], digitLeft[number], digitBaseline[number], dialType);
+            c.restore();
         }
     }
     private void hand(Canvas c, float angle, float end) {
@@ -1256,8 +1255,23 @@ final class Surface extends View {
     }
     // The calendar template is cached until the date changes. Use the center of
     // the ink so "1" and "31" sit on the same column axis inside today's disc.
-    private void monthCell(String text, float x, float y, int color) {
-        monthType.setColor(color);
+    private static final int MONTH_CELLS = 7 + 31, MONTH_STRIDE = 3;
+    private final float[] monthCells = new float[MONTH_CELLS * MONTH_STRIDE];
+    private final int[] monthColors = new int[MONTH_CELLS];
+    private static native int monthPlan(int offset, int days, float header, int width, int height,
+        float[] date, int ink, int weekend, int todayInk, float[] cells, int[] colors);
+    private void monthCell(String text, int cell) {
+        int at = cell * MONTH_STRIDE;
+        float x = monthCells[at], y = monthCells[at + 1], radius = monthCells[at + 2];
+        if (radius > 0) {
+            monthCanvas.drawCircle(x, y, radius, paint);
+            monthType.setTypeface(host.art.bold);
+            monthType.setStyle(Paint.Style.FILL);
+        } else if (cell >= 7) {
+            monthType.setTypeface(medium);
+            opticalWeight(monthType, .021f);
+        }
+        monthType.setColor(monthColors[cell]);
         monthType.getTextBounds(text, 0, text.length(), glyphBounds);
         monthCanvas.drawText(text, x - glyphBounds.exactCenterX(), y - glyphBounds.exactCenterY(), monthType);
     }
@@ -1273,29 +1287,15 @@ final class Surface extends View {
         monthType.setLetterSpacing(0);
         monthType.setTextSize(32);
         monthType.getTextBounds("M", 0, 1, glyphBounds);
-        float[] centers = Home.monthLayout(offset, monthDays, header, glyphBounds.width(), glyphBounds.height());
-        if (centers == null)
-            return;
+        int count = monthPlan(offset, monthDays, header, glyphBounds.width(), glyphBounds.height(),
+            date, ink, weekend, host.look.color(Look.TODAY), monthCells, monthColors);
+        if (count == 0) return;
         monthType.setTextSize(31);
-        for (int i = 0; i < 7; i++)
-            monthCell(week[i], centers[2*i], centers[2*i + 1], i >= 5 ? weekend : ink);
+        for (int i = 0; i < 7; i++) monthCell(week[i], i);
         monthType.setTextSize(34);
         monthType.setLetterSpacing(-.014f);
         paint.setColor(accent);
-        for (int i = 1; i <= monthDays; i++) {
-            int role = (int) date[2 + i];
-            int index = (i + 6) * 2;
-            float xx = centers[index], yy = centers[index + 1];
-            if (role == 2) {
-                monthCanvas.drawCircle(xx, yy, centers[centers.length - 1], paint);
-                monthType.setTypeface(host.art.bold);
-                monthType.setStyle(Paint.Style.FILL);
-            } else {
-                monthType.setTypeface(medium);
-                opticalWeight(monthType, .021f);
-            }
-            monthCell(days[i], xx, yy, role == 2 ? host.look.color(Look.TODAY) : role == 1 ? weekend : ink);
-        }
+        for (int i = 7; i < count; i++) monthCell(days[i - 6], i);
     }
     private void calendar(Canvas c, float x, float y, float w, float h) {
         paint.setColor(Color.WHITE);
@@ -1389,44 +1389,47 @@ final class Surface extends View {
         c.drawBitmap(glass, crop, lower, paint);
     }
 
+    // Reuse the frame rows and keep replay references separate from the touch scene.
+    // See surface_plan.h for the header and {kind, index, translation or side} entries.
+    private static final int REPLAY_HEADER = 7, REPLAY_STRIDE = 3;
+    private final float[] replay = new float[REPLAY_HEADER + 191 * REPLAY_STRIDE];
+    private static native int replayPlan(ByteBuffer frame, int count, int width, int height,
+        int backdropWidth, int backdropHeight, float skyLeft, float skyExtra, boolean glass,
+        int items, int hosted, float[] out);
+
     // Replay only launcher-owned artwork from the last presented frame.
     // No new framePlan, hosted widget callbacks or screen capture.
     // The caller owns this small bitmap and must blur it before displaying it.
     Bitmap folderScene() {
-        int w = getWidth(), h = getHeight();
-        if (w < 1 || h < 1 || backdropWidth < 1 || backdropHeight < 1 || wallpaper == null
-                || host.panels.overlayVisible()) return null;
+        if (wallpaper == null || host.panels.overlayVisible()) return null;
+        int hosted = (host.slots.active(0) ? 1 : 0) | (host.slots.active(1) ? 2 : 0);
+        int end = replayPlan(frame, commandCount, getWidth(), getHeight(), backdropWidth, backdropHeight,
+            skyLeft, skyExtra, glass != null, host.items.size(), hosted, replay);
+        if (end == 0) return null;
         Bitmap image = Bitmap.createBitmap(backdropWidth, backdropHeight, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(image);
-        c.scale((float) backdropWidth / w, (float) backdropHeight / h);
+        c.scale(replay[0], replay[1]);
         paint.setColor(Color.WHITE);
-        bounds.set(0, 0, w, h);
-        if (skyExtra>0) {
-            backdropBounds(bounds,w,h);
-            c.drawBitmap(wallpaper,null,bounds,paint);
-        } else if (glass == null) c.drawBitmap(wallpaper, null, bounds, paint);
+        bounds.set(replay[3], replay[4], replay[5], replay[6]);
+        if (replay[2] == 0) c.drawBitmap(wallpaper, null, bounds, paint);
         else {
             crop.set(0, 0, wallpaper.getWidth(), wallpaper.getHeight());
             drawGlass(c, bounds);
         }
-        for (int i = 0; i < commandCount; ++i) {
-            int j = i * 8, kind = (int) list.get(j), slot = (int) list.get(j + 1);
-            float x = list.get(j + 2), y = list.get(j + 3), size = list.get(j + 4);
-            if (x + size <= 0 || x >= w || y + size <= 0 || y >= h || size <= 0) continue;
-            int row = i * STRIDE;
-            if (kind == 1 && slot >= 0 && slot < host.items.size()) {
-                // The scene uses screen coordinates even for retained pages.
+        for (int pos = REPLAY_HEADER; pos < end; pos += REPLAY_STRIDE) {
+            int kind = (int) replay[pos], i = (int) replay[pos + 1];
+            if (kind == 1) {
                 c.save();
-                c.translate(x - plan.get(row + DATA), 0);
+                c.translate(replay[pos + 2], 0);
                 // Omit captions and avoid scheduling new miniature lenses.
                 drawApp(c, i, 0, false);
                 c.restore();
-            } else if ((kind == 3 || kind == 4) && !host.slots.active(kind - 3)) {
-                float height = list.get(j + 5), side = Math.min(size, height);
-                int at = row + DATA;
-                float left = plan.get(at + 21), top = plan.get(at + 22);
-                widgetPlate(c, kind, x, y, size, height, plan.get(at + CORNER), 0);
-                if (kind == 3) clock(c, row, left, top, side, (int)plan.get(row + OP));
+            } else {
+                int j = i * 8, row = i * STRIDE, at = row + DATA;
+                float side = replay[pos + 2], left = plan.get(at + 21), top = plan.get(at + 22);
+                widgetPlate(c, kind, list.get(j + 2), list.get(j + 3), list.get(j + 4), list.get(j + 5),
+                    plan.get(at + CORNER), 0);
+                if (kind == 3) clock(c, row, left, top, side, (int) plan.get(row + OP));
                 else calendar(c, left, top, side, side);
             }
         }

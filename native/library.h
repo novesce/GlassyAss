@@ -3,6 +3,12 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+// Four shared quadrants in reading order. Glyph corners index the same
+// START/END, TOP/BOTTOM table in Java, leaving RTL resolution to Android.
+enum { LIB_GLYPH_CORNER, LIB_PAD_START, LIB_PAD_TOP, LIB_PAD_BOTTOM,
+       LIB_MINI_X, LIB_MINI_Y, LIB_MINI_ITEM, LIB_QUAD_WORDS };
+enum { LIB_QUADS = 4 };
+
 // Shared shelf geometry in pixels. Each dp term is independently rounded.
 enum library_metric {
     LIB_PAD, LIB_EDGE, LIB_MINI_START, LIB_MINI_END, LIB_CAPTION, LIB_PITCH,
@@ -11,7 +17,8 @@ enum library_metric {
     LIB_RESULT_INSET, LIB_RESULT_TEXT, LIB_CAPTION_TOP, LIB_HEADING_PAD, LIB_HEADING_HEIGHT,
     LIB_INSET, LIB_RULE, LIB_RAIL_PITCH, LIB_RAIL_ASCENT, LIB_RAIL_INSET, LIB_PULL,
     LIB_FIELD_START, LIB_FIELD_CLEAR, LIB_CLEAR_SIZE, LIB_EMPTY_SIZE, LIB_CATEGORY_BOTTOM,
-    LIB_TITLE_START, LIB_TITLE_TOP, LIB_TITLE_BOTTOM, LIB_FIELD_HEIGHT, LIB_METRICS
+    LIB_TITLE_START, LIB_TITLE_TOP, LIB_TITLE_BOTTOM, LIB_FIELD_HEIGHT, LIB_QUADRANTS,
+    LIB_METRICS = LIB_QUADRANTS + LIB_QUADS * LIB_QUAD_WORDS
 };
 struct library_screen {
     float density;
@@ -20,9 +27,20 @@ struct library_screen {
 void library_metrics(struct library_screen s, int32_t out[LIB_METRICS]);
 
 // One record per group. Input is the member count in the first word.
-// Output describes the row break, direct launch targets and expansion tile.
-enum { LIB_ROW_START, LIB_DIRECT, LIB_MINIS, LIB_GROUP_WORDS };
-void library_groups(int32_t *groups, int count, int columns);
+// Output describes the row break, direct targets, expansion tile and the
+// offset of each occupied quadrant in the shared measured-icon stream.
+enum { LIB_ROW_START, LIB_DIRECT, LIB_MINIS, LIB_CELLS, LIB_OFFSETS,
+       LIB_GROUP_WORDS = LIB_OFFSETS + LIB_QUADS };
+int library_groups(int32_t *groups, int count, int columns);
+
+// Overwrite measured label widths with unscaled baselines, after two
+// horizontal origins. Return the intrinsic width including the gutter.
+enum { LIB_RAIL_LTR, LIB_RAIL_RTL, LIB_BASELINES };
+int library_rail(float *rail, int count, int pitch, int ascent, int gutter);
+
+enum { LIB_CLEAR_X, LIB_CLEAR_Y, LIB_RADIUS, LIB_STROKE, LIB_X0, LIB_Y0, LIB_X1, LIB_Y1,
+       LIB_CLEAR_WORDS };
+void library_clear(float *out, int width, int height, int size, int inset, bool rtl);
 
 // Each measured cell contains up to four icons. The first word links the
 // dirty cells, so a partial layout never visits unchanged or hidden cards.
@@ -35,6 +53,9 @@ struct library_category {
 };
 struct library_category library_category(float density, int columns, int root, int cell_width,
                                          int cell_height, int icon, int count);
+// Header followed by one start per app row and an exclusive end sentinel.
+enum { LIB_CATEGORY_HEADER = 6 };
+void library_category_plan(int32_t *plan, struct library_category c, int count);
 void library_captions(float *widths, int columns, int width, float density);
 int library_category_top(int screen, int inset, int available, int height);
 
@@ -42,10 +63,12 @@ int library_category_top(int screen, int inset, int available, int height);
 // top interval allows integer scroll hits without a JNI call. Invalidate it
 // on any other change to the viewport, origins or Canvas mode.
 enum { LIB_COLUMNS = 4 };
+enum { LIB_FLOATS, LIB_INDICES, LIB_SLOTS, LIB_BOX_BYTES, LIB_MASK_BYTES, LIB_STORAGE };
 struct library_viewport {
     float sx, sy, tx, ty;
     int32_t dx, dy, width, height;
     int32_t min_top, max_top;
+    int32_t storage[LIB_STORAGE]; // Layout only, retained across paint frames.
     int64_t min_dx, max_dx, key;
     int32_t left[LIB_COLUMNS], columns, side;
     int32_t min_dy, max_dy;
@@ -56,6 +79,8 @@ struct library_sample {
     float zoom, subpixel, shift;
 };
 int library_capacity(const int32_t *positions, int count, int side, int height);
+int library_storage(struct library_viewport *v, const int32_t *positions, int count,
+                    int side, int height, bool legacy, int capacity);
 void library_columns(struct library_viewport *v, const int32_t *positions, int count, int side);
 uint64_t library_frame(struct library_viewport *v, struct library_sample s, bool flat);
 void library_retain(struct library_viewport *v, struct library_sample s, uint64_t batch,

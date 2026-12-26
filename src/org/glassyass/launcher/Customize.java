@@ -89,12 +89,6 @@ final class Customize {
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),h.rounded(TILE,13),null));
         return b;
     }
-    private void active(TextView b,boolean selected) {
-        b.setSelected(selected);
-        b.setBackground(h.rounded(selected?0xff224c48:TILE,13));
-        b.setTextColor(selected?MINT:Color.WHITE);
-        b.setTypeface(selected?h.art.bold:h.art.font);
-    }
     void show() {
         LinearLayout shell=h.column(), header=bar();
         TextView cancel=plainButton("Cancel",h::close);
@@ -262,19 +256,31 @@ final class Customize {
         body.addView(b,-1,-2);
         body.addView(new Space(h),-1,dp(4));
     }
-    private void grid(int size,int count,java.util.function.IntFunction<View> cell) {
-        for(int start=0;start<size;start+=count) {
-            LinearLayout row=bar();
-            body.addView(row);
-            int used=Math.min(count,size-start);
-            for(int i=0;i<used;i++) flex(row,cell.apply(start+i),1);
-            if(used<count) flex(row,new Space(h),count-used);
+    // Reuse the largest grid (the built-in textures) across sections.
+    // Click listeners capture cell values, never this scratch array.
+    private static final int CELL_WORDS=5;
+    private final int[] cells=new int[IMAGE*CELL_WORDS];
+    private static native void planGrid(int[] out,int size,int columns,int selected,int sampleBase);
+    private interface Cell {
+        View create(int index,boolean active,int background,int sample);
+    }
+    private void grid(int size,int count,int selected,int sampleBase,Cell cell) {
+        planGrid(cells,size,count,selected,sampleBase);
+        LinearLayout row=null;
+        for(int i=0,at=0;i<size;i++,at+=CELL_WORDS) {
+            if(cells[at]!=0) { row=bar(); body.addView(row); }
+            flex(row,cell.create(i,cells[at+2]!=0,cells[at+3],cells[at+4]),1);
+            int spacer=cells[at+1];
+            if(spacer!=0) flex(row,new Space(h),spacer);
         }
     }
     private void choices(String[] names,int selected,int count,IntConsumer change) {
-        grid(names.length,count,i->{
-            TextView b=plainButton(names[i],()->{if (i!=selected) change.accept(i);});
-            active(b,i==selected);
+        grid(names.length,count,selected,-1,(i,active,background,sample)->{
+            TextView b=plainButton(names[i],()->{if (!active) change.accept(i);});
+            b.setSelected(active);
+            b.setBackground(h.rounded(background,13));
+            b.setTextColor(active?MINT:Color.WHITE);
+            b.setTypeface(active?h.art.bold:h.art.font);
             return b;
         });
     }
@@ -335,16 +341,16 @@ final class Customize {
         body.addView(new Space(h),-1,dp(4));
     }
     private void tiles(String[] names,Coating.Samples samples,int start,int size,int selected,IntConsumer change) {
-        grid(size,columns,i->{
+        grid(size,columns,selected,start,(i,active,background,sample)->{
             LinearLayout tile=h.column();
-            GradientDrawable bg=h.rounded(i==selected?0xff224c48:TILE,14);
-            if (i==selected) bg.setStroke(dp(1.5f),MINT);
+            GradientDrawable bg=h.rounded(background,14);
+            if (active) bg.setStroke(dp(1.5f),MINT);
             tile.setBackground(bg);
-            tile.setFocusable(true); tile.setSelected(i==selected);
+            tile.setFocusable(true); tile.setSelected(active);
             tile.setPadding(dp(4),dp(4),dp(4),dp(7));
             tile.setOnClickListener(v->change.accept(i));
-            tile.addView(new LookPreview(h,samples,start+i),-1,dp(45));
-            TextView name=label(names[i],13,i==selected?MINT:Color.WHITE);
+            tile.addView(new LookPreview(h,samples,sample),-1,dp(45));
+            TextView name=label(names[i],13,active?MINT:Color.WHITE);
             name.setGravity(Gravity.CENTER);
             name.setMinHeight(dp(22));
             tile.addView(name);

@@ -3,6 +3,7 @@
 #include "cards.h"
 #include "gnu23.h"
 #include "launcher_math.h"
+#include "ported.h"
 #include <stddef.h>
 
 void library_metrics(struct library_screen s, int32_t out[LIB_METRICS]) {
@@ -51,11 +52,27 @@ void library_metrics(struct library_screen s, int32_t out[LIB_METRICS]) {
     out[LIB_TITLE_START] = ga_dp(14, d);
     out[LIB_TITLE_TOP] = ga_dp(48, d);
     out[LIB_TITLE_BOTTOM] = ga_dp(24, d);
+
+    // Direct icons face the center. Only cards larger than four use
+    // the last quadrant for previews, always starting with app index 3.
+    static_assert(LIB_MINI_START == 2);
+    for (int i = 0; i < LIB_QUADS; ++i) {
+        int32_t *q = out + LIB_QUADRANTS + i * LIB_QUAD_WORDS;
+        bool end = port_library_on_right(i), bottom = port_library_lower_row(i);
+        q[LIB_GLYPH_CORNER] = (end ? 0 : 1) + (bottom ? 0 : 2);
+        q[LIB_PAD_START] = end;
+        q[LIB_PAD_TOP] = bottom ? pad : 0;
+        q[LIB_PAD_BOTTOM] = bottom ? 0 : pad;
+        q[LIB_MINI_X] = out[port_library_mini_column(i)];
+        q[LIB_MINI_Y] = out[port_library_mini_row(i)];
+        q[LIB_MINI_ITEM] = port_library_mini_index(i, 3);
+    }
 }
 
-void library_groups(int32_t *groups, int count, int columns) {
+int library_groups(int32_t *groups, int count, int columns) {
+    static_assert(LIB_RECTS == 6);
     columns = gnu_max(1, columns);
-    int remaining = 0;
+    int remaining = 0, words = 0;
     for (int i = 0; i < count; ++i, groups += LIB_GROUP_WORDS) {
         int n = gnu_max(0, groups[0]);
         groups[LIB_ROW_START] = !remaining;
@@ -63,9 +80,45 @@ void library_groups(int32_t *groups, int count, int columns) {
         --remaining;
         // A fourth app still launches directly. Only larger groups spend
         // the fourth quadrant on a preview of apps 4 through 7.
-        groups[LIB_DIRECT] = n <= 4 ? n : 3;
-        groups[LIB_MINIS] = n <= 4 ? 0 : gnu_min(4, n - 3);
+        int direct = n <= 4 ? n : 3, minis = n <= 4 ? 0 : gnu_min(4, n - 3);
+        groups[LIB_DIRECT] = direct;
+        groups[LIB_MINIS] = minis;
+        int cells = port_library_group_count(direct, minis);
+        groups[LIB_CELLS] = cells;
+        for (int j = 0; j < cells; ++j) {
+            groups[LIB_OFFSETS + j] = words;
+            int size = port_library_group_items(j, direct, minis);
+            if (__builtin_add_overflow(words, port_library_rect_words(size), &words)) return -1;
+        }
     }
+    return words;
+}
+
+int library_rail(float *rail, int count, int pitch, int ascent, int gutter) {
+    int widest = 0;
+    for (int i = 0; i < count; ++i) {
+        float measured = rail[LIB_BASELINES + i];
+        if (measured > 0)
+            widest = gnu_max(widest, measured >= 0x1p31f ? INT32_MAX : (int)measured);
+        rail[LIB_BASELINES + i] = port_library_index_baseline(i, pitch, ascent);
+    }
+    rail[LIB_RAIL_LTR] = port_library_index_right_center(widest);
+    rail[LIB_RAIL_RTL] = port_library_index_left_center(gutter, widest);
+    return port_library_index_width(widest, gutter);
+}
+
+void library_clear(float *out, int width, int height, int size, int inset, bool rtl) {
+    float radius = size * .5f, center = inset + radius;
+    float x = rtl ? center : port_library_opposite_center(width, center);
+    float y = port_library_midpoint(height), d = port_library_button_inset(radius);
+    out[LIB_CLEAR_X] = x;
+    out[LIB_CLEAR_Y] = y;
+    out[LIB_RADIUS] = radius;
+    out[LIB_STROKE] = port_library_button_stroke(radius);
+    out[LIB_X0] = port_library_button_left(x, d);
+    out[LIB_Y0] = port_library_button_top(y, d);
+    out[LIB_X1] = port_library_button_right(x, d);
+    out[LIB_Y1] = port_library_button_bottom(y, d);
 }
 
 void library_icons(int32_t *data, int words, int first) {
@@ -101,6 +154,19 @@ struct library_category library_category(float density, int columns, int root, i
     int y = gnu_clamp(height - edge - caption, 0, (height - edge) / 2);
     int rows = 1 + (count > 0 ? 1 + (count - 1) / columns : 0);
     return (struct library_category){columns, width, height, edge, y, rows};
+}
+
+void library_category_plan(int32_t *plan, struct library_category c, int count) {
+    plan[0] = c.columns;
+    plan[1] = c.width;
+    plan[2] = c.height;
+    plan[3] = c.edge;
+    plan[4] = c.y;
+    plan[5] = c.rows;
+    int32_t *starts = plan + LIB_CATEGORY_HEADER;
+    for (int row = 1; row < c.rows; ++row)
+        starts[row - 1] = port_library_row_index(row, c.columns);
+    starts[c.rows - 1] = count;
 }
 
 void library_captions(float *widths, int columns, int width, float density) {
@@ -150,6 +216,27 @@ void library_columns(struct library_viewport *v, const int32_t *positions, int c
             else v->left[v->columns++] = left;
         }
     }
+}
+
+// Layout and coverage have different lifetimes. Vertices only grow with
+// the visible batch. Coverage is indexed by every card in the whole stack.
+int library_storage(struct library_viewport *v, const int32_t *positions, int count,
+                    int side, int height, bool legacy, int capacity) {
+    static_assert(offsetof(struct library_viewport, storage) == 40);
+    static_assert(CARD_FLOATS == 338 && CARD_INDICES == 864);
+    library_columns(v, positions, count, side);
+    int needed = library_capacity(positions, count, side, height);
+    int32_t *out = v->storage;
+    if (!legacy && count > 0 && count <= 128) {
+        int slots = count * LIB_QUADS;
+        out[LIB_SLOTS] = slots;
+        out[LIB_BOX_BYTES] = port_library_coverage_words(slots);
+        out[LIB_MASK_BYTES] = count * sizeof(struct card_cover);
+    }
+    if (!port_library_needs_space(needed, capacity)) return 0;
+    out[LIB_FLOATS] = port_library_float_count(legacy, needed);
+    out[LIB_INDICES] = legacy ? 0 : port_library_index_count(needed);
+    return needed;
 }
 
 // During a slide even a partly exposed shelf can keep its exact vertices,

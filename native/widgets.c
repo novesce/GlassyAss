@@ -2,6 +2,7 @@
 #include "widgets.h"
 #include "launcher_math.h"
 #include "look.h"
+#include "ported.h"
 #include <math.h>
 #include <string.h>
 
@@ -270,6 +271,16 @@ struct widget_toolbar widget_toolbar(struct widget_view v, int cols, int rows, u
     return t;
 }
 
+void widget_controls(struct widget_toolbar *t, int left, int top, int right, int bottom) {
+    bool rail = t->side != 0;
+    t->button_width = port_widget_action_start(rail);
+    t->button_weight = port_widget_action_end(rail);
+    t->left = rail ? left + t->pad_y : 0;
+    t->top = rail ? top : 0;
+    t->right = rail ? right + t->pad_y : 0;
+    t->bottom = rail ? bottom : bottom + t->pad_y;
+}
+
 struct widget_frame widget_bounds(struct widget_view v, struct widget_cells r) {
     float x = v.x + r.col * v.pitch, y = v.y + r.row * v.row;
     float right = x + r.w * v.pitch, bottom = y + r.h * v.row;
@@ -345,6 +356,31 @@ int widget_filter_changes(const uint16_t *labels, int units, int32_t *index, int
         mask[1] = hidden ^ previous;
     }
     return matches;
+}
+
+int widget_filter_plan(const uint16_t *labels, int units, int32_t *index, int words, int count,
+                       const uint16_t *query, int length, bool narrowing, int offset) {
+    // Bound the generated index arithmetic and allow a partially filled picker.
+    if (!index || count <= 0 || offset < 0 || offset > INT32_MAX / 16 - count ||
+        words < count + 1) return -1;
+    int out = words - count - 1;
+    if (out < port_widget_filter_words(count)) return -1;
+    int matches = widget_filter_changes(labels, units, index, count, query, length, narrowing);
+    if (matches < 0) return -1;
+    index[out++] = port_widget_empty_visibility(matches > 0); // Empty-state visibility.
+    for (int i = count, left = count; port_widget_remaining(left); i += 2, left -= 32) {
+        uint32_t bits = index[port_widget_next(i)];
+        // Ignore any stale high bits in the final, partial block.
+        if (left < 32) bits &= (1u << left) - 1;
+        for (; port_widget_mask_present(bits); bits &= port_widget_mask_predecessor(bits)) {
+            int bit = __builtin_ctz(bits);
+            int child = port_widget_index(offset, bit);
+            int visibility = port_widget_empty_visibility((index[i] & port_widget_bit(bit)) != 0);
+            index[out++] = (child << 4) | visibility;
+        }
+        if (left > 32) offset += 32;
+    }
+    return out;
 }
 
 bool widget_orientation(int exif, float matrix[9]) {
@@ -451,16 +487,18 @@ unsigned widget_frames(struct widget_host *host, const float *plan, int length,
                        const struct widget_slot_sample slots[2], unsigned shown, unsigned previous) {
     if (!host || !plan || length < 10) return 0;
     unsigned changes = 0;
-    for (int i = 0; i < 2; ++i) {
-        unsigned bit = 1u << i;
-        if (!(shown & bit)) continue;
+    for (int i = 0; port_widget_valid_slot(i); ++i) {
+        if (port_widget_slot_hidden(shown, i)) continue;
         struct widget_slot_sample s = slots[i];
         if ((unsigned)s.at > (unsigned)(length - 10) ||
             (unsigned)s.pose > (unsigned)(length - 3)) continue;
         const float *row = plan + s.at, *pose = plan + s.pose;
         auto old = &host->last[i];
         unsigned dirty = WH_ALL;
-        if (previous & bit) {
+        unsigned state = host->state[i];
+        if (state & WH_FRESH) old->editing = false;
+        if (state & (WH_FRESH | WH_RETRY)) old->published = (struct widget_size){};
+        if ((previous & port_widget_slot_bit(i)) && !(state & WH_FRESH)) {
             dirty = 0;
             if (old->inset != s.inset || memcmp(old->row, row, 4 * sizeof(float))) dirty |= WH_SIZE;
             if (old->x != s.x || old->y != s.y) dirty |= WH_POSITION;
@@ -471,14 +509,30 @@ unsigned widget_frames(struct widget_host *host, const float *plan, int length,
             if (old->row[9] != row[9]) dirty |= WH_ALPHA;
             if (memcmp(old->pose, pose, sizeof old->pose)) dirty |= WH_POSE;
         }
-        if (!dirty) continue;
-        if (dirty & WH_SIZE)
+        if (port_widget_size_dirty(dirty))
             host->content[i] = widget_content((int)row[2], (int)row[3], s.inset);
-        memcpy(old->row, row, sizeof old->row);
-        memcpy(old->pose, pose, sizeof old->pose);
-        old->x = s.x;
-        old->y = s.y;
-        old->inset = s.inset;
+        if (dirty) {
+            memcpy(old->row, row, sizeof old->row);
+            memcpy(old->pose, pose, sizeof old->pose);
+            old->x = s.x;
+            old->y = s.y;
+            old->inset = s.inset;
+        }
+        // Drag previews resize the local frame only. The first committed
+        // frame may have identical rows. Retry failures only on host start.
+        if ((state & WH_PROVIDER) && !host->preview) {
+            struct widget_size size = host->content[i];
+            if (size.width != old->published.width || size.height != old->published.height) {
+                old->published = size;
+                dirty |= WH_PUBLISH;
+            }
+        }
+        if (!port_widget_same_mode(old->editing, host->editing)) {
+            old->editing = host->editing;
+            host->accessibility = port_widget_accessibility(host->editing);
+            host->focus = port_widget_focus(host->editing);
+            dirty |= WH_EDIT_MODE;
+        }
         changes |= dirty << (8 * i);
     }
     return changes;

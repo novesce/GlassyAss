@@ -22,6 +22,16 @@ struct custom_picker custom_picker(const float *hsv, int channel, int progress);
 struct custom_layout { int columns, height; bool pinned; };
 struct custom_layout custom_layout(int width, int height, int insets, float density, float font_scale);
 
+// One descriptor per button in display order. A negative sample base means
+// plain choices. Only the last cell of a short row has a spacer weight.
+enum { CUSTOM_CELLS = 14 };
+struct custom_cell {
+    int new_row, spacer, selected;
+    int32_t background;
+    int sample;
+};
+bool custom_grid(struct custom_cell *cells, int size, int columns, int selected, int sample_base);
+
 // In display order within each editor section. Numeric labels show the
 // persisted value, even if SeekBar clamps an old value to a newer minimum.
 enum custom_slider_id {

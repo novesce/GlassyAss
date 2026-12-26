@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "material.h"
 #include "gnu23.h"
+#include "ported.h"
 #include "power.h"
 #include <math.h>
 #include <string.h>
@@ -93,6 +94,32 @@ bool material_compile(const int32_t *restrict p,float density,Material *restrict
     out[MAT_OPS] = coating_ops(out, false);
     out[MAT_OPS_TEXTURED] = coating_ops(out, true);
     return true;
+}
+
+void material_geometry(float out[static MAT_GEOMETRY], int mode, float w, float h,
+                       float x, float y, float step) {
+    if (!port_coating_clay(mode)) {
+        float span = port_coating_span(w, x, h, y);
+        float xx = port_coating_center_x(w), yy = port_coating_center_y(h);
+        out[MAT_X0] = port_coating_start_x(xx, x, span);
+        out[MAT_Y0] = port_coating_start_y(yy, y, span);
+        out[MAT_X1] = port_coating_end_x(xx, x, span);
+        out[MAT_Y1] = port_coating_end_y(yy, y, span);
+        return;
+    }
+    out[MAT_X0] = out[MAT_Y0] = 0;
+    out[MAT_X1] = port_coating_quarter(w);
+    out[MAT_Y1] = h;
+    if (step == 0) return;
+    step = gp_fmin(step, port_coating_spacing(w, h));
+    out[MAT_BEVEL_WIDTH] = step;
+    for (int i = 0; port_coating_layer(i); ++i) {
+        float pad = port_coating_pad(i, step);
+        float *rect = out + MAT_INSETS + 3 * i;
+        rect[0] = pad;
+        rect[1] = port_coating_right(w, pad);
+        rect[2] = port_coating_bottom(h, pad);
+    }
 }
 
 void material_samples(const int32_t *src, unsigned area, int count, float density, int32_t sky,

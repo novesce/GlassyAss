@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gallery.h"
 #include "gnu23.h"
+#include "ported.h"
 #include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -64,6 +65,18 @@ int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
     }
     if (prefix != local) free(prefix);
     return count;
+}
+
+void gallery_layout(float density, int sdk, int out[GALLERY_LAYOUT]) {
+    // Round each product separately, as in Gallery.dp. The preview cap is
+    // already in pixels and applies even on high-density displays.
+    for (int dp=0; dp<GALLERY_NOTE_WIDTH; ++dp) out[dp]=port_dp(dp,density);
+    out[GALLERY_NOTE_WIDTH]=port_dp(340,density);
+    int tile=gnu_min(384,port_dp(128,density));
+    out[GALLERY_TILE]=port_gallery_decode_size(true,tile);
+    out[GALLERY_PREVIEW]=port_gallery_decode_size(false,tile);
+    out[GALLERY_PROVIDER_THUMBS]=port_gallery_thumbnail(true,sdk);
+    out[GALLERY_IMAGE_DECODER]=port_gallery_image_decoder(sdk);
 }
 
 bool gallery_decode(int w, int h, int edge, bool legacy, int result[2]) {

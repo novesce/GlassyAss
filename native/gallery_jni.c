@@ -44,6 +44,13 @@ JNIEXPORT jint JNICALL MINI(photoEvent)(JNIEnv *env, jclass, jfloatArray state, 
 
 #define GALLERY(name) Java_org_glassyass_launcher_Gallery_##name
 
+JNIEXPORT void JNICALL GALLERY(layoutPlan)(JNIEnv *env, jclass, jfloat density, jint sdk, jintArray out) {
+    if (!out || (*env)->GetArrayLength(env,out)!=GALLERY_LAYOUT) return;
+    jint plan[GALLERY_LAYOUT];
+    gallery_layout(density,sdk,plan);
+    (*env)->SetIntArrayRegion(env,out,0,GALLERY_LAYOUT,plan);
+}
+
 JNIEXPORT jint JNICALL GALLERY(searchBlock)(JNIEnv *env, jclass, jstring block, jintArray bounds,
         jstring needle, jint base, jboolean folded, jintArray matches) {
     if (!block || !bounds || !needle || !matches) return -1;

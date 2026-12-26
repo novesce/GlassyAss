@@ -48,6 +48,7 @@ struct widget_toolbar {
     int side, width, hint, swap; // -1 left, 0 bottom, +1 right
     struct { int cols, rows, enabled; } sizes[WIDGET_PRESETS];
     int pad_x, pad_y, hint_height, button_height, margin;
+    int button_width, button_weight, left, top, right, bottom;
 };
 struct widget_view {
     int x, y, pitch, row, icon;
@@ -55,6 +56,7 @@ struct widget_view {
 };
 struct widget_toolbar widget_toolbar(struct widget_view, int cols, int rows, unsigned mask,
                                      int width, int height, int left, int right, int bottom);
+void widget_controls(struct widget_toolbar *, int left, int top, int right, int bottom);
 struct widget_frame { float left, top, right, bottom; };
 struct widget_frame widget_bounds(struct widget_view, struct widget_cells);
 int widget_select(struct widget_editor *, const struct widget_cells fitted[2],
@@ -67,6 +69,10 @@ int widget_filter(const uint16_t *labels, int units, const int *ends, int count,
 // An extended query cannot revive a row hidden by its prefix.
 int widget_filter_changes(const uint16_t *labels, int units, int32_t *index, int count,
                           const uint16_t *query, int length, bool narrowing);
+// Reserve a trailing status word and one (child << 4 | visibility) per row
+// after the masks. Return the exclusive end of this query's changed rows.
+int widget_filter_plan(const uint16_t *labels, int units, int32_t *index, int words, int count,
+                       const uint16_t *query, int length, bool narrowing, int offset);
 bool widget_orientation(int exif, float matrix[9]);
 
 enum widget_replace {
@@ -107,14 +113,25 @@ struct widget_size widget_content(int width, int height, int inset);
 // previous values, never a pointer into the reusable frame buffer.
 enum widget_dirty {
     WH_SIZE = 1, WH_POSITION = 2, WH_PIVOT = 4, WH_ROTATION = 8, WH_TILT = 16,
-    WH_SCALE = 32, WH_ALPHA = 64, WH_POSE = 128, WH_ALL = 255
+    WH_SCALE = 32, WH_ALPHA = 64, WH_POSE = 128, WH_ALL = 255,
+    // Keep geometry in the first two bytes. The next two hold View actions
+    // with the same eight-bit stride, independent of geometry changes.
+    WH_PUBLISH = 1 << 16, WH_EDIT_MODE = 1 << 17
 };
+enum widget_view_state { WH_PROVIDER = 1, WH_FRESH = 2, WH_RETRY = 4 };
 struct widget_slot_sample { int at, pose, inset; float x, y; };
 struct widget_host {
-    struct widget_size content[2]; // First four words readable from Java.
+    // Output prefix read by WidgetSlots on publish or edit transitions.
+    struct widget_size content[2];
+    int accessibility, focus;
+    // Inputs for this frame. The owner retains fresh/retry until shown.
+    unsigned state[2];
+    bool preview, editing;
     struct {
         float row[10], pose[3], x, y;
         int inset;
+        struct widget_size published;
+        bool editing;
     } last[2];
 };
 unsigned widget_frames(struct widget_host *host, const float *plan, int length,

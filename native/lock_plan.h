@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include "indicator.h"
+
+// LockPanel.layoutPlan. Common integer dp values are indexed directly.
+// Each pair is ordered false, true. Row records use lock_rows' five-bit key.
+enum {
+    LOCK_DP_COUNT = 119,
+    LOCK_SEGMENTS = LOCK_DP_COUNT, LOCK_PILL, LOCK_STROKE,
+    LOCK_GLASS, LOCK_EDGE, LOCK_CONFIRM_FILL, LOCK_CONFIRM_EDGE, LOCK_PILL_TINT,
+    LOCK_BUTTON, LOCK_LABEL_END = LOCK_BUTTON + 2, LOCK_ROW_FILL = LOCK_LABEL_END + 2,
+    LOCK_DIM = LOCK_ROW_FILL + 2, LOCK_PROMPT_GAP = LOCK_DIM + 2,
+    LOCK_PROMPT_RADIUS = LOCK_PROMPT_GAP + 2, LOCK_TAB_INK = LOCK_PROMPT_RADIUS + 2,
+    LOCK_TAB_FILL = LOCK_TAB_INK + 2, LOCK_CORNERS = LOCK_TAB_FILL + 2,
+    LOCK_ROWS = LOCK_CORNERS + 4 * 2,
+    LOCK_ROW_WORDS = 5, LOCK_ROW_STYLES = 32,
+    LOCK_LAYOUT_WORDS = LOCK_ROWS + LOCK_ROW_STYLES * LOCK_ROW_WORDS
+};
+void lock_layout(int32_t out[LOCK_LAYOUT_WORDS], float density, bool dark,
+                 int32_t card, int32_t ink, int32_t line);
+
+// Compact Canvas stream. The first eleven offsets delimit the ten marks.
+enum { LOCK_DRAW_WORDS = LOCK_MARK_WORDS + LOCK_MARK_WORDS / LOCK_COMMAND };
+enum lock_draw {
+    LOCK_LINE, LOCK_CIRCLE, LOCK_RECT, LOCK_ARC, LOCK_ROTATE,
+    LOCK_TINT_FILL, LOCK_WHITE_STROKE, LOCK_WHITE_FILL
+};
+int lock_draw_plan(float out[LOCK_DRAW_WORDS]);
+
+// Resting switch frames use the same six words as drawSample. Each style
+// triple holds the track index, selection color and selection radius.
+enum { LOCK_FRAME = 6, LOCK_REST_WORDS = 2 * 3 };
+void lock_rest(double frames[2][LOCK_FRAME], int32_t style[LOCK_REST_WORDS]);

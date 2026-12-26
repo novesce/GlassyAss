@@ -43,6 +43,23 @@ JNIEXPORT jint JNICALL API(editStep)(JNIEnv *env, jclass, jintArray order, jint 
     return plan;
 }
 
+JNIEXPORT jboolean JNICALL API(bindEdit)(JNIEnv *env, jclass type, jintArray order, jint count,
+        jint action, jint index, jint value, jintArray original, jintArray out) {
+    struct control_bindings b;
+    jint words[3 + 4*CONTROL_SLOTS];
+    static_assert(sizeof words == sizeof b, "ControlEditor bindings");
+    if (!out || (*env)->GetArrayLength(env, out) < (jsize)gnu_countof(words) ||
+        count < 0 || count > CONTROL_SLOTS) return false;
+    // Initial binding has no mutation and includes every empty slot.
+    int result = action == -1 ? count | (((1 << CONTROL_SLOTS)-1) << 4) :
+        API(editStep)(env, type, order, count, action, index, value, original);
+    if (!control_bindings(&b, result) || (*env)->ExceptionCheck(env)) return false;
+    int n = 3 + 2*CONTROL_SLOTS + 2*b.updates;
+    memcpy(words, &b, n*sizeof *words);
+    (*env)->SetIntArrayRegion(env, out, 0, n, words);
+    return true;
+}
+
 JNIEXPORT jint JNICALL API(swipePage)(JNIEnv *, jclass, jint page, jfloat down, jfloat up, jint threshold) {
     return control_edit_page(page, down, up, threshold);
 }
@@ -95,7 +112,6 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlEditorPreview_plan(
                                        .large=fields[3], .gap=fields[4]};
     }
     control_preview(&p,&g,page,width,height,density);
-    int n = 4+8*p.count;
-    memcpy(words,&p,n*sizeof(jint));
+    int n = control_preview_words(words,&p,page);
     (*env)->SetIntArrayRegion(env,out,0,n,words);
 }

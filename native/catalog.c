@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "catalog.h"
 #include "gnu23.h"
+#include "ported.h"
 #include "search.h"
 #include "sections.h"
 #include <stdlib.h>
@@ -133,6 +134,55 @@ int catalog_labels(int32_t *rows, size_t words, const struct catalog_text *names
     int match = target ? *bucket(&table, *target) - 1 : -1;
     free(table.slots);
     return match;
+}
+
+int catalog_sections(int32_t *data, size_t words, int n, const struct catalog_text *names, int m,
+                     const struct catalog_text *target, int mode, bool hidden, int suggestions) {
+    if (!data || n < 0 || m < 3 || words > INT32_MAX) return -1;
+    // Check in wide arithmetic before using the Java int offsets. The
+    // grouping kernel still receives exactly its original workspace size.
+    int64_t plan = (SEC_APP_WORDS + 3LL) * n + (SEC_LABEL_WORDS + 1LL) * m
+                 + SEC_COUNTS + SEC_NEWEST + SEC_EXTRA;
+    int64_t capacity = CAT_HEADER + (int64_t)CAT_STRIDE * ((int64_t)m + SEC_EXTRA);
+    if (plan + gnu_max(capacity, n) != (int64_t)words) return -1;
+    int start = port_catalog_app(n);
+    int selected = catalog_labels(data + start, words - start, names, m, target);
+    if (selected < -1 || !sections_build(data, plan + n, n, m, mode, selected, hidden, suggestions))
+        return -1;
+
+    int counts = port_catalog_counts(start, m);
+    int order = port_catalog_order(counts);
+    int members = port_catalog_members(order, m);
+    int headings = port_catalog_headings(members, n);
+    int offers = port_catalog_offers(headings, n);
+    int32_t *out = data + plan;
+    out[CAT_GROUPS] = data[counts];
+    out[CAT_HEADINGS] = headings;
+    out[CAT_HEADINGS_END] = headings + data[port_catalog_heading_count(counts)];
+    out[CAT_OFFERS] = offers;
+    out[CAT_OFFER_COUNT] = data[port_catalog_offer_count(counts)];
+
+    // Keep item indices in place, including the independent newest-eight
+    // list. Suggestions refer to the Java list. Hidden has no public rows.
+    int32_t *row = out + CAT_HEADER;
+    for (int i = 0; i < out[CAT_GROUPS]; ++i, row += CAT_STRIDE) {
+        int group = data[port_catalog_group(order, i)];
+        row[CAT_GROUP] = group;
+        bool suggested = port_catalog_suggest(group);
+        if (suggested || port_catalog_hidden(group)) {
+            row[CAT_OFFSET] = 0;
+            row[CAT_LENGTH] = suggested ? gnu_min(4, suggestions) : 0;
+        } else if (port_catalog_recent(group)) {
+            row[CAT_OFFSET] = port_catalog_newest(counts);
+            row[CAT_LENGTH] = data[port_catalog_recent_count(counts)];
+        } else {
+            int at = start + SEC_LABEL_WORDS * group;
+            int begin = data[port_catalog_start(at)];
+            row[CAT_OFFSET] = members + begin;
+            row[CAT_LENGTH] = data[port_catalog_end(at)] - begin;
+        }
+    }
+    return (int)plan;
 }
 
 struct reader {

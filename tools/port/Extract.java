@@ -13,13 +13,18 @@ import javax.tools.*;
 final class Extract extends TreePathScanner<Void, Void> {
     static final int LANES = 8, ROWS = 16384;
     final Trees trees;
-    final StringBuilder header = new StringBuilder(), java = new StringBuilder(),
+    final boolean reviewed;
+    final StringBuilder header = new StringBuilder(), legacy = new StringBuilder(), java = new StringBuilder(),
         oracle = new StringBuilder(), nativeCalls = new StringBuilder(),
+        coverage = new StringBuilder("file\tnative\treturn-body\tpartial\tmanual\tkernels\n"),
         inventory = new StringBuilder("file\tline\tmethod\tstatus\tkernels\n"),
         index = new StringBuilder("kernel\tfile\tline\tmethod\tinputs\tjava\n");
     String file, method;
-    int kernels, methods, bodies, bindings;
-    Extract(Trees trees) { this.trees = trees; }
+    int kernels, methods, bodies, bindings, partial;
+    Extract(Trees trees, boolean reviewed) {
+        this.trees = trees;
+        this.reviewed = reviewed;
+    }
 
     // An unsupported parent does not disqualify pure arithmetic in its children.
     private static final class Unsupported extends RuntimeException {
@@ -71,7 +76,7 @@ final class Extract extends TreePathScanner<Void, Void> {
                 if (v.getKind() == ElementKind.FIELD) captures = true;
                 inputs.put(name,v);
                 if (inputs.size() > LANES) throw new Unsupported();
-                return "p" + new ArrayList<>(inputs.keySet()).indexOf(name);
+                return reviewed ? "v_" + name : "p" + new ArrayList<>(inputs.keySet()).indexOf(name);
             }
             if (node instanceof ParenthesizedTree p) return emit(new TreePath(path,p.getExpression()));
             operations++;
@@ -153,6 +158,34 @@ final class Extract extends TreePathScanner<Void, Void> {
     @Override public Void visitMethod(MethodTree m, Void unused) {
         if (trees.getSourcePositions().getEndPosition(getCurrentPath().getCompilationUnit(),m) < 0)
             return null; // javac-inserted constructor
+        if (reviewed) {
+            // These references are independent of the production sources. Refuse
+            // parameters reordered by first use and partial method translations.
+            method = m.getName().toString();
+            if (!method.matches("port_[a-z0-9_]+") || !m.getModifiers().getFlags().contains(Modifier.STATIC)
+                    || m.getBody() == null) throw new IllegalArgumentException(method);
+            List<? extends StatementTree> body = m.getBody().getStatements();
+            for (int i = 0; i + 1 < body.size(); ++i)
+                if (!(body.get(i) instanceof VariableTree v) ||
+                        !(trees.getElement(TreePath.getPath(getCurrentPath(),v)) instanceof VariableElement ve)
+                        || ve.getConstantValue() == null) throw new IllegalArgumentException(method);
+            if (body.isEmpty() || !(body.get(body.size()-1) instanceof ReturnTree ret))
+                throw new IllegalArgumentException(method);
+            var expression = ret.getExpression();
+            var path = TreePath.getPath(getCurrentPath(), expression);
+            Kernel kernel = new Kernel();
+            try {
+                String c = kernel.emit(path);
+                var names = m.getParameters().stream().map(v -> v.getName().toString()).toList();
+                if (kernel.captures || !names.equals(new ArrayList<>(kernel.inputs.keySet()))
+                        || !m.getReturnType().toString().equals(kernel.kind(path).toString().toLowerCase(Locale.ROOT)))
+                    throw new IllegalArgumentException("Incompatible signature " + method);
+                generate(kernel,expression,c,kernel.kind(path));
+            } catch (Unsupported e) {
+                throw new IllegalArgumentException("Cannot translate " + method, e);
+            }
+            return null;
+        }
         String previous = method;
         boolean wasWhole = whole;
         method = m.getName().toString();
@@ -164,6 +197,7 @@ final class Extract extends TreePathScanner<Void, Void> {
         methods++;
         scan(m.getBody(),null);
         if (whole) bodies++;
+        else if (direct > 0) partial++;
         inventory.append(file + "\t" + line(m) + "\t" + method + "\t"
             + (binding ? "native" : whole ? "return-body" : direct > 0 ? "partial" : "manual")
             + "\t" + direct + "\n");
@@ -197,7 +231,7 @@ final class Extract extends TreePathScanner<Void, Void> {
     }
 
     void generate(Kernel kernel, ExpressionTree e, String c, TypeKind kind) {
-        String id = "gp_" + kernels, where = file + ":" + line(e);
+        String id = reviewed ? method : "gp_" + kernels, where = file + ":" + line(e);
         StringJoiner args = new StringJoiner(", "), params = new StringJoiner(", ");
         StringJoiner jargs = new StringJoiner(", "), jparams = new StringJoiner(", ");
         int i = 0;
@@ -205,7 +239,8 @@ final class Extract extends TreePathScanner<Void, Void> {
             TypeKind k = v.asType().getKind();
             String x = "x[" + i + "]";
             jparams.add(v.asType() + " " + v.getSimpleName());
-            params.add(ctype(k) + " p" + i++);
+            params.add(ctype(k) + (reviewed ? " v_" + v.getSimpleName() : " p" + i));
+            ++i;
             if (k == TypeKind.BOOLEAN) x = "((" + x + " & 1) != 0)";
             if (k == TypeKind.FLOAT) {
                 jargs.add("Float.intBitsToFloat(" + x + ")");
@@ -216,17 +251,24 @@ final class Extract extends TreePathScanner<Void, Void> {
             }
         }
         String type = kind.toString().toLowerCase(Locale.ROOT);
-        header.append("// " + where + " " + method + "\nGP " + ctype(kind) + " " + id +
-            "(" + params + ") { return " + c + "; }\n");
-        java.append("static " + type + " " + id + "(" + jparams + ") {\n");
-        for (var v : kernel.constants.values()) {
-            var value = v.getConstantValue();
-            String text = value instanceof Float f ? Float.toHexString(f) + "f" : value.toString();
-            java.append("final " + v.asType() + " " + v.getSimpleName() + " = " + text + ";\n");
+        if (reviewed) {
+            boolean compact = id.startsWith("port_legacy_");
+            if (compact && (kind == TypeKind.FLOAT || params.toString().contains("float")))
+                throw new IllegalArgumentException("Legacy kernels require integer arguments and results");
+            (compact ? legacy : header).append("GA_PORT_INLINE " + ctype(kind) + " " + id + "(" + params + ") {\n    return " + c + ";\n}\n");
+        } else {
+            header.append("// " + where + " " + method + "\nGA_PORT_INLINE " + ctype(kind) + " " + id +
+                "(" + params + ") { return " + c + "; }\n");
+            java.append("static " + type + " " + id + "(" + jparams + ") {\n");
+            for (var v : kernel.constants.values()) {
+                var value = v.getConstantValue();
+                String text = value instanceof Float f ? Float.toHexString(f) + "f" : value.toString();
+                java.append("final " + v.asType() + " " + v.getSimpleName() + " = " + text + ";\n");
+            }
+            // Have javac evaluate the source expression, independently of C lowering.
+            java.append("return " + e + ";\n}\n");
         }
-        // Have javac evaluate the source expression, independently of C lowering.
-        java.append("return " + e + ";\n}\n");
-        String j = id + "(" + jargs + ")", n = id + "(" + args + ")";
+        String j = (reviewed ? "Reviewed." : "") + id + "(" + jargs + ")", n = id + "(" + args + ")";
         if (kind == TypeKind.FLOAT) { j = "Float.floatToIntBits("+j+")"; n = "gp_bits("+n+")"; }
         if (kind == TypeKind.BOOLEAN) j += " ? 1 : 0";
         oracle.append("output.putInt(" + j + ");\n");
@@ -239,25 +281,38 @@ final class Extract extends TreePathScanner<Void, Void> {
 
     void write(Path out) throws IOException {
         if (kernels == 0) throw new IllegalStateException("no convertible expressions");
+        if (!reviewed) Files.writeString(out.resolve("files.tsv"), coverage);
         Files.writeString(out.resolve("methods.tsv"), inventory);
         Files.writeString(out.resolve("kernels.tsv"), index);
         Files.writeString(out.resolve("candidates.h"), """
-            // Generated from Android sources by tools/port/migrate.sh. Review before using.
+            // SPDX-License-Identifier: GPL-3.0-only
+            // %s
             #pragma once
-            #include "semantics.h"
-            """ + header);
+            #include "port_semantics.h"
+            """.formatted(reviewed ? "Generated from tools/port/Reviewed.java by tools/port/review.sh."
+                                  : "Generated from Android sources for review only.") + header);
+        if (reviewed) {
+            Path dir = Files.createDirectories(out.resolve("legacy/native"));
+            Files.writeString(dir.resolve("legacy_kernels.h"), """
+                // SPDX-License-Identifier: GPL-3.0-only
+                // Generated from tools/port/Reviewed.java by tools/port/review.sh.
+                #pragma once
+                #include "../../native/port_int.h"
+                """ + legacy);
+        }
         Files.writeString(out.resolve("eval.h"), """
             #include "candidates.h"
+            %s
             enum { RESULTS=%d, INPUTS=%d, WIDTH=INPUTS+RESULTS, ROWS=%d };
-            GP void evaluate(const int *x, int *dst) {
+            GA_PORT_INLINE void evaluate(const int *x, int *dst) {
             %s}
-            GP int mismatch(const int *x) {
+            GA_PORT_INLINE int mismatch(const int *x) {
                 int dst[RESULTS], errors=0;
                 evaluate(x,dst);
                 for (int i=0;i<RESULTS;i++) errors += dst[i]!=x[INPUTS+i];
                 return errors;
             }
-            """.formatted(kernels,LANES,ROWS,nativeCalls));
+            """.formatted(reviewed ? "#include \"legacy/native/legacy_kernels.h\"" : "", kernels,LANES,ROWS,nativeCalls));
         Files.writeString(out.resolve("Samples.java"), """
             import java.nio.*;
             import java.nio.file.*;
@@ -294,30 +349,47 @@ final class Extract extends TreePathScanner<Void, Void> {
         Path out = Path.of(args[0]);
         var compiler = ToolProvider.getSystemJavaCompiler();
         var paths = new ArrayList<Path>();
-        for (String dir : List.of("src","legacy/src","legacy/modern"))
+        boolean reviewed = args[1].equals("--reviewed");
+        if (reviewed) paths.add(Path.of("tools/port/Reviewed.java"));
+        else for (String dir : List.of("src","legacy/src","legacy/modern"))
             try (var files = Files.walk(Path.of(dir))) {
                 paths.addAll(files.filter(p -> p.toString().endsWith(".java")).sorted().toList());
             }
         int sources = paths.size();
-        paths.add(Path.of(args[2]));
-        paths.add(Path.of(args[3]));
+        if (!reviewed) {
+            paths.add(Path.of(args[2]));
+            paths.add(Path.of(args[3]));
+        }
         try (var files = compiler.getStandardFileManager(null,null,null)) {
             var diagnostics = new DiagnosticCollector<JavaFileObject>();
             var task = (JavacTask)compiler.getTask(null,files,diagnostics,
-                List.of("-proc:none","-classpath",args[1],"-source","11","-target","11"),null,
+                reviewed ? List.of("-proc:none","--release","17") :
+                    List.of("-proc:none","-classpath",args[1],"-source","11","-target","11"),null,
                 files.getJavaFileObjectsFromPaths(paths));
             var units = task.parse();
             task.analyze();
             var errors = diagnostics.getDiagnostics().stream().filter(d -> d.getKind()==Diagnostic.Kind.ERROR).toList();
             if (!errors.isEmpty()) throw new IllegalStateException(errors.toString());
-            var generator = new Extract(Trees.instance(task));
+            var generator = new Extract(Trees.instance(task),reviewed);
             for (var unit : units) {
                 generator.file = unit.getSourceFile().getName();
                 if (generator.file.endsWith("/R.java")) continue;
+                int n = generator.bindings, b = generator.bodies, p = generator.partial;
+                int m = generator.methods, k = generator.kernels;
                 generator.scan(unit,null);
+                if (!reviewed) {
+                    n = generator.bindings - n;
+                    b = generator.bodies - b;
+                    p = generator.partial - p;
+                    generator.coverage.append(generator.file).append('\t').append(n).append('\t')
+                        .append(b).append('\t').append(p).append('\t')
+                        .append(generator.methods - m - n - b - p).append('\t')
+                        .append(generator.kernels - k).append('\n');
+                }
             }
             generator.write(out);
-            System.out.printf("%d sources, %d methods (%d native), %d scalar kernels, %d complete return bodies%n",
+            if (reviewed) System.out.println(generator.kernels + " reviewed expressions in native/ported.h");
+            else System.out.printf("%d sources, %d methods (%d native), %d scalar kernels, %d complete return bodies%n",
                 sources,generator.methods,generator.bindings,generator.kernels,generator.bodies);
         }
     }

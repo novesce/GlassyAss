@@ -61,6 +61,21 @@ struct control_sample {
 int control_refresh(struct control_sample *s, int active, int battery, int timeout_ms,
                     int volume, int maximum, bool playing, int64_t ms, int64_t total);
 
+// Appended to the playback snapshot in the panel's direct buffer. A full
+// refresh seeds newly bound views. The music page acknowledges pending fields
+// only once it becomes visible. Visibility and level -1 mean leave unchanged.
+struct control_panel {
+    struct control_sample sample;
+    int reception, initial, pending;
+    int progress, clock, elapsed, remaining, play;
+    int name, wifi, lock, mute;
+    uint32_t bars[4], battery_ink;
+    int battery_level, timeout, minutes;
+    int radio_count;
+    struct { int id, state; } radios[CC_RADIOS];
+};
+void control_present(struct control_panel *panel, int changed);
+
 // Event numbers match MotionEvent.getActionMasked(). HOLD comes from the
 // delayed callback. Android's pressed state can also change outside a drag.
 enum meter_event {
@@ -78,6 +93,14 @@ struct control_motion { float page, pull; };
 struct control_snap { int page, ms; };
 struct control_motion control_drag(float start, float dy, int width);
 struct control_snap control_snap(float page, int start, float dy, int velocity, int width, float density);
+
+// Process-wide presentation values independent of screen geometry. The
+// editor and live panel use the same three page indicators.
+struct control_presets {
+    int brightness[101], ink[2];
+    struct { float alpha, scale; int selected, accessibility; } rail[3][3];
+};
+void control_presets(struct control_presets *out);
 
 // One persistent pager per dialog. Android supplies velocity and the
 // animator fraction (linear for paging, path for elastic return). The first seven 32-bit words are also read by the view.

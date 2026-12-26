@@ -3,12 +3,19 @@
 #include "find.h"
 #include "launch.h"
 
-// PanelHost keeps the low byte for panel_action. The additional bits describe
-// the frame independently of whether a wallpaper is currently available.
+// Retain a frame independently of the latest action. A later wallpaper
+// change can select the other backdrop without advancing the gesture.
 enum route_frame {
     ROUTE_SLIDING = 1 << 8, ROUTE_COVER = 1 << 9, ROUTE_REVEAL = 1 << 10
 };
 int route_frame(float progress);
+// Direct-buffer prefix shared with PanelHost. The two backdrop pairs hold
+// Home alpha and flags for a plain scrim and a wallpaper sample respectively.
+struct route_display {
+    float frame[12];
+    int32_t tint;
+};
+struct route_display route_display(const struct panel_host *host, int kind, struct panel_frame f);
 int route_shortcuts(bool editing, int up, int down);
 int route_padding(int kind, int navigation, int ime);
 enum route_back { ROUTE_PASS, ROUTE_EDIT, ROUTE_CLEAR, ROUTE_CLOSE };
