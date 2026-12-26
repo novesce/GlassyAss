@@ -2,9 +2,19 @@
 
 **The GNU23 migration is partial.** The frozen source and numeric contracts
 use `52ef49b37a6c8544feb4fc6981674d7a099f7d7a`. The latest side-by-side
-comparison uses `65e432ef78df3887b95d200e3e7196b3352b11df`. See
+comparison uses `38420c323285b23c1a5fef32a36dec23da3e89ec`. See
 [BUILD_STATE.md](BUILD_STATE.md) for the actual APK tests, measurements
 and platform limitations. The acceptance matrix below still applies.
+
+## GNU23 coverage added since 38420c3
+
+| Area | Checks | Remaining boundary |
+| --- | --- | --- |
+| Home and Library | `dialplan` tests alignment, flags and draw decisions. `cards` checks stable mesh indices. `ShelfRound` compares actual filtered Android RGBA output, including alpha holes. | Android owns Views, window surfaces, accessibility, Canvas calls and display timing. |
+| Startup and memory | `startup.py`, `pacing.py`, allocator mappings and repeat launches on the API 35 emulator. | No phone, OEM driver change, battery or workload guarantee. |
+| Search, folders and widgets | Stable result prefixes, chip positions, drag gaps and changed filter masks. | Provider data, text layout, IME and view updates remain managed. |
+| Settings and Mini Apps | Batched material samples, Gallery ranges, Calculator deltas and Weather labels. | Android media, networking, Unicode fallback, controls and activities remain. |
+| Legacy | Combined dock projection and page changes compared to the fallback including 20,000 page transitions. | Legacy still has Java platform code and the API 1 fallback. |
 
 ## GNU23 coverage added since 65e432e
 

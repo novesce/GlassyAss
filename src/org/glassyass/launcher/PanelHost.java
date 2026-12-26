@@ -298,6 +298,13 @@ final class PanelHost extends FrameLayout {
         if (panel != null)
             h.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(panel.getWindowToken(), 0);
     }
+    private static native void releaseLayers();
+    private final Runnable reclaimLayers = this::releaseIdleLayers;
+    private void releaseIdleLayers() {
+        if (!h.optics.isShutdown() && !animating && !captured)
+            h.optics.execute(PanelHost::releaseLayers);
+    }
+
     private void finish(boolean open) {
         animating = false;
         if (!open) {
@@ -306,6 +313,10 @@ final class PanelHost extends FrameLayout {
         }
         step(REST);
         display();
+        if (shelf != null && h.powerBudget.direct && !h.fast()) {
+            removeCallbacks(reclaimLayers);
+            postDelayed(reclaimLayers, 250);
+        }
         // Recheck layout after settling. Fixed headers use the same layout
         // coordinates throughout the slide and reuse their existing sample.
         GlassPane.reposition(panel);
@@ -399,6 +410,7 @@ final class PanelHost extends FrameLayout {
         captured = false;
         step(RESET);
         if (panel != null) {
+            removeCallbacks(reclaimLayers);
             hideKeyboard();
             display();
             if (zero != null) {

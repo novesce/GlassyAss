@@ -143,7 +143,34 @@ static void horizontal(int rtl) {
     }
 }
 
+static void coverage(void) {
+    struct card_mesh m = {.side = 256};
+    int32_t positions[] = {0, -400, 0, 0, 270, 0}, tile[] = {16, 16, 120, 120};
+    struct card_cover cover[3] = {};
+    uint32_t data[128 * 140];
+    int16_t full[CARD_INDICES * 2], clipped[CARD_INDICES * 2];
+    setup(&m, 2, 40);
+    memset(data, 0xff, sizeof data);
+    assert(!cards_cover(&cover[1], &m, tile, data, 128, 128, 127));
+    assert(!cards_cover(&cover[1], &m, (int32_t[]){INT_MAX, 0, 10, 10}, data, 128, 128, 140));
+    assert(cards_cover(&cover[1], &m, tile, data, 128, 128, 140));
+    struct card_draw batch = cards_visible(&m, positions, 3, 0, 0, 0, 530, 256);
+    assert(batch.count == 2 && m.slot[0] == 1 && m.slot[1] == 2);
+    cards_faces(full, &m, batch);
+    assert(cards_exposed(clipped, batch.indices, &m, cover, 2) == -1);
+    int n = cards_exposed(clipped, batch.indices, &m, cover, 3);
+    assert(n > CARD_INDICES && n < batch.indices && !(n % 6));
+    assert(!memcmp(clipped + n - CARD_INDICES, full + CARD_INDICES, sizeof full / 2));
+    assert(cards_exposed(clipped, n - 1, &m, cover, 3) == -1);
+    memset(cover, 0, sizeof cover);
+    for (unsigned i = 0; i < sizeof data / sizeof *data; ++i) data[i] = 0xfeffffff;
+    assert(!cards_cover(&cover[1], &m, tile, data, 128, 128, 140));
+    assert(cards_exposed(clipped, batch.indices, &m, cover, 3) == batch.indices);
+    assert(!memcmp(full, clipped, sizeof full));
+}
+
 int main(void) {
+    coverage();
     horizontal(0);
     horizontal(1);
     vertical(2, 1, 1);

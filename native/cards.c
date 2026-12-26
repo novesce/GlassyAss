@@ -96,6 +96,7 @@ static inline struct card_draw visible(struct card_mesh *m, const int32_t *origi
         if (end < CARD_GRID) lower(&batch, bottom + m->leave[end] + 1);
 
         int slot = batch.count++;
+        m->slot[slot] = i;
         struct card_part old = m->part[slot];
         int changed = slot >= m->valid || old.bands != end - first || old.line != lines;
         // Index data before the first size change remains byte-identical.
@@ -160,4 +161,65 @@ void cards_faces(int16_t *restrict dst, const struct card_mesh *m, struct card_d
             for (int j = 0; j < n; ++j)
                 dst[first + j] = m->triangles[j] + offset;
     }
+}
+
+// Inspect the actual RGBA plane once at layout. Include a two-pixel margin
+// in destination space plus both bilinear taps in the source. Rounded
+// corners, transparent icon packs and holes must still reveal the glass.
+bool cards_cover(struct card_cover *out, const struct card_mesh *m, const int32_t box[4],
+                 const uint32_t *pixels, int width, int height, int stride) {
+    if (!out || !m || !pixels || !box || width < 1 || height < 1 || width > 8192 ||
+        height > 8192 || stride < width || stride > 16384 || box[0] < 0 || box[1] < 0 || box[0] > 8192 || box[1] > 8192 ||
+        box[2] > m->side || box[3] > m->side || m->side > 8192 ||
+        box[2] <= box[0] + 4 || box[3] <= box[1] + 4) return false;
+    const float sx = (float)width / (box[2] - box[0]), sy = (float)height / (box[3] - box[1]);
+    bool any = false;
+    for (int y = 0; y < CARD_GRID; ++y) {
+        for (int x = 0; x < CARD_GRID; ++x) {
+            const float *a = m->xy + 2 * (y * CARD_ROW + x), *b = a + 2 * CARD_ROW;
+            float l = fminf(a[0], b[0]) - box[0] - 2, r = fmaxf(a[2], b[2]) - box[0] + 2;
+            float t = fminf(a[1], a[3]) - box[1] - 2, d = fmaxf(b[1], b[3]) - box[1] + 2;
+            if (!(l >= 0 && r <= box[2] - box[0] && t >= 0 && d <= box[3] - box[1])) continue;
+            int x0 = (int)(l * sx) - 1, x1 = (int)(r * sx) + 1;
+            int y0 = (int)(t * sy) - 1, y1 = (int)(d * sy) + 1;
+            if (x0 < 0 || y0 < 0 || x1 >= width || y1 >= height) continue;
+            uint32_t mask = UINT32_MAX;
+            for (int j = y0; j <= y1; ++j) {
+                const uint32_t *row = pixels + j * stride;
+                for (int i = x0; i <= x1; ++i) mask &= row[i];
+                if (mask >> 24 != 255) break;
+            }
+            if (mask >> 24 == 255) {
+                out->row[y] |= (uint16_t)(1u << x);
+                any = true;
+            }
+        }
+    }
+    return any;
+}
+
+// Preserve index ordering, vertex offsets and UVs. Only the index buffer
+// changes. The full buffer remains available throughout every transition.
+int cards_exposed(int16_t *restrict dst, int capacity, const struct card_mesh *m,
+                  const struct card_cover *covers, int count) {
+    if (!dst || !m || !covers || m->valid < 1 || m->valid > CARD_BATCH) return -1;
+    int n = 0;
+    for (int i = 0; i < m->valid; ++i) {
+        int slot = m->slot[i];
+        struct card_part p = m->part[i];
+        if (slot < 0 || slot >= count || p.first + p.bands > CARD_GRID ||
+            p.line + p.bands >= CARD_BATCH * CARD_ROW) return -1;
+        for (int j = 0; j < p.bands; ++j) {
+            unsigned bits = (~covers[slot].row[p.first + j]) & ((1u << CARD_GRID) - 1);
+            int offset = (p.line + j) * CARD_ROW;
+            while (bits) {
+                if (capacity - n < 6) return -1;
+                int x = __builtin_ctz(bits);
+                for (int k = 0; k < 6; ++k)
+                    dst[n++] = m->triangles[6 * x + k] + offset;
+                bits &= bits - 1;
+            }
+        }
+    }
+    return n;
 }

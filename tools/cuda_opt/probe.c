@@ -66,8 +66,10 @@ int main(void) {
     }
     int64_t index_ns = now() - start;
     struct home state = {0};
-    struct command commands[MAX_COMMANDS];
-    struct dial_row rows[MAX_COMMANDS] = {};
+    struct dial_buffer batch = {};
+    assert(dial_padding(&batch) == 0);
+    struct command *commands = batch.scene;
+    struct dial_row *rows = batch.draw;
     unsigned char folders[items] = {};
     for (int i = 4; i < items; i += 13) folders[i] = 1;
     struct dial_view view = {.width = 1080, .height = 2340, .glass_width = 756, .glass_height = 1638,

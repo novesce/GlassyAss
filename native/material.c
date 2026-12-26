@@ -95,6 +95,39 @@ bool material_compile(const int32_t *restrict p,float density,Material *restrict
     return true;
 }
 
+void material_samples(const int32_t *src, unsigned area, int count, float density, int32_t sky,
+                      int32_t *colors, float *dims) {
+    if (area >= LK_AREAS || (count != MAT_GALLERY && count != MAT_FINISHES && count != MAT_SAMPLES))
+        return;
+    Material m = {};
+    LookValues draft;
+    for (int i = 0; i < count; ++i, colors += MAT_SAMPLE_WORDS, dims += MAT_FLOATS) {
+        const int32_t *v = src;
+        if (count == MAT_GALLERY) {
+            // Preserve saved-slot holes and resolve linked docks against All.
+            v += i * MAT_PREFIX;
+            if (!v[LK_SIZE]) continue;
+            area = i < LK_PRESETS ? LK_ALL : LK_DOCK;
+        } else if (i <= MAT_FINISHES) {
+            memcpy(draft, src, sizeof draft);
+            if (i < MAT_FINISHES) look_edit(draft, LK_FINISH, area, 0, i);
+            else look_edit(draft, LK_TEXTURE_SAMPLE, area, 0, 0);
+            v = draft;
+        }
+        // The first texture establishes the shared grain, strength, gradients
+        // and layer sequences. Subsequent chips only change the tile number.
+        if (count == MAT_SAMPLES && i > MAT_FINISHES) {
+            if (m.color[MAT_MODE] != LK_ORIGINAL && m.color[MAT_MODE] != LK_BARE)
+                m.color[MAT_PATTERN] = i - MAT_FINISHES;
+        } else if (!material_compile(look_surface(v, area), density, &m)) {
+            m = (Material){};
+        }
+        memcpy(colors, m.color, sizeof m.color);
+        memcpy(dims, m.dim, sizeof m.dim);
+        colors[MAT_COUNT] = ((v[LK_SKY] ?: sky) & 0xffffff) | ((uint32_t)v[LK_WASH] * 255 / 100 << 24);
+    }
+}
+
 // The lens already contains the image. Apply a thin wash over it, keeping
 // the opaque fallback separate so loading a pane never obscures the optics.
 void home_colors(int32_t out[static HOME_COLORS], bool night, bool light_photo, unsigned fill) {

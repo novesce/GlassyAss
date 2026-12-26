@@ -271,19 +271,37 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_ShortcutMenu_place(
 }
 // The touch scene and draw rows describe the same frame. Write both into
 // the view's reusable direct buffers in one transition per draw.
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_frameOffset(JNIEnv *env, jclass, jobject owner) {
+    if (!owner || (*env)->GetDirectBufferCapacity(env, owner) <
+            (jlong)(sizeof(struct dial_buffer) + alignof(struct dial_buffer) - 1)) return -1;
+    void *base = (*env)->GetDirectBufferAddress(env, owner);
+    return base ? dial_padding(base) : -1;
+}
+
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
         JNIEnv *env, jclass cl, jlong ptr, jlong frame_ns, jobject buf, jobject rows,
         jint w, jint h, jint gw, jint gh, jfloat density, jfloat baseline, jfloat unit,
         jfloat search_width, jfloat search_baseline, jint roundness, jint seed, jlong elapsed,
         jboolean retained, jboolean launcher) {
     TRACE_SCOPE("Home frame");
-    if (!ptr || STATE->pages == 0 || !rows || (*env)->GetDirectBufferCapacity(env, rows) !=
-            (jlong)(MAX_COMMANDS * sizeof(struct dial_row)))
-        return 0;
-    struct command *frames = commands(env, buf);
-    struct dial_row *draw = (*env)->GetDirectBufferAddress(env, rows);
-    if (!frames || !draw)
-        return 0;
+    if (!ptr || !buf || STATE->pages == 0) return 0;
+    struct command *frames;
+    struct dial_row *draw;
+    if (!rows) {
+        if ((*env)->GetDirectBufferCapacity(env, buf) != sizeof(struct dial_buffer)) return 0;
+        void *address = (*env)->GetDirectBufferAddress(env, buf);
+        if (!address || dial_padding(address)) return 0;
+        struct dial_buffer *batch = address;
+        frames = batch->scene;
+        draw = batch->draw;
+    } else {
+        // Preserve the original two-buffer contract for existing callers.
+        if ((*env)->GetDirectBufferCapacity(env, rows) != (jlong)(MAX_COMMANDS * sizeof *draw))
+            return 0;
+        frames = commands(env, buf);
+        draw = (*env)->GetDirectBufferAddress(env, rows);
+        if (!frames || !draw) return 0;
+    }
     int64_t now = frame_ns > 0 ? frame_ns : tick();
     int count = render(STATE, frames, now);
     // Carry locate animation with the scene. It starts once the target
@@ -307,6 +325,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
     // settings there, preserving both the JNI signature and row size.
     uint32_t controls;
     memcpy(&controls, &draw[MAX_COMMANDS - 1], sizeof controls);
+    controls |= (unsigned)STATE->g.dock_count << DOCK_SHIFT;
     struct wallpaper_pan pan = wallpaper_position(STATE->pages, STATE->page, controls & PAN_SKY, STATE->reduced);
     if (!(pan.extra > 0)) controls &= ~PAN_SKY;
     struct dial_view view = {.width = w, .height = h, .glass_width = gw, .glass_height = gh,

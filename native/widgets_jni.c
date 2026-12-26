@@ -137,25 +137,43 @@ JNIEXPORT jfloatArray JNICALL Java_org_glassyass_launcher_PhotoWidget_orientatio
     return out;
 }
 
-JNIEXPORT jint JNICALL SLOTS(matches)(JNIEnv *env, jclass, jstring labels, jintArray ends,
-                                      jstring query, jbyteArray result) {
-    if (!labels || !ends || !query || !result) return -1;
-    int n = (*env)->GetArrayLength(env, ends);
-    if (!n || !fits(env, result, n)) return -1;
+static jint filter_labels(JNIEnv *env, jstring labels, jintArray ends, jstring query,
+        jint n, jbyteArray result, bool narrowing) {
+    if (!labels || !query || !ends || n <= 0) return -1;
+    int words = (*env)->GetArrayLength(env, ends);
+    if (words < n || (result ? !fits(env, result, n) : (words - n) / 2 < 1 + (n - 1) / 32))
+        return -1;
     int units = (*env)->GetStringLength(env, labels), length = (*env)->GetStringLength(env, query);
     int matched = -1;
     const jchar *text = (*env)->GetStringChars(env, labels, nullptr);
     const jchar *q = text ? (*env)->GetStringChars(env, query, nullptr) : nullptr;
     jint *offsets = q ? (*env)->GetIntArrayElements(env, ends, nullptr) : nullptr;
-    jbyte *out = offsets ? (*env)->GetByteArrayElements(env, result, nullptr) : nullptr;
-    if (out) {
-        matched = widget_filter(text, units, offsets, n, q, length, (uint8_t *)out);
-        (*env)->ReleaseByteArrayElements(env, result, out, 0);
+    if (offsets) {
+        if (result) {
+            jbyte *out = (*env)->GetByteArrayElements(env, result, nullptr);
+            if (out) {
+                matched = widget_filter(text, units, offsets, n, q, length, (uint8_t *)out);
+                (*env)->ReleaseByteArrayElements(env, result, out, 0);
+            }
+        } else {
+            matched = widget_filter_changes(text, units, offsets, n, q, length, narrowing);
+        }
+        (*env)->ReleaseIntArrayElements(env, ends, offsets, result ? JNI_ABORT : 0);
     }
-    if (offsets) (*env)->ReleaseIntArrayElements(env, ends, offsets, JNI_ABORT);
     if (q) (*env)->ReleaseStringChars(env, query, q);
     if (text) (*env)->ReleaseStringChars(env, labels, text);
     return matched;
+}
+
+JNIEXPORT jint JNICALL SLOTS(matches)(JNIEnv *env, jclass, jstring labels, jintArray ends,
+                                      jstring query, jbyteArray result) {
+    if (!ends || !result) return -1;
+    return filter_labels(env, labels, ends, query, (*env)->GetArrayLength(env, ends), result, false);
+}
+
+JNIEXPORT jint JNICALL SLOTS(filterChanges)(JNIEnv *env, jclass, jstring labels, jintArray index,
+        jint count, jstring query, jboolean narrowing) {
+    return filter_labels(env, labels, index, query, count, nullptr, narrowing);
 }
 
 JNIEXPORT jboolean JNICALL EDIT(editable)(JNIEnv *, jclass, jint slot, jint rows, jint mask) {

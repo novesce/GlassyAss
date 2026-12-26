@@ -35,8 +35,16 @@ final class PowerBudget {
     private static native int renderPlan(int choice, int automatic, boolean low, boolean virtualDevice);
     private boolean autoLegacy;
 
+    // A positive software probe is valid for this boot and OS image only.
+    // Never infer a hardware driver from a failed probe or persist an EGL handle.
+    private static final String RASTER_BOOT = "rasterBoot.v1";
+    private static native boolean probeNeeded(int automatic, boolean emulator, int selected);
+    private static native int softwarePlan(int selected, int automatic, boolean low);
+    private boolean sameBoot;
+
     private boolean select(int selected) {
-        int plan = renderPlan(selected, automatic, reportedLow,
+        int plan = sameBoot ? softwarePlan(selected, automatic, reportedLow)
+            : renderPlan(selected, automatic, reportedLow,
                 Build.HARDWARE.equals("ranchu") || Build.HARDWARE.equals("goldfish"));
         choice = plan & 7;
         mode = (plan >> 3) & 7;
@@ -94,7 +102,22 @@ final class PowerBudget {
         int profile = detect(reportedLow, am.getMemoryClass(), Build.VERSION.SDK_INT);
         tiny = (profile & 8) != 0;
         automatic = profile & 7;
-        direct = select(home.prefs.getInt(PROFILE, AUTO));
+        int selected = home.prefs.getInt(PROFILE, AUTO);
+        long token = -1;
+        if (probeNeeded(automatic, Build.HARDWARE.equals("ranchu") || Build.HARDWARE.equals("goldfish"),
+                        selected)) {
+            try {
+                int boot = android.provider.Settings.Global.getInt(home.getContentResolver(),
+                    android.provider.Settings.Global.BOOT_COUNT, -1);
+                if (boot >= 0) token = ((long)boot << 32) | (Build.FINGERPRINT.hashCode() & 0xffffffffL);
+            } catch (RuntimeException unsupported) {
+                // Some vendor builds restrict global settings.
+            }
+            sameBoot = token >= 0 && home.prefs.getLong(RASTER_BOOT, -1) == token;
+        }
+        direct = select(selected);
+        if (!sameBoot && direct && !autoLegacy && token >= 0)
+            home.prefs.edit().putLong(RASTER_BOOT, token).apply();
         if (home.traceLoad)
             android.util.Log.d("GlassyLoad", "profile " + mode + " automatic " + automatic + " tiny " + tiny
                 + " direct canvas " + direct);

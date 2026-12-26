@@ -159,6 +159,35 @@ static void toolbar(void) {
             }
 }
 
+static void picker_changes(void) {
+    // Cross both signed high bits, then shrink and clear the query.
+    uint16_t labels[70 * 3], query[] = {'a', 0xd83d, 0xde00};
+    int lengths[] = {0, 1, 2, 3, 2, 1, 0};
+    for (int n = 1; n <= 70; ++n) {
+        int32_t index[70 + 6] = {};
+        uint8_t last[70], visible[70];
+        int units = 0, previous = 0;
+        for (int i = 0; i < n; ++i) {
+            last[i] = 1;
+            for (int j = 0; j < i % 4; ++j) labels[units++] = query[j];
+            index[i] = units;
+        }
+        for (int k = 0; k < 7; ++k) {
+            int len = lengths[k];
+            int matches = widget_filter(labels, units, index, n, query, len, visible);
+            assert(widget_filter_changes(labels, units, index, n, query, len, len > previous) == matches);
+            for (int i = 0; i < n; ++i) {
+                uint32_t bit = 1u << (i % 32);
+                int32_t *mask = index + n + 2 * (i / 32);
+                assert(!!(mask[0] & bit) == !visible[i]);
+                assert(!!(mask[1] & bit) == (visible[i] != last[i]));
+                last[i] = visible[i];
+            }
+            previous = len;
+        }
+    }
+}
+
 static void picker(void) {
     int32_t pairs[] = {0, 0, 1, 2, 3, 1, 2, 0, 1, 0, 1, 5};
     assert(widget_providers(pairs, 6) == 3);
@@ -320,6 +349,7 @@ int main(void) {
     editor();
     toolbar();
     picker();
+    picker_changes();
     struct photo_size landscape = widget_photo_size(4032, 3024), portrait = widget_photo_size(3024, 4032);
     assert(landscape.width == 1280 && landscape.height == 960 && landscape.sample == 4);
     assert(portrait.width == 960 && portrait.height == 1280 && portrait.sample == 4);

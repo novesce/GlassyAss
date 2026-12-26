@@ -193,8 +193,53 @@ final class LibraryShelf extends ScrollView {
         if (dirtyCell >= 0) {
             iconPlan(icons, dirtyCell);
             dirtyCell = -1;
+            lenses.prepareCoverage();
         }
     }
+
+    // Reuse the exact same rectangles used by IconCard. Animated tiles,
+    // miniatures, clipped cells and artwork still in flight remain uncovered.
+    void collectIcons(View card, Bitmap[] images, java.nio.IntBuffer boxes, int start) {
+        if (!(card instanceof IconCard)) return;
+        IconCard group = (IconCard) card;
+        for (int i = 0; i < group.getChildCount() && i < 4; ++i) {
+            View child = group.getChildAt(i);
+            if (!(child instanceof IconCell)) continue;
+            IconCell cell = (IconCell) child;
+            if (cell.getChildCount() != 1 || icons[cell.offset] != READY) continue;
+            Home.Tile tile = (Home.Tile) cell.getChildAt(0);
+            Bitmap b = tile.item.image;
+            if (b == null || tile.item.live || b.isRecycled() || b.getConfig() != Bitmap.Config.ARGB_8888)
+                continue;
+            images[start + i] = b;
+            boxes.position(4 * (start + i));
+            boxes.put(icons, cell.offset + RECTS, 4);
+        }
+    }
+
+    boolean stableIcons(View card, Bitmap[] images, int start) {
+        if (!(card instanceof IconCard)) return true;
+        if (!stable(card)) return false;
+        IconCard group = (IconCard) card;
+        for (int i = 0; i < 4; ++i) {
+            Bitmap b = images[start + i];
+            if (b == null) continue;
+            View child = group.getChildAt(i);
+            if (!(child instanceof IconCell) || !stable(child)) return false;
+            IconCell cell = (IconCell) child;
+            if (cell.getChildCount() != 1 || icons[cell.offset] != READY) return false;
+            Home.Tile tile = (Home.Tile) cell.getChildAt(0);
+            if (tile.item.image != b || tile.item.live || !stable(tile)) return false;
+        }
+        return true;
+    }
+
+    private static boolean stable(View v) {
+        return v.getVisibility() == VISIBLE && v.getAlpha() == 1 && v.getMatrix().isIdentity()
+            && v.getAnimation() == null;
+    }
+
+    boolean steady() { return aligned && getAlpha() == 1 && !listing && categoryAnimation == null; }
 
     private final class IconCard extends FrameLayout {
         private int count;

@@ -21,6 +21,16 @@ enum coating_op {
 typedef struct { int32_t color[MAT_COUNT]; float dim[MAT_FLOATS]; } Material;
 bool material_compile(const int32_t *restrict p,float density,Material *restrict plan);
 
+// One contiguous page of swatches. Gallery records only need the header,
+// All and Dock. Surface variants are derived from one complete draft.
+enum {
+    MAT_GALLERY = LK_PRESETS + 8, MAT_PREFIX = LK_OFFSET + 2 * LK_STRIDE,
+    MAT_FINISHES = LK_CLAY + 1, MAT_SAMPLES = MAT_FINISHES + LK_IMAGE,
+    MAT_SAMPLE_WORDS = MAT_COUNT + 1 // trailing wallpaper wash
+};
+void material_samples(const int32_t *src, unsigned area, int count, float density, int32_t sky,
+                      int32_t *colors, float *dims);
+
 // Fixed-size theme plan, recomputed when the wallpaper or settings change.
 enum { HOME_DOCK, HOME_PILL, HOME_FOLDER, HOME_CELL, HOME_FLAT, HOME_FROST,
        HOME_RIM, HOME_INK, HOME_COLORS };

@@ -452,7 +452,9 @@ public final class Home extends Activity {
         unlock.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(presence, unlock);
         loaded("created", launchNs);
-        Updates.schedule(this);
+        // Keep package signing and JobScheduler I/O out of the launch burst.
+        android.content.Context app = getApplicationContext();
+        ui.postDelayed(() -> Updates.schedule(app), 1000);
     }
     @Override
     protected void onStart() {

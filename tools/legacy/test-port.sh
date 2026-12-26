@@ -11,8 +11,9 @@ boot=${LEGACY_ANDROID_JAR:-"$sdk/platforms/android-1/android.jar"}
 if [[ ! -f "$boot" && -z ${LEGACY_ANDROID_JAR:-} ]]; then boot="$jar"; fi
 [[ -f "$boot" && -f "$jar" ]] || { echo "Missing Android jar: $boot or $jar" >&2; exit 1; }
 echo "Workspace boot class path: $boot"
-mkdir -p build/agent3
-work=$(mktemp -d "$PWD/build/agent3/legacy.XXXXXXXX")
+tmp=${TMPDIR:-"$PWD/build"}
+mkdir -p "$tmp"
+work=$(mktemp -d "$(cd "$tmp" && pwd)/legacy.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 jdk=$(dirname "$(readlink -f "$(command -v javac)")")/..
 mkdir "$work/classes" "$work/jni"

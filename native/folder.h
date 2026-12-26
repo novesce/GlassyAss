@@ -106,6 +106,7 @@ float folder_radius(float small, float large, float initial, bool open, float fr
 // tile. Only a layout change rewrites its pivot and badge geometry tail.
 enum { FB_PIVOT_X, FB_PIVOT_Y, FB_MIN_Y, FB_RADIUS, FB_HALF, FB_STROKE, FB_STRIDE };
 void folder_edit_layout(int count, const int32_t *sizes, float *out);
+void folder_edit_grid(const struct folder_grid *grid, int count, int icon, float *out);
 int folder_badge_alpha(int64_t elapsed);
 
 // The panel and miniature tiles share a single expanded transform. A
@@ -156,6 +157,12 @@ int folder_moves(const struct folder_grid *grid, int current, int origin, int ga
 int folder_preview(const struct folder_grid *grid, int current, int origin, int gap,
                    int target, bool animate, bool reduced, const int32_t sizes[FOLDER_WORDS / 2],
                    int32_t out[FOLDER_WORDS]);
+
+// Only cells requiring a View update are returned. Bits in laid_out refer
+// to strip children (including the adjacent pages), not absolute page numbers.
+enum { FG_INDEX, FG_X, FG_Y, FG_ALPHA, FG_DELAY, FG_STRIDE, FG_WORDS = 3 * 16 * FG_STRIDE };
+int folder_gap(const struct folder_grid *grid, int current, int origin, int gap, int target,
+               bool animate, bool reduced, unsigned laid_out, int32_t out[FG_WORDS]);
 
 // Dialog lifecycle. Only the low two bits persist across events. The rest
 // describe a single UI dispatch, including interrupted drag-out animations.

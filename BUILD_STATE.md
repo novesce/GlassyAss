@@ -1,5 +1,85 @@
 # GNU23 migration and Home appearance
 
+## Drawing buffers and startup since 38420c3
+
+Home now uses one Android-owned direct allocation. GNU23 defines a 64-byte
+aligned, 30,720-byte window with 192 touch commands and 192 drawing rows,
+including the reserved metadata rows. Both slices retain their owner.
+The normal path resolves one buffer per frame. Older two-buffer callers
+still work. No direct address outlives its JNI call. Android still owns
+Canvas, the compositor and window buffers. This is a partial migration.
+
+On the direct software path, the Library reads the actual RGBA icon
+planes at layout. GNU23 builds 12 row masks per card, excluding transparent
+pixels and guarding both filter taps and the destination edges. Only whole
+quads behind static opaque icons can be skipped. Retained vertices and UVs
+are unchanged. Slides, zoom, live icons, pending or changed artwork,
+fallbacks and color filters retain the original drawing path where needed.
+
+The same-boot cache records only confirmed software rendering. A different
+boot or OS fingerprint, missing boot counter or absent entry takes the
+normal driver path. The first run still pays for the probe. The update job
+is scheduled after the initial launch burst. On software Library settle,
+a rate-limited worker asks supported Android allocators to release unused
+pages. No kernel parameters or global allocator decay settings change.
+
+### Measurements
+
+Compared published 10052 to a locally signed integrated build on the
+same disposable Android 35 x86-64 emulator. Full Liquid Glass, 720 × 1280,
+SwiftShader, two vCPUs, a 160% host CPU quota and the same synthetic
+catalog. There were no thermal pauses in these timed runs. Physical phone
+performance, energy and first installation were not measured.
+
+| Measurement | 10052 | Integrated |
+| --- | ---: | ---: |
+| Home creation, median ms | 57.94 | 39.76 |
+| Home arrangement, median ms | 103.03 | 83.39 |
+| Glass availability, median ms | 101.96 | 76.33 |
+| First populated draw start, median ms | 151.91 | 140.23 |
+| Home PSS after launch, median KiB | 33,660 | 30,080 |
+| Library PSS after opening, KiB | 48,182 | 40,420 |
+| Library PSS after scrolling, KiB | 43,293 | 39,764 |
+| Library PSS on reopen after running trim, KiB | 51,124 | 40,104 |
+| Vertical swipe interval p50, ms | 34.67 | 33.80 |
+| Vertical swipe interval p95, ms | 55.34 | 55.30 |
+| Vertical swipe interval p99, ms | 65.67 | 65.56 |
+
+Startup uses seven baseline and nine candidate process restarts with
+warm caches. The clock starts inside Home and excludes process creation
+and compositor presentation. Library uses one snapshot sequence per APK
+and four pairs of 240 ms swipes with 206 and 222 active presentation
+intervals. Tail latency was effectively unchanged. Android filtering,
+blending and buffer copies still dominate the software profile. Treat
+these figures as observations on one emulator.
+
+In the previous measurements, Library PSS rose even though live native
+heap allocations changed by less than 16 KiB. Here the baseline memory
+maps showed roughly 4.6 MiB of transient allocator mappings after a slide.
+These disappeared on subsequent scrolling. The 3,600 KiB software backdrop
+and 1,880 KiB mixed glass texture were live, separate from those transient
+pages. The three system display buffers were unchanged. A trial moving the
+EGL check to a worker had a 166.74 ms median draw start and was discarded.
+
+### Checks
+
+* The emulator compared 24 full and compacted software frames per process,
+  including near-opaque holes, scaling and clipped bands. All matched byte
+  for byte. In six alternating 61-sample comparisons the single-card CPU
+  median fell by about 8–9%. This excludes the rest of the scroll frame.
+* 48 shelf textures per run, 2,340 material comparisons and 450 complete
+  glass planes matched. Nine screens were also inspected side by side.
+  Clocks, keyboard state and asynchronous blur can change between captures.
+  The settled Settings bar matched in repeated checks against signed 10052.
+* Normal, sanitizer, musl, JNI bridge, Legacy differential, parity, ABI
+  and fallback build checks cover the additional native paths. Original
+  JNI declarations are retained. See [PARITY_MATRIX.md](PARITY_MATRIX.md).
+* Host CUDA checked the CPU frontiers for startup and pacing. Thirty
+  GNU23 host probes shared a digest, the tuner scored 1,024 candidates,
+  and all 16 glass kernel variants matched the reference. No host-only
+  compiler or ISA settings were applied to Android. See the
+  [measurement instructions](tools/cuda_opt/README.md).
+
 ## GNU23 UI and renderer work since 65e432e
 
 The native toolchains use GCC GNU23 across all three regular and four

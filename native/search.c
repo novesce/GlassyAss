@@ -125,7 +125,8 @@ static int32_t library_matches(struct search_cursor *cursor, struct search_batch
 }
 
 static int32_t rank_batch(struct search_batch b, const uint16_t *query, int32_t length,
-                          int64_t now, int32_t *order, int32_t *failure, void *work, int32_t limit) {
+                          int64_t now, int32_t *order, int32_t *failure, void *work, int32_t limit,
+                          int32_t maximum) {
     if (b.count < 0 || b.length < 0 || length < 0 || (b.count && !order) ||
         ((b.opened == nullptr) != (b.uses == nullptr)) || (length && !query) ||
         (length && b.count && !b.ends) || (b.length && !b.labels))
@@ -140,12 +141,13 @@ static int32_t rank_batch(struct search_batch b, const uint16_t *query, int32_t 
         if (start != b.length)
             return SEARCH_INVALID;
     }
-    if (!b.count || length > b.length)
+    if (!b.count || !maximum || length > b.length)
         return 0;
     if (!length && !b.opened) {
-        for (int32_t i = 0; i < b.count; i++)
+        int32_t count = gnu_min(b.count, maximum);
+        for (int32_t i = 0; i < count; i++)
             order[i] = i;
-        return b.count;
+        return count;
     }
 
     // Only the standalone, unpacked API needs temporary storage. Direct
@@ -179,7 +181,7 @@ static int32_t rank_batch(struct search_batch b, const uint16_t *query, int32_t 
             free(tiers);
         if (!work && failure != local)
             free(failure);
-        return found;
+        return gnu_min(found, maximum);
     }
     struct match *hits = work ? work : calloc((size_t)b.count, sizeof *hits);
     if (!hits) {
@@ -201,8 +203,17 @@ static int32_t rank_batch(struct search_batch b, const uint16_t *query, int32_t 
     }
     if (!work && failure != local)
         free(failure);
+    // Heapify only the requested prefix. The worst retained hit is the
+    // only one a later candidate has to beat, including locale-order ties.
+    int32_t candidates = count;
+    count = gnu_min(count, maximum);
     for (int32_t i = count / 2; i > 0; --i)
         sift(hits, i - 1, count);
+    for (int32_t i = count; i < candidates; ++i)
+        if (compare(hits + i, hits) < 0) {
+            hits[0] = hits[i];
+            sift(hits, 0, count);
+        }
     for (int32_t i = count; i > 0; --i) {
         order[i - 1] = hits[0].index;
         if (i > 1) {
@@ -217,14 +228,19 @@ static int32_t rank_batch(struct search_batch b, const uint16_t *query, int32_t 
 
 int32_t search_rank(struct search_batch b, const uint16_t *query, int32_t length,
                     int64_t now, int32_t *order) {
-    return rank_batch(b, query, length, now, order, nullptr, nullptr, INT32_MAX);
+    return rank_batch(b, query, length, now, order, nullptr, nullptr, INT32_MAX, INT32_MAX);
 }
 
 int32_t search_direct(void *buffer, size_t bytes, int32_t length, bool suggest, int64_t now) {
+    return search_window(buffer, bytes, nullptr, length, suggest, now, INT32_MAX);
+}
+
+int32_t search_window(void *buffer, size_t bytes, const uint16_t *query, int32_t length,
+                      bool suggest, int64_t now, int32_t maximum) {
     static_assert(sizeof(struct match) == 16 && alignof(struct match) <= 8, "search hit layout");
     int32_t header[6];
     static_assert(sizeof header == SEARCH_HEADER, "search header layout");
-    if (!buffer || ((uintptr_t)buffer & 7) || bytes < sizeof header || bytes > INT32_MAX)
+    if (!buffer || ((uintptr_t)buffer & 7) || bytes < sizeof header || bytes > INT32_MAX || maximum < 0)
         return SEARCH_INVALID;
     memcpy(header, buffer, sizeof header);
     int32_t n = header[2], units = header[3], limit = header[4], metrics = header[5];
@@ -249,10 +265,10 @@ int32_t search_direct(void *buffer, size_t bytes, int32_t length, bool suggest, 
     if (metrics) p += 4 * n;
     int32_t *failure = (int32_t *)p;
     p += 4 * limit;
-    const uint16_t *query = (const uint16_t *)p;
+    if (!query) query = (const uint16_t *)p;
     p += 2 * limit;
     const uint16_t *labels = (const uint16_t *)p;
     if (!metrics) work = p + 2 * units;
     struct search_batch b = {n, labels, units, ends, opened, uses};
-    return rank_batch(b, query, length, now, order, failure, work, limit);
+    return rank_batch(b, query, length, now, order, failure, work, limit, maximum);
 }

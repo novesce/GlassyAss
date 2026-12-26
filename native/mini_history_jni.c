@@ -2,6 +2,7 @@
 #include "mini_history.h"
 #include <jni.h>
 #include <string.h>
+#include <stddef.h>
 
 #define MINI(name) Java_org_glassyass_launcher_Mini_##name
 
@@ -31,26 +32,49 @@ JNIEXPORT jbyteArray JNICALL MINI(historyBuffer)(JNIEnv *env, jclass, jobjectArr
     return bytes(env,&h,sizeof h);
 }
 
+static bool bind_face(JNIEnv *env, const struct calculator *s, jobjectArray face, int changes) {
+    if (!face || (*env)->GetArrayLength(env,face)!=2) return false;
+    if (!(changes & (MINI_EXPRESSION|MINI_VALUE))) return true;
+    jchar visible[HISTORY_FRAME];
+    int split=mini_display(s,visible);
+    if (split<0) return false;
+    for (int i=0;i<2;++i) {
+        if (!(changes & (1<<i))) continue;
+        jstring label=(*env)->NewString(env,visible+(i?split+1:0),i?(int)strlen(s->display):split);
+        if (!label) return false;
+        (*env)->SetObjectArrayElement(env,face,i,label);
+        if ((*env)->ExceptionCheck(env)) return false;
+    }
+    return true;
+}
+
 // Update both TextViews from one key transition. Keep the Bundle frame separate
 // so a visible Unicode minus never leaks into saved state or clipboard output.
 static jstring readout(JNIEnv *env, const struct calculator *s, jobjectArray face) {
     char frame[HISTORY_FRAME];
     if (!mini_frame(s,frame)) return nullptr;
-    if (face) {
-        if ((*env)->GetArrayLength(env,face)!=2) return nullptr;
-        jchar visible[HISTORY_FRAME];
-        int split=mini_display(s,visible);
-        if (split<0) return nullptr;
-        jstring expr=(*env)->NewString(env,visible,split);
-        if (!expr) return nullptr;
-        jstring value=(*env)->NewString(env,visible+split+1,strlen(s->display));
-        if (!value) return nullptr;
-        (*env)->SetObjectArrayElement(env,face,0,expr);
-        if ((*env)->ExceptionCheck(env)) return nullptr;
-        (*env)->SetObjectArrayElement(env,face,1,value);
-        if ((*env)->ExceptionCheck(env)) return nullptr;
-    }
+    if (face && !bind_face(env,s,face,MINI_EXPRESSION|MINI_VALUE)) return nullptr;
     return (*env)->NewStringUTF(env,frame);
+}
+
+// Only the ring header and one entry change on equals. Keep the snapshot
+// format (including native alignment) identical to historyBuffer/historyRows.
+static bool save_key(JNIEnv *env, jbyteArray state, jbyteArray history, jchar key,
+                     const struct calculator *s) {
+    if (key=='=') {
+        struct mini_history h;
+        if (!history || (*env)->GetArrayLength(env,history)!=sizeof h) return false;
+        size_t header=offsetof(struct mini_history,entries);
+        (*env)->GetByteArrayRegion(env,history,0,header,(jbyte *)&h);
+        if (mini_record(&h,s)) {
+            const struct calculator *slot=mini_entry(&h,h.count-1);
+            (*env)->SetByteArrayRegion(env,history,0,header,(const jbyte *)&h);
+            size_t offset=header+(slot-h.entries)*sizeof *slot;
+            (*env)->SetByteArrayRegion(env,history,offset,sizeof *slot,(const jbyte *)slot);
+        }
+    }
+    (*env)->SetByteArrayRegion(env,state,0,sizeof *s,(const jbyte *)s);
+    return true;
 }
 
 JNIEXPORT jstring JNICALL MINI(calculate)(JNIEnv *env, jclass, jbyteArray state,
@@ -60,13 +84,20 @@ JNIEXPORT jstring JNICALL MINI(calculate)(JNIEnv *env, jclass, jbyteArray state,
         (key && !calculator_press(&s,mini_clear_key(&s,key)))) return nullptr;
     jstring out=readout(env,&s,face);
     if (!out || !key) return out;
-    if (key=='=') {
-        struct mini_history h;
-        if (!read_bytes(env,history,&h,sizeof h)) return nullptr;
-        if (mini_record(&h,&s)) (*env)->SetByteArrayRegion(env,history,0,sizeof h,(const jbyte *)&h);
-    }
-    (*env)->SetByteArrayRegion(env,state,0,sizeof s,(const jbyte *)&s);
-    return out;
+    return save_key(env,state,history,key,&s) ? out : nullptr;
+}
+
+// The UI keeps the same face array between taps. A zero key binds both
+// labels and the clear button from a restored state.
+JNIEXPORT jint JNICALL MINI(keyChanges)(JNIEnv *env, jclass, jbyteArray state,
+                                        jbyteArray history, jchar key, jobjectArray face) {
+    struct calculator s;
+    if (!read_bytes(env,state,&s,sizeof s)) return -1;
+    struct calculator before=s;
+    if (key && !calculator_press(&s,mini_clear_key(&s,key))) return -1;
+    int changes=mini_changes(key?&before:nullptr,&s);
+    if (changes<0 || !bind_face(env,&s,face,changes)) return -1;
+    return !key || save_key(env,state,history,key,&s) ? changes : -1;
 }
 
 // Opening the dialog only needs the visible lines. Materialize snapshots for

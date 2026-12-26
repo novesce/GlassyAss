@@ -6,17 +6,25 @@
 #include <stdio.h>
 
 static bool contains(const uint16_t *text, int start, int stop,
-                     const uint16_t *query, int length, const int *prefix) {
+                     const uint16_t *query, int length, const int *prefix, bool folded) {
     if (stop-start < length) return false;
     for (int p=start, k=0; p<stop; ++p) {
-        while (k && query[k]!=text[p]) k=prefix[k-1];
-        if (query[k]==text[p] && ++k==length) return true;
+        uint16_t c=text[p];
+        if (!folded && c>='A' && c<='Z') c+='a'-'A';
+        while (k && query[k]!=c) k=prefix[k-1];
+        if (query[k]==c && ++k==length) return true;
     }
     return false;
 }
 
 int gallery_match(const uint16_t *text, int units, int *ends, int rows,
                   const uint16_t *query, int length, int base) {
+    return gallery_search(text,units,ends,rows,query,length,base,true,ends);
+}
+
+int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
+                   const uint16_t *query, int length, int base, bool folded, int *matches) {
+    if (rows && !matches) return -1;
     if (rows < 0 || rows > INT32_MAX/2 || units < 0 || length < 0 ||
         base < 0 || base > INT32_MAX-rows || (!ends && rows) || (!text && units) || (!query && length)) return -1;
     int last = 0, longest = 0;
@@ -27,9 +35,12 @@ int gallery_match(const uint16_t *text, int units, int *ends, int rows,
         last = ends[i];
     }
     if (last != units) return -1;
+    // Check before rejecting long queries: ROOT can expand a single character.
+    if (!folded && length)
+        for (int i=0;i<units;++i) if (text[i]>127) return GALLERY_NEEDS_ROOT;
     if (length > longest) return 0;
     if (!length) {
-        for (int i = 0; i < rows; ++i) ends[i] = base+i;
+        for (int i = 0; i < rows; ++i) matches[i] = base+i;
         return rows;
     }
 
@@ -47,8 +58,8 @@ int gallery_match(const uint16_t *text, int units, int *ends, int rows,
     bool folder=false;
     for (int i=0; i<rows; ++i) {
         int name=ends[2*i], end=ends[2*i+1];
-        if (end!=-1) folder=contains(text,name,end,query,length,prefix);
-        if (folder || contains(text,start,name,query,length,prefix)) ends[count++]=base+i;
+        if (end!=-1) folder=contains(text,name,end,query,length,prefix,folded);
+        if (folder || contains(text,start,name,query,length,prefix,folded)) matches[count++]=base+i;
         start=end==-1 ? name : end;
     }
     if (prefix != local) free(prefix);

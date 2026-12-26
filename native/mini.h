@@ -57,6 +57,10 @@ struct weather_summary {
 bool weather_summary(const double *source, bool fahrenheit, struct weather_summary *out);
 bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
                     struct weather_report *report);
+// -1 produces a full report. With the previous freshness (0/1), skip
+// formatting unchanged hours and rain and reject a banner transition.
+bool weather_update(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
+                    int previous_fresh, struct weather_report *report);
 // Return old indices to retain in order. Slot zero is the new city on selection.
 // On deletion, remove exactly one row. Evict identifies the cache key to drop.
 int weather_cities(const int64_t *ids, int count, int64_t selected, int remove_at,

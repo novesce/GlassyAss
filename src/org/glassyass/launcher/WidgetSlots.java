@@ -37,6 +37,8 @@ final class WidgetSlots extends FrameLayout {
     private static final int WRITE_MASK = 1, CLEAR_CELLS = 2, DELETE_PHOTO = 4, RELEASE_ID = 8;
     private static native int replacement(int slot, int previous, int current, int other, int mask, int next);
     private static native int matches(String labels, int[] ends, String query, byte[] visible);
+    private static native int filterChanges(String labels, int[] index, int count, String query,
+        boolean narrowing);
     private static final int LOAD_PHOTO = 1, LOAD_PROVIDER = 2, RETRY = 3, MISSING = 4;
     private static final int EDIT = 1, SHOW = 2, CHANGE_PHOTO = 4, SETTINGS = 8, RESTORE = 16, EMPTY = 32;
     private static final int UNHANDLED = 0, CONSUME = 1, ABANDON = 2, FIRST_PHOTO = 4, SECOND_PHOTO = 5;
@@ -409,32 +411,38 @@ final class WidgetSlots extends FrameLayout {
             });
         });
     }
-    // Keep locale folding on Android. Both pickers reuse the folded
-    // labels, boundaries and result buffer across all keystrokes.
+    // Both pickers start with visible rows. Native search keeps two masks
+    // per 32 rows after the label ends, so only changed Views need a visit.
     static final class PickerFilter {
         private StringBuilder text = new StringBuilder();
-        private final int[] ends;
-        private final byte[] visible;
+        private final int[] index;
         private int used;
-        private String labels;
+        private String labels, previous = "";
+        private boolean any = true;
 
         PickerFilter(int count) {
-            ends = new int[count];
-            visible = new byte[count];
+            index = new int[count + 2 * ((count + 31) / 32)];
         }
         void add(String folded) {
             text.append(folded);
-            ends[used++] = text.length();
+            index[used++] = text.length();
         }
         boolean apply(LinearLayout rows, int offset, CharSequence input) {
             if (labels == null) {
                 labels = text.toString();
                 text = null;
             }
-            int count = matches(labels, ends, Home.fold(input.toString().trim()), visible);
-            for (int i = 0; i < used; ++i)
-                rows.getChildAt(offset + i).setVisibility(visible[i] != 0 ? VISIBLE : GONE);
-            return count > 0;
+            String query = Home.fold(input.toString().trim());
+            if (used == 0 || query.equals(previous)) return used > 0 && any;
+            any = filterChanges(labels, index, used, query, query.startsWith(previous)) > 0;
+            previous = query;
+            for (int i = used, left = used; left > 0; i += 2, left -= 32, offset += 32) {
+                for (int bits = index[i + 1]; bits != 0; bits &= bits - 1) {
+                    int bit = Integer.numberOfTrailingZeros(bits);
+                    rows.getChildAt(offset + bit).setVisibility((index[i] & (1 << bit)) == 0 ? VISIBLE : GONE);
+                }
+            }
+            return any;
         }
     }
 

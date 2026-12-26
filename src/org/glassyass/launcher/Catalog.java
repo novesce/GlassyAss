@@ -250,7 +250,7 @@ final class Catalog {
                 h.hidden.add(item.key);
                 h.prefs.edit()
                     .putStringSet("concealed", new HashSet<>(h.concealed))
-                    .putString("history", historyExcept(item.key).toString())
+                    .putString("history", history(item.key, false).toString())
                     .remove("opened." + item.key)
                     .remove("usage." + item.key)
                     .apply();
@@ -534,15 +534,13 @@ final class Catalog {
     }
     private void changeGroup(String old, String name) {
         if (name != null && !name.equals(old)) {
-            ArrayList<String> reserved = groups();
-            reserved.addAll(labels.values());
-            Collections.addAll(
-                reserved, "All", "Other", "Mini Apps", "Hidden", "Recently Added", "Suggestions");
-            for (String existing : reserved)
-                if (existing.equalsIgnoreCase(name)) {
-                    Toast.makeText(h, "Choose a different category name", Toast.LENGTH_SHORT).show();
-                    return;
-                }
+            // Every managed group already has a label, including empty custom ones.
+            if (labels.values().stream().anyMatch(name::equalsIgnoreCase)
+                || "All".equalsIgnoreCase(name) || "Hidden".equalsIgnoreCase(name)
+                || "Recently Added".equalsIgnoreCase(name) || "Suggestions".equalsIgnoreCase(name)) {
+                Toast.makeText(h, "Choose a different category name", Toast.LENGTH_SHORT).show();
+                return;
+            }
         }
         SharedPreferences.Editor editor = h.prefs.edit();
         if (old == null)
@@ -598,7 +596,8 @@ final class Catalog {
         HashSet<String> add = new HashSet<>();
         LinearLayout rows = page("Add to " + name, "Save", () -> {
             SharedPreferences.Editor ed = h.prefs.edit();
-            for (String key : add) ed.putInt(key, idFor(name));
+            int id = idFor(name);
+            for (String key : add) ed.putInt(key, id);
             ed.apply();
             manage();
         });
@@ -648,6 +647,7 @@ final class Catalog {
     }
     private static native ByteBuffer searchBatch(String[] filters, int count, boolean metrics);
     private static native int rank(ByteBuffer batch, int length, boolean suggest, long now);
+    private static native int query(ByteBuffer batch, String folded, boolean suggest, long now, int maximum);
 
     // A search overlay lives until the next launch or catalog refresh. Snapshot
     // the visible, locale-ordered items and usage once, not on every keystroke.
@@ -658,7 +658,7 @@ final class Catalog {
         private final ArrayList<Item> items;
         private final ByteBuffer batch;
         private final boolean metrics;
-        private final int query, longest;
+        private final int longest;
 
         SearchIndex() {
             this(visibleApps(), true);
@@ -678,7 +678,6 @@ final class Catalog {
             batch = packed.order(ByteOrder.nativeOrder());
             longest = batch.getInt(16);
             int opened = HEADER + 8 * n, uses = opened + (metrics ? 24 * n : 0);
-            query = uses + (metrics ? 4 * n : 0) + 4 * longest;
             if (metrics)
                 for (int i = 0; i < n; ++i) {
                     String key = items.get(i).key;
@@ -688,27 +687,33 @@ final class Catalog {
         }
 
         void find(String folded, ArrayList<Item> results) {
+            find(folded, results, null);
+        }
+
+        // Home keeps only the rows it can show, including their stable scan
+        // indices for arrival animations. Library callers need every hit.
+        void find(String folded, ArrayList<Item> results, int[] indices) {
             results.clear();
-            if (items.isEmpty() || folded.length() > longest)
-                return;
+            if (items.isEmpty() || folded.length() > longest) return;
             boolean suggest = metrics && h.prefs.getBoolean("suggest", true);
-            if (folded.isEmpty() && !suggest) {
-                for (int i = 0; i < items.size(); ++i) {
-                    Item item = items.get(i);
-                    if (h.visible(item)) results.add(item);
-                }
-                return;
-            }
-            // The query and output reuse the direct allocation on every keystroke.
-            for (int i = 0; i < folded.length(); ++i)
-                batch.putChar(query + 2 * i, folded.charAt(i));
-            int found = rank(batch, folded.length(), suggest, suggest ? System.currentTimeMillis() : 0);
-            if (found < 0 || found > items.size())
-                throw new IllegalStateException("Invalid native search batch");
-            for (int i = 0; i < found; ++i) {
-                Item item = items.get(batch.getInt(HEADER + 4 * i));
-                if (h.visible(item))
+            long now = suggest ? System.currentTimeMillis() : 0;
+            int limit = indices == null ? items.size() : indices.length;
+            // Only extend the prefix if a matched app was hidden after opening.
+            // Reuse the timestamp so already collected rows cannot reorder.
+            int i = 0;
+            for (int maximum = limit; ; maximum = items.size()) {
+                int found = query(batch, folded, suggest, now, maximum);
+                if (found < i || found > items.size())
+                    throw new IllegalStateException("Invalid native search batch");
+                for (; i < found; ++i) {
+                    int id = batch.getInt(HEADER + 4 * i);
+                    Item item = items.get(id);
+                    if (!h.visible(item)) continue;
+                    if (indices != null) indices[results.size()] = id;
                     results.add(item);
+                    if (results.size() == limit) return;
+                }
+                if (found < maximum || maximum >= items.size()) return;
             }
         }
     }
@@ -743,16 +748,19 @@ final class Catalog {
         note.setPadding(0, h.dp(12), 0, 0);
         rows.addView(note);
     }
-    private JSONArray historyExcept(String key) {
-        JSONArray keep = new JSONArray();
+    private JSONArray history() {
         try {
-            JSONArray history = new JSONArray(h.prefs.getString("history", "[]"));
-            for (int i = 0; i < history.length() && i < 6; i++) {
-                String old = history.optString(i);
-                if (!old.isEmpty() && !old.equals(key))
-                    keep.put(old);
-            }
+            return new JSONArray(h.prefs.getString("history", "[]"));
         } catch (JSONException ignored) {
+            return new JSONArray();
+        }
+    }
+    private JSONArray history(String key, boolean prepend) {
+        JSONArray keys = history(), keep = new JSONArray();
+        if (prepend) keep.put(key);
+        for (int i = 0; i < keys.length() && i < 6 && keep.length() < 6; i++) {
+            String old = keys.optString(i);
+            if (!old.isEmpty() && !old.equals(key)) keep.put(old);
         }
         return keep;
     }
@@ -760,10 +768,22 @@ final class Catalog {
         // Library taps and IME submissions reach here before device authentication.
         if (!h.prefs.getBoolean("recents", true) || !h.visible(item) || h.guard.requires(item))
             return;
-        JSONArray history = historyExcept(item.key);
-        JSONArray list = new JSONArray().put(item.key);
-        for (int i = 0; i < Math.min(5, history.length()); i++) list.put(history.optString(i));
-        h.prefs.edit().putString("history", list.toString()).apply();
+        h.prefs.edit().putString("history", history(item.key, true).toString()).apply();
+    }
+    // Keep preference order and duplicates. Resolve the Android JSON coercion
+    // once per key and recheck visibility and locks at display time.
+    ArrayList<Item> recentApps(int limit) {
+        ArrayList<Item> result = new ArrayList<>();
+        JSONArray keys = history();
+        for (int i = 0; i < limit && i < keys.length(); ++i) {
+            String key = keys.optString(i);
+            for (Item item : h.apps)
+                if (item.key.equals(key) && h.visible(item) && !h.guard.requires(item)) {
+                    result.add(item);
+                    break;
+                }
+        }
+        return result;
     }
     void recent(LinearLayout box, EditText field) {
         if (!h.prefs.getBoolean("recents", true))
@@ -772,20 +792,15 @@ final class Catalog {
         LinearLayout row = new LinearLayout(h);
         tray.setHorizontalScrollBarEnabled(false);
         tray.addView(row);
-        JSONArray keys = historyExcept("");
-        for (int i = 0; i < keys.length(); i++) {
-            for (Item item : h.apps)
-                if (item.key.equals(keys.optString(i)) && h.visible(item) && !h.guard.requires(item)) {
-                    TextView chip = h.button(item.name, null);
-                    chip.setOnClickListener(v -> {
-                        remember(item);
-                        h.launchFrom(item, v);
-                    });
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-                    lp.setMarginEnd(h.dp(6));
-                    row.addView(chip, lp);
-                    break;
-                }
+        for (Item item : recentApps(6)) {
+            TextView chip = h.button(item.name, null);
+            chip.setOnClickListener(v -> {
+                remember(item);
+                h.launchFrom(item, v);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMarginEnd(h.dp(6));
+            row.addView(chip, lp);
         }
         if (row.getChildCount() == 0)
             return;

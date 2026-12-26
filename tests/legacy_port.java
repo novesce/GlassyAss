@@ -154,6 +154,16 @@ public final class legacy_port {
         } else {
             for (String key : saved.split("\n")) if (keys.contains(key)) pins.add(key);
         }
+        int[] slots = {0, 0, 0, 0, -1, 0x12345678};
+        int[] orderIds = Workspace.legacyDock(b.data, saved, slots);
+        check(orderIds != null && slots[5] == 0x12345678);
+        check(pins.size() > 4 ? orderIds != slots && orderIds.length == pins.size() && slots[4] == -1
+                : orderIds == slots && slots[4] == pins.size());
+        for (int i = 0; i < pins.size(); ++i) check(orderIds[i] == keys.indexOf(pins.get(i)));
+        int shown = 0;
+        for (int i = 0; i < keys.size(); ++i)
+            if (!pins.contains(keys.get(i))) check(b.result(5 + shown++) == i);
+        check(shown == b.result(4));
         int count = Workspace.select(b.data, saved, true);
         check(count == (pins.size() > 4 ? -1 : pins.size()));
         if (count < 0) {
@@ -259,6 +269,8 @@ public final class legacy_port {
         Workspace.Rows<Integer> results = new Workspace.Rows<>(ids, b, true);
         Workspace.Rows<Integer> standalone = new Workspace.Rows<>(ids, b, true);
         String previous = null;
+        int[] pageRows = new int[n];
+        int lastCount = 0;
         for (String saved : new String[]{null, "", n == 0 ? "gone" : keys[0]}) {
             int pins = Workspace.select(b.data, saved, true);
             check(pins >= 0);
@@ -287,15 +299,27 @@ public final class legacy_port {
                 plan[10] = 9;
                 plan[Workspace.FRAME_WORDS] = 0x1a2b3c4d;
                 int[] expected = plan.clone();
+                int prior = previous != null && term.startsWith(previous) ? lastCount : -1;
+                int[] measured = {plan[5], 0, 0, plan[2], plan[7], plan[8], plan[9], plan[10]};
+                int[] page = plan.clone();
+                page[0] = plan[1];
+                page[Workspace.TITLE] = -1;
+                int changes = Workspace.legacyPage(measured, page, plan[0], 0, plan[4], plan[6],
+                        b.data, term, pageRows, prior);
+                check(changes == 31);
                 check(results.search(term, previous, plan));
                 check(standalone.search(term, previous) && results.equals(standalone));
                 previous = term;
                 int matches = 0;
                 for (int id : ids) if (search[id].contains(term)) check(results.get(matches++) == id);
-                check(results.size() == matches);
+                check(results.size() == matches && page[Workspace.COUNT] == matches);
+                for (int i = 0; i < matches; ++i) check(pageRows[i] == results.index(i));
+                lastCount = matches;
                 expected[3] = matches;
                 Workspace.javaFrame(expected);
                 check(Arrays.equals(plan, expected));
+                for (int i = 0; i < Workspace.BACKGROUND; ++i) check(page[i] == expected[i]);
+                check(page[Workspace.SCROLL] == 1 && page[Workspace.FRAME_WORDS] == 0x1a2b3c4d);
                 check(home.equals(desktop));
                 ++projections;
             }
@@ -307,6 +331,7 @@ public final class legacy_port {
             String key = keys[0];
             dock(b, ordered, key + "\n\n" + keys[n - 1] + "\nremoved/.Main\n" + key + "\n");
             dock(b, ordered, key + "\n" + key + "\n" + key + "\n" + key + "\n" + key);
+            dock(b, ordered, "gone\n" + key + "\ngone\n" + key + "\ngone\n" + key + "\ngone");
             dock(b, ordered, "\nmissing/.Gone\n" + String.join("\n", ordered.subList(0, Math.min(n, 13)))
                     + "\n\n" + key + "\n");
         }
@@ -377,6 +402,9 @@ public final class legacy_port {
         Workspace.Batch b = new Workspace.Batch(1, 4);
         b.append("p/c", "x");
         check(b.finish());
+        check(Workspace.legacyDock(null, "", new int[5]) == null);
+        check(Workspace.legacyDock(b.data, "", new int[4]) == null);
+        check(Workspace.legacyDock(b.data, null, null) == null);
         check(Workspace.legacyImportedPins(null, "") == null);
         check(Workspace.legacyImportedPins(b.data, null) == null);
         check(Workspace.legacyImportedPins(b.data, "p/c") == null);
@@ -414,6 +442,17 @@ public final class legacy_port {
         frame[5] = 9;
         check(Workspace.legacyLibrary(b.data, "x", rows, -1, frame) == -1);
         check(rows[0] == 123 && frame[5] == 9);
+        int[] m = {0, 4, 52, 12, 150, 8, 173, 9};
+        int[] copy = frame.clone();
+        check(Workspace.legacyPage(m, frame, 0, 0, 1, 2, b.data, "x", frame, -1) == -1);
+        check(Workspace.legacyPage(m, frame, 0, 0, 1, 2, b.data, "x", m, -1) == -1);
+        check(Workspace.legacyPage(m, frame, 0, 0, 0, 2, b.data, "x", rows, -1) == -1);
+        check(Workspace.legacyPage(m, frame, 0, 0, 1, 2, b.data, "x", rows, 1) == -1);
+        check(Workspace.legacyPage(frame, frame, 0, 0, 0, 2, null, null, null, -1) == -1);
+        check(Workspace.legacyPage(m, m, 0, 0, 0, 2, null, null, null, -1) == -1);
+        m[3] = 0;
+        check(Workspace.legacyPage(m, frame, 0, 0, 1, 2, b.data, "x", rows, -1) == -1);
+        check(rows[0] == 123 && Arrays.equals(frame, copy));
         check(Workspace.editDock(null, new int[4], 0, 0, true) == -1);
         check(Workspace.editDock(b.data, null, 0, 0, true) == -1);
         check(Workspace.editDock(b.data, new int[3], 0, 0, true) == -1);
@@ -495,6 +534,48 @@ public final class legacy_port {
             throw new AssertionError(Arrays.toString(v) + " expected " + Arrays.toString(expected));
         ++frames;
         return v;
+    }
+
+    private static String caption(int[] p) {
+        return p[Workspace.TITLE] == 2 ? "Back to Home" : p[Workspace.TITLE] == 0 ? "Search" :
+                p[Workspace.NUMBER] + " / " + p[Workspace.TOTAL] + "   ·   Search";
+    }
+
+    private static void pageChanges() {
+        Random r = new Random(12345);
+        int[] plan = new int[Workspace.FRAME_WORDS + 1];
+        plan[Workspace.FRAME_WORDS] = 777;
+        boolean vertical = false;
+        int unchanged = 0;
+        for (int i = 0; i < 1000; ++i) {
+            int[] m = {i % 6, 4, 100, 4, 320, 480, 52, i & 1, 4, 6, 16, 20, 24, 28, 32, 36, 50};
+            int labels = m[7] * Workspace.LABELS;
+            int mode = vertical ? Workspace.LIBRARY | Workspace.WAS_LIBRARY : 0;
+            check(Workspace.legacyLayout(m, false, plan, plan[0], i, mode | labels, 2));
+            plan[Workspace.TITLE] = -1;
+            for (int k = 0; k < 20; ++k) {
+                int state = labels | (vertical ? Workspace.WAS_LIBRARY : 0);
+                vertical = r.nextBoolean();
+                if (vertical) state |= Workspace.LIBRARY;
+                int count = k % 5 == 0 ? 0 : r.nextInt(150), offset = r.nextInt(220) - 20;
+                if (count > 0 || r.nextBoolean()) state |= Workspace.HAS_APPS;
+                int[] expected = plan.clone();
+                int[] inputs = {offset,plan[0],m[3],count,state,m[0],2,m[4],m[5],m[6],m[7]};
+                System.arraycopy(inputs, 0, expected, 0, inputs.length);
+                Workspace.javaFrame(expected);
+                int flags = caption(expected).equals(caption(plan)) ? 0 : Workspace.CAPTION;
+                if (plan[Workspace.EMPTY] != expected[Workspace.EMPTY]) flags |= Workspace.PLACEHOLDER;
+                if (plan[Workspace.PREVIOUS] != expected[Workspace.PREVIOUS]) flags |= Workspace.STEP_BACK;
+                if (plan[Workspace.FOLLOWING] != expected[Workspace.FOLLOWING]) flags |= Workspace.STEP_FORWARD;
+                if (plan[Workspace.SCROLL] != expected[Workspace.SCROLL]) flags |= Workspace.SCROLLBAR;
+                if (k == 0) flags = 31;
+                int changes = Workspace.legacyPage(m, plan, offset, count, state, 2, null, null, null, -1);
+                check(changes == flags && Arrays.equals(plan, expected));
+                if (changes == 0) ++unchanged;
+            }
+        }
+        check(unchanged > 0);
+        System.out.println("Matched 20000 page transitions, " + unchanged + " with unchanged controls.");
     }
 
     private static void render() {
@@ -583,6 +664,7 @@ public final class legacy_port {
         displayPixels();
         navigation();
         render();
+        pageChanges();
         animation();
         System.out.println("Legacy JNI matched Java for " + inputs + " inputs, " + frames
                 + " frames and " + effects + " motion plans.");

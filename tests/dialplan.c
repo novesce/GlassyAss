@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "dialplan.h"
+#include "look.h"
 #include "widgets.h"
 #include <assert.h>
 #include <math.h>
@@ -18,6 +19,7 @@ WORD(app.x, 9);
 WORD(app.columns, 13);
 WORD(app.rows, 16);
 WORD(app.tile, 21);
+WORD(app.opacity, 22);
 WORD(widget.pivot_x, 13);
 WORD(widget.corner, 19);
 WORD(widget.radius, 21);
@@ -178,6 +180,100 @@ static void simple_icons(void) {
     memset(full[0].app.rows, 0, sizeof full[0].app.rows);
     assert(!memcmp(full, fast, sizeof fast));
 }
+static void icons(void) {
+    const unsigned char folders[] = {0, 1, 0, 1};
+    struct dial_view v = view;
+    v.folders = folders;
+    v.item_count = 4;
+    v.elapsed = -1;
+    v.controls = (2 << DOCK_SHIFT) | EDIT_BADGES | SHOW_LABELS | FOLDER_LENS;
+    struct command scene[] = {
+        {ICON, 0, 40, 80, 100, 100, 1, 0},
+        {ICON, 1, 200, 80, 100, 100, 1, 0},
+        {ICON, 2, 330, 80, 100, 100, 1, 0},
+        {ICON, 3, 900, 80, 100, 100, 1, 0},
+        {ICON, 3, 450, 80, 100, 100, 1, 1}
+    };
+    struct dial_row p[5];
+    assert(dial_frame(&v, scene, 5, p));
+    assert(p[0].op == (ICON | DRAW_BADGE));
+    assert(p[1].op == (ICON | DRAW_FOLDER_GLASS));
+    assert(p[2].op == (ICON | DRAW_TITLE | DRAW_BADGE));
+    assert(p[3].op == (ICON | DRAW_TITLE | DRAW_FOLDER_GLASS));
+    assert(p[4].op == (ICON | DRAW_DRAG));
+    scene[3].x += .25f;
+    for (int i = 0; i <= 100; ++i) {
+        float a = scene[1].alpha = i / 100.f;
+        assert(dial_frame(&v, scene, 5, p));
+        assert(p[3].op == (ICON | DRAW_TITLE));
+        if (i == 100) {
+            assert(p[1].op == (ICON | DRAW_FOLDER_GLASS));
+            continue;
+        }
+        assert(p[1].op == (ICON | DRAW_DIMMED));
+        int opacity = p[1].app.opacity;
+        assert((opacity & 255) == (int)(a * 255));
+        assert(((opacity >> 8) & 255) == roundf(a * 255));
+        assert((opacity >> 16) == roundf(a * 48));
+    }
+    // A page-local folder is fully inside its RenderNode even while
+    // the touch rectangle straddles the edge of the screen.
+    scene[0] = (struct command){GRID_RUN, 0, 0, 0, 1000, 2000, -120, 1};
+    scene[1].x = -20;
+    v.retained = true;
+    assert(dial_frame(&v, scene, 2, p));
+    assert(p[1].op == (ICON | DRAW_FOLDER_GLASS) && p[1].app.x == 100);
+    v.glass_width = 0;
+    assert(dial_frame(&v, scene, 2, p) && p[1].op == ICON);
+}
+
+static void styles(void) {
+    struct dial_view v = view;
+    struct command scene[] = {
+        {CLOCK, OPEN_CLOCK, 10, 20, 300, 220, 1, 0},
+        {MONTH, OPEN_MONTH, 330, 20, 300, 220, 1, 0},
+        {DOCK, -1, 10, 1650, 980, 200, 1, 0},
+        {SEARCH, -4, 400, 1924, 200, 70, .5f, 0}
+    };
+    struct dial_row p[4];
+    LookValues look = {};
+    v.elapsed = -1;
+    for (int dial = 0; dial <= 2; ++dial)
+        for (unsigned bits = 0; bits < 512; ++bits) {
+            look[LK_DIAL] = dial;
+            look[LK_HAND] = bits & 1;
+            look[LK_CLOCK] = bits & 2;
+            look[LK_FACE] = bits & 4;
+            look[LK_MARK] = bits & 8;
+            look[LK_SECONDS] = bits & 16;
+            look[LK_CAPTIONS] = bits & 32;
+            v.controls = dial_style(look, bits & 64, bits & 128, bits & 256) | (3 << MODE_SHIFT);
+            assert(dial_frame(&v, scene, 4, p));
+            unsigned title = (bits & 160) == 160 ? DRAW_TITLE : 0;
+            unsigned face = dial == 2 ? DRAW_DIGITAL : dial == 1 ? DRAW_BARE :
+                            (bits & 79) == 64 ? DRAW_FACE : 0;
+            unsigned seconds = dial != 2 && (bits & 272) == 16 ? DRAW_SECONDS : 0;
+            assert(p[0].op == (CLOCK | title | face | seconds));
+            assert(p[1].op == (MONTH | title));
+            assert(p[2].op == (DOCK | DRAW_AERO));
+            assert(p[3].op == (SEARCH | DRAW_SEARCH | DRAW_AERO));
+        }
+    look[LK_OFFSET] = LK_MATTE;
+    look[LK_OFFSET + LK_DOCK * LK_STRIDE] = -1;
+    look[LK_OFFSET + LK_SEARCH * LK_STRIDE] = LK_GLASS;
+    look[LK_OFFSET + LK_FOLDERS * LK_STRIDE] = -1;
+    v.controls = dial_style(look, false, false, false);
+    assert(!(v.controls & FOLDER_LENS));
+    assert(dial_frame(&v, scene, 4, p));
+    assert(p[2].op == (DOCK | DRAW_COATING_ONLY));
+    assert(p[3].op == (SEARCH | DRAW_SEARCH | DRAW_LENS));
+    scene[2].h = 70;
+    scene[3].h = 100;
+    assert(dial_frame(&v, scene, 4, p));
+    assert(p[2].op == (DOCK | DRAW_LENS));
+    assert(p[3].op == (SEARCH | DRAW_SEARCH | DRAW_COATING_ONLY));
+}
+
 static void overlays(void) {
     struct dial_view v = view;
     struct command scene[] = {
@@ -284,11 +380,18 @@ static void canvas(void) {
 }
 
 int main(void) {
+    alignas(64) unsigned char addresses[128];
+    for (int i = 0; i < 64; ++i) {
+        int pad = dial_padding(addresses + i);
+        assert(pad >= 0 && pad < 64 && !dial_padding(addresses + i + pad));
+    }
     canvas();
     time_and_date();
     layout();
     pages();
     simple_icons();
+    icons();
+    styles();
     overlays();
     puts("Dial angles, date, captions, retained pages, poses, widgets and pane geometry passed.");
 }

@@ -303,18 +303,46 @@ int widget_select(struct widget_editor *e, const struct widget_cells fitted[2],
     return slot;
 }
 
+static bool label_matches(const uint16_t *labels, int start, int end,
+                          const uint16_t *query, int length) {
+    if (!length) return true;
+    for (int j = start; j <= end - length; ++j)
+        if (labels[j] == query[0] && !memcmp(labels + j, query, (size_t)length * sizeof *query))
+            return true;
+    return false;
+}
+
 int widget_filter(const uint16_t *labels, int units, const int *ends, int count,
                   const uint16_t *query, int length, uint8_t *visible) {
     int start = 0, matches = 0;
     for (int i = 0; i < count; i++) {
         int end = ends[i];
         if (end < start || end > units) return -1;
-        bool found = !length;
-        for (int j = start; !found && j <= end - length; ++j)
-            found = labels[j] == query[0] && !memcmp(labels + j, query, (size_t)length * sizeof *query);
+        bool found = label_matches(labels, start, end, query, length);
         visible[i] = found;
         matches += found;
         start = end;
+    }
+    return matches;
+}
+
+int widget_filter_changes(const uint16_t *labels, int units, int32_t *index, int count,
+                          const uint16_t *query, int length, bool narrowing) {
+    int start = 0, matches = 0;
+    int32_t *mask = index + count;
+    for (int i = 0; i < count; mask += 2) {
+        uint32_t previous = mask[0], hidden = 0;
+        for (uint32_t bit = 1; bit && i < count; bit <<= 1, ++i) {
+            int end = index[i];
+            if (end < start || end > units) return -1;
+            if ((narrowing && (previous & bit)) || !label_matches(labels, start, end, query, length))
+                hidden |= bit;
+            else
+                ++matches;
+            start = end;
+        }
+        mask[0] = hidden;
+        mask[1] = hidden ^ previous;
     }
     return matches;
 }

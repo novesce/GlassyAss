@@ -110,7 +110,6 @@ final class SettingsPreview extends FrameLayout {
     static native int sizeChange(int[] sizes, int edge, int pitch, float density, boolean compact,
         int progress, boolean fixed, boolean hidden, int saved, boolean live, boolean user, boolean tracking);
     private static native int layoutTiles(float[] out, int w, int h, int columns, int mask);
-    private boolean firstFrame;
     private static native void frame(float[] out, int w, int h, int effect, float progress);
     private static native int advanceFrame(float[] out, int w, int h, int effect, float progress);
 
@@ -227,18 +226,11 @@ final class SettingsPreview extends FrameLayout {
         getChildAt(1).setVisibility(VISIBLE);
         motion = ValueAnimator.ofFloat(0, 1);
         motion.setDuration(2000);
-        firstFrame = true;
+        // NaN differs from every pose, forcing native change detection to
+        // reset all properties, including the previous effect's pivots.
+        java.util.Arrays.fill(transforms, Float.NaN);
         motion.addUpdateListener(a -> {
-            float progress = (float) a.getAnimatedValue();
-            int changed;
-            if (firstFrame) {
-                // Replays also reset the inactive properties of the previous effect.
-                frame(transforms, getWidth(), getHeight(), effect, progress);
-                changed = (1 << transforms.length) - 1;
-                firstFrame = false;
-            } else {
-                changed = advanceFrame(transforms, getWidth(), getHeight(), effect, progress);
-            }
+            int changed = advanceFrame(transforms, getWidth(), getHeight(), effect, (float) a.getAnimatedValue());
             for (int i = 0; changed != 0; i++, changed >>>= 7) {
                 int k = i * 7;
                 View page = getChildAt(i);

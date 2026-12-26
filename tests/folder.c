@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static struct folder_grid grid(int count) {
     return folder_grid(count, false, 400, 400, 100, 100, 8, 56, 64, 12, 9);
@@ -393,6 +394,52 @@ static void placements(void) {
     assert(folder_moves(&g, 1, 47, 47, 0, true, false, out) == FOLDER_WORDS);
 }
 
+static void fixed_pages(void) {
+    // Reference the measured-cell APIs for odd shares, partial pages,
+    // edge windows and pages inserted before their first layout pass.
+    int32_t sizes[FOLDER_WORDS / 2], full[FOLDER_WORDS], plan[FG_WORDS], edit[16 * 3];
+    float old[16 * FB_STRIDE], fixed[16 * FB_STRIDE];
+    for (int wide = 0; wide <= 1; ++wide)
+        for (int height = 160; height <= 400; height += 53) {
+            struct folder_layout l = folder_layout(53, (struct folder_screen){
+                .density = 1, .width = 309, .height = height, .cell_w = 100, .cell_h = 100,
+                .width_dp = wide ? 600 : 400});
+            struct folder_grid g = l.grid;
+            for (int i = 0; i < g.size; ++i) {
+                edit[3*i] = l.widths[i % g.columns];
+                edit[3*i+1] = l.heights[i / g.columns];
+                edit[3*i+2] = 43;
+                folder_edit_layout(i + 1, edit, old);
+                folder_edit_grid(&g, i + 1, 43, fixed);
+                assert(!memcmp(old, fixed, (i + 1) * FB_STRIDE * sizeof(float)));
+            }
+            for (int page = 0; page < g.pages; ++page)
+                for (int flags = 0; flags < 32; ++flags) {
+                    int origin = 22, gap = 25, laid = flags >> 2;
+                    for (int i = 0; i < 3 * g.size; ++i) {
+                        bool ready = laid & (1 << (i / g.size));
+                        sizes[2*i] = ready ? l.widths[i % g.columns] : 0;
+                        sizes[2*i+1] = ready ? l.heights[i % g.size / g.columns] : 0;
+                    }
+                    for (int target = -1; target < 53; target += 3) {
+                        int n = folder_preview(&g, page, origin, gap, target, flags & 1, flags & 2,
+                                               sizes, full);
+                        int words = folder_gap(&g, page, origin, gap, target, flags & 1, flags & 2,
+                                               laid, plan);
+                        int next = 0;
+                        for (int i = 0; i < n / FOLDER_STRIDE; ++i) {
+                            int rank = (page ? page - 1 : 0) * g.size + i;
+                            if (full[i*4 + 3] == -2 && rank != origin) continue;
+                            assert(next < words && plan[next] == i);
+                            assert(!memcmp(plan + next + 1, full + i*4, 4 * sizeof(int32_t)));
+                            next += FG_STRIDE;
+                        }
+                        assert(next == words);
+                    }
+                }
+        }
+}
+
 static void window_transitions(void) {
     struct folder_window w = {.current = true, .attached = true, .measured = true,
                               .source = true, .transparent = true};
@@ -653,6 +700,7 @@ int main(void) {
     paging();
     exit_drag();
     placements();
+    fixed_pages();
     puts("folder tests passed");
     return 0;
 }

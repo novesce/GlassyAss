@@ -9,6 +9,8 @@ struct mini_history {
     struct calculator entries[HISTORY_LIMIT];
 };
 
+enum { MINI_EXPRESSION=1, MINI_VALUE=2, MINI_CLEAR=4, MINI_ALL_CLEAR=8 };
+int mini_changes(const struct calculator *before, const struct calculator *after);
 int mini_clear_key(const struct calculator *state, int key);
 bool mini_frame(const struct calculator *state, char out[HISTORY_FRAME]);
 // Visible UTF-16 equation, newline and value. Return the newline offset.

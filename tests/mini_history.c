@@ -11,7 +11,13 @@ int main(void) {
     char frame[HISTORY_FRAME];
     assert(mini_clear_key(&s,'C')=='C');
     assert(!mini_entry(&h,0) && !mini_record(&h,&s));
+    assert(mini_changes(nullptr,&s)==(MINI_CLEAR|MINI_ALL_CLEAR|MINI_EXPRESSION|MINI_VALUE));
+    struct calculator prior=s;
     s.entering=1;
+    assert(mini_changes(&prior,&s)==MINI_CLEAR);
+    prior=s;
+    prior.total=42;
+    assert(!mini_changes(&prior,&s));
     assert(mini_clear_key(&s,'C')=='c' && mini_clear_key(&s,'!')=='C' && mini_clear_key(&s,'Z')=='Z');
     assert(mini_frame(&s,frame) && !strcmp(frame,"c\n0"));
     s.entering=0;
@@ -45,7 +51,7 @@ int main(void) {
     s.total=NAN;
     assert(!mini_record(&h,&s));
     memset(s.display,'1',sizeof s.display);
-    assert(!mini_frame(&s,frame) && mini_display(&s,visible)<0);
+    assert(!mini_frame(&s,frame) && mini_display(&s,visible)<0 && mini_changes(nullptr,&s)<0);
     h.first=HISTORY_LIMIT;
     assert(!mini_entry(&h,0));
     puts("Calculator: history wrap, recall precision, clear and frame validation passed");

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "dialplan.h"
+#include "look.h"
 #include "widgets.h"
 #include "power.h"
 #include <math.h>
@@ -65,8 +66,41 @@ struct dial_layout dial_layout(int width, int height, float d, int pitch, int ic
     };
 }
 
-static void app_plan(const struct dial_view *v, const struct command *c, float x, struct dial_row *p) {
+// Match Coating.replaces() after resolving links to the global surface.
+static bool replaces(const int32_t *look, unsigned area) {
+    int mode = look_surface(look, area)[LK_MODE];
+    return mode != LK_ORIGINAL && mode != LK_GLASS;
+}
+
+unsigned dial_style(const int32_t *look, bool themed, bool labels, bool lite) {
+    unsigned style = labels ? SHOW_LABELS : 0;
+    if (!replaces(look, LK_FOLDERS)) style |= FOLDER_LENS;
+    if (replaces(look, LK_DOCK)) style |= REPLACE_DOCK;
+    if (replaces(look, LK_SEARCH)) style |= REPLACE_PILL;
+    if (labels && look[LK_CAPTIONS]) style |= TITLE_LEFT | TITLE_RIGHT;
+    if (look[LK_DIAL] == 2) return style | DIGITAL_DIAL;
+    if (!lite && look[LK_SECONDS]) style |= LIVE_SECONDS;
+    if (look[LK_DIAL] == 1) style |= BARE_DIAL;
+    else if (themed && !look[LK_DIAL] && !look[LK_HAND] && !look[LK_CLOCK] &&
+             !look[LK_FACE] && !look[LK_MARK]) style |= BITMAP_DIAL;
+    return style;
+}
+
+static unsigned app_plan(const struct dial_view *v, const struct command *c, float x, struct dial_row *p) {
     float y = c->y, w = c->w;
+    unsigned op = ICON;
+    if (v->focus && c->slot == v->focus - 1) op |= DRAW_FOCUS;
+    if (c->flags) op |= DRAW_DRAG;
+    bool placed = !c->flags || (op & DRAW_FOCUS);
+    if (placed && (v->controls & SHOW_LABELS) &&
+        c->slot >= (v->controls >> DOCK_SHIFT)) op |= DRAW_TITLE;
+    // Bitmap alpha truncates, rim and placeholder alpha round. Pack all
+    // three in one exactly representable word, shared by folder children.
+    if (c->alpha < 1) {
+        float alpha = fmaxf(0, c->alpha), a = alpha * 255;
+        p->app.opacity = (int)a | ((int)pixel(a) << 8) | ((int)pixel(alpha * 48) << 16);
+        op |= DRAW_DIMMED;
+    }
     p->app.spot_x = .24f * w;
     p->app.spot_y = .24f * c->h;
     if (c->flags || c->alpha < 1) {
@@ -82,8 +116,13 @@ static void app_plan(const struct dial_view *v, const struct command *c, float x
     p->caption_y = y + w + v->baseline;
     // The ordinary icon path consumes no miniature geometry. If the
     // optional folder map is missing, always prepare the complete row.
-    if (v->folders && c->slot >= 0 && c->slot < v->item_count && !v->folders[(int)c->slot])
-        return;
+    bool known = v->folders && c->slot >= 0 && c->slot < v->item_count;
+    bool folder = known && v->folders[(int)c->slot];
+    if (!c->flags && !folder && (v->controls & EDIT_BADGES)) op |= DRAW_BADGE;
+    if (known && !folder) return op;
+    if ((v->controls & FOLDER_LENS) && v->glass_width && placed && c->alpha == 1 &&
+        x >= 0 && x + w <= v->width)
+        op |= DRAW_FOLDER_GLASS;
     p->app.radius = w * .25f;
     float unit = v->folder_unit * w;
     float tile = (w - .20f * unit) / 3;
@@ -93,6 +132,7 @@ static void app_plan(const struct dial_view *v, const struct command *c, float x
         p->app.rows[i] = y + unit * .075f + i * cell;
     }
     p->app.tile = tile;
+    return op;
 }
 
 static void widget_plan(const struct dial_view *v, const struct command *c,
@@ -167,7 +207,8 @@ static void pane_plan(const struct dial_view *v, const struct command *c, struct
 // The lens always draws before the tint. A moving backdrop clips away
 // its stationary border. Launcher glass supplies its own rim instead.
 static unsigned pane_layers(const struct dial_view *v, bool small) {
-    switch (v->controls >> MODE_SHIFT) {
+    if (v->controls & (small ? REPLACE_PILL : REPLACE_DOCK)) return DRAW_COATING_ONLY;
+    switch ((v->controls >> MODE_SHIFT) & MODE_MASK) {
         case FAST: return DRAW_FAST;
         case AERO: return DRAW_AERO;
         case FROST: return DRAW_FROST;
@@ -226,13 +267,15 @@ bool dial_frame(const struct dial_view *v, const struct command *scene, int coun
         if (p->moving || widget)
             edit_pose((int)c->slot ^ v->seed, widget, v->elapsed, p->pose);
         if (kind == ICON) {
-            app_plan(v, c, i < run_end ? pixel(x - offset) : x, p);
-            if (v->focus && c->slot == v->focus - 1) op |= DRAW_FOCUS;
-            if (c->flags) op |= DRAW_DRAG;
-            else if (v->controls & EDIT_BADGES) op |= DRAW_BADGE;
+            op = app_plan(v, c, i < run_end ? pixel(x - offset) : x, p);
         } else if (widget) {
             widget_plan(v, c, page, p);
             int slot = kind - CLOCK;
+            if (!slot) {
+                if (v->controls & DIGITAL_DIAL) op |= DRAW_DIGITAL;
+                if (v->controls & BITMAP_DIAL) op |= DRAW_FACE;
+                if (v->controls & BARE_DIAL) op |= DRAW_BARE;
+            }
             if (v->controls & (HAS_LEFT << slot)) op |= DRAW_HOSTED;
             else {
                 if (v->controls & EDIT_BADGES) op |= DRAW_BADGE;

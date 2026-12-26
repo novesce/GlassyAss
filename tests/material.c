@@ -65,7 +65,56 @@ static void layers(void) {
             assert(!ops);
         }
 }
+static void samples(void) {
+    int32_t plans[MAT_SAMPLES * MAT_SAMPLE_WORDS], page[MAT_GALLERY * MAT_PREFIX] = {};
+    float dims[MAT_SAMPLES * MAT_FLOATS];
+    LookValues base, sample;
+    Material expected;
+    for (int preset = 0; preset < LK_PRESETS; ++preset) {
+        assert(look_edit(base, LK_PRESET, 0, 0, preset));
+        for (int area = 0; area < LK_AREAS; ++area) {
+            for (int mode = -1; mode <= LK_CLAY; ++mode) {
+                if (mode < 0) look_edit(base, LK_LINK, area, 0, 0);
+                else {
+                    look_edit(base, LK_FINISH, area, 0, mode);
+                    look_edit(base, LK_PICTURE, area, 0, 42);
+                    look_edit(base, LK_SET, area, LK_ANGLE, 137);
+                }
+                float density = 1 + area * .3125f;
+                int count = mode == LK_BARE || mode == LK_OUTLINE ? MAT_FINISHES : MAT_SAMPLES;
+                material_samples(base, area, count, density, 0xff000000, plans, dims);
+                for (int i = 0; i < count; ++i) {
+                    memcpy(sample, base, sizeof sample);
+                    if (i < MAT_FINISHES) look_edit(sample, LK_FINISH, area, 0, i);
+                    else look_edit(sample, LK_TEXTURE_SAMPLE, area, 0, i - MAT_FINISHES);
+                    assert(material_compile(look_surface(sample, area), density, &expected));
+                    int32_t *row = plans + i * MAT_SAMPLE_WORDS;
+                    assert(!memcmp(row, expected.color, sizeof expected.color));
+                    assert(!memcmp(dims + i * MAT_FLOATS, expected.dim, sizeof expected.dim));
+                    assert((uint32_t)row[MAT_COUNT] == ((sample[LK_SKY] & 0xffffff) |
+                        ((uint32_t)(sample[LK_WASH] * 255 / 100) << 24)));
+                }
+            }
+        }
+    }
+    for (int i = 0; i < MAT_GALLERY; ++i) {
+        if (i == LK_PRESETS + 1) continue;
+        assert(look_edit(sample, LK_PRESET, 0, 0, i % LK_PRESETS));
+        if (i % 2) look_edit(sample, LK_FINISH, LK_DOCK, 0, LK_METAL);
+        memcpy(page + i * MAT_PREFIX, sample, MAT_PREFIX * sizeof *page);
+    }
+    material_samples(page, LK_ALL, MAT_GALLERY, 2.75f, 0xff112233, plans, dims);
+    for (int i = 0; i < MAT_GALLERY; ++i) {
+        int32_t *v = page + i * MAT_PREFIX;
+        if (!v[LK_SIZE]) continue;
+        assert(material_compile(look_surface(v, i < LK_PRESETS ? LK_ALL : LK_DOCK), 2.75f, &expected));
+        assert(!memcmp(plans + i * MAT_SAMPLE_WORDS, expected.color, sizeof expected.color));
+        assert(!memcmp(dims + i * MAT_FLOATS, expected.dim, sizeof expected.dim));
+        if (!v[LK_SKY]) assert(plans[i * MAT_SAMPLE_WORDS + MAT_COUNT] == 0x112233);
+    }
+}
 int main(void) {
+    samples();
     layers();
     ink_plans();
     int32_t colors[HOME_COLORS];

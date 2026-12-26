@@ -3,6 +3,10 @@ package org.glassyass.launcher;
 
 import android.graphics.*;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 import java.util.Random;
 
 // Run against the actual APK on a disposable emulator. Compare the old eager
@@ -14,7 +18,101 @@ public final class ShelfRound {
         return Bitmap.createBitmap(rgb, w, h, Bitmap.Config.ARGB_8888);
     }
 
+    private static Method glass(String name) {
+        for (Method m : LibraryGlass.class.getDeclaredMethods())
+            if (m.getName().equals(name)) {
+                m.setAccessible(true);
+                return m;
+            }
+        throw new AssertionError(name);
+    }
+
+    // Compare the complete software Canvas output with and without coverage.
+    // Use nonintegral icon scaling, alpha holes and cropped mesh bands.
+    private static void timing(Bitmap target, Paint fill, float[] vertices, float[] coords,
+                               int floats, short[] full, int n, short[] reduced, int used) {
+        // Same Android raster pipeline and identical mesh. Time just the
+        // glass submission, alternating order to limit warmup bias.
+        Canvas canvas = new Canvas(target);
+        long[][] cpu = new long[2][61];
+        for (int i = -12; i < cpu[0].length; ++i) {
+            for (int j = 0; j < 2; ++j) {
+                int k = (i + j) & 1;
+                target.eraseColor(0xff413257);
+                long start = android.os.Debug.threadCpuTimeNanos();
+                canvas.drawVertices(Canvas.VertexMode.TRIANGLES, floats, vertices, 0, coords, 0,
+                    null, 0, k == 0 ? full : reduced, 0, k == 0 ? n : used, fill);
+                long elapsed = android.os.Debug.threadCpuTimeNanos() - start;
+                if (i >= 0) cpu[k][i] = elapsed;
+            }
+        }
+        for (long[] times : cpu) java.util.Arrays.sort(times);
+        System.out.println("Android card " + n + " -> " + used + " indices, median CPU ns "
+            + cpu[0][30] + " -> " + cpu[1][30]);
+    }
+
+    private static void buffers() throws Exception {
+        if (android.os.Looper.getMainLooper() == null) android.os.Looper.prepareMainLooper();
+        Class.forName("org.glassyass.launcher.Home");
+        ByteBuffer frame = Surface.frameStorage();
+        if (frame.capacity() != 30720 || frame.order() != ByteOrder.nativeOrder() ||
+                Surface.frameOffset(ByteBuffer.allocate(31000)) != -1 ||
+                Surface.frameOffset(ByteBuffer.allocateDirect(30719)) != -1)
+            throw new AssertionError("frame storage");
+        ByteBuffer mesh = ByteBuffer.allocateDirect((int)glass("meshBytes").invoke(null));
+        int[] style = {2,72,65,50,16,28,3,2,22,0,9,4,4,45,50,0,63,0,0};
+        IntBuffer positions = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder()).asIntBuffer();
+        IntBuffer boxes = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).asIntBuffer();
+        ByteBuffer masks = ByteBuffer.allocateDirect(24);
+        float[] vertices = new float[338], coords = new float[338];
+        short[] full = new short[864], reduced = new short[864];
+        Bitmap a = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888);
+        Bitmap b = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888);
+        Bitmap[] images = {Bitmap.createBitmap(151, 151, Bitmap.Config.ARGB_8888), null, null, null};
+        RectF dst = new RectF(18, 18, 142, 142);
+        boxes.put(new int[]{18, 18, 142, 142});
+        Paint fill = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        Paint art = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        Bitmap texture = pixels(320, 320, new Random(34));
+        fill.setShader(new BitmapShader(texture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+        fill.setAlpha(200);
+        int trials = 0;
+        for (int mode : new int[]{2, 7}) {
+            style[0] = mode;
+            glass("mesh").invoke(null, mesh, 320, 48f, 2f, style);
+            for (int alpha : new int[]{0, 127, 254, 255}) {
+                images[0].eraseColor(0xff008866);
+                for (int y = 45; y < 84; ++y)
+                    for (int x = 50; x < 73; ++x) images[0].setPixel(x, y, alpha << 24);
+                if (!LibraryGlass.coverage(mesh, images, boxes, masks)) throw new AssertionError("uncovered");
+                for (int top : new int[]{0, -15, -43}) {
+                    long packed = (long)glass("batch").invoke(null, mesh, positions, 0, 0, top,
+                        320, 320, vertices, coords, full);
+                    int n = (int)(packed >>> 16) & 65535, used = LibraryGlass.exposed(mesh, masks, reduced);
+                    if (used < 0 || used >= n || LibraryGlass.exposed(mesh, masks, new short[1]) != -1)
+                        throw new AssertionError("indices " + n + " / " + used);
+                    for (Bitmap target : new Bitmap[]{a, b}) {
+                        target.eraseColor(0xff413257);
+                        Canvas c = new Canvas(target);
+                        c.translate(0, top);
+                        c.drawVertices(Canvas.VertexMode.TRIANGLES, (int)packed & 65535, vertices, 0,
+                            coords, 0, null, 0, target == a ? full : reduced, 0, target == a ? n : used, fill);
+                        c.drawBitmap(images[0], null, dst, art);
+                    }
+                    if (!a.sameAs(b)) throw new AssertionError("visible glass changed");
+                    if (alpha == 255 && top == 0)
+                        timing(a, fill, vertices, coords, (int)packed & 65535, full, n, reduced, used);
+                    ++trials;
+                }
+            }
+        }
+        images[0].eraseColor(0xfe000000);
+        if (LibraryGlass.coverage(mesh, images, boxes, masks)) throw new AssertionError("false opacity");
+        System.out.println(trials + " byte-identical covered Android frames");
+    }
+
     public static void main(String[] args) throws Exception {
+        buffers();
         Field result = LibraryGlass.Texture.class.getDeclaredField("ready");
         result.setAccessible(true);
         Random rng = new Random(187);

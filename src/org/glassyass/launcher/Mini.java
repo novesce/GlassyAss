@@ -17,6 +17,7 @@ final class Mini {
     static native void keypad(int w, int h, float density, int[] out);
     static native void keypadPlan(int w, int h, float density, int[] out, float[] sizes);
     static native byte[] historyBuffer(byte[][] saved);
+    static native int keyChanges(byte[] state, byte[] history, char key, String[] face);
     static native String calculate(byte[] state, byte[] history, char key, String[] face);
     static native String recall(byte[] history, int index, byte[] state, String[] face);
     static native String[] historyRows(byte[] history, byte[][] states);
@@ -28,6 +29,8 @@ final class Mini {
     static native String forecast(float[] data, boolean fahrenheit, int[] result);
     static native String[] weatherReport(double[] source, boolean fahrenheit, long fetched, long now,
                                          int[] result);
+    static native boolean weatherUnits(double[] source, boolean fahrenheit, long fetched, long now,
+                                        int[] result, String[] labels);
     static native int[] cityOrder(long[] ids, long selected, int removeAt);
     static native void paintWeather(Bitmap bitmap, int symbol, boolean sky);
     static native void paintWeatherBatch(Bitmap[] images, int mask, boolean sky);

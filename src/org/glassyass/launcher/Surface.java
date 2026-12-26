@@ -20,6 +20,8 @@ final class Surface extends View {
     private final Coating[] widgetFinish = new Coating[2];
     private final Paint digital = new Paint(Paint.ANTI_ALIAS_FLAG);
     private String timeText;
+    private float digitalWidth, digitalBaseline;
+    private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     void changeLook(boolean resize) {
         calendarStamp = -1;
         syncTime();
@@ -31,14 +33,34 @@ final class Surface extends View {
     int[] screenProfile;
     int[] widgetPreview;
     int selectedWidget = -1;
-    final ByteBuffer bytes = ByteBuffer.allocateDirect(192 * 32).order(ByteOrder.nativeOrder());
+    private static final int SCENE_BYTES = 192 * 32, FRAME_BYTES = SCENE_BYTES + 192 * 128;
+    static native int frameOffset(ByteBuffer owner);
+
+    static ByteBuffer frameStorage() {
+        ByteBuffer owner = ByteBuffer.allocateDirect(FRAME_BYTES + 63);
+        int offset = frameOffset(owner);
+        if (offset < 0 || offset > 63) throw new IllegalStateException("Invalid native frame layout");
+        owner.position(offset);
+        owner.limit(offset + FRAME_BYTES);
+        return owner.slice().order(ByteOrder.nativeOrder());
+    }
+
+    // All slices keep the owning allocation alive. The touch API still
+    // gets only its original bounded region, even during a launch animation.
+    private static ByteBuffer window(ByteBuffer frame, int offset, int end) {
+        ByteBuffer view = frame.duplicate();
+        view.position(offset);
+        view.limit(end);
+        return view.slice().order(ByteOrder.nativeOrder());
+    }
+    private final ByteBuffer frame = frameStorage();
+    final ByteBuffer bytes = window(frame, 0, SCENE_BYTES);
     final FloatBuffer list = bytes.asFloatBuffer();
     // Parallel to the touch scene. See struct dial_row in dialplan.h. The first
     // nine floats are common, followed by the geometry for this command kind.
     private static final int STRIDE = 32, OP = 0, POSE = 2, CX = 5, CY = 6,
         LABEL_X = 7, LABEL_Y = 8, DATA = 9;
-    private final ByteBuffer planBytes = ByteBuffer.allocateDirect(192 * STRIDE * Float.BYTES)
-        .order(ByteOrder.nativeOrder());
+    private final ByteBuffer planBytes = window(frame, SCENE_BYTES, FRAME_BYTES);
     private final FloatBuffer plan = planBytes.asFloatBuffer();
     private static native int framePlan(long ptr, long frameNs, ByteBuffer scene, ByteBuffer rows, int width,
         int height, int glassWidth, int glassHeight, float density, float baseline, float folderUnit,
@@ -49,20 +71,21 @@ final class Surface extends View {
     private static final int KIND = 15, BADGE = 16, FOCUS = 32, HOSTED = 64, TITLE = 128,
         TICK = 256, FAST = 512, AERO = 1024, FROST = 2048, LENS = 4096, LAUNCHER = 8192,
         CLIP = 16384, FLAT = 32768, TINT = 65536, FIND = 131072, ROTATE = 262144,
-        FLIP = 524288, SCALE = 1048576, DRAG = 2097152, GROUP = 4194304, MOVE = 8388608;
+        FLIP = 524288, SCALE = 1048576, GROUP = 4194304, MOVE = 8388608;
+    private static final int COATING_ONLY = HOSTED, FOLDER_GLASS = LENS, DIMMED = FLAT,
+        DIGITAL = FAST, FACE = AERO, BARE = FROST;
+    private static native int canvasStyle(int[] look, boolean themed, boolean labels, boolean lite);
+    private int styleBits;
     private int canvasInputs() {
-        int controls = host.powerBudget.mode << 9;
+        int controls = styleBits | (host.powerBudget.mode << 9);
         if (host.slots.active(0)) controls |= 1;
         if (host.slots.active(1)) controls |= 2;
-        if (host.look.v[Look.CAPTIONS] != 0) {
-            if (selectedWidget != 0) controls |= 4;
-            if (selectedWidget != 1) controls |= 8;
-        }
+        if (selectedWidget == 0) controls &= ~4;
+        if (selectedWidget == 1) controls &= ~8;
         if (host.panels.editing()) controls |= 16;
         if (material[18] != 0) controls |= 32;
         if (ink[ACCENT] != 0) controls |= 64;
         if (host.movingWallpaper) controls |= 128;
-        if (host.look.v[Look.DIAL] != 2 && host.look.v[Look.SECONDS] != 0) controls |= 256;
         return controls;
     }
     private static native boolean lightPhoto(Bitmap image);
@@ -94,6 +117,7 @@ final class Surface extends View {
     }
     private void bindMaterial(int[] style) {
         material = style;
+        glassOffset = glass == null ? 0 : wallpaper.getHeight() - glass.getHeight();
         planInk(ink, homeColors, host.look.v, host.night, lightBackdrop(), host.glass.hasLens(),
             host.glass.launcher(), host.glass.values[18] != 0, host.powerBudget.mode, host.palette,
             style[13], style[17], d);
@@ -211,12 +235,9 @@ final class Surface extends View {
                 lastSecond[k] = second;
                 Canvas record = node.beginRecording();
                 try {
-                    for (int i = 0; i < count; i++) {
-                        int j = (start + i) * 8, slot = (int) list.get(j + 1);
-                        Home.Item item = host.items.get(slot);
-                        if (liveClock(item))
-                            clocks[k] = true;
-                        drawApp(record, slot, (start + i) * STRIDE, 1, false);
+                    for (int i = start; i < start + count; i++) {
+                        int row = i * STRIDE;
+                        clocks[k] |= (drawApp(record, i, (int) plan.get(row + OP), true) & TICK) != 0;
                     }
                 } finally {
                     node.endRecording();
@@ -233,15 +254,6 @@ final class Surface extends View {
                 if (node != null)
                     node.discardDisplayList();
         }
-    }
-    private boolean liveClock(Home.Item item) {
-        if (item.folder()) {
-            for (int i = 0; i < Math.min(9, item.members.size()); i++)
-                if (liveClock(item.members.get(i)))
-                    return true;
-            return false;
-        }
-        return item.live && item.style.equals("ic_clock_adaptive");
     }
     void releasePages() {
         if (retained != null) {
@@ -393,6 +405,8 @@ final class Surface extends View {
         }
         setFocusable(true);
         setClickable(true);
+        digital.setTextAlign(Paint.Align.CENTER);
+        iconPaint.setColor(Color.WHITE);
         dialType.setTypeface(medium);
         dialType.setTextSize(64);
         dialType.setLetterSpacing(-.028f);
@@ -435,8 +449,10 @@ final class Surface extends View {
     private int calendarStamp = -1;
     void syncTime() {
         Calendar c = Calendar.getInstance();
-        if (host.look.v[Look.DIAL]==2)
-            timeText=android.text.format.DateFormat.getTimeFormat(host).format(c.getTime());
+        if (host.look.v[Look.DIAL] == 2) {
+            timeText = android.text.format.DateFormat.getTimeFormat(host).format(c.getTime());
+            digitalWidth = 0;
+        }
         minutePlan(c.get(Calendar.HOUR), c.get(Calendar.MINUTE), angles);
         int stamp = c.get(Calendar.YEAR) * 400 + c.get(Calendar.DAY_OF_YEAR);
         if (stamp == calendarStamp) {
@@ -529,7 +545,11 @@ final class Surface extends View {
         folderFinish = Coating.forArea(host, Look.FOLDERS);
         for (int i=0;i<2;i++) widgetFinish[i]=Coating.forArea(host,Look.LEFT+i);
         host.slots.style();
+        styleBits = canvasStyle(look.v, host.themed, host.labels, host.lite());
+        digital.setTypeface(host.art.bold);
+        digitalWidth = 0;
         iconFilter = Coating.filter(look);
+        iconPaint.setColorFilter(iconFilter);
         if (host.palette >= 0 || host.fast()) bright = false;
         applyInk();
         if (host.panels != null)
@@ -1045,22 +1065,14 @@ final class Surface extends View {
     }
 
     private void pane(Canvas c, int at, float x, float y, float w, float h, int tint, int op) {
-        Coating finish = plan.get(at + SMALL) != 0 ? searchFinish : dockFinish;
-        if (finish == null || !finish.replaces()) originalPane(c, at, x, y, w, h, tint, op);
-        if (finish != null) finish.draw(c,x,y,w,h,plan.get(at));
-    }
-    private void originalPane(Canvas c, int at, float x, float y, float w, float h, int tint, int op) {
-        float r = plan.get(at);
         boolean small = plan.get(at + SMALL) != 0;
-        bounds.set(x, y, x + w, y + h);
-        if ((op & FAST) != 0) {
-            paint.setColor(host.night ? FAST_CARD : homeColors[FLAT_TINT]);
-            c.drawRoundRect(bounds, r, r, paint);
-            line.setStrokeWidth(plan.get(at + BORDER));
-            line.setColor(0x60cceaff);
-            c.drawRoundRect(bounds, r, r, line);
-            return;
-        }
+        Coating finish = small ? searchFinish : dockFinish;
+        float r = plan.get(at);
+        if ((op & COATING_ONLY) == 0) originalPane(c, at, x, y, w, h, tint, op, small, r);
+        if (finish != null) finish.draw(c, x, y, w, h, r);
+    }
+    private void originalPane(Canvas c, int at, float x, float y, float w, float h,
+                              int tint, int op, boolean small, float r) {
         if ((op & AERO) != 0) {
             int i = small ? 1 : 0;
             android.graphics.drawable.GradientDrawable pane = aeroPanes[i];
@@ -1074,45 +1086,35 @@ final class Surface extends View {
             pane.draw(c);
             return;
         }
-        if ((op & FROST) != 0) {
-            if (frostPaint.getShader() != null) c.drawRoundRect(bounds, r, r, frostPaint);
-            paint.setColor(homeColors[FROST_TINT]);
+        bounds.set(x, y, x + w, y + h);
+        if ((op & (FAST | FROST)) != 0) {
+            boolean frost = (op & FROST) != 0;
+            if (frost && frostPaint.getShader() != null) c.drawRoundRect(bounds, r, r, frostPaint);
+            paint.setColor(frost ? homeColors[FROST_TINT] : host.night ? FAST_CARD : homeColors[FLAT_TINT]);
             c.drawRoundRect(bounds, r, r, paint);
             line.setStrokeWidth(plan.get(at + BORDER));
-            line.setColor(0x55ffffff);
+            line.setColor(frost ? 0x55ffffff : 0x60cceaff);
             c.drawRoundRect(bounds, r, r, line);
             return;
         }
-        if ((op & LENS) != 0)
+        if ((op & LENS) != 0) {
             crop.set((int) plan.get(at + 1), (int) plan.get(at + 2),
                 (int) plan.get(at + 3), (int) plan.get(at + 4));
-        if ((op & LAUNCHER) != 0) {
-            paint.setColor(Color.WHITE);
-            c.save();
-            mask.rewind();
-            mask.addRoundRect(bounds, r, r, Path.Direction.CW);
-            c.clipPath(mask);
-            if ((op & CLIP) != 0) paint.setAlpha(170);
-            drawGlass(c, bounds);
-            c.restore();
-            LauncherRim rim = small ? searchRim : dockRim;
-            rim.draw(c, bounds, r, d, homeColors[RIM_TINT]);
-            return;
-        }
-        if ((op & LENS) != 0) {
-            target.set(plan.get(at + 5), plan.get(at + 6), plan.get(at + 7), plan.get(at + 8));
-            paint.setColor(Color.WHITE);
-            if ((op & CLIP) != 0) {
-                // The baked lens has a rectangular margin of stationary wallpaper.
-                // Clip it to the pane and let the moving image show through.
+            boolean launcher = (op & LAUNCHER) != 0, clip = launcher || (op & CLIP) != 0;
+            if (!launcher) target.set(plan.get(at + 5), plan.get(at + 6), plan.get(at + 7), plan.get(at + 8));
+            paint.setColor((op & CLIP) != 0 ? 0xaaffffff : Color.WHITE);
+            if (clip) {
                 c.save();
                 mask.rewind();
                 mask.addRoundRect(bounds, r, r, Path.Direction.CW);
                 c.clipPath(mask);
-                paint.setAlpha(170);
-                drawGlass(c, target);
-                c.restore();
-            } else drawGlass(c, target);
+            }
+            drawGlass(c, launcher ? bounds : target);
+            if (clip) c.restore();
+            if (launcher) {
+                (small ? searchRim : dockRim).draw(c, bounds, r, d, homeColors[RIM_TINT]);
+                return;
+            }
         }
         boolean flat = (op & FLAT) != 0;
         paint.setColor(flat ? homeColors[FLAT_TINT] : tint);
@@ -1138,28 +1140,30 @@ final class Surface extends View {
     // Offsets in dial_row.widget following the ten hosted-view fields.
     private static final int CORNER = 10, EDGE = 11, RADIUS = 12, HAND_WIDTH = 13, HOUR_Y = 14,
         MINUTE_Y = 15, SECOND_WIDTH = 16, TAIL_Y = 17, TIP_Y = 18, MINUTE_INSET = 19, SECOND_INSET = 20;
-    private void clock(Canvas c, int row, float x, float y, float w, float h) {
+    private void clock(Canvas c, int row, float x, float y, float w, int op) {
         int at = row + DATA, tick = second * ANGLES;
-        float cx = plan.get(row + CX), cy = plan.get(row + CY), r = plan.get(at + RADIUS);
+        float cx = plan.get(row + CX), cy = plan.get(row + CY);
         Look look = host.look;
-        if (look.v[Look.DIAL]==2 && timeText!=null) {
-            digital.setTypeface(host.art.bold);
-            digital.setTextAlign(Paint.Align.CENTER);
-            digital.setTextSize(w*.28f);
-            digital.setColor(look.color(Look.CLOCK,Color.WHITE));
-            float width=digital.measureText(timeText);
-            if (width>w*.9f) digital.setTextSize(digital.getTextSize()*w*.9f/width);
-            c.drawText(timeText,cx,cy-(digital.ascent()+digital.descent())*.5f,digital);
+        if ((op & DIGITAL) != 0 && timeText != null) {
+            // Width is stable while paging. Refit only on a new minute or resize.
+            if (digitalWidth != w) {
+                digitalWidth = w;
+                digital.setTextSize(w * .28f);
+                float width = digital.measureText(timeText);
+                if (width > w * .9f) digital.setTextSize(digital.getTextSize() * w * .9f / width);
+                digitalBaseline = (digital.ascent() + digital.descent()) * .5f;
+            }
+            digital.setColor(look.color(Look.CLOCK, Color.WHITE));
+            c.drawText(timeText, cx, cy - digitalBaseline, digital);
             return;
         }
-        if (host.themed && look.v[Look.DIAL]==0 && look.v[Look.HAND]==0 && look.v[Look.CLOCK]==0
-                && look.v[Look.FACE]==0 && look.v[Look.MARK]==0) {
+        if ((op & FACE) != 0) {
             paint.setColor(Color.WHITE);
-            int layers = host.lite() || look.v[Look.SECONDS]==0 ? 3 : 4;
+            int layers = (op & TICK) == 0 ? 3 : 4;
             for (int i = 0; i < layers; i++) {
                 float inset = i < 2 ? 0 : plan.get(at + (i == 2 ? MINUTE_INSET : SECOND_INSET));
                 float angle = i == 0 ? 0 : angles[tick + SWEEP_HOUR + i - 1];
-                target.set(x + inset, y + inset, x + w - inset, y + h - inset);
+                target.set(x + inset, y + inset, x + w - inset, y + w - inset);
                 c.save();
                 c.rotate(angle, cx, cy);
                 c.drawBitmap(host.art.face[i], null, target, paint);
@@ -1167,9 +1171,10 @@ final class Surface extends View {
             }
             return;
         }
+        float r = plan.get(at + RADIUS);
         paint.setColor(look.color(Look.FACE));
         c.drawCircle(cx, cy, r, paint);
-        drawDial(c, roundDial, cx, cy, r, false);
+        drawDial(c, roundDial, cx, cy, r, false, (op & BARE) != 0);
         line.setColor(host.look.color(Look.CLOCK));
         line.setStrokeWidth(plan.get(at + HAND_WIDTH));
         c.save();
@@ -1180,7 +1185,7 @@ final class Surface extends View {
         c.rotate(angles[tick + MINUTE], cx, cy);
         c.drawLine(cx, cy, cx, plan.get(at + MINUTE_Y), line);
         c.restore();
-        if (host.lite() || look.v[Look.SECONDS]==0) return;
+        if ((op & TICK) == 0) return;
         c.save();
         c.rotate(angles[tick + SECOND], cx, cy);
         line.setColor(host.look.color(Look.HAND));
@@ -1199,7 +1204,7 @@ final class Surface extends View {
     // C computes both normalized dials once. Batching the tick marks
     // reduces sixty separate line draws and rotations to two draw calls.
     private static final float[] roundDial = Home.dial(false), iconDial = Home.dial(true);
-    private void drawDial(Canvas c, float[] marks, float cx, float cy, float scale, boolean icon) {
+    private void drawDial(Canvas c, float[] marks, float cx, float cy, float scale, boolean icon, boolean bare) {
         c.save();
         c.translate(cx, cy);
         c.scale(scale, scale);
@@ -1210,7 +1215,7 @@ final class Surface extends View {
         line.setStrokeWidth(icon ? .008f : .018f);
         c.drawLines(marks, 48, 192, line);
         c.restore();
-        if (!icon && host.look.v[Look.DIAL]==1) return;
+        if (bare) return;
         dialType.setColor(icon ? 0xff29292a : host.look.color(Look.MARK,Color.BLACK));
         int step = icon ? 3 : 1;
         for (int i = step; i <= 12; i += step) {
@@ -1228,14 +1233,13 @@ final class Surface extends View {
         c.drawLine(0, -.066f, 0, -end, line);
         c.restore();
     }
-    private void clockIcon(Canvas c, float x, float y, float w) {
+    private void clockIcon(Canvas c, float x, float y, float w, int tick) {
         iconPlate(c, x, y, w);
-        drawDial(c, iconDial, x + w / 2, y + w / 2, w, true);
+        drawDial(c, iconDial, x + w / 2, y + w / 2, w, true, false);
         c.save();
         c.translate(x + w / 2, y + w / 2);
         c.scale(w, w);
         line.setColor(0xff141415);
-        int tick = second * ANGLES;
         hand(c, angles[tick + HOUR], .244f);
         hand(c, angles[tick + SWEEP_MINUTE], .344f);
         paint.setColor(0xff141415);
@@ -1310,7 +1314,7 @@ final class Surface extends View {
             .toString();
     }
     private void caption(Canvas c, String label, int row) {
-        if (host.labels && label != null)
+        if (label != null)
             c.drawText(label, plan.get(row + LABEL_X), plan.get(row + LABEL_Y), captions);
     }
     private void center(Paint type, String value, float size, PointF origin) {
@@ -1322,19 +1326,20 @@ final class Surface extends View {
         return folderScale * width;
     }
     private static final int FOLDER_COLUMNS = 4, FOLDER_ROWS = 7, SPOT_X = 10, SPOT_Y = 11, TILE = 12;
-    private void drawApp(Canvas c, int slot, int row, float alpha, boolean drag) {
-        if (slot < 0 || slot >= host.items.size())
-            return;
+    private static final int OPACITY = 13, OPAQUE = 0x30ffff;
+    // Return the live-tile flags while the item is in hand. The optional
+    // native folder map can be absent on a low-memory layout.
+    private int drawApp(Canvas c, int i, int op, boolean recording) {
+        int slot = (int) list.get(i * 8 + 1);
+        if (slot < 0 || slot >= host.items.size()) return 0;
         Home.Item it = host.items.get(slot);
-        int at = row + DATA;
+        int row = i * STRIDE, at = row + DATA;
         float x = plan.get(at), y = plan.get(at + 1), w = plan.get(at + 2);
-        bounds.set(x, y, x + w, y + w);
-        paint.setColor(Color.WHITE);
-        paint.setAlpha((int) (255 * alpha));
+        int opacity = (op & DIMMED) == 0 ? OPAQUE : (int) plan.get(at + OPACITY);
+        boolean clock = false;
         if (it.folder()) {
             GlassPane folder = folderGlass.get(slot);
-            if (folder == null && glass != null && !drag && alpha == 1 && x >= 0 && x + w <= getWidth()
-                    && (folderFinish == null || !folderFinish.replaces())) {
+            if (folder == null && (op & FOLDER_GLASS) != 0) {
                 folder = GlassPane.folder(this, Math.round(x), Math.round(y), Math.round(w));
                 folderGlass.put(slot, folder);
             }
@@ -1347,25 +1352,28 @@ final class Surface extends View {
                 c.restore();
             } else if (folderFinish == null || !folderFinish.replaces()) {
                 paint.setColor(host.glass.hasLens() ? homeColors[CELL_TINT] : homeColors[FLAT_TINT]);
-                c.drawRoundRect(bounds, plan.get(at + 3), plan.get(at + 3), paint);
+                c.drawRoundRect(x, y, x + w, y + w, plan.get(at + 3), plan.get(at + 3), paint);
             }
             if (folderFinish != null) folderFinish.draw(c,x,y,w,w,plan.get(at + 3));
-            paint.setColor(Color.WHITE);
-            float tile = plan.get(at + TILE);
-            for (int i = 0; i < Math.min(9, it.members.size()); i++) {
-                float l = plan.get(at + FOLDER_COLUMNS + i % 3), t = plan.get(at + FOLDER_ROWS + i / 3);
-                drawTile(c, it.members.get(i), l, t, tile, alpha);
+            float size = plan.get(at + TILE);
+            int count = Math.min(9, it.members.size());
+            for (int k = 0; k < count; k++) {
+                float l = plan.get(at + FOLDER_COLUMNS + k % 3), t = plan.get(at + FOLDER_ROWS + k / 3);
+                clock |= tile(c, it.members.get(k), l, t, size, opacity, second);
             }
+            clock &= recording;
+            op &= ~BADGE;
         } else
-            drawTile(c, it, x, y, w, alpha);
-        if (slot >= dockCount && !drag)
-            caption(c, it.label, row);
+            clock = tile(c, it, x, y, w, opacity, second);
+        if ((op & TITLE) != 0) caption(c, it.label, row);
+        return (op & BADGE) | (clock ? TICK : 0);
     }
     // Keep the original source coordinates for layout. Normally the dock
     // and search pane lie entirely inside the retained lower texture.
     private final RectF lower = new RectF();
+    private int glassOffset;
     private void drawGlass(Canvas c, RectF dest) {
-        int offset = wallpaper.getHeight() - glass.getHeight();
+        int offset = glassOffset;
         if (offset == 0 || crop.top >= offset) {
             crop.offset(0, -offset);
             c.drawBitmap(glass, crop, dest, paint);
@@ -1411,13 +1419,14 @@ final class Surface extends View {
                 c.save();
                 c.translate(x - plan.get(row + DATA), 0);
                 // Omit captions and avoid scheduling new miniature lenses.
-                drawApp(c, slot, row, 1, true);
+                drawApp(c, i, 0, false);
                 c.restore();
             } else if ((kind == 3 || kind == 4) && !host.slots.active(kind - 3)) {
                 float height = list.get(j + 5), side = Math.min(size, height);
-                float left = x + (size - side) * .5f, top = y + (height - side) * .5f;
-                widgetPlate(c,kind,x,y,size,height,side*.19f,0);
-                if (kind == 3) clock(c, row, left, top, side, side);
+                int at = row + DATA;
+                float left = plan.get(at + 21), top = plan.get(at + 22);
+                widgetPlate(c, kind, x, y, size, height, plan.get(at + CORNER), 0);
+                if (kind == 3) clock(c, row, left, top, side, (int)plan.get(row + OP));
                 else calendar(c, left, top, side, side);
             }
         }
@@ -1438,13 +1447,18 @@ final class Surface extends View {
     }
     // Home, the dock, folders, search and the app library share the same icon.
     void drawTile(Canvas c, Home.Item it, float x, float y, float w, float alpha) {
+        // Standalone tiles have their own invalidation schedule.
+        int opacity = alpha == 1 ? OPAQUE :
+            (int)(255 * alpha) | Math.round(255 * alpha) << 8 | Math.round(48 * alpha) << 16;
+        tile(c, it, x, y, w, opacity, -1);
+    }
+    private boolean tile(Canvas c, Home.Item it, float x, float y, float w, int opacity, int tick) {
         bounds.set(x, y, x + w, y + w);
-        paint.setColor(Color.WHITE);
-        paint.setAlpha((int) (255 * alpha));
-        if (host.themed && it.style.equals("ic_clock_adaptive") && it.live) {
-            second = host.lite() ? 0 : (int) (System.currentTimeMillis() / 1000 % 60);
-            clockIcon(c, x, y, w);
-        } else if (host.themed && it.style.equals("calendar_icon") && it.live) {
+        boolean clock = it.live && it.style.equals("ic_clock_adaptive");
+        if (host.themed && clock) {
+            if (tick < 0) tick = currentSecond();
+            clockIcon(c, x, y, w, tick * ANGLES);
+        } else if (host.themed && it.live && it.style.equals("calendar_icon")) {
             iconPlate(c, x, y, w);
             c.save();
             c.translate(x, y);
@@ -1453,20 +1467,21 @@ final class Surface extends View {
             c.drawText(days[today], 130 + dateOrigin.x, 151 + dateOrigin.y, dateType);
             c.restore();
         } else if (it.image != null) {
-            if (iconFilter != null) paint.setColorFilter(iconFilter);
-            c.drawBitmap(it.image, null, bounds, paint);
-            if (iconFilter != null) paint.setColorFilter(null);
+            if (opacity != OPAQUE) iconPaint.setAlpha(opacity & 255);
+            c.drawBitmap(it.image, null, bounds, iconPaint);
+            if (opacity != OPAQUE) iconPaint.setAlpha(255);
         } else {
-            paint.setColor(0x30ffffff);
-            paint.setAlpha(Math.round(48 * alpha));
+            paint.setColor(0x00ffffff | (opacity >>> 16) << 24);
             c.drawRoundRect(bounds, w * .235f, w * .235f, paint);
         }
         if (iconRim != null) {
-            bounds.set(x, y, x + w, y + w);
-            paint.setColor(Color.WHITE);
-            paint.setAlpha(Math.round(255 * alpha));
+            paint.setColor(0x00ffffff | (opacity << 16));
             c.drawBitmap(iconRim, null, bounds, paint);
         }
+        return clock;
+    }
+    private int currentSecond() {
+        return host.lite() ? 0 : (int) (System.currentTimeMillis() / 1000 % 60);
     }
     // One callback covers paging, the page indicator, drag holds and edits.
     // A clock tick or an icon arriving must not leave duplicate delayed draws.
@@ -1508,16 +1523,16 @@ final class Surface extends View {
                 getViewTreeObserver().registerFrameCommitCallback(
                     () -> host.loaded("home-commit", host.launchNs));
         }
-        second = host.lite() ? 0 : (int) (System.currentTimeMillis() / 1000 % 60);
+        second = currentSecond();
         boolean clockVisible = false;
         host.slots.begin();
         if (Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated() && retained == null)
             retained = new Pages();
         long editTime = host.panels.editElapsed();
         boolean cachePages = retained != null && c.isHardwareAccelerated();
-        // emit() reserves the final row for metadata in both direct buffers.
+        // emit() reserves the final row of each stream for metadata.
         planBytes.putInt(191 * STRIDE * Float.BYTES, canvasInputs());
-        int result = framePlan(host.ptr, vsyncNs, bytes, planBytes, getWidth(), getHeight(),
+        int result = framePlan(host.ptr, vsyncNs, frame, null, getWidth(), getHeight(),
             glass == null ? 0 : glass.getWidth(), glass == null ? 0 : wallpaper.getHeight(),
             d, captionBaseline, folderScale, searchWidth, searchBaseline, material[3],
             EditMotion.seed(), editTime, cachePages, material[0] == GlassOptions.LAUNCHER);
@@ -1557,12 +1572,32 @@ final class Surface extends View {
                 layer = 0;
                 continue;
             }
-            int j = i * 8, slot = (int) list.get(j + 1);
-            float a = list.get(j + 6);
+            int j = i * 8;
             if (kind == 10) {
                 int run = (int) list.get(j + 7);
-                clockVisible |= retained.draw(c, slot, a, i + 1, run);
+                clockVisible |= retained.draw(c, (int) list.get(j + 1), list.get(j + 6), i + 1, run);
                 i += run;
+                continue;
+            }
+            boolean moving = (op & MOVE) != 0;
+            if (moving) EditMotion.begin(c, plan, row + POSE);
+            if (kind == 1) {
+                if ((op & FOCUS) != 0) {
+                    float x = list.get(j + 2), y = list.get(j + 3);
+                    spotlight.rewind();
+                    spotlight.addRoundRect(x, y, x + list.get(j + 4), y + list.get(j + 5),
+                        plan.get(at + SPOT_X), plan.get(at + SPOT_Y), Path.Direction.CW);
+                    shade = ((int)(list.get(meta + 3) * 255)) << 24;
+                    float zoom = list.get(meta + 2);
+                    c.save();
+                    c.scale(zoom, zoom, plan.get(row + CX), plan.get(row + CY));
+                }
+                int flags = drawApp(c, i, op, false);
+                clockVisible |= (flags & TICK) != 0;
+                if ((op & FOCUS) != 0) c.restore();
+                if ((flags & BADGE) != 0)
+                    removeBadge(c, list.get(j + 2), list.get(j + 3), list.get(j + 4), editTime);
+                if (moving) c.restore();
                 continue;
             }
             float x = list.get(j + 2), y = list.get(j + 3), w = list.get(j + 4), h = list.get(j + 5);
@@ -1584,31 +1619,7 @@ final class Surface extends View {
                     c.scale(w, w, x, y);
                 continue;
             }
-            boolean moving = (op & MOVE) != 0;
-            if (moving)
-                EditMotion.begin(c, plan, row + POSE);
             switch (kind) {
-                case 1:
-                    if ((op & FOCUS) != 0) {
-                        spotlight.rewind();
-                        spotlight.addRoundRect(x, y, x + w, y + h, plan.get(at + SPOT_X),
-                            plan.get(at + SPOT_Y), Path.Direction.CW);
-                        shade = ((int)(list.get(meta + 3) * 255)) << 24;
-                        float zoom = list.get(meta + 2);
-                        c.save();
-                        c.scale(zoom, zoom, plan.get(row + CX), plan.get(row + CY));
-                        drawApp(c, slot, row, a, false);
-                        c.restore();
-                    } else
-                        drawApp(c, slot, row, a, (op & DRAG) != 0);
-                    if (slot >= 0 && slot < host.items.size()) {
-                        Home.Item item = host.items.get(slot);
-                        if ((op & BADGE) != 0 && !item.folder())
-                            removeBadge(c, x, y, w, editTime);
-                        if (item.live && item.style.equals("ic_clock_adaptive"))
-                            clockVisible = true;
-                    }
-                    break;
                 case 2:
                     pane(c, at, x, y, w, h, ink[DOCK_COAT], op);
                     break;
@@ -1622,7 +1633,7 @@ final class Surface extends View {
                         widgetPlate(c,kind,x,y,w,h,radius,plan.get(at+EDGE));
                         float left = plan.get(at + 21), top = plan.get(at + 22);
                         if (kind == 3) {
-                            clock(c, row, left, top, side, side);
+                            clock(c, row, left, top, side, op);
                             clockVisible |= (op & TICK) != 0;
                         } else
                             calendar(c, left, top, side, side);

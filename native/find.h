@@ -41,6 +41,16 @@ struct find_history {
 // Feed measured chips in display order. Zero starts a row, a positive
 // value separates chips in the row, and -1 ends the two-row history.
 int find_chip(struct find_history *, const struct find_grid *, int width);
+// Replace the fitting prefix of measured widths with its row gaps.
+int find_chips(const struct find_grid *, int *widths, int count);
+
+// The title occupies bit zero. The other bits follow the displayed rows,
+// whose identities are positions in the overlay's immutable search index.
+enum { FIND_RESULTS = 8 };
+struct find_display {
+    int count, ids[FIND_RESULTS];
+};
+int find_changes(struct find_display *previous, const int *ids, int count);
 
 struct find_arrival {
     float alpha, translation;

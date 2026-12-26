@@ -9,9 +9,11 @@
 static void frames(void) {
     float old[PREVIEW_FRAME], next[PREVIEW_FRAME];
     for (int effect = 1; effect <= 5; ++effect) {
+        for (int i = 0; i < PREVIEW_FRAME; ++i) old[i] = NAN;
         for (int t = 0; t <= 120; ++t) {
             preview_frame(next, 317, 569, effect, t / 120.f);
-            unsigned changed = preview_changes(t ? old : nullptr, next);
+            unsigned changed = preview_changes(old, next);
+            if (!t) assert(changed == preview_changes(nullptr, next));
             assert(!t ? changed == 0x3fff : (changed & 129) == 129);
             if (t && effect == 1) assert(changed == 129);
             for (int i = 0; i < PREVIEW_FRAME; ++i)

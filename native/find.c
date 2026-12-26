@@ -3,6 +3,7 @@
 #include "gnu23.h"
 #include <stdint.h>
 #include <math.h>
+#include <string.h>
 
 enum find_ime find_touch(struct find_pull *p, struct find_input in) {
     switch (in.event) {
@@ -98,6 +99,30 @@ int find_chip(struct find_history *h, const struct find_grid *g, int width) {
     int gap = h->used ? g->chip_gap : 0;
     h->used += width + gap;
     return gap;
+}
+
+int find_chips(const struct find_grid *g, int *widths, int count) {
+    struct find_history history = {};
+    for (int i = 0; i < count; ++i) {
+        int gap = find_chip(&history, g, widths[i]);
+        if (gap < 0) return i;
+        widths[i] = gap;
+    }
+    return count;
+}
+
+int find_changes(struct find_display *previous, const int *ids, int count) {
+    if ((unsigned)count > FIND_RESULTS || (unsigned)previous->count > FIND_RESULTS)
+        return -1;
+    int mask = count && !previous->count;
+    for (int i = 0; i < count; ++i) {
+        int j = 0;
+        while (j < previous->count && previous->ids[j] != ids[i]) ++j;
+        if (j == previous->count) mask |= 2 << i;
+    }
+    if (count) memcpy(previous->ids, ids, count * sizeof *ids);
+    previous->count = count;
+    return mask;
 }
 
 struct find_arrival find_arrival(int position, float fraction) {

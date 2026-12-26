@@ -119,9 +119,23 @@ static void history(void) {
     assert(find_chip(&h, &g, 110) == 0 && h.rows == 2);
     assert(find_chip(&h, &g, 130) == 12);
     assert(find_chip(&h, &g, 137) == -1);
+    int widths[] = {200, 188, 110, 130, 137, 20};
+    assert(find_chips(&g, widths, 6) == 4);
+    assert(widths[0] == 0 && widths[1] == 12 && widths[2] == 0 && widths[3] == 12);
+    assert(find_chips(&g, nullptr, 0) == 0);
 }
 
 static void arrivals(void) {
+    struct find_display display = {};
+    int ids[] = {70, 0, 9, 1, 19, 25, 10, 11};
+    assert(find_changes(&display, ids, 3) == 15); // title and first three
+    assert(find_changes(&display, ids, 8) == 0x1f0); // show more
+    assert(find_changes(&display, ids, 9) == -1);
+    assert(find_changes(&display, (int[]){11, 9, 70}, 3) == 0);
+    assert(find_changes(&display, ids, 3) == 4); // only index 0 returns
+    assert(find_changes(&display, nullptr, 0) == 0);
+    assert(find_changes(&display, ids, 8) == 0x1ff);
+
     struct find_arrival a = find_arrival(0, 0);
     assert(a.delay_ms == 0 && a.alpha == 0 && a.translation == -50);
     a = find_arrival(4, .05f);

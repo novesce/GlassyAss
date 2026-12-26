@@ -33,8 +33,43 @@ final class MiniBridgeTest {
         assert Arrays.equals(boxes,new int[88]) && Arrays.equals(sizes,new float[20]);
     }
 
+    private static void photos() {
+        int[] hits=new int[Gallery.BLOCK];
+        for (int n:new int[]{1,17,Gallery.BLOCK}) {
+            for (String prefix:new String[]{"IMG","İΣΟΣ😀"}) {
+                Gallery.Names block=new Gallery.Names(n);
+                StringBuilder text=new StringBuilder();
+                String[] files=new String[n], folders=new String[n];
+                for (int i=0;i<n;i++) {
+                    files[i]=i%3==1?"":prefix+i+".JPG";
+                    folders[i]=i%7<4?"Camera":"ΟΣ";
+                    if (prefix.equals("IMG")) folders[i]="Camera";
+                    text.append(files[i]);
+                    block.ends[i*2]=text.length();
+                    block.ends[i*2+1]=i>0 && folders[i]==folders[i-1]?-1:text.append(folders[i]).length();
+                }
+                block.text=text.toString();
+                for (String needle:new String[]{"img","i\u0307","ος","camera","4.jpg","jpgc","😀",""}) {
+                    int size=block.search(needle,512,hits), used=0;
+                    for (int i=0;i<n;i++) {
+                        assert block.name(i+512).equals(files[i]);
+                        if (files[i].toLowerCase(java.util.Locale.ROOT).contains(needle) ||
+                            folders[i].toLowerCase(java.util.Locale.ROOT).contains(needle))
+                            assert hits[used++]==512+i;
+                    }
+                    assert used==size;
+                }
+                assert (block.folded==null)==prefix.equals("IMG");
+            }
+        }
+        assert Gallery.searchBlock("İ",new int[]{1,1},"i\u0307",0,false,hits)==-2;
+        assert Gallery.searchBlock("",new int[]{0,-1},"",0,false,hits)==-1;
+        assert Gallery.searchBlock("",new int[]{0,0},"",0,false,new int[0])==-1;
+    }
+
     public static void main(String[] args) throws Exception {
         keypad();
+        photos();
         int[] bounds = {1, 2, 4, 6};
         assert Mini.photoMatches("ababab".toCharArray(), 6, bounds, 2, "ab", 0) == 1 && bounds[0] == 1;
         int[] ids={3,5,7,5,6,3,3};
@@ -89,6 +124,12 @@ final class MiniBridgeTest {
                 else assert report[73+j-24].equals(plan[at+1]+"°");
             }
             assert plan[175]==mask;
+            int[] changed=plan.clone();
+            String[] switched=report.clone();
+            assert Mini.weatherUnits(raw,i%3!=0,0,i*4500L,changed,switched);
+            int[] full=new int[179];
+            assert Arrays.equals(switched,Mini.weatherReport(raw,i%3!=0,0,i*4500L,full));
+            assert Arrays.equals(changed,full);
         }
 
         // The old single-key path is an independent oracle for clear-key
@@ -102,6 +143,9 @@ final class MiniBridgeTest {
         String[] face=new String[2];
         String frame = Mini.calculate(state,null,(char)0,face);
         assert frame.equals("C\n0") && face[0].isEmpty() && face[1].equals("0");
+        byte[] uiState=original.clone(), uiHistory=Mini.historyBuffer(null);
+        String[] uiFace=new String[2];
+        assert Mini.keyChanges(uiState,null,(char)0,uiFace)==15 && Arrays.equals(face,uiFace);
         ArrayList<String> history = new ArrayList<>();
         Random rnd = new Random(14);
         String keys = "0123456789+*-/.C<=%~ZZ===";
@@ -110,7 +154,17 @@ final class MiniBridgeTest {
             String expected = (String)press.invoke(null, original, key == 'C' ? frame.charAt(0) : key);
             String next = Mini.calculate(state, ring, key, face);
             assert Objects.equals(next, expected) && Arrays.equals(original, state) : i + " " + key;
+            String expression=uiFace[0], value=uiFace[1];
+            int mask=Mini.keyChanges(uiState,uiHistory,key,uiFace);
+            assert Arrays.equals(uiState,state) && Arrays.equals(uiFace,face);
+            assert (mask<0)==(next==null);
             if (next == null) continue;
+            assert ((mask&1)!=0)==!expression.equals(face[0]);
+            assert ((mask&2)!=0)==!value.equals(face[1]);
+            assert ((mask&4)!=0)==(frame.charAt(0)!=next.charAt(0));
+            assert ((mask&8)!=0)==(next.charAt(0)=='C');
+            if ((mask&1)==0) assert expression==uiFace[0];
+            if ((mask&2)==0) assert value==uiFace[1];
             frame = next;
             int cut=frame.indexOf('\n');
             assert face[0].equals(display(frame.substring(1,cut)));
@@ -120,6 +174,7 @@ final class MiniBridgeTest {
                 history.add(frame);
             }
         }
+        assert Arrays.equals(uiHistory,ring);
         byte[][] saved = new byte[50][];
         assert history.size() == saved.length;
         assert history.equals(Arrays.asList(Mini.historyRows(ring, saved)));

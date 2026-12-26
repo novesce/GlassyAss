@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "home.h"
+#include <stddef.h>
+#include <stdint.h>
 
 // Each second has stepped hour/minute, sweeping hour/minute and seconds.
 // The round widget, bitmap widget and adaptive icon use different pairs.
@@ -32,8 +34,11 @@ static inline unsigned dial_glass_top(const struct grid *g, unsigned height) {
 enum canvas_input {
     HAS_LEFT = 1, HAS_RIGHT = 2, TITLE_LEFT = 4, TITLE_RIGHT = 8,
     EDIT_BADGES = 16, REDUCE_TINT = 32, HAS_ACCENT = 64, PAN_SKY = 128,
-    LIVE_SECONDS = 256, MODE_SHIFT = 9
+    LIVE_SECONDS = 256, MODE_SHIFT = 9, MODE_MASK = 7,
+    SHOW_LABELS = 4096, DIGITAL_DIAL = 8192, BITMAP_DIAL = 16384, BARE_DIAL = 32768,
+    FOLDER_LENS = 65536, REPLACE_DOCK = 131072, REPLACE_PILL = 262144, DOCK_SHIFT = 19
 };
+unsigned dial_style(const int32_t *look, bool themed, bool labels, bool lite);
 // First word of each direct row. The low nibble selects the drawing
 // primitive. All bits are exactly representable by a binary32 value.
 // Reuse the visible word so the draw list needs no second allocation.
@@ -44,7 +49,10 @@ enum draw_op {
     DRAW_LENS = 4096, DRAW_LAUNCHER = 8192, DRAW_CLIP = 16384,
     DRAW_FLAT = 32768, DRAW_ACCENT = 65536, DRAW_SEARCH = 131072,
     DRAW_ROTATE = 262144, DRAW_FLIP = 524288, DRAW_SCALE = 1048576,
-    DRAW_DRAG = 2097152, DRAW_GROUP = 4194304, DRAW_MOVE = 8388608
+    DRAW_DRAG = 2097152, DRAW_GROUP = 4194304, DRAW_MOVE = 8388608,
+    // Kind-specific bits share the 24-bit opcode with pane layers.
+    DRAW_FOLDER_GLASS = DRAW_LENS, DRAW_DIMMED = DRAW_FLAT, DRAW_DIGITAL = DRAW_FAST,
+    DRAW_FACE = DRAW_AERO, DRAW_BARE = DRAW_FROST, DRAW_COATING_ONLY = DRAW_HOSTED
 };
 static_assert((int)GRID_RUN <= (int)DRAW_KIND, "canvas opcode overflow");
 
@@ -66,7 +74,7 @@ struct dial_row {
     union {
         struct { float alpha; } page;
         struct {
-            float x, y, size, radius, columns[3], rows[3], spot_x, spot_y, tile;
+            float x, y, size, radius, columns[3], rows[3], spot_x, spot_y, tile, opacity;
         } app;
         struct {
             float width, height, dp_width, dp_height, pivot_x, pivot_y, rotation, rotation_y, scale, alpha;
@@ -87,6 +95,19 @@ struct dial_row {
 };
 enum { DIAL_WORDS = 32 };
 static_assert(sizeof(struct dial_row) == DIAL_WORDS * sizeof(float), "Surface plan stride");
+
+// Android owns the allocation. One aligned window contains both the
+// on-screen touch scene and its matching drawing commands. Never retain
+// an address after JNI returns. Row 191 is reserved for frame metadata.
+struct dial_buffer {
+    alignas(64) struct command scene[MAX_COMMANDS];
+    alignas(64) struct dial_row draw[MAX_COMMANDS];
+};
+static_assert(offsetof(struct dial_buffer, draw) == 192 * 32);
+static_assert(sizeof(struct dial_buffer) == 192 * (32 + 128));
+static inline int dial_padding(const void *base) {
+    return (-(uintptr_t)base) & (alignof(struct dial_buffer) - 1);
+}
 
 bool dial_frame(const struct dial_view *view, const struct command *scene, int count,
                 struct dial_row *rows);

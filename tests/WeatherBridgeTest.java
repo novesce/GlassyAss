@@ -41,6 +41,22 @@ final class WeatherBridgeTest {
         cards=Weather.citySummaries(times,values,true,skies);
         assert cards[22].equals("37°") && cards[23].equals("H:32° L:32°");
         assert Weather.citySummaries(times,new double[165],false,skies)==null;
+        double[] raw=Arrays.copyOf(values,166);
+        for (int i=129;i<166;i+=4) raw[i]=4;
+        for (int i=9;i<126;i+=5) raw[i]=42;
+        int[] plan=new int[179], expected=new int[179];
+        String[] labels=Mini.weatherReport(raw,false,0,0,plan);
+        String[] original=labels.clone();
+        for (boolean unit:new boolean[]{true,false}) {
+            assert Mini.weatherUnits(raw,unit,0,899999,plan,labels);
+            assert Arrays.equals(labels,Mini.weatherReport(raw,unit,0,899999,expected));
+            assert Arrays.equals(plan,expected);
+            for (int i=0;i<labels.length;i++)
+                if (i==0 || (i>=4 && i<38) || i>=83) assert labels[i]==original[i];
+        }
+        assert !Mini.weatherUnits(raw,true,0,900000,plan,labels);
+        assert Arrays.equals(labels,original) && Arrays.equals(plan,expected);
+        assert !Mini.weatherUnits(raw,true,0,10,plan,new String[0]);
         System.out.println("Weather city batch, invalid cache isolation and Java density parity passed");
     }
 }

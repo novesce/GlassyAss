@@ -9,6 +9,12 @@
 int gallery_match(const uint16_t *text, int units, int *ends, int rows,
                   const uint16_t *query, int length, int base);
 
+// Packed MediaStore blocks retain original spelling for getItem(). A block
+// outside ASCII needs Android's context-sensitive ROOT fold before matching.
+enum { GALLERY_BLOCK=512, GALLERY_NEEDS_ROOT=-2 };
+int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
+                   const uint16_t *query, int length, int base, bool folded, int *matches);
+
 // Exact target size for ImageDecoder (false if unnecessary), or power of two
 // sample factor in result[0] for BitmapFactory.
 bool gallery_decode(int width, int height, int edge, bool legacy, int result[2]);

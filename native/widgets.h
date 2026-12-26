@@ -63,6 +63,10 @@ int widget_select(struct widget_editor *, const struct widget_cells fitted[2],
 // One batch of folded UTF-16 picker labels, with exclusive end offsets.
 int widget_filter(const uint16_t *labels, int units, const int *ends, int count,
                   const uint16_t *query, int length, uint8_t *visible);
+// Follow the exclusive ends with {hidden, changed} bit masks per 32 rows.
+// An extended query cannot revive a row hidden by its prefix.
+int widget_filter_changes(const uint16_t *labels, int units, int32_t *index, int count,
+                          const uint16_t *query, int length, bool narrowing);
 bool widget_orientation(int exif, float matrix[9]);
 
 enum widget_replace {

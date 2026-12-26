@@ -112,3 +112,23 @@ presentations counts as a skipped boundary. That filter excludes pauses
 between gestures and can also exclude long stalls. Inspect the raw trace
 and report the boundaries alongside the in-motion percentiles. An interval
 alone cannot distinguish a late frame from a deliberately unchanged scene.
+
+### Home startup
+
+For each Full profile variant, record repeated fresh processes under the same
+ABI, resolution, CPU budget and synthetic app catalog on a disposable emulator.
+Enable the GlassyLoad debug tag and save the launch process's GlassyLoad
+logcat as `log1`, `log2`, etc. Save the corresponding `dumpsys meminfo` at
+the same delay after each start as `mem1`, `mem2`, etc. Use `log0` for the
+excluded cache warmup. The script needs at least three measured runs per build.
+Keep first installation, warm caches and renderer changes in separate sets.
+
+```sh
+python3 -B tools/cuda_opt/startup.py build/start-before build/start-after
+```
+
+The CUDA frontier checks median Home arrangement, glass availability,
+populated draw start, p90 draw start and PSS against a CPU calculation.
+`--cpu-only` skips CUDA. Times start with Home initialization and end at the
+instrumented code, excluding process creation and display presentation. Do
+not substitute the draw marker for frame latency or a system launch time.

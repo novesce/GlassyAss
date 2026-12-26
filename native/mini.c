@@ -221,8 +221,10 @@ int weather_background(int symbol) {
     return symbol>=CLOUDS ? CLOUDS : SUN;
 }
 
+enum report_mode { FULL_REPORT, CITY_SUMMARY, UNIT_CHANGE };
+
 static bool build_report(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
-                         struct weather_report *r, bool compact) {
+                         struct weather_report *r, enum report_mode mode) {
     if (!source || !r) return false;
     bool fresh = (uint64_t)now - (uint64_t)fetched < 900000;
     bool day = source[3] == 1;
@@ -232,7 +234,7 @@ static bool build_report(const double *source, bool fahrenheit, int64_t fetched,
     float *row = raw + WEATHER_FIELDS;
     for (int i=0; i<FORECAST_HOURS; ++i, p+=5, row+=WEATHER_FIELDS) {
         if (!(p[4]>=0 && p[4]<24) || p[4]!=floor(p[4])) return false;
-        if (!compact) {
+        if (mode==FULL_REPORT) {
             int hour = (int)p[4];
             if (i==0 && fresh) strcpy(r->hours[i],"Now");
             else snprintf(r->hours[i],sizeof r->hours[i],"%d%s",hour%12 ? hour%12 : 12,hour<12?"AM":"PM");
@@ -252,7 +254,7 @@ static bool build_report(const double *source, bool fahrenheit, int64_t fetched,
     out[4] = day ? out[2] : MOON;
     int *today = out + (1+FORECAST_HOURS)*WEATHER_FIELDS;
     snprintf(r->compact,sizeof r->compact,"H:%d° L:%d°",today[1],today[0]);
-    if (compact) return true;
+    if (mode==CITY_SUMMARY) return true;
     out[WEATHER_FIELDS] = out[0];
     out[WEATHER_FIELDS+2] = out[2];
     for (int i=1; i<=FORECAST_HOURS; ++i) {
@@ -279,7 +281,7 @@ static void reading(char text[8], int value, bool rain) {
 
 bool weather_summary(const double *source, bool fahrenheit, struct weather_summary *out) {
     struct weather_report r;
-    if (!out || !build_report(source,fahrenheit,0,0,&r,true)) return false;
+    if (!out || !build_report(source,fahrenheit,0,0,&r,CITY_SUMMARY)) return false;
     out->sky=weather_background(r.rows[4]);
     out->condition=r.condition;
     strcpy(out->compact,r.compact);
@@ -289,7 +291,16 @@ bool weather_summary(const double *source, bool fahrenheit, struct weather_summa
 
 bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
                     struct weather_report *r) {
-    if (!build_report(source,fahrenheit,fetched,now,r,false)) return false;
+    return weather_update(source,fahrenheit,fetched,now,-1,r);
+}
+
+// A freshness change also changes Today/Now and the stale banner. In that
+// case the caller must rebuild the screen instead of rebinding temperatures.
+bool weather_update(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
+                    int previous_fresh, struct weather_report *r) {
+    bool patch=previous_fresh!=-1;
+    if (!build_report(source,fahrenheit,fetched,now,r,patch?UNIT_CHANGE:FULL_REPORT) ||
+        (patch && previous_fresh!=r->rows[3])) return false;
     bool day=source[3]==1;
     r->art[WEATHER_SKY]=weather_background(r->rows[4]);
     r->art[WEATHER_CARD]=day ? 0x48104d91 : 0x4d11182f;
@@ -300,6 +311,7 @@ bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int6
         const int *row=r->rows+(1+i)*WEATHER_FIELDS;
         mask|=1<<row[2];
         reading(r->readings[1+i],row[0],false);
+        if (patch) continue;
         char *chance=r->readings[WEATHER_RAIN-WEATHER_TEMP+i];
         if (row[3]) reading(chance,row[3],true);
         else chance[0]=0;

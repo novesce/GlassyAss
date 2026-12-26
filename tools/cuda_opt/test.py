@@ -13,6 +13,7 @@ import unittest
 
 import ingest
 import pacing
+import startup
 import tune
 
 
@@ -26,6 +27,18 @@ class TunerTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.data = self.tmp / "rounds.csv"
+
+    def test_startup(self):
+        for i in (0, 1, 2, 3):
+            log = ''.join(f"GlassyLoad: {name} {t} us\n" for name, t in
+                          [('created', 500), ('home-glass', 700), ('arranged', 990), ('home-draw', i*1000)])
+            (self.tmp / f"log{i}").write_text(log)
+            (self.tmp / f"mem{i}").write_text(f"TOTAL PSS: {100+i} TOTAL RSS: 300")
+        row = startup.measure(self.tmp)
+        self.assertEqual((row['n'], row['draw_ms'], row['draw_p90_ms'], row['pss_kib']), (3, 2, 3, 102))
+        for bad in (log + log, 'GlassyLoad: created 6500 us'):
+            with self.assertRaises(ValueError):
+                startup.sample(bad, 'TOTAL PSS: 124')
 
     def write(self, *rows):
         with self.data.open("w", newline="") as stream:

@@ -6,6 +6,7 @@ import android.app.Dialog;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.database.CharArrayBuffer;
 import android.database.Cursor;
 import android.graphics.*;
 import android.graphics.drawable.*;
@@ -48,6 +49,7 @@ public final class Gallery extends Activity {
     private static native int findPhoto(long[] ids,int[] subset,int count,long id);
     static native String selectPhoto(int count,int widthDp,int current,int target,boolean widget,
                                      int[] strip,float[] style,float[] viewport);
+    static native int searchBlock(String text,int[] ends,String needle,int base,boolean folded,int[] matches);
     private int mode, zoom, album;
     private int[] groups, subset;
     private String query="";
@@ -431,19 +433,52 @@ public final class Gallery extends Activity {
     private static final Uri IMAGES = SDK_INT >= 29
         ? Media.getContentUri(MediaStore.VOLUME_EXTERNAL) : Media.EXTERNAL_CONTENT_URI;
 
+    // Retain provider spelling in contiguous blocks. Android folds only blocks
+    // outside ASCII, once on the search worker. Fold fields separately because
+    // ROOT can expand characters and the final sigma depends on word context.
+    static final int BLOCK=512;
+    static final class Names {
+        final int[] ends;
+        String text, folded;
+        int[] offsets;
+        Names(int rows) { ends=new int[rows*2]; }
+        String name(int i) {
+            int at=2*(i%BLOCK);
+            return text.substring(at==0?0:Math.max(ends[at-1],ends[at-2]),ends[at]);
+        }
+        int search(String needle,int base,int[] matches) {
+            if (folded==null) {
+                int count=searchBlock(text,ends,needle,base,false,matches);
+                if (count!=-2) return count;
+                StringBuilder out=new StringBuilder(text.length());
+                offsets=ends;
+                int start=0;
+                for (int i=0;i<ends.length;i++) if (ends[i]>=0) {
+                    out.append(text.substring(start,ends[i]).toLowerCase(java.util.Locale.ROOT));
+                    if (out.length()!=ends[i] && offsets==ends) offsets=ends.clone();
+                    if (offsets!=ends) offsets[i]=out.length();
+                    start=ends[i];
+                }
+                folded=text.contentEquals(out)?text:out.toString();
+            }
+            return searchBlock(folded,offsets,needle,base,true,matches);
+        }
+    }
+
     // Keep provider order in flat columns. Albums and search results refer to
     // these rows directly. Only BitmapFactory needs explicit EXIF rotation.
     private static final class Library {
         final long[] ids, dates;
         final int[] buckets, rotations;
-        final String[] folders, names;
+        final String[] folders;
+        final Names[] names;
         Library(int count) {
             ids=new long[count];
             dates=new long[count];
             buckets=new int[count];
             rotations=SDK_INT<28?new int[count]:null;
             folders=new String[count];
-            names=new String[count];
+            names=new Names[(count+BLOCK-1)/BLOCK];
         }
     }
 
@@ -457,6 +492,9 @@ public final class Gallery extends Activity {
             // Bounded interning during the query. Even rows with the same
             // bucket ID can have distinct names on different volumes.
             String[] folders=new String[256];
+            CharArrayBuffer name=new CharArrayBuffer(128);
+            StringBuilder text=new StringBuilder(8192);
+            Names block=null;
             for (int i=0; i<rows.ids.length; i++) {
                 if (signal.isCanceled() || !c.moveToNext()) return null;
                 rows.ids[i]=c.getLong(0);
@@ -468,7 +506,18 @@ public final class Gallery extends Activity {
                 String folder=c.isNull(5)?"Photos":c.getString(5);
                 if (!folder.equals(folders[slot])) folders[slot]=folder;
                 rows.folders[i]=folders[slot];
-                rows.names[i]=c.isNull(6)?"":c.getString(6);
+                int at=i%BLOCK;
+                if (at==0) {
+                    block=rows.names[i/BLOCK]=new Names(Math.min(BLOCK,rows.ids.length-i));
+                    text.setLength(0);
+                }
+                if (!c.isNull(6)) {
+                    c.copyStringToBuffer(6,name);
+                    text.append(name.data,0,name.sizeCopied);
+                }
+                block.ends[2*at]=text.length();
+                block.ends[2*at+1]=at>0 && rows.folders[i]==rows.folders[i-1] ? -1 : text.append(folder).length();
+                if (2*at+2==block.ends.length) block.text=text.toString();
             }
             return rows;
         } catch (RuntimeException e) {
@@ -572,36 +621,13 @@ public final class Gallery extends Activity {
         showPhotos();
     }
 
-    // Keep ROOT case folding (including expansions) on Android. Bound temporary
-    // UTF-16 storage and check for a newer search between batches.
     private void searchPhotos(int request,Library source,String needle) {
-        final int batch=512;
-        int[] ends=new int[batch*2];
-        char[] names=new char[8192];
+        int[] batch=new int[BLOCK];
         int total=source.ids.length, used=0;
         int[] matches=new int[0];
-        for (int start=0;start<total;start+=batch) {
+        for (int start=0;start<total;start+=BLOCK) {
             if (request!=searchId) return;
-            int rows=Math.min(batch,total-start);
-            int units=0;
-            String prior=null;
-            for (int i=0;i<rows;i++) {
-                String name=source.names[start+i].toLowerCase(java.util.Locale.ROOT);
-                String folder=source.folders[start+i];
-                // The query interns adjacent folders. A run can reuse both
-                // the folded text and its match, even across filename hits.
-                String area=folder==prior ? null : folder.toLowerCase(java.util.Locale.ROOT);
-                int end=units+name.length()+(area==null?0:area.length());
-                if (end>names.length) names=java.util.Arrays.copyOf(names,Math.max(end,names.length*2));
-                name.getChars(0,name.length(),names,units);
-                units+=name.length();
-                ends[2*i]=units;
-                if (area!=null) area.getChars(0,area.length(),names,units);
-                ends[2*i+1]=area==null ? -1 : end;
-                units=end;
-                prior=folder;
-            }
-            int count=Mini.photoMatches(names,units,ends,rows,needle,start);
+            int count=source.names[start/BLOCK].search(needle,start,batch);
             if (count<0) {
                 main.post(() -> {
                     if (request==searchId) message("Can’t load photos","Try again.","Search",this::search);
@@ -610,7 +636,7 @@ public final class Gallery extends Activity {
             }
             if (used+count>matches.length) matches=java.util.Arrays.copyOf(matches,
                 Math.min(total,Math.max(used+count,Math.max(16,used*2))));
-            System.arraycopy(ends,0,matches,used,count);
+            System.arraycopy(batch,0,matches,used,count);
             used+=count;
         }
         int[] result=matches;
@@ -637,7 +663,7 @@ public final class Gallery extends Activity {
         grid.setAdapter(new BaseAdapter() {
             public int getCount() { return count; }
             private int index(int i) { return indices==null?i:indices[i]; }
-            public String getItem(int i) { return found.names[index(i)]; }
+            public String getItem(int i) { int row=index(i); return found.names[row/BLOCK].name(row); }
             public long getItemId(int i) { return found.ids[index(i)]; }
             public View getView(int i, View recycled, ViewGroup parent) {
                 Cell cell = recycled == null ? new Cell() : (Cell) recycled;

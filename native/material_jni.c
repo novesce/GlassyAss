@@ -19,6 +19,25 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compile(
     (*env)->SetFloatArrayRegion(env,dims,0,MAT_FLOATS,plan.dim);
 }
 
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compileSamples(
+        JNIEnv *env, jclass, jintArray input, jint area, jfloat density, jint sky,
+        jintArray colors, jfloatArray dims) {
+    if (!input || !colors || !dims || (unsigned)area >= LK_AREAS) return;
+    int length = (*env)->GetArrayLength(env, colors);
+    if (length % MAT_SAMPLE_WORDS) return;
+    int n = length / MAT_SAMPLE_WORDS;
+    if (n != MAT_GALLERY && n != MAT_FINISHES && n != MAT_SAMPLES) return;
+    int words = n == MAT_GALLERY ? MAT_GALLERY * MAT_PREFIX : LK_COUNT;
+    if ((*env)->GetArrayLength(env, input) != words ||
+        (*env)->GetArrayLength(env, dims) != n * MAT_FLOATS) return;
+    jint src[MAT_GALLERY * MAT_PREFIX], plans[MAT_SAMPLES * MAT_SAMPLE_WORDS] = {};
+    jfloat geometry[MAT_SAMPLES * MAT_FLOATS] = {};
+    (*env)->GetIntArrayRegion(env, input, 0, words, src);
+    material_samples(src, area, n, density, sky, plans, geometry);
+    (*env)->SetIntArrayRegion(env, colors, 0, n * MAT_SAMPLE_WORDS, plans);
+    (*env)->SetFloatArrayRegion(env, dims, 0, n * MAT_FLOATS, geometry);
+}
+
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Surface_planColors(
         JNIEnv *env,[[maybe_unused]] jclass cls,jintArray result,jboolean night,
         jboolean light,jint fill) {

@@ -30,3 +30,7 @@ int32_t search_rank(struct search_batch batch, const uint16_t *query, int32_t le
 // one byte per item for stable buckets. All text lengths count UTF-16 units.
 enum { SEARCH_FORMAT = 0x53495801, SEARCH_HEADER = 24 };
 int32_t search_direct(void *buffer, size_t bytes, int32_t length, bool suggest, int64_t now);
+// Same layout and order, optionally reading the folded query directly from
+// the caller. A bounded overlay only needs the first maximum matches.
+int32_t search_window(void *buffer, size_t bytes, const uint16_t *query, int32_t length,
+                      bool suggest, int64_t now, int32_t maximum);

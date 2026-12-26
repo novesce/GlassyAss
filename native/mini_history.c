@@ -22,6 +22,19 @@ bool mini_frame(const struct calculator *s, char out[HISTORY_FRAME]) {
     return n>0 && n<HISTORY_FRAME;
 }
 
+// A key can change only the accumulator or pending operation. Bind just the
+// changed display fields and leave the full frame for save/copy and legacy IO.
+int mini_changes(const struct calculator *before, const struct calculator *after) {
+    if (!valid_text(after)) return -1;
+    int changes=after->entering ? 0 : MINI_ALL_CLEAR;
+    if (!before || strncmp(before->expression,after->expression,sizeof after->expression))
+        changes|=MINI_EXPRESSION;
+    if (!before || strncmp(before->display,after->display,sizeof after->display))
+        changes|=MINI_VALUE;
+    if (!before || before->entering!=after->entering) changes|=MINI_CLEAR;
+    return changes;
+}
+
 static uint16_t glyph(char ch) {
     switch (ch) {
     case '*': return u'×';

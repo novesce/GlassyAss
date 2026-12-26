@@ -44,6 +44,27 @@ JNIEXPORT jint JNICALL MINI(photoEvent)(JNIEnv *env, jclass, jfloatArray state, 
 
 #define GALLERY(name) Java_org_glassyass_launcher_Gallery_##name
 
+JNIEXPORT jint JNICALL GALLERY(searchBlock)(JNIEnv *env, jclass, jstring block, jintArray bounds,
+        jstring needle, jint base, jboolean folded, jintArray matches) {
+    if (!block || !bounds || !needle || !matches) return -1;
+    int n=(*env)->GetArrayLength(env,bounds);
+    if (n%2 || n>2*GALLERY_BLOCK || (*env)->GetArrayLength(env,matches)<n/2) return -1;
+    jint ends[2*GALLERY_BLOCK];
+    (*env)->GetIntArrayRegion(env,bounds,0,n,ends);
+    int units=(*env)->GetStringLength(env,block), length=(*env)->GetStringLength(env,needle);
+    const jchar *query=(*env)->GetStringChars(env,needle,nullptr);
+    if (!query) return -1;
+    const jchar *text=(*env)->GetStringChars(env,block,nullptr);
+    int count=-1;
+    if (text) {
+        count=gallery_search(text,units,ends,n/2,query,length,base,folded,ends);
+        (*env)->ReleaseStringChars(env,block,text);
+    }
+    (*env)->ReleaseStringChars(env,needle,query);
+    if (count>0) (*env)->SetIntArrayRegion(env,matches,0,count,ends);
+    return count;
+}
+
 JNIEXPORT jint JNICALL GALLERY(pageFor)(JNIEnv *, jclass, jint current, jint request,
                                         jboolean loaded, jboolean empty) {
     return gallery_page(current,request,loaded,empty);

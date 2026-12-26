@@ -77,9 +77,9 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_select(
     const jchar *p = text ? (*env)->GetStringChars(env, text, NULL) : NULL;
     if (text && !p) return -1;
     LegacyText input = {p, length};
-    int count = dock ? legacy_dock(&c, input) : (int)legacy_filter(&c, input, c.scratch);
+    unsigned count = dock ? legacy_dock(&c, input) : legacy_filter(&c, input, c.scratch);
     if (text) (*env)->ReleaseStringChars(env, text, p);
-    return count;
+    return dock && count > 4 ? -1 : (int)count;
 }
 
 // Leave the desktop in catalog scratch. The library has one lazily allocated
@@ -254,9 +254,9 @@ static bool legacy_frame_valid(const jint *v) {
     return v[1] >= 0 && v[2] > 0 && v[3] >= 0 && (unsigned)v[5] <= 5;
 }
 
-static bool frame(jint *v) {
+static bool page(jint *v) {
     const int offset = v[0], old = v[1], size = v[2], count = v[3], state = v[4];
-    const int palette = v[5], shadow = v[6], height = v[7], top = v[8];
+    const int shadow = v[6], height = v[7], top = v[8];
     const int libraryHeight = v[9], libraryTop = v[10];
     if (!legacy_frame_valid(v)) return false;
     const bool library = state & LIBRARY, changed = library != !!(state & WAS_LIBRARY);
@@ -282,6 +282,14 @@ static bool frame(jint *v) {
     v[F_INK] = labels ? -1 : 0;
     v[F_SHADOW] = labels ? shadow : 0;
     v[F_SHADE] = labels ? (jint)0x99000000u : 0;
+    v[F_SCROLL] = library;
+    return true;
+}
+
+// Only a layout or a caller requesting a standalone frame needs paint.
+static bool frame(jint *v) {
+    int palette = v[5];
+    if (!page(v)) return false;
     static const unsigned base[] = {
         0xff0a142c, 0xff101932, 0xff093a39, 0xff392456, 0xff572d27, 0xff17181d
     };
@@ -294,8 +302,19 @@ static bool frame(jint *v) {
     v[F_GLASS_TOP] = palette ? 0x44ffffff : 0x552d567b;
     v[F_GLASS_BOTTOM] = palette ? base[palette] : 0x44305575;
     v[F_BAKED] = !palette; // baked sky and glass strip
-    v[F_SCROLL] = library;
     return true;
+}
+
+static void frame_inputs(jint *v, const jint *m, int offset, int first, int count,
+        int state, int shadow) {
+    v[0] = offset;
+    v[1] = first;
+    v[2] = m[3];
+    v[3] = count;
+    v[4] = state;
+    v[5] = m[0];
+    v[6] = shadow;
+    for (int i = 0; i < 4; ++i) v[7 + i] = m[4 + i];
 }
 
 JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_frame(
@@ -324,13 +343,7 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyLa
     if (initial ? !legacy_surface(m) : !legacy_geometry(m)) return JNI_FALSE;
     m[11] += m[2]; // Rounded 20dp label space plus the scaled icon.
     jint v[FRAME_WORDS];
-    v[0] = v[1] = first;
-    v[2] = m[3];
-    v[3] = count;
-    v[4] = state | STAGE;
-    v[5] = m[0];
-    v[6] = shadow;
-    for (int i = 0; i < 4; ++i) v[7 + i] = m[4 + i];
+    frame_inputs(v, m, first, first, count, state | STAGE, shadow);
     if (!frame(v)) return JNI_FALSE;
     (*env)->SetIntArrayRegion(env, measured, 0, 12, m);
     (*env)->SetIntArrayRegion(env, plan, 0, FRAME_WORDS, v);
@@ -355,6 +368,50 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyLibrar
     if (!frame(v)) return -1;
     (*env)->SetIntArrayRegion(env, plan, 0, FRAME_WORDS, v);
     return count;
+}
+
+// Compare only published controls. A staged measure has updated cell
+// geometry, but its rail has not reached the views yet (negative title).
+enum { STEP_BACK = 1, STEP_FORWARD = 2, CAPTION = 4, PLACEHOLDER = 8, SCROLLBAR = 16 };
+static int page_changes(const jint *old, const jint *v) {
+    if (old[F_TITLE] < 0) return STEP_BACK | STEP_FORWARD | CAPTION | PLACEHOLDER | SCROLLBAR;
+    bool numbered = v[F_TITLE] == 1 &&
+        (old[F_NUMBER] != v[F_NUMBER] || old[F_TOTAL] != v[F_TOTAL]);
+    return (old[F_PREVIOUS] != v[F_PREVIOUS] ? STEP_BACK : 0)
+         | (old[F_FOLLOWING] != v[F_FOLLOWING] ? STEP_FORWARD : 0)
+         | (old[F_TITLE] != v[F_TITLE] || numbered ? CAPTION : 0)
+         | (old[F_EMPTY] != v[F_EMPTY] ? PLACEHOLDER : 0)
+         | (v[F_HEADER] >= 0 ? SCROLLBAR : 0);
+}
+
+// A turn, cached query or incremental filter uses the same page planner.
+// Leave the seven layout-time paint words in place. On rejection neither
+// the last displayed frame nor a valid search projection is consumed.
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPage(
+        JNIEnv *env, jclass, jintArray measured, jintArray plan, jint offset, jint count,
+        jint state, jint shadow, jobject buffer, jstring query, jintArray rows, jint previous) {
+    if (!measured || !plan || (state & STAGE) ||
+            (*env)->GetArrayLength(env, measured) < LEGACY_GEOMETRY ||
+            (*env)->GetArrayLength(env, plan) < FRAME_WORDS ||
+            (*env)->IsSameObject(env, measured, plan)) return -1;
+    jint m[LEGACY_GEOMETRY], old[F_EMPTY + 1], v[FRAME_WORDS];
+    (*env)->GetIntArrayRegion(env, measured, 0, LEGACY_GEOMETRY, m);
+    if ((*env)->ExceptionCheck(env)) return -1;
+    (*env)->GetIntArrayRegion(env, plan, 0, F_EMPTY + 1, old);
+    if ((*env)->ExceptionCheck(env)) return -1;
+    frame_inputs(v, m, offset, old[F_FIRST], count, state, shadow);
+    if (query) {
+        if (!(state & LIBRARY) || !legacy_frame_valid(v) ||
+                (*env)->IsSameObject(env, rows, plan) || (*env)->IsSameObject(env, rows, measured))
+            return -1;
+        int matches = legacy_search(env, buffer, query, rows, previous);
+        if (matches < 0 || (*env)->ExceptionCheck(env)) return -1;
+        v[3] = matches;
+    }
+    if (!page(v)) return -1;
+    (*env)->SetIntArrayRegion(env, plan, 0, F_BACKGROUND, v);
+    (*env)->SetIntArrayRegion(env, plan, F_SCROLL, 1, v + F_SCROLL);
+    return page_changes(old, v);
 }
 
 // Keep service probes staged. An ineligible device never needs the memory
@@ -553,37 +610,56 @@ JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyTog
     count = edit & 7;
     // A malformed component containing the delimiter cannot round-trip
     // directly. Let the key fallback serialize and resolve it as before.
+    LegacyText keys[4];
     for (int i = 0; i < count; ++i) {
-        LegacyText key = legacy_key(&c, ids[i]);
-        for (unsigned j = 0; j < key.length; ++j)
-            if (key.p[j] == '\n') return NULL;
+        keys[i] = legacy_key(&c, ids[i]);
+        for (unsigned j = 0; j < keys[i].length; ++j)
+            if (keys[i].p[j] == '\n') return NULL;
     }
     jstring saved = legacy_serialize(env, &c, ids, count, -1, false);
     if (!saved) return NULL;
-    for (int i = 0; i < count; ++i) c.scratch[i] = ids[i];
-    legacy_project(&c, count);
+    legacy_project(&c, count ? keys : NULL, count);
     for (int i = 0; i < count; ++i) ids[i] = c.scratch[i];
     (*env)->SetIntArrayRegion(env, order, 0, 5, ids);
     return saved;
 }
 
+// Normal docks reuse the caller's four IDs plus count. Only oversized
+// imports allocate, including a five-pin dock (distinguished by identity).
+static jintArray resolve_dock(JNIEnv *env, jobject buffer, jstring saved, jintArray slots) {
+    LegacyCatalog c;
+    if (!batch(env, buffer, &c, true)) return NULL;
+    unsigned length = saved ? (unsigned)(*env)->GetStringLength(env, saved) : 0;
+    const jchar *p = saved ? (*env)->GetStringChars(env, saved, NULL) : NULL;
+    if (saved && !p) return NULL;
+    LegacyText input = {p, length};
+    unsigned count = slots ? legacy_dock(&c, input) : legacy_import_pins(&c, input, NULL);
+    jintArray result = slots;
+    if (count > 4) {
+        result = (*env)->NewIntArray(env, count);
+        if (result) {
+            jint *order = (*env)->GetIntArrayElements(env, result, NULL);
+            if (order) {
+                legacy_import_pins(&c, input, order);
+                (*env)->ReleaseIntArrayElements(env, result, order, 0);
+            } else result = NULL;
+        }
+    } else if (slots) {
+        jint ids[5] = {[4] = (jint)count};
+        for (unsigned i = 0; i < count; ++i) ids[i] = c.scratch[i];
+        (*env)->SetIntArrayRegion(env, slots, 0, 5, ids);
+    }
+    if (saved) (*env)->ReleaseStringChars(env, saved, p);
+    return result;
+}
+
+JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyDock(
+        JNIEnv *env, jclass, jobject buffer, jstring saved, jintArray slots) {
+    if (!slots || (*env)->GetArrayLength(env, slots) < 5) return NULL;
+    return resolve_dock(env, buffer, saved, slots);
+}
+
 JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyImportedPins(
         JNIEnv *env, jclass, jobject buffer, jstring saved) {
-    LegacyCatalog c;
-    if (!saved || !batch(env, buffer, &c, true)) return NULL;
-    unsigned length = (unsigned)(*env)->GetStringLength(env, saved);
-    const jchar *p = (*env)->GetStringChars(env, saved, NULL);
-    if (!p) return NULL;
-    LegacyText input = {p, length};
-    unsigned count = legacy_import_pins(&c, input, NULL);
-    jintArray result = count > 4 ? (*env)->NewIntArray(env, count) : NULL;
-    if (result) {
-        jint *order = (*env)->GetIntArrayElements(env, result, NULL);
-        if (order) {
-            legacy_import_pins(&c, input, order);
-            (*env)->ReleaseIntArrayElements(env, result, order, 0);
-        } else result = NULL;
-    }
-    (*env)->ReleaseStringChars(env, saved, p);
-    return result;
+    return saved ? resolve_dock(env, buffer, saved, NULL) : NULL;
 }

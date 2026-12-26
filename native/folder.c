@@ -30,6 +30,13 @@ static void shares(int pixels, int count, int out[4]) {
     }
 }
 
+// These are the exact LayoutParams assigned to every page, including
+// partially populated rows and columns with no pixels left to distribute.
+static void cell_sizes(const struct folder_grid *g, int widths[4], int heights[4]) {
+    shares(g->width - 2 * g->pad, g->columns, widths);
+    shares(g->height, g->rows, heights);
+}
+
 static bool tablet(struct folder_screen s) {
     return s.smallest_dp >= 500 || s.width_dp >= 600;
 }
@@ -53,8 +60,7 @@ struct folder_layout folder_layout(int count, struct folder_screen s) {
         .label_inset = ga_dp(1, d), .label_top = ga_dp(5, d),
         .dot_side = ga_dp(6, d), .panel_radius = ga_dp(30, d)
     };
-    shares(grid.width - 2 * grid.pad, grid.columns, l.widths);
-    shares(grid.height, grid.rows, l.heights);
+    cell_sizes(&grid, l.widths, l.heights);
     return l;
 }
 
@@ -246,16 +252,25 @@ enum folder_response folder_input(enum folder_request request, struct folder_inp
     return in.editable ? FC_DRAG : FC_MENU;
 }
 
+static void edit_cell(int width, int height, int icon, float *out) {
+    out[FB_PIVOT_X] = width * .5f;
+    out[FB_PIVOT_Y] = height * .5f;
+    out[FB_MIN_Y] = folder_badge_y(0, icon);
+    out[FB_RADIUS] = icon * .2f;
+    out[FB_HALF] = out[FB_RADIUS] * .45f;
+    out[FB_STROKE] = icon * .03f;
+}
+
 void folder_edit_layout(int count, const int32_t *sizes, float *out) {
-    for (int i = 0; i < count; ++i, sizes += 3, out += FB_STRIDE) {
-        float width = sizes[2];
-        out[FB_PIVOT_X] = sizes[0] * .5f;
-        out[FB_PIVOT_Y] = sizes[1] * .5f;
-        out[FB_MIN_Y] = folder_badge_y(0, sizes[2]);
-        out[FB_RADIUS] = width * .2f;
-        out[FB_HALF] = out[FB_RADIUS] * .45f;
-        out[FB_STROKE] = width * .03f;
-    }
+    for (int i = 0; i < count; ++i, sizes += 3, out += FB_STRIDE)
+        edit_cell(sizes[0], sizes[1], sizes[2], out);
+}
+
+void folder_edit_grid(const struct folder_grid *g, int count, int icon, float *out) {
+    int widths[4], heights[4];
+    cell_sizes(g, widths, heights);
+    for (int i = 0; i < count; ++i, out += FB_STRIDE)
+        edit_cell(widths[i % g->columns], heights[i / g->columns], icon, out);
 }
 
 int folder_badge_alpha(int64_t elapsed) {
@@ -414,19 +429,26 @@ static int shifted(int rank, int origin, int gap) {
     return rank;
 }
 
-int folder_moves(const struct folder_grid *g, int current, int origin, int gap,
-                 int target, bool animate, bool reduced, int32_t out[FOLDER_WORDS]) {
+// The original binding emits logical offsets for every cell. The fixed
+// grid path emits only the pixel updates needed by the visible strip.
+static int plan_moves(const struct folder_grid *g, int current, int origin, int gap, int target,
+                      bool animate, bool reduced, bool compact, unsigned laid_out, int32_t *out) {
+    int widths[4], heights[4];
+    if (compact) cell_sizes(g, widths, heights);
     int first = gnu_max(0, current - 1), last = gnu_min(g->pages - 1, current + 1);
     int start = gnu_clamp(gap - current * g->size, 0, g->size - 1);
     int n = 0;
     for (int rank = first * g->size; rank < (last + 1) * g->size; ++rank) {
-        int page = rank / g->size;
         int to = target < 0 ? rank : shifted(rank, origin, target);
+        bool keep = animate && to == shifted(rank, origin, gap);
+        // Only the origin changes alpha. Do not touch other in-flight cells.
+        if (compact && keep && rank != origin) continue;
+        int page = rank / g->size;
         int dx = to % g->columns - rank % g->columns;
         int dy = to % g->size / g->columns - rank % g->size / g->columns;
         int dp = to / g->size - page;
         int delay = -1;
-        if (animate && to == shifted(rank, origin, gap)) {
+        if (keep) {
             delay = -2; // Keep an in-flight animation.
         } else if (animate && !reduced && page == current) {
             delay = 0;
@@ -439,12 +461,34 @@ int folder_moves(const struct folder_grid *g, int current, int origin, int gap,
                 for (int i = 0; i < steps; ++i, interval *= .9f) delay += (int)interval;
             }
         }
-        out[n++] = dx;
-        out[n++] = dy;
-        out[n++] = dp;
-        out[n++] = delay;
+        if (compact) {
+            bool measured = laid_out & (1u << (page - first));
+            int w = measured ? widths[rank % g->columns] : 0;
+            int h = measured ? heights[rank % g->size / g->columns] : 0;
+            out[n + FG_INDEX] = rank - first * g->size;
+            out[n + FG_X] = dx * w + dp * g->width;
+            out[n + FG_Y] = dy * h;
+            out[n + FG_ALPHA] = rank != origin || target < 0;
+            out[n + FG_DELAY] = delay;
+            n += FG_STRIDE;
+        } else {
+            out[n++] = dx;
+            out[n++] = dy;
+            out[n++] = dp;
+            out[n++] = delay;
+        }
     }
     return n;
+}
+
+int folder_gap(const struct folder_grid *g, int current, int origin, int gap, int target,
+               bool animate, bool reduced, unsigned laid_out, int32_t out[FG_WORDS]) {
+    return plan_moves(g, current, origin, gap, target, animate, reduced, true, laid_out, out);
+}
+
+int folder_moves(const struct folder_grid *g, int current, int origin, int gap,
+                 int target, bool animate, bool reduced, int32_t out[FOLDER_WORDS]) {
+    return plan_moves(g, current, origin, gap, target, animate, reduced, false, 0, out);
 }
 
 int folder_preview(const struct folder_grid *g, int current, int origin, int gap,

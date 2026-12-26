@@ -206,10 +206,6 @@ final class Customize {
     private void sample(Look draft) {
         preview.update(draft,session[TARGET],session[FOCUS]);
     }
-    private void refresh() {
-        sample(look);
-        refreshActions();
-    }
     private void refreshActions() {
         back.setEnabled((session[CURSOR]&255)!=0);
         forward.setEnabled((session[CURSOR]&0xff00)!=0);
@@ -242,15 +238,17 @@ final class Customize {
         case MOTION: motion(); break;
         case MORE: more(); break;
         }
-        refresh();
+        sample(look);
+        refreshActions();
         body.addView(new Space(h),-1,dp(16));
         scroll.post(()->scroll.scrollTo(0,y));
     }
-    private void section(String name) {
+    private TextView section(String name) {
         TextView t=label(name,17,Color.WHITE);
         t.setTypeface(h.art.bold);
         t.setPadding(dp(3),dp(15),0,dp(6));
         body.addView(t);
+        return t;
     }
     private void note(String name) {
         TextView t=label(name,13,MUTED);
@@ -264,17 +262,21 @@ final class Customize {
         body.addView(b,-1,-2);
         body.addView(new Space(h),-1,dp(4));
     }
-    private void choices(String[] names,int selected,int count,IntConsumer change) {
-        LinearLayout row=null;
-        for(int i=0;i<names.length;i++) {
-            if (i%count==0) { row=bar(); body.addView(row); }
-            int k=i;
-            TextView b=plainButton(names[i],()->{if (k!=selected) change.accept(k);});
-            active(b,i==selected);
-            flex(row,b,1);
+    private void grid(int size,int count,java.util.function.IntFunction<View> cell) {
+        for(int start=0;start<size;start+=count) {
+            LinearLayout row=bar();
+            body.addView(row);
+            int used=Math.min(count,size-start);
+            for(int i=0;i<used;i++) flex(row,cell.apply(start+i),1);
+            if(used<count) flex(row,new Space(h),count-used);
         }
-        if(row!=null && names.length%count!=0)
-            flex(row,new Space(h),count-names.length%count);
+    }
+    private void choices(String[] names,int selected,int count,IntConsumer change) {
+        grid(names.length,count,i->{
+            TextView b=plainButton(names[i],()->{if (i!=selected) change.accept(i);});
+            active(b,i==selected);
+            return b;
+        });
     }
     private void options(String name,int key,String... names) {
         section(name);
@@ -332,35 +334,30 @@ final class Customize {
         body.addView(row);
         body.addView(new Space(h),-1,dp(4));
     }
-    private void tiles(String[] names,Look[] samples,int target,int selected,IntConsumer change) {
-        LinearLayout row=null;
-        for(int i=0;i<samples.length;i++) {
-            if(i%columns==0) { row=bar(); body.addView(row); }
-            int k=i;
+    private void tiles(String[] names,Coating.Samples samples,int start,int size,int selected,IntConsumer change) {
+        grid(size,columns,i->{
             LinearLayout tile=h.column();
             GradientDrawable bg=h.rounded(i==selected?0xff224c48:TILE,14);
             if (i==selected) bg.setStroke(dp(1.5f),MINT);
             tile.setBackground(bg);
             tile.setFocusable(true); tile.setSelected(i==selected);
             tile.setPadding(dp(4),dp(4),dp(4),dp(7));
-            tile.setOnClickListener(v->change.accept(k));
-            LookPreview mini=new LookPreview(h,true);
-            mini.update(samples[i],target,-1);
-            tile.addView(mini,-1,dp(45));
+            tile.setOnClickListener(v->change.accept(i));
+            tile.addView(new LookPreview(h,samples,start+i),-1,dp(45));
             TextView name=label(names[i],13,i==selected?MINT:Color.WHITE);
             name.setGravity(Gravity.CENTER);
             name.setMinHeight(dp(22));
             tile.addView(name);
-            flex(row,tile,1);
-        }
-        if(row!=null && samples.length%columns!=0) flex(row,new Space(h),columns-samples.length%columns);
+            return tile;
+        });
     }
     private void looks() {
         section("Start with a look");
         String[] codes=new String[8];
         for(int i=0;i<codes.length;i++) codes[i]=h.prefs.getString("look."+i,null);
         Look.Gallery gallery=look.new Gallery(codes);
-        tiles(presets,gallery.styles,ALL,gallery.selected,i->edit(STYLE_SAMPLE,0,i));
+        Coating.Samples samples=new Coating.Samples(h,gallery);
+        tiles(presets,samples,0,presets.length,gallery.selected,i->edit(STYLE_SAMPLE,0,i));
         note("Looks change colors and finishes. Your layout, swipes and widget choices stay in place.");
         section("My looks");
         for(int i=0;i<gallery.saved.length;i++) {
@@ -369,9 +366,7 @@ final class Customize {
             if (l==null) continue;
             String name=h.prefs.getString("lookName."+i,"My look");
             LinearLayout row=bar();
-            LookPreview mini=new LookPreview(h,true);
-            mini.update(l,DOCK,-1);
-            row.addView(mini,dp(58),dp(42));
+            row.addView(new LookPreview(h,samples,presets.length+i),dp(58),dp(42));
             flex(row,button(name,()->edit(REPLACE,0,0,false,l)),1);
             TextView manage=button("•••",()->new AlertDialog.Builder(h.owner()).setTitle(name)
                 .setItems(new String[]{"Replace with current draft","Delete saved look"},(d,which)->{
@@ -430,8 +425,8 @@ final class Customize {
         flex(shortcuts,button("Edges",()->jump(false,true)),1);
         body.addView(shortcuts);
         section("Finish");
-        Look[] samples=look.materials(area);
-        tiles(finishes,samples,area,mode,i->{ if(i!=mode) edit(FINISH,0,i); });
+        Coating.Samples samples=new Coating.Samples(h,look,area,has(PALETTE));
+        tiles(finishes,samples,0,finishes.length,mode,i->{ if(i!=mode) edit(FINISH,0,i); });
         if(!has(EDGES)) {
             note(mode==BARE?"Hides the plate. Icons and controls keep their touch areas."
                 :"Original uses your rendering settings. Choose Tinted glass to layer color or texture over it.");
@@ -440,22 +435,20 @@ final class Customize {
             return;
         }
         if(has(PALETTE)) {
-            section(mode==GLASS?"Glass tint":"Palette");
-            paletteTitle=body.getChildAt(body.getChildCount()-1);
+            paletteTitle=section(mode==GLASS?"Glass tint":"Palette");
             ink("Base color",TINT);
             ink("Second color",END);
             if(mode==GLASS) note("Tint overlays your current material. Full rendering with Liquid Ass enabled keeps refraction.");
         }
         slider(mode==GLASS?"Tint strength":"Opacity",S_OPACITY,"%");
         if(has(PALETTE)) {
-            textures();
+            textures(samples);
             section("Lighting");
             ink("Highlight color",LIGHT);
             slider(mode==CLAY?"Raised edge":"Shine",S_SHINE,"%");
             slider("Direction",S_ANGLE,"°");
         }
-        section("Edges");
-        edgesTitle=body.getChildAt(body.getChildCount()-1);
+        edgesTitle=section("Edges");
         if(!has(PALETTE)) paletteTitle=edgesTitle;
         if(has(RADIUS)) slider("Corner radius",S_CURVE,"%");
         ink("Rim color",EDGE);
@@ -483,12 +476,10 @@ final class Customize {
         if(!body.isAttachedToWindow()) return;
         edit(PICTURE,0,id);
     }
-    private void textures() {
-        section("Texture");
-        textureTitle=body.getChildAt(body.getChildCount()-1);
+    private void textures(Coating.Samples samples) {
+        textureTitle=section("Texture");
         int current=controls[PATTERN_ID], photo=controls[PHOTO_ID];
-        tiles(patterns,look.textures(area),area,current,
-            i->edit(TEXTURE,0,i));
+        tiles(patterns,samples,finishes.length,IMAGE,current,i->edit(TEXTURE,0,i));
         section("My textures");
         if (current==IMAGE && h.textures.images.get(photo)==null)
             note("This texture is missing. Choose an image below.");

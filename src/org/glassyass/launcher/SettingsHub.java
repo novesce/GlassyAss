@@ -408,43 +408,34 @@ final class SettingsHub {
         LinearLayout first = h.column(), second = h.column();
         columns.addView(first, width, -2);
         columns.addView(second, width, -2);
-        function(first, "Control Center", "Control everything easily in one place",
+        // miniIcon is the original shortcut-table icon even after a user
+        // changes its artwork. First visible match in app order wins.
+        android.util.ArrayMap<String, Home.Item> icons = new android.util.ArrayMap<>();
+        for (Home.Item app : h.apps) {
+            String key = app.mini ? app.miniIcon : app.style;
+            if (key != null && !key.isEmpty() && !icons.containsKey(key) && h.visible(app))
+                icons.put(key, app);
+        }
+        function(first, icons, "Control Center", "Control everything easily in one place",
             "ic_control_center", () -> ControlSettings.show(h));
-        function(first, "Theme", "Style your screen", "ic_theme_pack", h.glass::panel);
-        function(first, "Wallpaper", "Make screens uniquely yours", "ic_appearance", h::appearance);
-        function(plan[CALCULATOR_SECOND] != 0 ? second : first, "Calculator", "Easy to use for daily math tasks",
+        function(first, icons, "Theme", "Style your screen", "ic_theme_pack", h.glass::panel);
+        function(first, icons, "Wallpaper", "Make screens uniquely yours", "ic_appearance", h::appearance);
+        function(plan[CALCULATOR_SECOND] != 0 ? second : first, icons, "Calculator", "Easy to use for daily math tasks",
             "calculator_icon", () -> h.safe(new Intent(h, Calculator.class)));
         if (plan[CHANGE_ICON] != 0)
-            function(first, "Change App Icon", "Choose icons for your apps",
+            function(first, icons, "Change App Icon", "Choose icons for your apps",
                 "ic_change_app_icon_settings", () -> choose(true));
-        function(second, "App Lock", "Use your device lock to protect apps", "ic_app_lock", h.guard::panel);
+        function(second, icons, "App Lock", "Use your device lock to protect apps", "ic_app_lock", h.guard::panel);
     }
 
-    private void function(LinearLayout column, String title, String detail, String icon, Runnable open) {
+    private void function(LinearLayout column, android.util.ArrayMap<String, Home.Item> icons,
+            String title, String detail, String icon, Runnable open) {
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPaddingRelative(0, 0, dp(16), 0);
-        View art = null;
-        // Built-ins share the launcher's package. Match their component
-        // against the same C-generated icon table used to populate Home.
-        String[] shortcuts = Artwork.Roles.shortcuts;
-        String component = null;
-        for (int i = 0; i < shortcuts.length; i += 3) {
-            if (icon.equals(shortcuts[i + 2])) {
-                component = shortcuts[i];
-                break;
-            }
-        }
-        for (Home.Item app : h.apps) {
-            boolean builtIn = app.component.getPackageName().equals(h.getPackageName())
-                && app.component.getClassName().equals(component);
-            if ((builtIn || icon.equals(app.style)) && h.visible(app)) {
-                Home.Tile tile = h.new Tile();
-                tile.item = app;
-                art = tile;
-                break;
-            }
-        }
+        Home.Item app = icons.get(icon);
+        Home.Tile art = app == null ? null : h.new Tile();
+        if (art != null) art.item = app;
         row.addView(art != null ? art : image(icon, true), plan[HERO_EDGE], plan[HERO_EDGE]);
         LinearLayout labels = h.column();
         labels.setPaddingRelative(dp(8), 0, 0, 0);
@@ -812,7 +803,31 @@ final class SettingsHub {
         open("Mini Apps", Page.MINI);
         note("Choose which built-in shortcuts appear on Home, in App Library and in search. Your installed apps stay separate.");
         section("Shortcuts");
-        LinearLayout toggles = block;
+        LinearLayout actions = new LinearLayout(h);
+        stack.addView(actions, -1, -2);
+        TextView hide = bulkAction(actions, "Hide All");
+        TextView show = bulkAction(actions, "Show All");
+        java.util.ArrayList<Switch> toggles = new java.util.ArrayList<>();
+        float[] alpha = new float[2];
+        Runnable refresh = () -> {
+            int visible = 0;
+            for (Switch s : toggles) {
+                boolean checked = !((Home.Item) s.getTag()).miniHidden;
+                if (checked) ++visible;
+                if (checked != s.isChecked()) s.setChecked(checked);
+            }
+            int enabled = bulkState(alpha, visible, toggles.size());
+            hide.setEnabled((enabled & 1) != 0);
+            show.setEnabled((enabled & 2) != 0);
+            hide.setAlpha(alpha[0]);
+            show.setAlpha(alpha[1]);
+        };
+        CompoundButton.OnCheckedChangeListener changed = (v, checked) -> {
+            Home.Item app = (Home.Item) v.getTag();
+            if (checked == !app.miniHidden) return; // Already applied by a bulk action.
+            h.miniVisible(app, checked);
+            refresh.run();
+        };
         for (Home.Item app : h.apps) {
             if (!app.mini) continue;
             divider(false);
@@ -830,38 +845,9 @@ final class SettingsHub {
             }
             s.setChecked(!app.miniHidden);
             s.setTag(app);
+            s.setOnCheckedChangeListener(changed);
+            toggles.add(s);
             block.addView(s, -1, -2);
-        }
-        LinearLayout actions = new LinearLayout(h);
-        stack.addView(actions, -1, -2);
-        TextView hide = bulkAction(actions, "Hide All");
-        TextView show = bulkAction(actions, "Show All");
-        float[] alpha = new float[2];
-        Runnable refresh = () -> {
-            int visible = 0, total = 0;
-            for (int i = 0; i < toggles.getChildCount(); ++i) {
-                View child = toggles.getChildAt(i);
-                if (!(child instanceof Switch)) continue;
-                Home.Item app = (Home.Item) child.getTag();
-                ++total;
-                if (!app.miniHidden) ++visible;
-                ((Switch) child).setChecked(!app.miniHidden);
-            }
-            int enabled = bulkState(alpha, visible, total);
-            hide.setEnabled((enabled & 1) != 0);
-            show.setEnabled((enabled & 2) != 0);
-            hide.setAlpha(alpha[0]);
-            show.setAlpha(alpha[1]);
-        };
-        CompoundButton.OnCheckedChangeListener changed = (v, checked) -> {
-            Home.Item app = (Home.Item) v.getTag();
-            if (checked == !app.miniHidden) return; // Already applied by a bulk action.
-            h.miniVisible(app, checked);
-            refresh.run();
-        };
-        for (int i = 0; i < toggles.getChildCount(); ++i) {
-            View child = toggles.getChildAt(i);
-            if (child instanceof Switch) ((Switch) child).setOnCheckedChangeListener(changed);
         }
         hide.setOnClickListener(v -> { h.miniVisible(null, false); refresh.run(); });
         show.setOnClickListener(v -> { h.miniVisible(null, true); refresh.run(); });
@@ -1447,9 +1433,10 @@ final class SettingsHub {
                 new ColorDrawable(Color.WHITE)));
             row.setSelected(marks[0] == i);
             row.setOnClickListener(v -> {
+                int previous = marks[0];
                 planEffects(marks, h.prefs.getInt("transition", 1), effect, h.density);
-                for (int j = 0; j < rows.length; j++)
-                    rows[j].setSelected(j == marks[0]);
+                if (previous >= 0 && previous != marks[0]) rows[previous].setSelected(false);
+                v.setSelected(true);
                 if (marks[1] != 0) {
                     h.prefs.edit().putInt("transition", effect).apply();
                     h.surface.layoutScene(false);

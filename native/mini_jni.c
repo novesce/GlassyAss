@@ -148,29 +148,51 @@ JNIEXPORT jboolean JNICALL MINI(settingIcon)(JNIEnv *env,jclass,jobject bitmap,j
 
 #endif
 
-JNIEXPORT jobjectArray JNICALL MINI(weatherReport)(JNIEnv *env, jclass, jdoubleArray source, jboolean f,
-        jlong fetched, jlong now, jintArray result) {
+static jobjectArray report(JNIEnv *env, jdoubleArray source, jboolean f, jlong fetched, jlong now,
+                           jintArray result, jobjectArray labels) {
     enum { COUNT=FORECAST_ROWS*WEATHER_FIELDS };
     if (!source || !result || (*env)->GetArrayLength(env,source)!=WEATHER_INPUTS ||
         (*env)->GetArrayLength(env,result)!=COUNT+WEATHER_ART) return nullptr;
     double values[WEATHER_INPUTS];
     struct weather_report r;
     (*env)->GetDoubleArrayRegion(env,source,0,WEATHER_INPUTS,values);
-    if (!weather_report(values,f,fetched,now,&r)) return nullptr;
-    jclass string = (*env)->FindClass(env,"java/lang/String");
-    if (!string) return nullptr;
-    jobjectArray out = (*env)->NewObjectArray(env,WEATHER_LABELS,string,nullptr);
-    if (!out) return nullptr;
-    const char *labels[WEATHER_LABELS] = {r.condition,r.compact,r.range,r.details};
-    for (int i=0;i<FORECAST_HOURS;++i) labels[4+i]=r.hours[i];
-    for (int i=0;i<FORECAST_DAYS;++i) labels[4+FORECAST_HOURS+i]=r.days[i];
-    for (int i=WEATHER_TEMP;i<WEATHER_LABELS;++i) labels[i]=r.readings[i-WEATHER_TEMP];
-    for (int i=0;i<WEATHER_LABELS;++i) {
-        if (*labels[i] && !put_string(env,out,i,labels[i])) return nullptr;
+    bool patch=labels!=nullptr;
+    jint fresh=-1;
+    if (patch) {
+        if ((*env)->GetArrayLength(env,labels)!=WEATHER_LABELS) return nullptr;
+        (*env)->GetIntArrayRegion(env,result,3,1,&fresh);
+        if (fresh!=0 && fresh!=1) return nullptr;
+    }
+    if (!weather_update(values,f,fetched,now,fresh,&r)) return nullptr;
+    if (!patch) {
+        jclass string=(*env)->FindClass(env,"java/lang/String");
+        if (!string) return nullptr;
+        labels=(*env)->NewObjectArray(env,WEATHER_LABELS,string,nullptr);
+        if (!labels || !put_string(env,labels,0,r.condition)) return nullptr;
+        for (int i=0;i<FORECAST_HOURS;++i)
+            if (!put_string(env,labels,4+i,r.hours[i])) return nullptr;
+        for (int i=0;i<FORECAST_DAYS;++i)
+            if (!put_string(env,labels,4+FORECAST_HOURS+i,r.days[i])) return nullptr;
+    }
+    if (!put_string(env,labels,1,r.compact) || !put_string(env,labels,2,r.range) ||
+        !put_string(env,labels,3,r.details)) return nullptr;
+    for (int i=WEATHER_TEMP;i<(patch?WEATHER_RAIN:WEATHER_LABELS);++i) {
+        const char *text=r.readings[i-WEATHER_TEMP];
+        if (*text && !put_string(env,labels,i,text)) return nullptr;
     }
     (*env)->SetIntArrayRegion(env,result,0,COUNT,r.rows);
     (*env)->SetIntArrayRegion(env,result,COUNT,WEATHER_ART,r.art);
-    return out;
+    return labels;
+}
+
+JNIEXPORT jobjectArray JNICALL MINI(weatherReport)(JNIEnv *env, jclass, jdoubleArray source, jboolean f,
+        jlong fetched, jlong now, jintArray result) {
+    return report(env,source,f,fetched,now,result,nullptr);
+}
+
+JNIEXPORT jboolean JNICALL MINI(weatherUnits)(JNIEnv *env, jclass, jdoubleArray source, jboolean f,
+        jlong fetched, jlong now, jintArray result, jobjectArray labels) {
+    return labels && report(env,source,f,fetched,now,result,labels);
 }
 
 JNIEXPORT jintArray JNICALL MINI(cityOrder)(JNIEnv *env, jclass, jlongArray saved, jlong selected, jint remove_at) {

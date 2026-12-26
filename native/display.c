@@ -7,6 +7,10 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <pthread.h>
+#include <android/api-level.h>
+#include <malloc.h>
+#include <time.h>
+#include "trace_scope.h"
 
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 static bool software;
@@ -69,14 +73,47 @@ static void identify(void) {
     dlclose(egl);
 }
 
+static bool check_driver(int automatic, bool virtual_device) {
+#if defined(__x86_64__) || defined(__i386__)
+    virtual_device = true;
+#endif
+    return automatic != FULL || virtual_device;
+}
+
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_PowerBudget_probeNeeded(
+        JNIEnv *, jclass, jint automatic, jboolean emulator, jint selected) {
+    return !(render_plan(selected, automatic, false) & RENDER_LEGACY) &&
+        check_driver(automatic, emulator);
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_PowerBudget_softwarePlan(
+        JNIEnv *, jclass, jint selected, jint automatic, jboolean low) {
+    return render_plan(selected, automatic, low) | RENDER_DIRECT;
+}
+
+// Software ViewGroup fades leave large free layers in Bionic's allocator.
+// Return only unused pages, off the display thread, once per cooldown.
+// Android 8 devices don't export this option. Never change global decay.
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_PanelHost_releaseLayers(JNIEnv *, jclass) {
+    static time_t last;
+    static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
+    struct timespec ts;
+    if (android_get_device_api_level() < 28 || clock_gettime(CLOCK_MONOTONIC, &ts) ||
+        pthread_mutex_trylock(&gate)) return;
+    if (!last || ts.tv_sec - last >= 5) {
+        last = ts.tv_sec;
+        TRACE_SCOPE("Release idle software layers");
+        int (*purge)(int, int) = dlsym(RTLD_DEFAULT, "mallopt");
+        if (purge) (void)purge(M_PURGE, 0);
+    }
+    pthread_mutex_unlock(&gate);
+}
+
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_PowerBudget_renderPlan(
         JNIEnv *env, jclass cls, jint selected, jint automatic, jboolean low, jboolean virtual_device) {
     int plan = render_plan(selected, automatic, low);
     if (plan & RENDER_LEGACY) return plan | RENDER_DIRECT;
-#if defined(__x86_64__) || defined(__i386__)
-    virtual_device = true;
-#endif
-    if (automatic != FULL || virtual_device) {
+    if (check_driver(automatic, virtual_device)) {
         pthread_once(&once, identify);
         if (software) plan |= RENDER_DIRECT;
     }

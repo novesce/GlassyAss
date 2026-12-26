@@ -26,7 +26,7 @@ final class LookPreview extends View {
     private static native int planScene(int[] attrs,float[] coords,int[] draft,int[] defaults,
         int area,int key,int width,int height,int skyWidth,int skyHeight,float density,boolean night,boolean lite);
     private Look look;
-    private int area, key;
+    private int area, key, wash;
     private Coating finish;
     private ColorFilter filter;
     private final boolean chip;
@@ -48,6 +48,11 @@ final class LookPreview extends View {
             labels[n]=TextUtils.ellipsize(it.name,h.surface.captions,h.dp(61),TextUtils.TruncateAt.END).toString();
             if (++n==4) break;
         }
+    }
+    LookPreview(Home h,Coating.Samples samples,int index) {
+        this(h,true);
+        finish=new Coating(h,samples,index);
+        wash=samples.wash(index);
     }
     void update(Look look,int area,int key) {
         this.look=look; this.area=area; this.key=key;
@@ -75,7 +80,7 @@ final class LookPreview extends View {
         invalidate();
     }
     @Override protected void onDraw(Canvas c) {
-        if (look==null) return;
+        if (finish==null) return;
         int w=getWidth(), b=getHeight();
         Bitmap sky=h.surface.previewSky();
         if (sky!=null && sky.isRecycled()) sky=null;
@@ -96,7 +101,7 @@ final class LookPreview extends View {
             p.setColor(Color.WHITE);
             c.drawBitmap(sky,null,r,p);
         }
-        c.drawColor(chip?look.wash():attrs[0]);
+        c.drawColor(chip ? (look==null ? wash : look.wash()) : attrs[0]);
         float m=chip?4*d:coords[1], rad=chip?b*.2f:coords[6];
         if (chip) r.set(m,m,w-m,b-m);
         else r.set(m,m,coords[2],coords[3]);

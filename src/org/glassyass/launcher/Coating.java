@@ -17,8 +17,9 @@ final class Coating {
     private static final int X=0, Y=1, SCALE=2, RADIUS=3, WIDTH=4, LINE=5, STEP=6, STOP=7;
     private static final int HIGHLIGHT=1, RAISED=2;
     private static final float[] CLAY_STOPS={0,.55f,1};
-    private final int[] plan=new int[30];
-    private final float[] dim=new float[8];
+    private static final int WORDS=30, FLOATS=8, CHIP=WORDS+1;
+    private final int[] plan=new int[WORDS];
+    private final float[] dim=new float[FLOATS];
     private static native void compile(int[] v,int area,float density,int[] plan,float[] dim);
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
     private final RectF box = new RectF();
@@ -29,6 +30,38 @@ final class Coating {
     Coating(Home h,Look look, int area) {
         compile(look.v,area,h.density,plan,dim);
         textures=h.textures;
+    }
+    private static native void compileSamples(int[] input,int area,float density,int sky,int[] plans,float[] dims);
+    // Temporary during page construction. Each View retains just its own plan.
+    static final class Samples {
+        private final int[] plans;
+        private final float[] dims;
+        Samples(Home h,Look look,int area,boolean textures) {
+            this(h,look.v,area,finishes.length+(textures?IMAGE:0));
+        }
+        Samples(Home h,Look.Gallery gallery) {
+            this(h,pack(gallery),ALL,gallery.styles.length+gallery.saved.length);
+        }
+        private static int[] pack(Look.Gallery g) {
+            int prefix=OFFSET+2*STRIDE, n=g.styles.length;
+            int[] data=new int[(n+g.saved.length)*prefix];
+            for(int i=0;i<n+g.saved.length;i++) {
+                Look item=i<n?g.styles[i]:g.saved[i-n];
+                if(item!=null) System.arraycopy(item.v,0,data,i*prefix,prefix);
+            }
+            return data;
+        }
+        private Samples(Home h,int[] input,int area,int count) {
+            plans=new int[CHIP*count];
+            dims=new float[FLOATS*count];
+            compileSamples(input,area,h.density,colors[SKY-INK],plans,dims);
+        }
+        int wash(int i) { return plans[CHIP*i+WORDS]; }
+    }
+    Coating(Home h,Samples samples,int i) {
+        textures=h.textures;
+        System.arraycopy(samples.plans,CHIP*i,plan,0,WORDS);
+        System.arraycopy(samples.dims,FLOATS*i,dim,0,FLOATS);
     }
     static Coating forArea(Home h,int area) {
         return h.look.get(area,MODE)==ORIGINAL ? null : new Coating(h,h.look,area);

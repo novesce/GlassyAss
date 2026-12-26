@@ -161,10 +161,9 @@ static LegacyText legacy_saved_line(LegacyText saved, unsigned *cursor) {
 // A newly pinned activity may be a later alias of the same component.
 // Resolve it to the first sorted entry in the same pass that excludes all
 // aliases from Home. Keep each repetition of an imported pin in its slot.
-static void legacy_project(LegacyCatalog *c, unsigned count) {
+static unsigned legacy_project(LegacyCatalog *c, const LegacyText *keys, unsigned count) {
     unsigned *pins = c->scratch;
-    LegacyText keys[4];
-    for (unsigned i = 0; i < count; ++i) keys[i] = legacy_key(c, pins[i]);
+    for (unsigned i = 0; i < count; ++i) pins[i] = c->n;
     unsigned desktop = 0;
     for (unsigned i = 0; i < c->n; ++i) {
         LegacyText key = legacy_key(c, i);
@@ -177,36 +176,10 @@ static void legacy_project(LegacyCatalog *c, unsigned count) {
         if (!pinned) c->scratch[5 + desktop++] = i;
     }
     c->scratch[4] = desktop;
-}
-
-// Null preferences seed roles. An explicitly empty dock stays empty. Saved
-// components resolve to their first sorted match, but *all* duplicates of
-// a pinned component are excluded from Home. Never persist a reseed here.
-static int legacy_dock(LegacyCatalog *c, LegacyText saved) {
-    unsigned *pins = c->scratch, count = 0;
-    if (!saved.p) {
-        unsigned roles[4];
-        for (unsigned r = 0; r < 4; ++r) roles[r] = c->n;
-        for (unsigned i = 0; i < c->n; ++i) {
-            unsigned r = legacy_role(legacy_key(c, i));
-            if (r < 4 && roles[r] == c->n) roles[r] = i;
-        }
-        for (unsigned r = 0; r < 4; ++r)
-            if (roles[r] != c->n) pins[count++] = roles[r];
-    } else {
-        for (unsigned cursor = 0; cursor < saved.length;) {
-            LegacyText key = legacy_saved_line(saved, &cursor);
-            if (!key.length) continue;
-            for (unsigned i = 0; i < c->n; ++i) {
-                if (!legacy_key_equal(legacy_key(c, i), key)) continue;
-                if (count == 4) return -1; // Use the variable-size import path.
-                pins[count++] = i;
-                break;
-            }
-        }
-    }
-    legacy_project(c, count);
-    return (int)count;
+    unsigned found = 0;
+    for (unsigned i = 0; i < count; ++i)
+        if (pins[i] != c->n) pins[found++] = pins[i];
+    return found;
 }
 
 // Imported docks can exceed both four entries and the number of installed
@@ -238,4 +211,34 @@ static unsigned legacy_import_pins(LegacyCatalog *c, LegacyText saved, jint *ord
         c->scratch[4] = desktop;
     }
     return count;
+}
+
+// Resolve up to four saved keys while projecting Home, without rescanning
+// the catalog for each key. Longer imports can still resolve to <=4 pins
+// when an app has disappeared. Return the exact installed count either way.
+static unsigned legacy_dock(LegacyCatalog *c, LegacyText saved) {
+    LegacyText keys[4];
+    unsigned count = 0;
+    if (!saved.p) {
+        unsigned roles[4];
+        for (unsigned r = 0; r < 4; ++r) roles[r] = c->n;
+        for (unsigned i = 0; i < c->n; ++i) {
+            unsigned r = legacy_role(legacy_key(c, i));
+            if (r < 4 && roles[r] == c->n) roles[r] = i;
+        }
+        for (unsigned r = 0; r < 4; ++r)
+            if (roles[r] != c->n) keys[count++] = legacy_key(c, roles[r]);
+    } else {
+        for (unsigned cursor = 0; cursor < saved.length;) {
+            LegacyText key = legacy_saved_line(saved, &cursor);
+            if (!key.length) continue;
+            if (count == 4) {
+                count = legacy_import_pins(c, saved, NULL);
+                if (count <= 4) legacy_import_pins(c, saved, (jint *)c->scratch);
+                return count;
+            }
+            keys[count++] = key;
+        }
+    }
+    return legacy_project(c, count ? keys : NULL, count);
 }

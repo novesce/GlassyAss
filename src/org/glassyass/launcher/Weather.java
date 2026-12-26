@@ -31,7 +31,7 @@ public final class Weather extends Activity {
     private static final int SOFT=0xcfeef5fe, BLUE=0xff70dcff;
     private final ExecutorService worker=Executors.newFixedThreadPool(2);
     private final Handler ui=new Handler(Looper.getMainLooper());
-    private final Bitmap[] symbols=new Bitmap[10];
+    private final Bitmap[] symbols=new Bitmap[10], skies=new Bitmap[10];
     private final ArrayList<JSONObject> saved=new ArrayList<>();
     private SharedPreferences prefs;
     private FrameLayout root;
@@ -240,7 +240,6 @@ public final class Weather extends Activity {
                 } catch (JSONException ignored) { times[i*TIMES]=null; }
             }
             String[] cards=citySummaries(times,values,fahrenheit,kinds);
-            Bitmap[] skies=new Bitmap[symbols.length];
             int mask=0;
             for (int kind:kinds) if (kind>=0) mask|=1<<kind;
             paint(skies,mask,360,125,true);
@@ -449,6 +448,11 @@ public final class Weather extends Activity {
             labels=Mini.weatherReport(values,unit,fetched,System.currentTimeMillis(),plan);
             if (labels==null) throw new JSONException("Missing temperatures");
         }
+        TextView units;
+        final TextView[] readings=new TextView[RAIN];
+        TextView reading(int at,int size,int color,boolean bold) {
+            return readings[at]=text(labels[at],size,color,bold);
+        }
         void updateUnit() {
             if (unit==fahrenheit) return;
             unit=fahrenheit;
@@ -513,12 +517,12 @@ public final class Weather extends Activity {
         TextView name=text(place.optString("name"),34,WHITE,false);
         name.setMaxLines(2); name.setEllipsize(TextUtils.TruncateAt.END);
         page.addView(name);
-        TextView degrees=text(f.labels[TEMP],94,WHITE,false);
+        TextView degrees=f.reading(TEMP,94,WHITE,false);
         degrees.setTypeface(Typeface.create("sans-serif-thin",Typeface.NORMAL));
         degrees.setPadding(dp(20),0,0,0);
         page.addView(degrees);
         page.addView(text(f.labels[CONDITION],21,WHITE,true));
-        TextView range=text(f.labels[RANGE],18,WHITE,true);
+        TextView range=f.reading(RANGE,18,WHITE,true);
         range.setPadding(0,dp(3),0,dp(38)); page.addView(range);
         if (!f.fresh()) {
             TextView stale=text("Saved forecast · "+f.time,15,WHITE,true);
@@ -538,7 +542,7 @@ public final class Weather extends Activity {
             String rain=f.labels[RAIN+i];
             if (rain!=null) cell.addView(text(rain,12,BLUE,true));
             else cell.addView(new Space(this),1,sizes[SPACER]);
-            cell.addView(text(f.labels[TEMP+1+i],19,WHITE,true));
+            cell.addView(f.reading(TEMP+1+i,19,WHITE,true));
             cells.addView(cell,sizes[HOUR_W],sizes[HOUR_H]);
         }
         strip.addView(cells);
@@ -553,14 +557,14 @@ public final class Weather extends Activity {
             dow.setGravity(Gravity.START);
             line.addView(dow,sizes[DAY_NAME_W],-2);
             line.addView(icon(p[k+2]),sizes[DAY_ICON_W],sizes[DAY_ICON_H]);
-            line.addView(text(f.labels[LOW+i],18,SOFT,false),sizes[LOW_W],-2);
+            line.addView(f.reading(LOW+i,18,SOFT,false),sizes[LOW_W],-2);
             line.addView(new Range(bands,i),weight());
-            line.addView(text(f.labels[HIGH+i],18,WHITE,true),sizes[HIGH_W],-2);
+            line.addView(f.reading(HIGH+i,18,WHITE,true),sizes[HIGH_W],-2);
             daily.addView(line,-1,sizes[DAY_H]);
         }
         LinearLayout info=card(page,"CURRENT CONDITIONS");
         divider(info);
-        TextView details=text(f.labels[DETAILS],16,WHITE,false);
+        TextView details=f.reading(DETAILS,16,WHITE,false);
         details.setPadding(0,dp(10),0,dp(10));
         info.addView(details);
         page.addView(text("Local time of forecast · "+f.time,14,SOFT,false));
@@ -568,7 +572,18 @@ public final class Weather extends Activity {
         LinearLayout controls=row();
         controls.setBackground(Mini.glass(this,p[CONTROLS],35));
         controls.setPadding(dp(5),dp(5),dp(5),dp(5));
-        controls.addView(button(fahrenheit?"°F":"°C","Change temperature unit",() -> {toggleUnit(); render();}));
+        controls.addView(f.units=button(fahrenheit?"°F":"°C","Change temperature unit",() -> {
+            toggleUnit();
+            if (!update.isEnabled() || !Mini.weatherUnits(f.values,fahrenheit,f.fetched,
+                    System.currentTimeMillis(),p,f.labels)) { render(); return; }
+            f.unit=fahrenheit;
+            for (int i=0;i<f.readings.length;i++)
+                if (f.readings[i]!=null) f.readings[i].setText(f.labels[i]);
+            f.units.setText(fahrenheit?"°F":"°C");
+            scroll.scrollTo(0,0);
+            strip.scrollTo(strip.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL
+                ? cells.getWidth() : 0,0);
+        }));
         update=button("Refresh","Refresh forecast",this::refresh);
         update.setMaxLines(1);
         update.setAutoSizeTextTypeUniformWithConfiguration(10,17,1,android.util.TypedValue.COMPLEX_UNIT_SP);

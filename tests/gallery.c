@@ -7,6 +7,13 @@
 #include <string.h>
 
 static void search(void) {
+    const int offsets[]={3,6,9,-1,12,12};
+    int hits[3];
+    assert(gallery_search(u"IMGDCMaBcDCM",12,offsets,3,u"dcm",3,512,false,hits)==3);
+    assert(hits[0]==512 && hits[1]==513 && hits[2]==514);
+    assert(gallery_search(u"IMGDCMaBcDCM",12,offsets,3,u"abc",3,512,false,hits)==1 && hits[0]==513);
+    assert(gallery_search(u"IMGDCMaBcDCM",12,offsets,3,u"gdc",3,512,false,hits)==0);
+    assert(gallery_search(u"İ",1,(int[]){1,1},1,u"i\u0307",2,0,false,hits)==GALLERY_NEEDS_ROOT);
     // A match cannot straddle a filename/folder or folder/next photo.
     int ends[]={1,2,3,4,6,8,8,10};
     assert(gallery_match(u"ababababab",10,ends,4,u"ab",2,0)==2);

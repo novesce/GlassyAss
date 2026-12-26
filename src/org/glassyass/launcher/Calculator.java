@@ -22,7 +22,7 @@ public final class Calculator extends Activity {
     private static native String press(byte[] state, char key);
     private final String[] face=new String[2];
     private byte[] state;
-    private String frame;
+    private static final int EXPRESSION=1, VALUE=2, CLEAR=4, ALL_CLEAR=8;
     private static final int HISTORY_LIMIT=50;
     private byte[] history;
     private final TextView[] keys = new TextView[20];
@@ -34,10 +34,10 @@ public final class Calculator extends Activity {
         MiniTask.describe(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         state = b == null ? newState() : b.getByteArray("state");
-        frame=Mini.calculate(state,null,(char)0,face);
-        if (frame==null) {
+        int changes=Mini.keyChanges(state,null,(char)0,face);
+        if (changes<0) {
             state=newState();
-            frame=Mini.calculate(state,null,(char)0,face);
+            changes=Mini.keyChanges(state,null,(char)0,face);
         }
         ArrayList<String> lines=b==null?null:b.getStringArrayList("lines");
         byte[][] saved=new byte[lines==null?0:Math.min(HISTORY_LIMIT,lines.size())][];
@@ -47,13 +47,13 @@ public final class Calculator extends Activity {
         root.addView(new Keypad(),MATCH_PARENT,MATCH_PARENT);
         Mini.insets(getWindow(),root,false);
         setContentView(root);
-        update();
+        update(changes);
         if (b!=null && b.getBoolean("history")) history();
     }
     @Override protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
         b.putByteArray("state",state);
-        b.putString("frame",frame);
+        b.putString("frame",frame());
         byte[][] saved=new byte[HISTORY_LIMIT][];
         String[] lines=Mini.historyRows(history,saved);
         b.putStringArrayList("lines",new ArrayList<>(java.util.Arrays.asList(lines)));
@@ -64,18 +64,17 @@ public final class Calculator extends Activity {
         if (historyDialog!=null) historyDialog.dismiss();
         super.onDestroy();
     }
-    private void key(char ch) {
-        String next=Mini.calculate(state,history,ch,face);
-        if (next==null) return;
-        frame=next;
-        update();
-    }
-    private void update() {
-        expression.setText(face[0]);
-        value.setText(face[1]);
-        boolean all=frame.charAt(0)=='C';
-        keys[1].setText(all?"AC":"C");
-        keys[1].setContentDescription(all?"All clear":"Clear entry");
+    private String frame() { return Mini.calculate(state,null,(char)0,null); }
+    private void key(char ch) { update(Mini.keyChanges(state,history,ch,face)); }
+    private void update(int changes) {
+        if (changes<0) return;
+        if ((changes&EXPRESSION)!=0) expression.setText(face[0]);
+        if ((changes&VALUE)!=0) value.setText(face[1]);
+        if ((changes&CLEAR)!=0) {
+            boolean all=(changes&ALL_CLEAR)!=0;
+            keys[1].setText(all?"AC":"C");
+            keys[1].setContentDescription(all?"All clear":"Clear entry");
+        }
     }
     private void copy(String s) {
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Result",s));
@@ -120,7 +119,7 @@ public final class Calculator extends Activity {
             row.setGravity(Gravity.END);
             row.setPadding(0,pad,0,pad);
             row.setOnClickListener(v -> {
-                frame=Mini.recall(history,at,state,face); update(); dialog.dismiss();
+                Mini.recall(history,at,state,face); update(EXPRESSION|VALUE|CLEAR|ALL_CLEAR); dialog.dismiss();
             });
             row.setOnLongClickListener(v -> { copy(Mini.recall(history,at,null,null)); return true; });
             list.addView(row);
@@ -158,7 +157,7 @@ public final class Calculator extends Activity {
             expression=Mini.text(getContext(),"",35,0xffc7c7cc,false);
             value=Mini.text(getContext(),"0",80,Color.WHITE,false);
             value.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-            value.setOnLongClickListener(v -> { copy(frame.substring(frame.indexOf('\n')+1)); return true; });
+            value.setOnLongClickListener(v -> { String frame=frame(); copy(frame.substring(frame.indexOf('\n')+1)); return true; });
             for (TextView v:new TextView[]{expression,value}) {
                 v.setMaxLines(1);
                 v.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);

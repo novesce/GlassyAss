@@ -4,6 +4,8 @@
 #include "power.h"
 #include "launcher_glass.h"
 #include <jni.h>
+#include <android/bitmap.h>
+#include <string.h>
 #include <stddef.h>
 #include <pthread.h>
 #include <sys/sysinfo.h>
@@ -104,4 +106,54 @@ JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass, jobject buffer, jobject 
         origins[size + 1] = b.max_dy;
     }
     return ((jlong)b.next << 32) | ((jlong)b.indices << 16) | b.floats;
+}
+
+// RGBA locks are limited to static, software bitmaps at layout. No pixel
+// pointers or Java references survive a call. Each card has four slots.
+JNIEXPORT jboolean JNICALL API(coverage)(JNIEnv *env, jclass, jobject buffer,
+        jobjectArray icons, jobject boxes, jobject masks) {
+    struct card_mesh *m = state(env, buffer);
+    if (!m || !icons || !boxes || !masks) return false;
+    jsize n = (*env)->GetArrayLength(env, icons);
+    if (n < 4 || n > 4096 || n % 4 ||
+        (*env)->GetDirectBufferCapacity(env, boxes) != 4 * n ||
+        (*env)->GetDirectBufferCapacity(env, masks) != (jlong)(n / 4 * sizeof(struct card_cover)))
+        return false;
+    const int32_t *rect = (*env)->GetDirectBufferAddress(env, boxes);
+    struct card_cover *covers = (*env)->GetDirectBufferAddress(env, masks);
+    if (!rect || !covers) return false;
+    memset(covers, 0, n / 4 * sizeof *covers);
+    bool any = false;
+    for (int i = 0; i < n; ++i) {
+        jobject icon = (*env)->GetObjectArrayElement(env, icons, i);
+        if (!icon) {
+            if ((*env)->ExceptionCheck(env)) return false;
+            continue;
+        }
+        AndroidBitmapInfo info;
+        void *data;
+        if (!AndroidBitmap_getInfo(env, icon, &info) && info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+            !(info.stride & 3) && !AndroidBitmap_lockPixels(env, icon, &data)) {
+            any |= cards_cover(&covers[i / 4], m, rect + 4 * i, data,
+                               info.width, info.height, info.stride / 4);
+            AndroidBitmap_unlockPixels(env, icon);
+        }
+        (*env)->DeleteLocalRef(env, icon);
+        if ((*env)->ExceptionCheck(env)) return false;
+    }
+    return any;
+}
+
+JNIEXPORT jint JNICALL API(exposed)(JNIEnv *env, jclass, jobject buffer, jobject masks, jshortArray faces) {
+    const struct card_mesh *m = state(env, buffer);
+    if (!m || !masks || !faces) return -1;
+    jlong bytes = (*env)->GetDirectBufferCapacity(env, masks);
+    if (bytes <= 0 || bytes > 1024 * (jlong)sizeof(struct card_cover)) return -1;
+    const struct card_cover *covers = (*env)->GetDirectBufferAddress(env, masks);
+    int size = (*env)->GetArrayLength(env, faces);
+    int16_t *out = (*env)->GetPrimitiveArrayCritical(env, faces, nullptr);
+    if (!out) return -1;
+    int n = cards_exposed(out, size, m, covers, bytes / sizeof *covers);
+    (*env)->ReleasePrimitiveArrayCritical(env, faces, out, 0);
+    return n;
 }

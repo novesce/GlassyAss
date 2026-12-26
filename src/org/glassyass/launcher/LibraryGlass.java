@@ -88,7 +88,41 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private final ByteBuffer state, frame;
     private final int[] origin, location;
     private float[] vertices, coords;
-    private short[] faces;
+    private short[] faces, visibleFaces;
+    private int exposedIndices = -1;
+    private ByteBuffer masks;
+    private IntBuffer boxes;
+    private Bitmap[] icons;
+    private boolean covered;
+
+    static native boolean coverage(ByteBuffer mesh, Bitmap[] icons, IntBuffer boxes, ByteBuffer masks);
+    static native int exposed(ByteBuffer mesh, ByteBuffer masks, short[] faces);
+
+    void prepareCoverage() {
+        covered = false;
+        exposedIndices = -1;
+        if (legacy || state == null || faces == null || !home.powerBudget.direct || home.surface.iconFilter != null
+                || cards.isEmpty() || cards.size() > 128) return;
+        int slots = cards.size() * 4;
+        if (icons == null || icons.length != slots) {
+            icons = new Bitmap[slots];
+            boxes = ByteBuffer.allocateDirect(16 * slots).order(ByteOrder.nativeOrder()).asIntBuffer();
+            masks = ByteBuffer.allocateDirect(cards.size() * DIVISIONS * Short.BYTES);
+        } else java.util.Arrays.fill(icons, null);
+        for (int i = 0; i < cards.size(); ++i) shelf.collectIcons(cards.get(i), icons, boxes, 4 * i);
+        covered = coverage(state, icons, boxes, masks);
+        if (covered && (visibleFaces == null || visibleFaces.length < faces.length))
+            visibleFaces = new short[faces.length];
+    }
+
+    private boolean canSkip() {
+        if (!covered || scale != 1 || subpixelX != 0 || shiftY != 0 || !shelf.steady() ||
+                home.surface.iconFilter != null || visibleFaces.length < faces.length) return false;
+        for (int i = 0; i < cards.size(); ++i)
+            if (!shelf.stableIcons(cards.get(i), icons, 4 * i)) return false;
+        return true;
+    }
+
     private int capacity, plannedHeight, batchLeft;
     private boolean batchFlat;
     private float sx, sy, tx, previousY = Float.NaN;
@@ -363,6 +397,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             batchLeft = left;
             batchFlat = flat;
             retained = result;
+            exposedIndices = -1;
         }
         if (previousY != ty) {
             matrix.setScale(sx, sy);
@@ -370,6 +405,9 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             image.getShader().setLocalMatrix(matrix);
             previousY = ty;
         }
+        // At rest only. No geometry edits or Bitmap locks in a scroll frame.
+        boolean skip = !flat && !canvas.isHardwareAccelerated() && (result >>> 32) == 0 && canSkip();
+        if (skip && exposedIndices < 0) exposedIndices = exposed(state, masks, visibleFaces);
         for (;;) {
             int floats = (int) result & 0xffff, indices = (int) (result >>> 16) & 0xffff;
             if (flat) {
@@ -378,8 +416,10 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
                     canvas.drawRoundRect(x, y, x + side, y + side, radius, radius, image);
                 }
             } else if (indices > 0) {
-                canvas.drawVertices(Canvas.VertexMode.TRIANGLES, floats, vertices, 0, coords, 0,
-                    null, 0, faces, 0, indices, image);
+                boolean compact = skip && exposedIndices >= 0 && exposedIndices < indices;
+                if (!compact || exposedIndices > 0)
+                    canvas.drawVertices(Canvas.VertexMode.TRIANGLES, floats, vertices, 0, coords, 0,
+                        null, 0, compact ? visibleFaces : faces, 0, compact ? exposedIndices : indices, image);
             }
             int first = (int) (result >>> 32);
             if (first == 0) break;

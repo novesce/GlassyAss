@@ -44,6 +44,16 @@ static void direct(struct search_batch b, const uint16_t *q, int length,
         assert(!memcmp(data + SEARCH_HEADER, expected, hits * sizeof *expected));
         assert(search_direct(data, bytes, length, false, NOW) == hits);
     }
+    // Home passes UTF-16 independently of the legacy inline query. The
+    // visible prefix must match the full reference even after a rerank.
+    memset(data + query, 0xff, max * 2);
+    for (int k = 0; k <= 9; ++k) {
+        int shown = hits < k ? hits : k;
+        assert(search_window(data, bytes, q, length, !!b.opened, NOW, k) == shown);
+        assert(!memcmp(data + SEARCH_HEADER, expected, shown * sizeof *expected));
+    }
+    assert(search_window(data, bytes, q, length, !!b.opened, NOW, n) == hits);
+    assert(!memcmp(data + SEARCH_HEADER, expected, hits * sizeof *expected));
     assert(!memcmp(data + labels, b.labels, 2 * b.length));
     free(data);
 }
@@ -55,6 +65,7 @@ static void bad_buffers(void) {
     memcpy(data, header, sizeof header);
     memcpy(data + 36, ends, sizeof ends);
     assert(search_direct(data, 73, 2, false, 0) == 2);
+    assert(search_window(data, 73, nullptr, 2, false, 0, -1) == SEARCH_INVALID);
     assert(search_direct(nullptr, 73, 2, false, 0) == SEARCH_INVALID);
     assert(search_direct(data + 1, 73, 2, false, 0) == SEARCH_INVALID);
     assert(search_direct(data, 23, 0, false, 0) == SEARCH_INVALID);

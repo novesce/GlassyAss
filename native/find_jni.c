@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "find.h"
+#include "routes.h"
 #include <jni.h>
 
 #define API(f) Java_org_glassyass_launcher_HomeSearch_##f
@@ -9,6 +10,7 @@ struct find_state {
     struct find_grid grid;
     struct find_history history;
     struct find_pull pull;
+    struct find_display display;
 };
 
 static struct find_state *state(JNIEnv *env, jobject buffer) {
@@ -54,6 +56,34 @@ JNIEXPORT jint JNICALL API(focusOffset)(JNIEnv *, jclass, jint height, jint top,
 JNIEXPORT jint JNICALL API(nextChip)(JNIEnv *env, jclass, jobject buffer, jint width) {
     struct find_state *s = state(env, buffer);
     return s ? find_chip(&s->history, &s->grid, width) : -1;
+}
+
+JNIEXPORT jint JNICALL API(chipPlan)(JNIEnv *env, jclass, jobject buffer, jintArray widths) {
+    struct find_state *s = state(env, buffer);
+    if (!s || !widths) return 0;
+    int n = (*env)->GetArrayLength(env, widths);
+    jint *data = (*env)->GetIntArrayElements(env, widths, nullptr);
+    if (!data) return 0;
+    int count = find_chips(&s->grid, data, n);
+    (*env)->ReleaseIntArrayElements(env, widths, data, 0);
+    return count;
+}
+
+JNIEXPORT jint JNICALL API(resultPlan)(JNIEnv *env, jclass, jobject buffer, jintArray out,
+        jintArray indices, jint available, jboolean expanded, jboolean previous,
+        jint width, jint padding, jfloat text_width) {
+    struct find_state *s = state(env, buffer);
+    if (!s || !indices || !out || (*env)->GetArrayLength(env, out) < 3 ||
+        (unsigned)available > FIND_RESULTS || (*env)->GetArrayLength(env, indices) < available)
+        return -1;
+    struct route_list rows = route_results(available);
+    int count = expanded ? rows.total : rows.first;
+    jint ids[FIND_RESULTS];
+    (*env)->GetIntArrayRegion(env, indices, 0, count, ids);
+    if (!previous) s->display.count = 0;
+    jint plan[] = {rows.first, rows.total, find_changes(&s->display, ids, count)};
+    (*env)->SetIntArrayRegion(env, out, 0, 3, plan);
+    return find_hit(&s->grid, width, padding, text_width);
 }
 
 JNIEXPORT jint JNICALL API(pull)(JNIEnv *env, jclass, jobject buffer, jint action, jint pointer,

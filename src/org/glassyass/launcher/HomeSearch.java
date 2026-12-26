@@ -24,8 +24,6 @@ import android.widget.*;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import org.glassyass.launcher.Home.Item;
-import org.json.JSONArray;
-import org.json.JSONException;
 
 // The Home overlay owns the backdrop, panel progress, safe area and initial focus.
 final class HomeSearch {
@@ -39,6 +37,7 @@ final class HomeSearch {
         int left, int right, int paddingBottom, int insetBottom, int surfaceBottom);
     private static native int hitStart(ByteBuffer state, int width, int padding, float textWidth);
     private static native int nextChip(ByteBuffer state, int width);
+    private static native int chipPlan(ByteBuffer state, int[] widths);
     private static native int focusOffset(int height, int top, int row);
     private static native int pull(ByteBuffer state, int action, int pointer, float x, float y, int slop,
         boolean canUp, boolean canDown, boolean focused, boolean hasText);
@@ -59,10 +58,13 @@ final class HomeSearch {
     private static native void suggestionRows(int[] out, int available, int columns);
     private static native int resultRows(ByteBuffer state, int[] out, int available,
         int width, int padding, float textWidth);
+    private static native int resultPlan(ByteBuffer state, int[] out, int[] indices, int available,
+        boolean expanded, boolean previous, int width, int padding, float textWidth);
 
     private final int[] px = new int[23];
     private final float[] detail = new float[2]; // locator center, caption increment
-    private final int[] rows = new int[2]; // collapsed, expanded
+    private final int[] rows = new int[3]; // collapsed, expanded, arrival mask
+    private final int[] indices = new int[8]; // FIND_RESULTS, also fits both suggestion rows
     private final Home h;
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
     private final int[] spacing = new int[3]; // list inset, field margin, IME translation
@@ -493,11 +495,10 @@ final class HomeSearch {
         // The reference list decoration adds 8 dp before the first item,
         // independently of the header's own vertical padding.
         suggestions.setPadding(px[INSET], px[INSET], px[INSET], px[GAP]);
-        ArrayList<Item> apps = new ArrayList<>();
         if (h.prefs.getBoolean("suggest", true))
-            index.find("", apps);
-        if (!apps.isEmpty()) {
-            suggestionRows(rows, apps.size(), columns);
+            index.find("", matches, indices);
+        if (!matches.isEmpty()) {
+            suggestionRows(rows, matches.size(), columns);
             boolean two = rows[1] > rows[0];
             TextView more = heading(suggestions, "Suggestions", two ? "See more" : null, false);
             LinearLayout card = h.column();
@@ -511,7 +512,7 @@ final class HomeSearch {
                 LinearLayout row = new LinearLayout(h);
                 row.setWeightSum(columns);
                 for (int j = first; j < (first == 0 ? rows[0] : rows[1]); j++) {
-                    Item app = apps.get(j);
+                    Item app = matches.get(j);
                     LinearLayout cell = h.column();
                     cell.setGravity(Gravity.CENTER_HORIZONTAL);
                     cell.setPadding(0, cellTop, 0, 0);
@@ -554,17 +555,7 @@ final class HomeSearch {
         }
         if (!h.prefs.getBoolean("recents", true))
             return;
-        ArrayList<Item> recent = new ArrayList<>();
-        try {
-            JSONArray keys = new JSONArray(h.prefs.getString("history", "[]"));
-            for (int i = 0; i < px[HISTORY] && i < keys.length(); i++)
-                for (Item app : h.apps)
-                    if (app.key.equals(keys.optString(i)) && h.visible(app) && !h.guard.requires(app)) {
-                        recent.add(app);
-                        break;
-                    }
-        } catch (JSONException ignored) {
-        }
+        ArrayList<Item> recent = h.catalog.recentApps(px[HISTORY]);
         if (recent.isEmpty())
             return;
         LinearLayout history = h.column();
@@ -575,9 +566,12 @@ final class HomeSearch {
             h.prefs.edit().remove("history").apply();
             suggestions.removeView(history);
         });
-        LinearLayout line = null;
-        for (Item app : recent) {
+        View[] chips = new View[recent.size()];
+        int[] gaps = new int[chips.length];
+        for (int i = 0; i < chips.length; i++) {
+            Item app = recent.get(i);
             LinearLayout chip = new LinearLayout(h);
+            chips[i] = chip;
             chip.setGravity(Gravity.CENTER_VERTICAL);
             chip.setBackground(ripple(0x33efefef, 16));
             chip.setPadding(px[ELEVATION], px[ELEVATION], px[INSET], px[ELEVATION]);
@@ -589,18 +583,19 @@ final class HomeSearch {
             chip.addView(name);
             bind(chip, source, app, true);
             chip.measure(0, 0);
-            int width = chip.getMeasuredWidth();
-            int gap = nextChip(state, width);
-            if (gap < 0)
-                break;
-            if (gap == 0) {
+            gaps[i] = chip.getMeasuredWidth();
+        }
+        LinearLayout line = null;
+        int count = chipPlan(state, gaps);
+        for (int i = 0; i < count; i++) {
+            if (gaps[i] == 0) {
                 line = new LinearLayout(h);
                 line.setPadding(0, px[GAP], 0, 0);
                 history.addView(line, -1, -2);
             }
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, -2);
-            lp.setMarginStart(gap);
-            line.addView(chip, lp);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(chips[i].getMeasuredWidth(), -2);
+            lp.setMarginStart(gaps[i]);
+            line.addView(chips[i], lp);
         }
     }
 
@@ -612,7 +607,8 @@ final class HomeSearch {
         action.invalidate();
         expanded = false;
         scroll.scrollTo(0, 0);
-        String q = Home.fold(input.getText().toString().trim());
+        String text = input.getText().toString();
+        String q = Home.fold(text.trim());
         int start = -1;
         if (q.isEmpty()) {
             matches.clear();
@@ -621,38 +617,35 @@ final class HomeSearch {
             target = null;
             firstIcon = null;
         } else {
-            index.find(q, matches);
+            boolean previous = target != null;
+            index.find(q, matches, indices);
             target = matches.isEmpty() ? null : matches.get(0);
             revealFirst = target != null;
-            if (target != null)
-                start = resultRows(state, rows, matches.size(), bar.getWidth(), input.getPaddingStart(),
-                    input.getPaint().measureText(input.getText().toString()));
-            results();
+            start = results(previous, target == null ? 0 : input.getPaint().measureText(text));
         }
         placeHit(start);
     }
 
-    private void results() {
-        ArrayList<Object> previous = new ArrayList<>();
-        for (int i = 0; i < content.getChildCount(); i++)
-            previous.add(content.getChildAt(i).getTag());
+    private int results(boolean previous, float textWidth) {
         content.removeAllViews();
         if (matches.isEmpty()) {
             TextView empty = label("No app found", 14, Color.WHITE);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(0, px[EMPTY], 0, px[EMPTY]);
             content.addView(empty, -1, -2);
-            return;
+            return -1;
         }
+        int start = resultPlan(state, rows, indices, matches.size(), expanded, previous,
+            bar.getWidth(), input.getPaddingStart(), textWidth);
         LinearLayout title = h.column();
         title.setPadding(px[INSET], px[TITLE_TOP], px[INSET], px[ELEVATION]);
         String button = expanded ? "Show Less" : "Show More";
         TextView more = heading(title, "Apps", rows[1] > rows[0] ? button + "  →" : null, true);
         more.setOnClickListener(v -> {
             expanded = !expanded;
-            results();
+            results(true, 0);
         });
-        append(title, "Apps", previous);
+        append(title);
         int count = rows[expanded ? 1 : 0];
         for (int i = 0; i < count; i++) {
             Item app = matches.get(i);
@@ -675,8 +668,9 @@ final class HomeSearch {
             if (i < count - 1)
                 divider(cell, px[DIVIDER]);
             bind(cell, source, app, true);
-            append(cell, app, previous);
+            append(cell);
         }
+        return start;
     }
 
     private View locator(Item app) {
@@ -710,11 +704,10 @@ final class HomeSearch {
         return pin;
     }
 
-    private void append(View v, Object key, ArrayList<Object> previous) {
-        v.setTag(key);
+    private void append(View v) {
         int position = content.getChildCount();
         content.addView(v, -1, -2);
-        if (h.reduced || previous.contains(key))
+        if (h.reduced || (rows[2] & (1 << position)) == 0)
             return;
         ValueAnimator arrival = ValueAnimator.ofFloat(0, 1);
         arrival.setStartDelay(applyArrival(v, position, 0));
