@@ -40,6 +40,8 @@ struct pane {
     struct lens lens;
     float radius, scaled, reach, blend_x, blend_y, softness;
     float bevel, bend, outer_h, outer_bend, catch, inset, flat;
+    float opacity, transmission;
+    color coat;
 };
 struct tile {
     uint32_t mask, next;
@@ -49,6 +51,7 @@ struct software_glass {
     struct area memory;
     struct image level[LEVELS];
     struct tile *tiles;
+    int batch, halo, output_start;
     float *light[3];
     uint64_t generation, revision;
     struct glass_material m;
@@ -384,6 +387,7 @@ static struct pane resolve(const struct software_glass *g, struct lens l) {
     // terms have reached zero, even at the maximum optical settings.
     float wall = hi(6 * g->o.rim_width, g->o.kf_lobe1[0] * g->o.rim_width + g->o.kf_lobe1[3]);
     float inset = hi(hi(scale * r, wall * g->m.scale + 1), hi(bevel, outer_h)) + 1;
+    float softness = wide ? g->m.dock_softness : g->m.softness;
     return (struct pane){.inset = inset,
                          .flat = hi(wall * g->m.scale + 1, hi(bevel, outer_h)) + 1,
                          .lens = l,
@@ -392,7 +396,10 @@ static struct pane resolve(const struct software_glass *g, struct lens l) {
                          .reach = mix(r * scale, r, hi(bx, by)),
                          .blend_x = bx,
                          .blend_y = by,
-                         .softness = wide ? g->m.dock_softness : g->m.softness,
+                         .softness = softness,
+                         .opacity = sat(l.opacity) * g->m.strength,
+                         .transmission = fmaf(-.09f, softness, 1),
+                         .coat = (color){.045f, .05f, .06f, 0} * softness,
                          .bevel = bevel,
                          .bend = lo(bevel * gain * power, half),
                          .outer_h = outer_h,
@@ -506,12 +513,15 @@ static inline float highlight(float edge, float dot, const float *lobe) {
 static inline float mapped(const float *m, color c) {
     return lo(1, hi(-.75f, m[0] * c[0] + m[1] * c[1] + m[2] * c[2] + m[3]));
 }
-static inline color reflection(const struct software_glass *g, color body, float d, float nx, float ny) {
+// Both highlights and the caustic depend on geometry alone. Across a
+// straight row only the linear-light mapping needs the individual pixels.
+struct glint { float alpha, caustic; };
+static inline struct glint glint(const struct software_glass *g, float d, float nx, float ny) {
     const struct glass_optics *o = &g->o;
     float scale = g->m.scale, wall = hi(6 * scale * o->rim_width, .0001f);
     const float *s = o->kf_lobe0, *b = o->kf_lobe1;
     float dp = d / scale - b[3], hd = hi(b[0] * o->rim_width, .0001f);
-    if (!(g->specular && dp <= hd + 1.f / scale) && !(o->caustic > .00001f && d < wall)) return body;
+    if (!(g->specular && dp <= hd + 1.f / scale) && !(o->caustic > .00001f && d < wall)) return (struct glint){};
     float dot = o->key_x * nx + o->key_y * ny, aa = sat(fmaf(dp, scale, .5f));
     float hs = hi(s[0] * o->rim_width, .0001f);
     float ts = sat(dp / hs);
@@ -522,28 +532,42 @@ static inline color reflection(const struct software_glass *g, color body, float
     float alpha = sat(sat(highlight(sharp, fabsf(dot), s) + highlight(diffuse, fabsf(dot), b)) * o->specular);
     float fall = 1 - sat(d / wall);
     float caustic = fall * fall * fall * hi(dot, -.55f * dot) * .22f * o->caustic;
-    if (alpha + caustic <= .00001f) return body;
+    return (struct glint){alpha, caustic};
+}
+static inline color reflection(const struct glass_optics *o, color body, struct glint light) {
+    if (light.alpha + light.caustic <= .00001f) return body;
     color lin = {linear(body[0]), linear(body[1]), linear(body[2]), 1};
     color lit = {mapped(o->kf_m0, lin), mapped(o->kf_m1, lin), mapped(o->kf_m2, lin), 1};
-    lin = blend(lin, lit, alpha) + caustic;
+    lin = blend(lin, lit, light.alpha) + light.caustic;
     return (color){srgb(lin[0]), srgb(lin[1]), srgb(lin[2]), 1};
 }
 
-static inline color tint(const struct software_glass *g, color light, float s) {
+static inline color tint(const struct software_glass *g, const struct pane *p, color light) {
+    float s = p->softness;
     const struct glass_optics *o = &g->o;
     float lum = luma(light);
     float boost = g->m.look == 5 ? .35f : g->m.look == 6 ? 0 : (1 - sat(fmaf(-lum, .45f, 1))) * .3f * s;
     boost = fmaf(boost, o->saturation, hi(o->saturation - 1, 0) * .22f);
     color rich = light + (light - lum) * boost;
-    return rich * fmaf(-.09f, s, 1) + (color){.045f, .05f, .06f, 0} * s;
+    return rich * p->transmission + p->coat;
 }
 static inline color fill(color c, color blur, float s) {
     float l = luma(blur);
+    // Apply the same two mixes to all RGB lanes together. Lighting
+    // ignores the fourth lane and writes opaque alpha at the final store.
+#if defined(__aarch64__) && defined(__AARCH64EL__) && !defined(GLASS_BENCH_REFERENCE)
+    color val = blend(vminq_f32(c, blur), vmaxq_f32(c, blur), l);
+    return blend(c, val, s * .32f);
+#elif defined(__SSE2__) && !defined(GLASS_BENCH_REFERENCE)
+    color val = blend(_mm_min_ps(c, blur), _mm_max_ps(c, blur), l);
+    return blend(c, val, s * .32f);
+#else
     for (int i = 0; i < 3; i++) {
         float val = mix(lo(c[i], blur[i]), hi(c[i], blur[i]), l);
         c[i] = mix(c[i], val, s * .32f);
     }
     return c;
+#endif
 }
 static inline void surface_normal(const struct pane *p, float px, float py, float bx, float by,
                                   float *x, float *y) {
@@ -586,15 +610,23 @@ void glass_rays(const struct glass_material *m, const struct glass_optics *o, st
 // multiplying by the reciprocal width can round down to (x - 1, 256).
 struct straight_row {
     float d, ny, inner, outer;
+    struct glint glint;
     struct coord tap[7], catch, soft;
     bool disperse;
 };
 static inline color vertical_fringe(const struct image *im, struct coord x, const struct straight_row *r) {
     const struct coord *t = r->tap;
-    color mid = bilinear(im, x, t[0]);
-    if (!r->disperse) return mid;
     if (!x.frac) {
         const uint32_t *line = im->pixels + x.a;
+        color a = unpack(line[t[0].a * im->w]), b = unpack(line[t[0].b * im->w]);
+        color mid = blend(a, b, t[0].frac);
+        if (!r->disperse) return mid;
+        // The extremal rays bracket all seven quantized positions. When
+        // they share a texel pair, only their fractions differ.
+        if (t[5].a == t[6].a)
+            return spectrum(mid, blend(a, b, t[1].frac), blend(a, b, t[2].frac),
+                            blend(a, b, t[3].frac), blend(a, b, t[4].frac),
+                            blend(a, b, t[5].frac), blend(a, b, t[6].frac));
         color c[6];
         for (int k = 0; k < 6; ++k) {
             struct coord v = t[k+1];
@@ -602,19 +634,24 @@ static inline color vertical_fringe(const struct image *im, struct coord x, cons
         }
         return spectrum(mid, c[0], c[1], c[2], c[3], c[4], c[5]);
     }
+    color mid = bilinear(im, x, t[0]);
+    if (!r->disperse) return mid;
     return spectrum(mid, bilinear(im, x, t[1]), bilinear(im, x, t[2]),
                     bilinear(im, x, t[3]), bilinear(im, x, t[4]),
                     bilinear(im, x, t[5]), bilinear(im, x, t[6]));
 }
+// Specialize the straight and general paths at compile time so the row
+// path drops the two-dimensional fringe and all geometry-only branches.
+[[gnu::always_inline]]
 static inline color shade_at(const struct software_glass *g, const struct pane *p, int x, int y, color base,
                              color under, const struct straight_row *row, const struct coord *col) {
     const struct image *bg = &g->level[0], *soft = &g->level[LEVELS - 1];
     const struct glass_optics *o = &g->o;
     float px = x + .5f - p->lens.cx, py = y + .5f - p->lens.cy;
     float bx = fabsf(px) - p->lens.hw, by = fabsf(py) - p->lens.hh;
-    if (hi(bx, by) >= .5f + g->shadow_span) return under;
+    if ((row ? by : hi(bx, by)) >= .5f + g->shadow_span) return under;
     float d = row ? row->d : -distance_to_edge(p, bx, by);
-    float opacity = sat(p->lens.opacity) * g->m.strength;
+    float opacity = p->opacity;
     if (d <= -.5f) {
         if (o->shadow <= .00001f || d <= -.5f - g->shadow_span) return under;
         return under * (1 - shadow((-d - .5f) / g->shadow_span) * o->shadow * .44f * opacity);
@@ -628,7 +665,7 @@ static inline color shade_at(const struct software_glass *g, const struct pane *
     if (flat) {
         float s = p->softness;
         color blur = s > .00001f ? unpack(soft->pixels[y * bg->w + x]) : base;
-        shortcut = blend(under, tint(g, blend(base, blur, s), s), opacity);
+        shortcut = blend(under, tint(g, p, blend(base, blur, s)), opacity);
 #ifndef COMPARE_GLASS
         return shortcut;
 #endif
@@ -655,13 +692,13 @@ static inline color shade_at(const struct software_glass *g, const struct pane *
         if (weight > .00001f)
             light = blend(light, row ? bilinear(bg, *col, row->catch) : sample(bg, u + ox, v + oy), weight);
     }
-    color body = tint(g, light, s);
+    color body = tint(g, p, light);
     if (s * outer > .00001f && g->m.look != 6) {
         float w = square(square(sat(luma(body)) * .5f + .5f) * outer) * s * (.28f * o->fresnel);
         body = blend(body, row ? bilinear(soft, *col, row->soft) :
                      sample(soft, u + ox * .65f, v + oy * .65f), w);
     }
-    color lit = reflection(g, body, d, nx, ny);
+    color lit = reflection(o, body, row ? row->glint : glint(g, d, nx, ny));
     if (g->specular) lit += (1.f - lit) * (inner * inner * inner * (.035f * o->fresnel));
     float t = sat(d + .5f);
     color result = blend(under, lit, opacity * t * t * (3 - 2 * t));
@@ -672,7 +709,7 @@ static inline color shade_at(const struct software_glass *g, const struct pane *
 #endif
     return result;
 }
-static inline color shade(const struct software_glass *g, const struct pane *p, int x, int y, color base,
+static color shade(const struct software_glass *g, const struct pane *p, int x, int y, color base,
                           color under) {
     return shade_at(g, p, x, y, base, under, NULL, NULL);
 }
@@ -686,6 +723,7 @@ static inline unsigned channel(unsigned front, float light, float k) {
 
 static inline void store_light(struct software_glass *g, uint32_t *dst, int i, color lit) {
     if (dst) {
+        i -= g->output_start;
         // Match bake_span's clamp and ties-to-even rounding, not the
         // intermediate pyramid's half-up UNORM conversion.
 #if defined(__SSE2__) && !defined(GLASS_BENCH_REFERENCE)
@@ -718,7 +756,7 @@ static inline void store_light(struct software_glass *g, uint32_t *dst, int i, c
 static void interior(struct software_glass *g, uint32_t *dst, const struct pane *p, int x0, int y0,
                      int end, int bottom) {
     const struct image *bg = g->level, *soft = bg + LEVELS - 1;
-    float s = p->softness, alpha = sat(p->lens.opacity) * g->m.strength, mag = g->o.magnify;
+    float s = p->softness, alpha = p->opacity, mag = g->o.magnify;
     float dx = 1.f / bg->w, dy = 1.f / bg->h;
     struct coord u[TW];
     if (mag > .00001f)
@@ -735,7 +773,7 @@ static void interior(struct software_glass *g, uint32_t *dst, const struct pane 
             color blur = s > .00001f ? unpack(soft->pixels[i]) : base;
             color field = blend(base, blur, s);
             if (mag > .00001f) field = blend(field, fill(bilinear(bg, u[x - x0], v), blur, s), 1);
-            color lit = blend(base, tint(g, field, s), alpha);
+            color lit = blend(base, tint(g, p, field), alpha);
             store_light(g, dst, i, lit);
         }
     }
@@ -756,6 +794,7 @@ static void straight_tile(struct software_glass *g, uint32_t *dst, const struct 
         r.d = -distance_to_edge(p, bx, by);
         float nx;
         surface_normal(p, px, py, bx, by, &nx, &r.ny);
+        r.glint = glint(g, r.d, nx, r.ny);
         r.inner = dome(r.d, p->bevel);
         r.outer = dome(r.d, p->outer_h);
         float v = (y + .5f) * dy;
@@ -794,6 +833,7 @@ struct lighting {
     struct software_glass *g;
     uint32_t *dst;
     uint32_t changed;
+    int first_row;
     // A sliding pane without magnification samples stationary artwork.
     // Only rows close to its old or new horizontal edges need repainting.
     struct {
@@ -804,7 +844,7 @@ static void light_tiles(void *ctx, int first, int last) {
     const struct lighting *job = ctx;
     struct software_glass *g = job->g;
     const struct image *bg = g->level;
-    for (int by = first; by < last; by++)
+    for (int by = first + job->first_row; by < last + job->first_row; by++)
         for (int bx = 0; bx < bg->cols; bx++) {
             struct tile *t = &g->tiles[by * bg->cols + bx];
             // One-shot output also owns the uncovered pixels. Coalesce
@@ -822,11 +862,11 @@ static void light_tiles(void *ctx, int first, int last) {
                 // The output is disjoint. Let libc copy one contiguous span
                 // per band rather than setting up a copy for every scanline.
                 if (left == 0 && right == bg->w)
-                    memcpy(job->dst + i, bg->pixels + i,
+                    memcpy(job->dst + (i - g->output_start), bg->pixels + i,
                            (size_t)(bottom - by * TH) * bg->w * sizeof(uint32_t));
                 else
                     for (int y = by * TH; y < bottom; ++y, i += bg->w)
-                        memcpy(job->dst + i, bg->pixels + i, (right - left) * sizeof(uint32_t));
+                        memcpy(job->dst + (i - g->output_start), bg->pixels + i, (right - left) * sizeof(uint32_t));
                 continue;
             }
             uint32_t old = t->mask;
@@ -917,8 +957,18 @@ static bool allocate(struct software_glass *g, int w, int h, uint32_t *output, b
         im->cols = (im->w + TW - 1) / TW;
         im->rows = (im->h + TH - 1) / TH;
         size += (size_t)im->cols * im->rows * (n ? 1 : sizeof(struct tile)) + 128;
-        if (n && (!once || (diffuse && n == LEVELS - 1)))
-            size += (size_t)im->w * im->h * sizeof(uint32_t);
+        if (n && !once) size += (size_t)im->w * im->h * sizeof(uint32_t);
+    }
+    // In a banded bake the odd levels share scratch with the pending
+    // lighting rows. The first and last odd levels are the largest.
+    size_t plane = 0;
+    if (once && diffuse) {
+        plane = (size_t)w * h;
+        if (g->batch) {
+            const struct image *half = g->level + 1;
+            plane = gnu_max((size_t)half->w * half->h, (size_t)w * (g->batch * TH + g->halo));
+        }
+        size += plane * sizeof(uint32_t);
     }
     // area_new requests transparent huge pages. Whole 2 MiB mappings
     // can avoid two fragmented ends on Linux. Leave small reusable areas
@@ -939,16 +989,16 @@ static bool allocate(struct software_glass *g, int w, int h, uint32_t *output, b
     // A recycled area may contain unrelated data. Pane masks are ORed
     // into next, and lighting reads the previous mask before overwriting it.
     if (once) memset(g->tiles, 0, tile_bytes);
-    // Each pass joins before the next starts. A bake overwrites *every*
-    // output tile in lighting, including uncovered background. Borrow that
-    // disjoint destination for odd levels until then. Only the final even
-    // plane needs scratch pages. Incremental fields keep independent planes.
+    // Each pass joins before the next starts. On short bakes the
+    // destination holds odd levels and scratch holds the final blur.
+    // Swap roles for banded lighting. Cached fields keep all levels.
+    uint32_t *work = plane ? take(&g->memory, plane * sizeof(uint32_t)) : nullptr;
+    uint32_t *odd = g->batch ? work : output, *even = g->batch ? output : work;
     for (int n = LEVELS - 1; n > 0; n--) {
         struct image *im = g->level + n;
-        if (once && !diffuse) im->pixels = nullptr;
-        else if (once && (n & 1)) im->pixels = output;
-        else if (once && n < LEVELS - 1) im->pixels = g->level[LEVELS - 1].pixels;
-        else im->pixels = take(&g->memory, (size_t)im->w * im->h * sizeof(uint32_t));
+        if (!once) im->pixels = take(&g->memory, (size_t)im->w * im->h * sizeof(uint32_t));
+        else if (!diffuse) im->pixels = nullptr;
+        else im->pixels = (n & 1) ? odd : even;
         im->tiles = take(&g->memory, (size_t)im->cols * im->rows);
     }
     return true;
@@ -1011,7 +1061,8 @@ static void render_field(struct software_glass *g, uint32_t *dst, const uint32_t
     bg->pixels = (uint32_t *)background;
     g->generation = generation;
     g->count = count;
-    material(g, m, o);
+    // One-shot bakes already resolved every pane to size the row buffer.
+    if (!dst) material(g, m, o);
     if (clear)
         for (int n = 1; n < LEVELS; n++) {
             struct image *im = g->level + n;
@@ -1022,7 +1073,7 @@ static void render_field(struct software_glass *g, uint32_t *dst, const uint32_t
         struct lens l = lenses[i];
         struct pane *p = &g->panes[i];
         struct lens old = p->lens;
-        *p = resolve(g, l);
+        if (!dst) *p = resolve(g, l);
         float cy = old.cy;
         old.cy = l.cy;
         if (!reset && o->magnify == 0 && !memcmp(&old, &l, sizeof l)) {
@@ -1050,7 +1101,28 @@ static void render_field(struct software_glass *g, uint32_t *dst, const uint32_t
         struct blur_pass job = {im - 1, im, m->spread, n > 3};
         raster_compute(filter_tiles, &job, im->rows, (size_t)im->w * TH * 4);
     }
-    raster_compute(light_tiles, &job, bg->rows, (size_t)bg->w * TH * 4);
+    size_t pitch = (size_t)bg->w * sizeof(uint32_t);
+    if (!g->batch) {
+        raster_compute(light_tiles, &job, bg->rows, pitch * TH);
+        return;
+    }
+    // The destination now holds the final blur. Only the Fresnel tap
+    // can reach into earlier rows. Delay publishing that tail until the
+    // last batch that can sample it, including the bilinear neighbour.
+    job.dst = g->level[1].pixels;
+    int committed = 0;
+    for (int first = 0; first < bg->rows; first += g->batch) {
+        int rows = gnu_min(g->batch, bg->rows - first);
+        int bottom = gnu_min((first + rows) * TH, bg->h);
+        job.first_row = first;
+        g->output_start = committed * bg->w;
+        raster_compute(light_tiles, &job, rows, pitch * TH);
+        int ready = bottom == bg->h ? bottom : gnu_max(0, bottom - g->halo);
+        memcpy(dst + g->output_start, job.dst, (ready - committed) * pitch);
+        if (bottom > ready)
+            memmove(job.dst, job.dst + (ready - committed) * bg->w, (bottom - ready) * pitch);
+        committed = ready;
+    }
 }
 
 struct software_glass *glass_prepare(struct software_glass **cache, const uint32_t *background, unsigned w,
@@ -1078,13 +1150,21 @@ bool glass_bake(uint32_t *dst, const uint32_t *background, unsigned w, unsigned 
     if (!dst || dst == background || !valid(background, w, h, m, o, lenses, count)) return false;
     struct software_glass g = {};
     bool diffuse = false;
+    material(&g, m, o);
     for (unsigned i = 0; i < count; ++i) {
-        const struct lens l = lenses[i];
-        if (l.opacity > 0 && (l.hw > 2 * l.hh ? m->dock_softness : m->softness) > .00001f) {
-            diffuse = true;
-            break;
-        }
+        struct pane *p = &g.panes[i];
+        *p = resolve(&g, lenses[i]);
+        if (lenses[i].opacity <= 0 || !(p->softness > .00001f)) continue;
+        diffuse = true;
+        if (m->look != 6)
+            g.halo = gnu_max(g.halo, (int)ceilf(p->outer_bend * .65f) + 2);
     }
+    // Keep roughly a quarter plane, with enough tile rows for parallel
+    // Home bakes. Short lenses and unusually deep rims use the single pass.
+    int rows = (int)h / TH;
+    int batch = gnu_max(rows >= 12 ? 8 : 1, (rows / 4) - g.halo / TH);
+    if (diffuse && batch * TH + g.halo < (int)h * 3 / 4)
+        g.batch = batch;
     // Only a covered single lens is guaranteed to touch every tile.
     // Let Linux populate bounded dense scratch; never prefault sparse Home.
     const struct lens l = lenses[0];

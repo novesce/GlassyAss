@@ -7,7 +7,6 @@ import android.app.Dialog;
 import android.content.Intent;
 import android.content.ComponentName;
 import android.net.Uri;
-import android.os.PowerManager;
 import android.provider.Settings;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -359,7 +358,7 @@ final class ControlSettings {
                 }
             }, checks);
         access(group, "Unrestricted battery use", "Only needed if Android stops the edge handle. Leaving optimization on saves power.",
-            () -> h.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(h.getPackageName()),
+            () -> h.powerBudget.power.isIgnoringBatteryOptimizations(h.getPackageName()),
             () -> manage(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
                 new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)), checks);
         access(group, "Notification access", "Show the current song and player controls. Android grants broad access. GlassyAss uses media sessions and ignores notification contents.",

@@ -14,9 +14,41 @@ static void repeats(void) {
         for (int y = 0; y < 64; ++y)
             for (int x = 0; x < 64; ++x)
                 assert(tile[y%side * side + x%side] == reference[y*64+x]);
-        bytes += side * side * sizeof *tile;
+        struct texture_size size = texture_size(id,side);
+        assert(size.width == side && !texture_size(id,side-1).width);
+        int height = size.height;
+        assert(height > 0 && height <= side && 64 % height == 0);
+        memset(tile,0x5a,sizeof tile);
+        texture_rect(id,side,height,tile);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x)
+                assert(tile[y%height * side + x%side] == reference[y*64+x]);
+        if (height*side < 4096) assert(tile[height*side] == 0x5a5a5a5a);
+        bytes += side * height * sizeof *tile;
     }
+    assert(bytes == 83200);
     printf("13 tiles: %zu -> %u ARGB bytes\n",13 * sizeof reference,bytes);
+}
+
+static void metal(void) {
+    int32_t square[96*96], column[97];
+    assert(!texture_size(TEXTURE_METAL_COLUMN,2).width);
+    assert(!texture_size(TEXTURE_METAL_COLUMN,97).width);
+    assert(!texture_size(0,97).width && !texture_size(LK_IMAGE,64).width);
+    for (int px = 3; px <= 96; ++px) {
+        struct texture_size compact = texture_size(TEXTURE_METAL_COLUMN,px);
+        struct texture_size full = texture_size(0,px);
+        assert(compact.width == 1 && compact.height == px);
+        assert(full.width == px && full.height == px);
+        memset(column,0x5a,sizeof column);
+        texture_metal_rows(full.width,full.height,square);
+        texture_metal_rows(compact.width,compact.height,column);
+        assert(column[px] == 0x5a5a5a5a);
+        for (int y = 0; y < px; ++y) {
+            assert(column[y] == (y%2 ? 0 : y%6 ? 0x14000000 : 0x26ffffff));
+            for (int x = 0; x < px; ++x) assert(column[y] == square[y*px+x]);
+        }
+    }
 }
 
 static void variants(void) {
@@ -65,6 +97,7 @@ static void filters(void) {
 
 int main(void) {
     repeats();
+    metal();
     variants();
     filters();
     puts("Glass material variants and icon matrices passed");

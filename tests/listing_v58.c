@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "library.h"
+#include "cards.h"
 #include "shelf.h"
 #include <assert.h>
 #include <stdio.h>
@@ -32,6 +33,67 @@ static void overview(void) {
         library_layers(p + LIB_BAND, &u);
         old = u.band.rows;
         for (int j = 0; j < 7; ++j) assert(p[LIB_RIMS + j] == 10 * j);
+    }
+}
+
+static void previews(void) {
+    for (int side = 35; side <= 480; ++side) {
+        int p[LIB_PROFILE], mini = side / 7;
+        library_profile((struct library_screen){.density = 2, .side = side, .mini = mini}, false, false, p);
+        int pos[] = {p[LIB_MINI_START], p[LIB_MINI_END]};
+        library_header(p, 2);
+        for (int rtl = 0; rtl <= 1; ++rtl) for (int n = 2; n <= 4; ++n) {
+            int edge = side / 2, left = rtl ? 0 : side - edge, top = side - edge;
+            int cell[LIB_RECTS + 16] = {LIB_END, n, left, top, left + edge, top + edge};
+            memcpy(cell + LIB_RECTS, p + (rtl ? LIB_PREVIEW_RTL : LIB_PREVIEW_LTR), n * 4 * sizeof(int));
+            library_bounds(cell, LIB_RECTS + n * 4, 0);
+            bool clipped = false;
+            for (int i = 0; i < n; ++i) {
+                int x = rtl ? edge - mini - pos[i % 2] : pos[i % 2], y = pos[i / 2];
+                clipped |= x < 0 || y < 0 || x + mini > edge || y + mini > edge;
+                int expected[] = {left+x, top+y, left+x+mini, top+y+mini};
+                assert(!memcmp(expected, cell + LIB_RECTS + 4*i, sizeof expected));
+            }
+            assert(cell[0] == (clipped ? LIB_CLIPPED : LIB_READY));
+        }
+    }
+}
+
+static void storage(void) {
+    struct card_mesh m = {.side = 300};
+    for (int j = 0; j < CARD_GRID; ++j) {
+        m.enter[j] = -1 - (j + 1) * 25;
+        m.leave[j] = 1 - j * 25;
+    }
+    int p[40];
+    for (int i = 0; i < 20; ++i) {
+        p[2*i] = i % 2 * 325;
+        p[2*i+1] = i / 2 * 374;
+    }
+    struct library_viewport v;
+    for (int h = 1; h <= 2000; h += 37) {
+        int capacity = library_mesh_storage(&v, p, 20, &m, h, 0), actual = 0;
+        int peak = capacity & 255;
+        for (int dy = -3750; dy <= h; ++dy) {
+            int bands = 0;
+            for (int i = 0; i < 20; ++i) {
+                int y = p[2*i+1] + dy;
+                if (y >= h + 1 || y + m.side <= 0) continue;
+                for (int j = 0; j < CARD_GRID; ++j)
+                    bands += y >= m.enter[j] && y <= h + 1 + m.leave[j];
+            }
+            if (bands > actual) actual = bands;
+        }
+        assert(peak == actual && v.storage[LIB_INDICES] == peak * 6 * CARD_GRID);
+        int cards = library_capacity(p, 20, m.side, h);
+        assert(v.storage[LIB_FLOATS] == (peak + cards) * 2 * CARD_ROW);
+        if (h == 1259) {
+            int before = cards * (8 * CARD_FLOATS + 2 * CARD_INDICES);
+            int after = 8 * v.storage[LIB_FLOATS] + 2 * v.storage[LIB_INDICES];
+            assert(after < before);
+            printf("Shelf mesh arrays at height %d: %d -> %d bytes\n", h, before, after);
+        }
+        assert(!library_mesh_storage(&v, p, 20, &m, h, capacity));
     }
 }
 
@@ -82,6 +144,8 @@ static void gestures(void) {
 
 int main(void) {
     overview();
+    previews();
+    storage();
     gestures();
     puts("Listing layout and gesture differentials passed");
 }

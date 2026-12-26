@@ -28,7 +28,8 @@ void library_metrics(struct library_screen s, int32_t out[LIB_METRICS]);
 
 // Header and search states follow the construction-only quadrants.
 enum { LIB_SCROLL_BOTTOM = LIB_METRICS, LIB_CANCEL_MAX, LIB_FIELD_COLOR, LIB_CARD_COLOR,
-       LIB_BROWSE, LIB_QUERY = LIB_BROWSE + 5, LIB_PROFILE = LIB_QUERY + 5 };
+       LIB_BROWSE, LIB_QUERY = LIB_BROWSE + 5, LIB_PREVIEW_LTR = LIB_QUERY + 5,
+       LIB_PREVIEW_RTL = LIB_PREVIEW_LTR + LIB_QUADS * 4, LIB_PROFILE = LIB_PREVIEW_RTL + LIB_QUADS * 4 };
 void library_profile(struct library_screen s, bool legacy, bool night, int32_t out[LIB_PROFILE]);
 
 // One record per group. Input is the member count in the first word.
@@ -119,6 +120,9 @@ struct library_sample {
 int library_capacity(const int32_t *positions, int count, int side, int height);
 int library_storage(struct library_viewport *v, const int32_t *positions, int count,
                     int side, int height, bool legacy, int capacity);
+struct card_mesh;
+int library_mesh_storage(struct library_viewport *v, const int32_t *positions, int count,
+                         const struct card_mesh *mesh, int height, int capacity);
 void library_columns(struct library_viewport *v, const int32_t *positions, int count, int side);
 uint64_t library_frame(struct library_viewport *v, struct library_sample s, bool flat);
 void library_retain(struct library_viewport *v, struct library_sample s, uint64_t batch,

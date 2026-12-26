@@ -87,6 +87,22 @@ void library_profile(struct library_screen s, bool legacy, bool night, int32_t o
         out[port_offset_3(state)] = port_shelf_grid_accessibility(query);
         out[port_offset_4(state)] = port_shelf_results_accessibility(query);
     }
+    // All expansion cells have the same fixed size and no padding.
+    // Resolve their START|TOP margins once, before library_header reuses
+    // the quadrant records. Android still places the cell itself.
+    static_assert(LIB_PREVIEW_LTR == 79 && LIB_PREVIEW_RTL == 95 && LIB_PROFILE == 111);
+    for (int i = 0; i < LIB_QUADS; ++i) {
+        const int32_t *q = out + LIB_QUADRANTS + i * LIB_QUAD_WORDS;
+        int x = q[LIB_MINI_X], y = q[LIB_MINI_Y];
+        int right = out[LIB_EDGE] - x;
+        int32_t *ltr = out + LIB_PREVIEW_LTR + 4 * i, *rtl = out + LIB_PREVIEW_RTL + 4 * i;
+        ltr[0] = x;
+        rtl[0] = right - s.mini;
+        ltr[1] = rtl[1] = y;
+        ltr[2] = x + s.mini;
+        rtl[2] = right;
+        ltr[3] = rtl[3] = y + s.mini;
+    }
 }
 
 static int group_record(int32_t *group, int words) {
@@ -376,6 +392,48 @@ int library_storage(struct library_viewport *v, const int32_t *positions, int co
     out[LIB_FLOATS] = port_library_float_count(legacy, needed);
     out[LIB_INDICES] = legacy ? 0 : port_library_index_count(needed);
     return needed;
+}
+
+// Reserve only the bands that can coexist. As dy increases, a peak must
+// occur when some band enters at the top. Include the fractional pull's
+// extra pixel and every column, even if a slide hides part of the stack.
+int library_mesh_storage(struct library_viewport *v, const int32_t *positions, int count,
+                         const struct card_mesh *m, int height, int capacity) {
+    int side = m->side;
+    int cards = library_storage(v, positions, count, side, height, false, 0);
+    if (!cards) return 0;
+    int limit = cards * CARD_GRID, peak = 0;
+    if (count > 128 || height <= 0 || side <= 0) peak = limit;
+    int64_t clip = (int64_t)height + 1;
+    for (int j = 0; j < CARD_GRID && peak < limit; ++j) {
+        int enter = gnu_clamp(m->enter[j], 1 - side, 0);
+        int first = 0;
+        for (int i = 0; i < count; ++i) {
+            if (i && positions[2*i + 1] == positions[2*i - 1]) continue;
+            int64_t dy = (int64_t)enter - positions[2*i + 1];
+            while (positions[2*first + 1] + dy + side <= 0) ++first;
+            int bands = 0;
+            for (int k = first; k < count && bands < limit; ++k) {
+                int64_t top = positions[2*k + 1] + dy;
+                if (top >= clip) break;
+                int lo = 0, hi = CARD_GRID;
+                if (top < 0) while (lo < hi && top < m->enter[lo]) ++lo;
+                if (top + side > clip) while (hi > lo && top - clip > m->leave[hi-1]) --hi;
+                bands += hi - lo;
+            }
+            peak = gnu_max(peak, bands);
+            if (peak >= limit) break;
+        }
+    }
+    peak = gnu_min(peak, limit);
+    // Every card adds one vertex line. Check both array sizes on a
+    // parent-only resize, even if the maximum band count stayed constant.
+    static_assert(CARD_BATCH * CARD_GRID < 256);
+    int lines = peak + cards;
+    if (peak <= (capacity & 255) && lines <= (capacity >> 8)) return 0;
+    v->storage[LIB_FLOATS] = lines * 2 * CARD_ROW;
+    v->storage[LIB_INDICES] = peak * 6 * CARD_GRID;
+    return (lines << 8) | peak;
 }
 
 // During a slide even a partly exposed shelf can keep its exact vertices,

@@ -101,6 +101,9 @@ final class GlassOptions {
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onStartTrackingTouch(SeekBar b) {}
             public void onStopTrackingTouch(SeekBar b) {
+                // The immediate save already rebuilds the scene. Leave the
+                // delayed path for pauses and input without a touch release.
+                b.removeCallbacks(commit);
                 save(false);
             }
             public void onProgressChanged(SeekBar b, int n, boolean user) {

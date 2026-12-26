@@ -289,7 +289,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_frameOffset(JNIEnv *e
 static int home_scene(jlong ptr, jlong frame_ns, struct dial_buffer *batch,
         jint w, jint h, jint gw, jint gh, jfloat density, jfloat baseline, jfloat unit,
         jfloat search_width, jfloat search_baseline, jint roundness, jint seed, jlong elapsed,
-        jboolean retained, jboolean launcher) {
+        jboolean retained, jboolean launcher, jint second) {
     if (!ptr || !STATE->pages) return 0;
     struct command *frames = batch->scene;
     struct dial_row *draw = batch->draw;
@@ -324,7 +324,8 @@ static int home_scene(jlong ptr, jlong frame_ns, struct dial_buffer *batch,
         .search_baseline = search_baseline, .roundness = roundness, .seed = seed, .elapsed = elapsed,
         .retained = retained && meta->slot < 0, .launcher = launcher,
         .folders = STATE->folders, .item_count = STATE->count,
-        .focus = (int)meta->slot + 1, .controls = (unsigned)controls};
+        .focus = (int)meta->slot + 1, .controls = (unsigned)controls,
+        .page_tags = draw[MAX_COMMANDS - 1].words + CANVAS_PAGES, .second = second};
     if (!dial_frame(&view, frames, count, draw))
         return 0;
     meta->w=pan.left;
@@ -346,7 +347,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
     void *base = (*env)->GetDirectBufferAddress(env, buf);
     if (!base || dial_padding(base)) return INT32_MIN;
     int result = home_scene(ptr, frame_ns, base, w, h, gw, gh, density, baseline, unit,
-                            search_width, search_baseline, roundness, seed, elapsed, retained, launcher);
+                            search_width, search_baseline, roundness, seed, elapsed, retained, launcher, second);
     struct surface_view view = {w, h, shade, density, editing};
     return surface_present(base, result, view, second, time);
 }

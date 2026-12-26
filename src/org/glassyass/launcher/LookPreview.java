@@ -10,8 +10,9 @@ import static org.glassyass.launcher.Look.*;
 // selected material, using the same shaders and bitmap filter as Home.
 final class LookPreview extends View {
     private final Home h;
-    private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-    private final RectF r=new RectF();
+    private static final int PAINT_FLAGS=Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG;
+    private final Paint p;
+    private final RectF r;
     private final Bitmap[] icons;
     private final String[] labels;
     // native/preview.h. Only the main preview has a foreground scene.
@@ -21,7 +22,7 @@ final class LookPreview extends View {
     private final int[] attrs;
     private final float[] coords;
     private int count, width, height, skyWidth, skyHeight;
-    private boolean dirty, night, lite;
+    private boolean dirty, coatingDirty, night, lite;
     private float density;
     private static native int planScene(int[] attrs,float[] coords,int[] draft,int[] defaults,
         int area,int key,int width,int height,int skyWidth,int skyHeight,float density,boolean night,boolean lite);
@@ -32,6 +33,10 @@ final class LookPreview extends View {
     // Material tiles share a few sizes, including one pixel differences from
     // weights. Keep four geometries per editor, with no View or Bitmap references.
     static final class Chips {
+        // Chip backgrounds draw serially on the UI thread and always leave
+        // the brush in fill mode. The main scene owns its text/filter state.
+        private final Paint paint=new Paint(PAINT_FLAGS);
+        private final RectF rect=new RectF();
         private final int[] widths = new int[4], heights = new int[4];
         private final float[][] values = new float[4][7];
         private int skyWidth, skyHeight, used, next;
@@ -57,6 +62,8 @@ final class LookPreview extends View {
         super(h);
         this.h=h; this.chips=chips;
         boolean chip=chips!=null;
+        p=chip?chips.paint:new Paint(PAINT_FLAGS);
+        r=chip?chips.rect:new RectF();
         setBackground(h.rounded(0xff253656,chip?12:20));
         setClipToOutline(true);
         icons=chip?null:new Bitmap[4];
@@ -81,6 +88,7 @@ final class LookPreview extends View {
     void update(Look look,int area,int key) {
         this.look=look; this.area=area; this.key=key;
         dirty=true;
+        coatingDirty=false;
         finish=new Coating(h,look,area);
         filter=chips!=null ? null : Coating.filter(look);
         invalidate();
@@ -98,12 +106,18 @@ final class LookPreview extends View {
             update(draft,target,focus);
             return;
         }
-        if (material) finish=new Coating(h,draft,target);
+        // Several input events can precede one draw. Only the last material
+        // is visible, and its fields never enter the foreground display list.
+        coatingDirty|=material;
+        dirty|=!material || key!=focus;
         key=focus;
-        dirty=true;
         invalidate();
     }
     @Override protected void onDraw(Canvas c) {
+        if (coatingDirty) {
+            finish=new Coating(h,look,area);
+            coatingDirty=false;
+        }
         if (finish==null) return;
         int w=getWidth(), b=getHeight();
         Bitmap sky=h.surface.previewSky();

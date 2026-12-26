@@ -12,7 +12,7 @@ final class PowerBudget {
     private static final int CANVAS = 1, PRELOAD = 2, THERMAL = 4;
     private static final int BOOT = 64, LEGACY = 128, DIRECT = 256, SAVE = 512,
         LAYOUT = 1024, REFRESH = 2048;
-    private final PowerManager power;
+    final PowerManager power;
     static final int AUTO = 0, FULL = 1, FROST = 2, AERO = 3, FAST = 4;
     private static final String PROFILE = "renderProfile";
     private static native int detect(boolean low, int heap, int api, boolean emulator, int selected);
@@ -95,7 +95,8 @@ final class PowerBudget {
     private int thermalSession;
 
     PowerBudget(Home home) {
-        power = home.getSystemService(PowerManager.class);
+        // The system thermal callback can outlive this Activity and its bitmap caches.
+        power = home.getApplicationContext().getSystemService(PowerManager.class);
         ActivityManager am = home.getSystemService(ActivityManager.class);
         int selected = home.prefs.getInt(PROFILE, AUTO);
         profile = detect(am.isLowRamDevice(), am.getMemoryClass(), Build.VERSION.SDK_INT,

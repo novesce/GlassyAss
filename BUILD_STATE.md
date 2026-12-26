@@ -1,5 +1,37 @@
 # GNU23 migration and Home appearance
 
+## Rendering and memory since c9eef47
+
+The four performance passes cover Home rendering, App Library, software
+glass and appearance editing. Android still manages activities, display
+lists, input and bitmap lifetimes.
+
+- Home skips repeated icon preparation for valid cached pages. Software
+  clocks share one full-size work bitmap and keep just the populated hand
+  regions. Hardware drawing and the fallback keep their original bitmaps.
+- App Library sizes its mesh for visible bands and skips offscreen software
+  drawing. The 1,259-pixel test uses 32,352 bytes of mesh arrays, down
+  from 44,320. Live and pending tiles retain their individual draw paths.
+- Single-use glass renders reuse blur storage and process lighting in
+  bounded batches. The filter and color calculations retain their order.
+- Slider changes update one native field and coalesce previews within
+  a frame. Backing pixels for the 13 material tiles fell from 89,344 to
+  83,200 bytes. These figures measure buffer storage alone.
+
+Home now uses the application context for the power service. After three
+Home recreations in one process followed by forced garbage collection,
+the Android 15 emulator retained three destroyed Home instances on build
+10058 and none on the local candidate. Eight fixed-time screen comparisons
+matched pixel for pixel with the same layout and imported icons.
+
+The GNU23 and CUDA checks matched Java for 21,217,280 reviewed results and
+24,412,160 candidate results. CUDA also checked 34,274,688 blur sums.
+The candidate sweep exercises expressions outside the shipping native
+code. Across both launchers production C and headers now total 27,826
+lines including 4,001 generated lines. Java grew by 136 to 23,949 lines
+with the Android cache and fallback work. Counts exclude comments and
+blank lines.
+
 ## Home frames and compact state since 0fb7a83
 
 Home now builds the scene and prepares the Canvas commands in one GNU23

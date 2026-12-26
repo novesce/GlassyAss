@@ -50,7 +50,7 @@ final class ControlActions {
             case "silent": return h.getSystemService(AudioManager.class).getRingerMode()
                     != AudioManager.RINGER_MODE_NORMAL;
             case "flash": return h.controlActions.torch;
-            case "battery": return h.getSystemService(PowerManager.class).isPowerSaveMode();
+            case "battery": return h.powerBudget.power.isPowerSaveMode();
             case "appearance": return ControlPosition.dark(h);
             }
         } catch (SecurityException | UnsupportedOperationException ignored) {}

@@ -24,22 +24,24 @@ final class Textures {
 
     Bitmap get(int type, int sizeOrId) {
         if (type==Look.IMAGE) return images.get(sizeOrId);
-        if (tiles[type]==null)
-            tiles[type]=Bitmap.createBitmap(tile(type,sizeOrId),sizeOrId,sizeOrId,Bitmap.Config.ARGB_8888);
+        if (tiles[type]==null) {
+            int[] pixels=tile(type,sizeOrId);
+            tiles[type]=Bitmap.createBitmap(pixels,sizeOrId,pixels.length/sizeOrId,Bitmap.Config.ARGB_8888);
+        }
         return tiles[type];
     }
     // The four overlay families have one cache slot each. Match exact
     // fractional Canvas coverage, share the bitmap, rotate each shader locally.
-    private static final int METAL=0, DOTS=2, GRID=3;
+    private static final int METAL_COLUMN=-1, METAL=0, DOTS=2, GRID=3;
     private final Bitmap[] strokes=new Bitmap[4];
     private final int[] strokeColors=new int[4];
     Bitmap lines(int slot,int px,int color,float line,float x,float y) {
         Bitmap tile=strokes[slot];
-        if (tile!=null && tile.getWidth()==px && strokeColors[slot]==color)
+        if (tile!=null && tile.getHeight()==px && strokeColors[slot]==color)
             return tile;
         // Only metal uses whole pixel rows. Keep fractional coverage on Canvas.
         if (slot==METAL)
-            return strokes[slot]=Bitmap.createBitmap(tile(0,px),px,px,Bitmap.Config.ARGB_8888);
+            return strokes[slot]=Bitmap.createBitmap(tile(METAL_COLUMN,px),1,px,Bitmap.Config.ARGB_8888);
         tile=Bitmap.createBitmap(px,px,Bitmap.Config.ARGB_8888);
         Canvas canvas=new Canvas(tile);
         Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);

@@ -27,7 +27,8 @@ final class LibraryShelf extends ScrollView {
         RAIL_ASCENT = 25, RAIL_INSET = 26, PULL = 27, FIELD_START = 28,
         CLEAR_SIZE = 30, EMPTY_SIZE = 31, CATEGORY_BOTTOM = 32, TITLE_START = 33,
         TITLE_TOP = 34, TITLE_BOTTOM = 35, FIELD_HEIGHT = 36, SCROLL_BOTTOM = 65,
-        CANCEL_MAX = 66, FIELD_COLOR = 67, CARD_COLOR = 68, BROWSE = 69, QUERY = 74, PROFILE = 79;
+        CANCEL_MAX = 66, FIELD_COLOR = 67, CARD_COLOR = 68, BROWSE = 69, QUERY = 74,
+        PREVIEW_LTR = 79, PREVIEW_RTL = 95, PROFILE = 111;
     private static final boolean LEGACY_SCROLL = android.os.Build.VERSION.SDK_INT < 30;
     private static final int[] CORNERS = {Gravity.START | Gravity.TOP, Gravity.END | Gravity.TOP,
         Gravity.START | Gravity.BOTTOM, Gravity.END | Gravity.BOTTOM};
@@ -146,6 +147,7 @@ final class LibraryShelf extends ScrollView {
     // Live clocks and pending artwork still use their own display lists.
     private final Paint tilePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF target = new RectF();
+    private final Rect tileClip = new Rect();
 
     // One reusable layout stream for all cards. Keep the actual Android
     // rectangles (including resolved relative margins), never infer them
@@ -153,6 +155,21 @@ final class LibraryShelf extends ScrollView {
     private static final int RECTS = 6, READY = -2;
     private final int[] icons;
     private int dirtyCell = -1;
+
+    private int sampleCell(int offset, int n, int l, int t, int r, int b) {
+        // A second layout before the shelf finishes replaces this sample.
+        if (icons[offset] < -1) {
+            icons[offset] = dirtyCell;
+            dirtyCell = offset;
+        }
+        int at = offset;
+        icons[++at] = n;
+        icons[++at] = l;
+        icons[++at] = t;
+        icons[++at] = r;
+        icons[++at] = b;
+        return at;
+    }
 
     private final class IconCell extends FrameLayout {
         final int offset;
@@ -164,18 +181,8 @@ final class LibraryShelf extends ScrollView {
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
             super.onLayout(changed, l, t, r, b);
-            // A second layout before the shelf finishes replaces this sample.
-            if (icons[offset] < -1) {
-                icons[offset] = dirtyCell;
-                dirtyCell = offset;
-            }
             int n = getChildCount();
-            int at = offset;
-            icons[++at] = n;
-            icons[++at] = l;
-            icons[++at] = t;
-            icons[++at] = r;
-            icons[++at] = b;
+            int at = sampleCell(offset, n, l, t, r, b);
             for (int i = 0; i < n; ++i) {
                 View tile = getChildAt(i);
                 icons[++at] = tile.getLeft();
@@ -184,6 +191,44 @@ final class LibraryShelf extends ScrollView {
                 icons[++at] = tile.getBottom();
             }
         }
+    }
+
+    // A preview has one accessible hit target. Only live or pending
+    // artwork needs individual Tile views for callbacks and invalidation.
+    private final class PreviewCell extends View {
+        final int offset, size;
+        final List<Item> apps;
+
+        PreviewCell(int offset, int size, List<Item> apps) {
+            super(LibraryShelf.this.h);
+            this.offset = offset;
+            this.size = size;
+            this.apps = apps;
+        }
+
+        private int template() {
+            return getLayoutDirection() == LAYOUT_DIRECTION_RTL ? PREVIEW_RTL : PREVIEW_LTR;
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int at = sampleCell(offset, size, l, t, r, b);
+            System.arraycopy(layout, template(), icons, at + 1, size * 4);
+        }
+
+        // Normal draws are batched by IconCard. Keep local coordinates
+        // and Android clipping for a transformed or clipped preview.
+        @Override protected void onDraw(Canvas canvas) {
+            for (int i = 0, at = template(); i < size; ++i, at += 4)
+                h.surface.drawTile(canvas, apps.get(3 + i), layout[at], layout[at + 1], mini, 1);
+        }
+    }
+
+    private boolean staticPreview(List<Item> apps, int size) {
+        for (int i = 0; i < size; ++i) {
+            Item item = apps.get(3 + i);
+            if (item.live || item.image == null) return false;
+        }
+        return true;
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -241,6 +286,7 @@ final class LibraryShelf extends ScrollView {
 
     private final class IconCard extends FrameLayout {
         private int count;
+        private boolean clipped;
 
         IconCard() { super(LibraryShelf.this.h); }
 
@@ -249,8 +295,19 @@ final class LibraryShelf extends ScrollView {
             canvas.drawBitmap(image, null, target, tilePaint);
         }
 
+        private void drawTile(Canvas canvas, Bitmap image, int at) {
+            if (clipped && !tileClip.intersects(icons[at], icons[at + 1], icons[at + 2], icons[at + 3]))
+                return;
+            layout[RIMS + count++] = at;
+            drawIcon(canvas, image, at);
+        }
+
         @Override protected void dispatchDraw(Canvas canvas) {
             count = 0;
+            // The software clip follows the actual fling, including the
+            // covered header. A hardware display list can reappear intact.
+            clipped = !canvas.isHardwareAccelerated() && canvas.getClipBounds(tileClip)
+                && !tileClip.contains(0, 0, getWidth(), getHeight());
             if (h.surface.iconFilter != null) tilePaint.setColorFilter(h.surface.iconFilter);
             super.dispatchDraw(canvas);
             if (h.surface.iconFilter != null) tilePaint.setColorFilter(null);
@@ -261,7 +318,20 @@ final class LibraryShelf extends ScrollView {
         }
 
         @Override protected boolean drawChild(Canvas canvas, View child, long time) {
-            if (!(child instanceof IconCell) || !child.getMatrix().isIdentity() || child.getAlpha() != 1)
+            if (!child.getMatrix().isIdentity() || child.getAlpha() != 1)
+                return super.drawChild(canvas, child, time);
+            if (child instanceof PreviewCell) {
+                PreviewCell cell = (PreviewCell) child;
+                if (clipped && !tileClip.intersects(cell.getLeft(), cell.getTop(), cell.getRight(), cell.getBottom()))
+                    return false;
+                if (icons[cell.offset] != READY || count + cell.size > MAX_ICONS
+                        || !staticPreview(cell.apps, cell.size))
+                    return super.drawChild(canvas, child, time);
+                for (int i = 0, at = cell.offset + RECTS; i < cell.size; ++i, at += 4)
+                    drawTile(canvas, cell.apps.get(3 + i).image, at);
+                return false;
+            }
+            if (!(child instanceof IconCell))
                 return super.drawChild(canvas, child, time);
             IconCell cell = (IconCell) child;
             int size = cell.getChildCount();
@@ -275,8 +345,7 @@ final class LibraryShelf extends ScrollView {
             }
             for (int i = 0, at = cell.offset + RECTS; i < size; ++i, at += 4) {
                 Home.Tile tile = (Home.Tile) cell.getChildAt(i);
-                layout[RIMS + count++] = at;
-                drawIcon(canvas, tile.item.image, at);
+                drawTile(canvas, tile.item.image, at);
             }
             return false;
         }
@@ -320,21 +389,32 @@ final class LibraryShelf extends ScrollView {
         }
         // Layout replaces this construction stream with measured bounds.
         while (offset >= 0) {
-            IconCell cell = new IconCell(offset);
-            int at = offset;
+            int start = offset, at = offset;
             offset = icons[++at];
             int i = icons[++at], minis = icons[++at];
-            card.addView(cell, new FrameLayout.LayoutParams(edge, edge, CORNERS[i]));
+            FrameLayout.LayoutParams slotParams = new FrameLayout.LayoutParams(edge, edge, CORNERS[i]);
             if (minis != 0) {
-                while (minis-- > 0) {
-                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(mini, mini, Gravity.START | Gravity.TOP);
-                    lp.setMarginStart(icons[++at]);
-                    lp.topMargin = icons[++at];
-                    cell.addView(tile(apps.get(icons[++at])), lp);
+                View cell;
+                // Keep Android's per-tile clipping on unusually small grids.
+                if (layout[PREVIEW_LTR] >= 0 && layout[PREVIEW_LTR + 6] <= edge
+                        && staticPreview(apps, minis)) {
+                    cell = new PreviewCell(start, minis, apps);
+                } else {
+                    IconCell live = new IconCell(start);
+                    while (minis-- > 0) {
+                        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(mini, mini, Gravity.START | Gravity.TOP);
+                        lp.setMarginStart(icons[++at]);
+                        lp.topMargin = icons[++at];
+                        live.addView(tile(apps.get(icons[++at])), lp);
+                    }
+                    cell = live;
                 }
+                card.addView(cell, slotParams);
                 cell.setContentDescription("Open " + name + ", " + apps.size() + " apps");
                 cell.setOnClickListener(v -> expand(name, apps));
             } else {
+                IconCell cell = new IconCell(start);
+                card.addView(cell, slotParams);
                 Item app = apps.get(i);
                 FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(icon, icon,
                     CORNERS[icons[++at]]);

@@ -309,11 +309,12 @@ final class Customize {
             public void onStopTrackingTouch(SeekBar v) { drag=false; }
             public void onProgressChanged(SeekBar v,int progress,boolean user) {
                 if(!user) return;
+                int flags=session[FLAGS];
                 transact(op,key,min+progress,drag && recorded,false,null);
                 recorded=true;
                 number.setText((min+progress)+unit);
                 preview.updateSlider(look,session[TARGET],session[FOCUS],op==SET);
-                refreshActions();
+                if(((flags^session[FLAGS])&(CAN_UNDO|CAN_REDO|DIRTY))!=0) refreshActions();
             }
         });
         body.addView(seek,-1,dp(40));

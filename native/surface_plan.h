@@ -54,9 +54,6 @@ bool surface_icon(struct icon_fit box, int edge, float out[ICON_CROP_WORDS]);
 // The last draw row overlays the focus path (19..28) with folder replay
 // after presentation. Binding the material sets the two persistent words.
 enum { CANVAS_FOCUS = 19, CANVAS_PAGES = 29, CANVAS_HEIGHT = 30, CANVAS_SPLIT = 31 };
-// Two adjacent pages at most. Android commits one native-order 16-bit
-// tag per display list after recording, independent of the replay links.
-enum { PAGE_NODE = 13, PAGE_HIT, PAGE_STATIC_TAG, PAGE_CLOCK_TAG };
 enum { CANVAS_ROTATE = GRID_RUN + 1, CANVAS_FLIP, CANVAS_SCALE };
 // Only pane opcodes use these two page-transform bits for texture selection.
 enum { CANVAS_WALL = DRAW_ROTATE, CANVAS_LOWER = DRAW_FLIP };

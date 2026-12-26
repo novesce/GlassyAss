@@ -54,7 +54,7 @@ public final class ControlMusic extends NotificationListenerService {
         private boolean allowed() {
             if (!granted(h, component)) return false;
             try {
-                PowerManager power = h.getSystemService(PowerManager.class);
+                PowerManager power = h.powerBudget.power;
                 return power != null && power.isInteractive() && h.guard.km != null
                     && !h.guard.km.isKeyguardLocked() && !h.guard.km.isDeviceLocked();
             } catch (RuntimeException unavailable) { return false; }

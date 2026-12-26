@@ -167,7 +167,9 @@ JNIEXPORT jint JNICALL GLASS(layoutBatch)(JNIEnv *env, jclass, jobject buffer,
     const int32_t *p = (*env)->GetDirectBufferAddress(env, positions);
     struct card_mesh *m = (*env)->GetDirectBufferAddress(env, mesh);
     if (!p || !m) return 0;
-    int needed = library_storage(v, p, (words - 2) / 2, side, height, legacy, capacity);
+    int count = (words - 2) / 2;
+    int needed = legacy ? library_storage(v, p, count, side, height, true, capacity)
+                        : library_mesh_storage(v, p, count, m, height, capacity);
     // The dirty-prefix optimization in cards_visible belongs to the old arrays.
     if (needed) m->valid = 0;
     return needed;

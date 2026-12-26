@@ -170,6 +170,7 @@ JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_Customize_applyDraft(JNI
     struct look_action action={page,area,slot,op,key,value,remember};
     LookValues live,scratch;
     (*env)->GetIntArrayRegion(env,draft,0,LK_COUNT,live);
+    struct look_span write={};
     if(op==LK_UNDO || op==LK_REDO) {
         struct look_step step=look_history(editor.cursor,port_look_history_direction(op==LK_REDO));
         if(step.index>=0 && slots) {
@@ -180,17 +181,20 @@ JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_Customize_applyDraft(JNI
             (*env)->ReleasePrimitiveArrayCritical(env,slots,log,0);
             if(!ok) return slots;
             editor.cursor=step.cursor;
+            write=(struct look_span){0,LK_COUNT};
         }
     } else if(port_custom_changes_draft(op)) {
         if(op==LK_REPLACE) {
             if(!valid(env,replacement)) return slots;
             (*env)->GetIntArrayRegion(env,replacement,0,LK_COUNT,scratch);
         }
-        struct look_span span=look_span(live,action,continuing);
+        // A drag still publishes its changed field on every callback. Resolve
+        // the span before editing, while a linked record is still linked.
+        write=look_span(live,action,false);
         if(!look_apply(&editor,live,action,op==LK_REPLACE ? scratch : NULL)) return slots;
-        if(span.count) {
-            (*env)->GetIntArrayRegion(env,draft,span.first,span.count,scratch);
-            jintArray next=record(env,slots,editor.cursor,span,scratch);
+        if(!continuing && write.count) {
+            (*env)->GetIntArrayRegion(env,draft,write.first,write.count,scratch);
+            jintArray next=record(env,slots,editor.cursor,write,scratch);
             if(!next) return slots;
             slots=next;
             editor.cursor=look_history(editor.cursor,0).cursor;
@@ -198,7 +202,7 @@ JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_Customize_applyDraft(JNI
     }
     (*env)->GetIntArrayRegion(env,base,0,LK_COUNT,scratch);
     look_plan(&editor,live,scratch,action);
-    if(port_custom_changes_draft(op)) (*env)->SetIntArrayRegion(env,draft,0,LK_COUNT,live);
+    if(write.count) (*env)->SetIntArrayRegion(env,draft,write.first,write.count,live+write.first);
     __builtin_memcpy(data,&editor,sizeof editor);
     (*env)->SetIntArrayRegion(env,session,0,WORDS,data);
     return slots;

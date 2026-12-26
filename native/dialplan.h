@@ -61,6 +61,12 @@ enum draw_op {
 };
 static_assert((int)GRID_RUN <= (int)DRAW_KIND, "canvas opcode overflow");
 
+// Two adjacent pages at most. Android commits one native-order 16-bit
+// tag per display list after recording, independent of the replay links.
+enum { PAGE_NODE = 13, PAGE_HIT, PAGE_STATIC_TAG, PAGE_CLOCK_TAG };
+// GRID_RUN has no edit pose. Reserve two of its words for lazy replay.
+enum { PAGE_PREPARED = 2, PAGE_UNIT = 3 };
+
 struct dial_view {
     int width, height, glass_width, glass_height;
     float density, baseline, folder_unit, search_width, search_baseline;
@@ -70,6 +76,9 @@ struct dial_view {
     const unsigned char *folders;
     int item_count, focus; // focus is the one-based slot, zero while inactive
     unsigned controls;
+    // Optional committed RenderNode tags. Without them, emit all rows.
+    const float *page_tags;
+    int second;
 };
 
 // One parallel row per home command. Keep the original scene in screen space
@@ -119,5 +128,7 @@ static inline int dial_padding(const void *base) {
     return (-(uintptr_t)base) & (alignof(struct dial_buffer) - 1);
 }
 
+void dial_page(float *row, const float *tags, unsigned page, int second);
+float dial_replay_app(const struct command *c, float offset, float unit, struct dial_row *out);
 bool dial_frame(const struct dial_view *view, const struct command *scene, int count,
                 struct dial_row *rows);

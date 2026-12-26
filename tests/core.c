@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "home.h"
+#include "glass/software_glass.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -509,7 +510,42 @@ static void placement(void) {
     assert(google_rank("com.google.android.dialer") == -1);
     assert(calculate(3, 4, '+') == 7 && calculate(6, 2, '/') == 3 && isnan(calculate(3, 0, '/')));
 }
+// One-shot lighting reuses the blur destination in bands. The cached
+// compositor retains every level, so it can check the entire image across
+// band boundaries, including uncovered spans and overlapping panes.
+static void glass_bands(void) {
+    enum { w = 451, h = 373, n = w * h };
+    uint32_t *src = malloc(n * sizeof *src), *actual = malloc(n * sizeof *actual);
+    uint32_t *expected = malloc(n * sizeof *expected);
+    assert(src && actual && expected);
+    for (unsigned i = 0; i < n; ++i)
+        src[i] = 0xff000000u | ((i * 2654435761u ^ (i >> 3)) & 0xffffffu);
+    struct glass_optics o = {.refraction = 3, .dispersion = .7f, .fresnel = 1.4f,
+                             .saturation = 1.1f, .outer_catch = .6f, .shadow = .4f};
+    struct lens lenses[] = {
+        {225.5f, 184.25f, 215, 172, 61, 155, 1, .93f},
+        {223, 103.5f, 217, 33, 33, 27, .9f, 1},
+    };
+    struct software_glass *cache = nullptr;
+    for (unsigned look = 1; look <= 6; ++look) {
+        struct glass_material m = glass_material(look, 73, 92, 2);
+        o.magnify = look == 3 ? .11f : 0;
+        // Alternate deep refraction with a sparse dock and no diffusion.
+        lenses[0].opacity = look == 4 ? 0 : .93f;
+        if (look == 5) m.softness = m.dock_softness = 0;
+        memset(actual, 0xad, n * sizeof *actual);
+        assert(glass_bake(actual, src, w, h, &m, &o, lenses, 2));
+        assert(glass_prepare(&cache, src, w, h, 1, &m, &o, lenses, 2));
+        glass_span(cache, expected, nullptr, src, 0, n, false);
+        assert(!memcmp(actual, expected, n * sizeof *actual));
+    }
+    glass_free(cache);
+    free(expected);
+    free(actual);
+    free(src);
+}
 static void glass_tiles(void) {
+    glass_bands();
     enum { w = 193, h = 85 };
     uint32_t *src = malloc(w * h * 4), *dst = malloc(w * h * 4);
     assert(src && dst);

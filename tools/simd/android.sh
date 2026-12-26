@@ -16,6 +16,10 @@ if [[ ${1:-} == --glass ]]; then
     entry=LensRound
     source=tools/gfx/LensRound.java
     shift
+elif [[ ${1:-} == --clock ]]; then
+    entry=ClockRound
+    source=tools/gfx/ClockRound.java
+    shift
 elif [[ ${1:-} == --shelf ]]; then
     entry=ShelfRound
     source=tools/gfx/ShelfRound.java

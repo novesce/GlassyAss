@@ -7,7 +7,6 @@ import android.content.*;
 import android.content.res.Configuration;
 import android.graphics.*;
 import android.os.Build;
-import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.*;
 import android.view.WindowManager.LayoutParams;
@@ -28,7 +27,7 @@ final class ControlEdgeWindow extends BroadcastReceiver implements AppOpsManager
             && Settings.canDrawOverlays(h);
     }
     private boolean unlocked() {
-        return h.getSystemService(PowerManager.class).isInteractive()
+        return h.powerBudget.power.isInteractive()
             && !h.getSystemService(KeyguardManager.class).isKeyguardLocked();
     }
 

@@ -72,7 +72,7 @@ final class Surface extends View {
     private static final int KIND = 15, BADGE = 16, FOCUS = 32, HOSTED = 64, TITLE = 128,
         TICK = 256, LENS = 4096, CLIP = 16384, FLAT = 32768, TINT = 65536,
         FIND = 131072, MOVE = 8388608, FOLDER_GLASS = LENS;
-    private static final int META = 191 * STRIDE;
+    private static final int META = 191 * STRIDE, PAGE_TAGS = (META + 29) * Float.BYTES;
     private int argb(int word) { return planBytes.getInt(word * Float.BYTES); }
     private int styleBits;
     private int canvasInputs() {
@@ -227,6 +227,15 @@ final class Surface extends View {
     // stores drawing operations, not another screen-sized RGBA layer.
     private final class Pages {
         final RenderNode[] nodes = new RenderNode[2];
+        // Native skips all child rows on a hit. Validate the lists before
+        // planning so an Android eviction becomes a normal recording miss.
+        void validate() {
+            for (int k = 0; k < nodes.length; k++) {
+                RenderNode node = nodes[k];
+                if (node != null && !node.hasDisplayList())
+                    planBytes.putShort(PAGE_TAGS + k * Short.BYTES, (short) -1);
+            }
+        }
         boolean draw(Canvas c, int at) {
             int k = (int) plan.get(at + 4);
             RenderNode node = nodes[k];
@@ -237,7 +246,7 @@ final class Surface extends View {
             }
             int hit = (int) plan.get(at + 5);
             boolean clock = hit > 0;
-            if (hit < 0 || !node.hasDisplayList()) {
+            if (hit < 0) {
                 clock = false;
                 Canvas record = node.beginRecording();
                 try {
@@ -247,7 +256,7 @@ final class Surface extends View {
                 } finally {
                     node.endRecording();
                 }
-                planBytes.putShort((META + 29) * Float.BYTES + k * Short.BYTES,
+                planBytes.putShort(PAGE_TAGS + k * Short.BYTES,
                     (short) plan.get(at + (clock ? 7 : 6)));
             }
             c.save();
@@ -384,7 +393,6 @@ final class Surface extends View {
     Surface(Home h) {
         super(h);
         host = h;
-        prepareMonth();
         ViewConfiguration config = ViewConfiguration.get(h);
         maxVelocity = config.getScaledMaximumFlingVelocity();
         pagingSlop = config.getScaledPagingTouchSlop();
@@ -433,12 +441,21 @@ final class Surface extends View {
     private Bitmap monthImage;
     private Canvas monthCanvas;
     void prepareMonth() {
+        // Power profile changes can arrive while the slot is hidden or hosted.
+        if (monthImage != null) allocateMonth();
+    }
+    private void allocateMonth() {
         int size = host.fast() || (host.lite() && host.powerBudget.tiny) ? 256 : 512;
         if (monthImage != null && monthImage.getWidth() == size) return;
         monthImage = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         monthCanvas = new Canvas(monthImage);
         monthCanvas.scale(size / 512f, size / 512f);
         calendarStamp = -1;
+    }
+    private void ensureMonth() {
+        if (monthImage != null) return;
+        allocateMonth();
+        syncTime();
     }
     private final Rect glyphBounds = new Rect();
     private int calendarStamp = -1;
@@ -487,6 +504,8 @@ final class Surface extends View {
             monthType.measureText(month), offset, today, dialData);
         center(weekType, weekday, dialData[0], weekdayOrigin);
         center(dateType, todayText, dialData[1], dateOrigin);
+        // Live calendar icons still need the date and centered type above.
+        if (monthImage == null) return;
         monthImage.eraseColor(Color.TRANSPARENT);
         int accent = host.look.color(Look.MONTH);
         monthType.setTextSize(dialData[2]);
@@ -614,6 +633,13 @@ final class Surface extends View {
             if (host.items.get(i).folder())
                 folders[i] = 1;
         Home.size(host.ptr, profile, d, folders.length, host.reduced, folders);
+        // Only the resolved built-in right slot uses this 256/512px plane.
+        // Previously submitted bitmaps may still belong to a display list.
+        if (profile[36] > 0 && !host.slots.active(1)) ensureMonth();
+        else {
+            monthCanvas = null;
+            monthImage = null;
+        }
         iconSize = profile[15];
         cellWidth = profile[18];
         cellHeight = profile[27];
@@ -1168,7 +1194,8 @@ final class Surface extends View {
                 float angle = plan.get(META + 13 + i);
                 c.save();
                 c.rotate(angle, cx, cy);
-                c.drawBitmap(host.art.face[i], null, target, paint);
+                Bitmap layer = host.art.clockLayer(i, c);
+                if (layer != null) c.drawBitmap(layer, null, target, paint);
                 c.restore();
             }
             return;
@@ -1368,10 +1395,13 @@ final class Surface extends View {
         }
         for (int row = (int) plan.get(META + 19); row >= 0; row = (int) plan.get(row + 1)) {
             if (((int) plan.get(row) & KIND) == 1) {
-                c.save();
-                c.translate(plan.get(row + 29), 0);
+                float dx = plan.get(row + 29);
+                if (dx != 0) {
+                    c.save();
+                    c.translate(dx, 0);
+                }
                 drawApp(c, row, 0, false);
-                c.restore();
+                if (dx != 0) c.restore();
             } else widget(c, row);
         }
         return image;
@@ -1396,6 +1426,8 @@ final class Surface extends View {
         int mode = (int) plan.get();
         if (mode != 0) clock(c, row, mode);
         else {
+            // A hosted view can detach between presentation and folder replay.
+            if (monthImage == null) ensureMonth();
             paint.setColor(Color.WHITE);
             target.set(plan.get(), plan.get(), plan.get(), plan.get());
             c.drawBitmap(monthImage, null, target, paint);
@@ -1484,6 +1516,10 @@ final class Surface extends View {
         host.slots.begin();
         long editTime = host.panels.editElapsed();
         boolean cachePages = Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated();
+        if (cachePages) {
+            if (retained == null) planBytes.putInt(PAGE_TAGS, -1);
+            else retained.validate();
+        }
         // emit() reserves the final row of each stream for metadata.
         planBytes.putInt(191 * STRIDE * Float.BYTES, canvasInputs());
         int result = framePlan(host.ptr, vsyncNs, frame, getWidth(), getHeight(),

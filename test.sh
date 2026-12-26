@@ -26,6 +26,8 @@ for suite in shelf launch preview; do
 done
 "$cc" "${flags[@]}" tests/box.c -o build/test-box
 build/test-box
+"$cc" "${flags[@]}" tests/clock_patch.c -o build/test-clock-patch
+build/test-clock-patch
 "$cc" "${flags[@]}" tests/textures.c -o build/test-textures
 build/test-textures
 "$cc" "${flags[@]}" native/{material,look}.c tests/material.c -lm -o build/test-material

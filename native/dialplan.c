@@ -6,6 +6,7 @@
 #include "power.h"
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 // Java Math.round(float) breaks ties toward positive infinity. Promote before
 // adding the half so a float just below a tie cannot round up prematurely.
@@ -248,6 +249,37 @@ static unsigned pane_layers(const struct dial_view *v, bool small) {
     return layers | ((v->controls & HAS_ACCENT) ? DRAW_ACCENT : 0);
 }
 
+// render() emits at most two adjacent grids, so page parity identifies
+// the node. Store the page pair plus a static (0) or live (1..60) stamp.
+// Very large page numbers always record and invalidate the previous tag.
+void dial_page(float *p, const float *tags, unsigned page, int second) {
+    unsigned slot = page & 1, pair = page >> 1;
+    uint16_t tag;
+    memcpy(&tag, (const unsigned char *)tags + slot * sizeof tag, sizeof tag);
+    bool fits = pair <= (UINT16_MAX >> 6);
+    unsigned fixed = fits ? pair << 6 : UINT16_MAX;
+    unsigned live = fits ? fixed + 1 + second : UINT16_MAX;
+    p[PAGE_NODE] = slot;
+    p[PAGE_HIT] = !fits ? -1 : tag == fixed ? 0 : tag == live ? 1 : -1;
+    p[PAGE_STATIC_TAG] = fixed;
+    p[PAGE_CLOCK_TAG] = live;
+}
+
+// A retained grid contains only unpressed icons. Folder replay uses
+// drawApp(op=0), so it needs the rounded local tile and miniature geometry,
+// but no labels, glass requests, edit state or live folder-map pointer.
+float dial_replay_app(const struct command *c, float offset, float unit, struct dial_row *out) {
+    float x = pixel(c->x - offset);
+    if (!out && !c->flags && c->alpha == 1) return c->x - x;
+    // A read-only caller may also supply a dimmed or dragged test row.
+    // Use the same inset arithmetic without mutating the source buffer.
+    struct dial_row scratch;
+    if (!out) out = &scratch;
+    const struct dial_view replay = {.folder_unit = unit};
+    out->op = app_plan(&replay, c, x, out);
+    return c->x - out->app.x;
+}
+
 bool dial_frame(const struct dial_view *v, const struct command *scene, int count, struct dial_row *rows) {
     if (!v || !scene || !rows || count < 0 || count >= MAX_COMMANDS ||
         v->width <= 0 || v->height <= 0 || !(v->density > 0))
@@ -284,6 +316,16 @@ bool dial_frame(const struct dial_view *v, const struct command *scene, int coun
                 p->op = GRID_RUN;
                 run_end = i + 1 + (int)c->flags;
                 offset = c->alpha;
+                p->words[PAGE_PREPARED] = v->page_tags != nullptr;
+                if (v->page_tags) {
+                    dial_page(p->words, v->page_tags, (unsigned)gp_cast(c->slot), v->second);
+                    if (p->words[PAGE_HIT] >= 0) {
+                        // Keep the screen-space commands for touches and replay.
+                        // No draw rows inside this run are read by Canvas.
+                        p->words[PAGE_UNIT] = v->folder_unit;
+                        i = run_end - 1;
+                    }
+                }
             }
             continue;
         }

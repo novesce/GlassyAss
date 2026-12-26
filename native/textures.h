@@ -6,8 +6,9 @@
 
 // Periodic shading, encoded as black/white alpha over the user's material.
 // Keep the original 64-pixel coordinate system for both grain and noise.
-// Store only a complete square repeat. Noise and hashed chips need all 64.
-enum { TEXTURE_SIDE = 64 };
+// Noise and hashed chips need all 64. Waves, herringbone and honeycomb
+// use a 32-pixel horizontal phase but repeat after just 16 rows.
+enum { TEXTURE_SIDE = 64, TEXTURE_METAL_COLUMN = -1 };
 static inline int texture_period(int pattern) {
     switch (pattern) {
     case 2: return 8;
@@ -15,6 +16,17 @@ static inline int texture_period(int pattern) {
     case 5: case 6: case 8: case 12: case 13: return 32;
     default: return TEXTURE_SIDE;
     }
+}
+struct texture_size { int width, height; };
+static inline struct texture_size texture_size(int pattern, int side) {
+    // A metal column repeats across X. Keep every row, including the seam
+    // when the chosen grain isn't a multiple of the six-row brush cycle.
+    if (pattern == TEXTURE_METAL_COLUMN || pattern == 0) {
+        if (side < 3 || side > 96) return (struct texture_size){};
+        return (struct texture_size){pattern == TEXTURE_METAL_COLUMN ? 1 : side, side};
+    }
+    if (pattern < 1 || pattern > 13 || side != texture_period(pattern)) return (struct texture_size){};
+    return (struct texture_size){side, pattern == 6 || pattern == 8 || pattern == 13 ? 16 : side};
 }
 static inline int grain_distance(int x) {
     int d = (int)((unsigned)x & 15u) - 8;
@@ -48,15 +60,19 @@ static inline int thread_value(int pattern, int x, int y, unsigned noise) {
     default: return 0;
     }
 }
-static inline void texture_region(int pattern, unsigned side, int32_t *restrict dst) {
-    for (unsigned y=0;y<side;y++) {
-        for (unsigned x=0;x<side;x++) {
+static inline void texture_rect(int pattern, unsigned width, unsigned height, int32_t *restrict dst) {
+    for (unsigned y=0;y<height;y++) {
+        for (unsigned x=0;x<width;x++) {
             unsigned n=(y*TEXTURE_SIDE+x)*0x9e3779b9u;
             n=(n^(n>>16))*0x85ebca6bu;
             int t=thread_value(pattern,(int)x,(int)y,n>>24);
-            dst[y*side+x]=(int32_t)(t<0 ? (unsigned)-t<<24 : t ? ((unsigned)t<<24)|0xffffffu : 0);
+            dst[y*width+x]=(int32_t)(t<0 ? (unsigned)-t<<24 : t ? ((unsigned)t<<24)|0xffffffu : 0);
         }
     }
+}
+
+static inline void texture_region(int pattern, unsigned side, int32_t *restrict dst) {
+    texture_rect(pattern, side, side, dst);
 }
 
 static inline void texture_tile(int pattern, int32_t *restrict dst) {
@@ -65,12 +81,12 @@ static inline void texture_tile(int pattern, int32_t *restrict dst) {
 
 // Straight ARGB for Bitmap.createBitmap. The old metal strokes were
 // integer-aligned, one pixel tall, with a transparent row between them.
-static inline void texture_metal(int px, int32_t *restrict dst) {
+static inline void texture_metal_rows(int width, int px, int32_t *restrict dst) {
     for (int y = 0; port_texture_row(y, px); y += 2) {
         int32_t color = port_texture_line_color(y);
-        int32_t *row = dst + y * px;
-        for (int x = 0; x < px; ++x) row[x] = color;
-        if (port_texture_next(y) < px) memset(row + px, 0, px * sizeof *row);
+        int32_t *row = dst + y * width;
+        for (int x = 0; x < width; ++x) row[x] = color;
+        if (port_texture_next(y) < px) memset(row + width, 0, width * sizeof *row);
     }
 }
 

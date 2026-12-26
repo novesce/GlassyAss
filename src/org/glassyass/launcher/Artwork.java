@@ -16,19 +16,17 @@ final class Artwork {
     final boolean local, bundled, starters;
     final File downloaded;
     final Typeface font, bold;
-    final Bitmap[] face = new Bitmap[4];
-    Artwork(Context c) {
-        this(c, false);
+    private final Bitmap[] face = new Bitmap[4];
+    private static final String[] CLOCK = {"clock_bg.png", "hour.png", "minute.png", "second.png"};
+    private static native byte[] packHands(Bitmap hour, Bitmap minute, Bitmap second);
+    private static native boolean restoreHand(Bitmap target, byte[] packed, int index);
+    private byte[] hands;
+    Artwork(Home c) {
+        this(c, true);
     }
-    Artwork(Context c, boolean iconsOnly) {
+    Artwork(Home c, boolean keepClock) {
         context = c;
         clear.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
-        if (iconsOnly) {
-            downloaded = null;
-            local = bundled = starters = false;
-            font = bold = Typeface.DEFAULT;
-            return;
-        }
         boolean hasAsset = false;
         try (InputStream ignored = c.getAssets().open("local/clock_bg.png")) {
             hasAsset = true;
@@ -37,13 +35,15 @@ final class Artwork {
         downloaded = !hasAsset && dir.isDirectory() ? dir : null;
         font = c.getResources().getFont(R.font.freesans);
         bold = c.getResources().getFont(R.font.freesans_bold);
-        String[] parts = {"clock_bg", "hour", "minute", "second"};
+        boolean compact = keepClock && c.powerBudget.direct;
         int loaded = 0;
         while (loaded < face.length) {
-            Bitmap part = read(parts[loaded] + ".png");
+            Bitmap part = read(CLOCK[loaded], 1, compact && loaded == 1);
             if (part == null)
                 break;
-            face[loaded++] = part;
+            if (!keepClock) part.recycle();
+            else face[loaded] = part;
+            ++loaded;
         }
         local = loaded == face.length;
         bundled = local && downloaded == null;
@@ -54,6 +54,15 @@ final class Artwork {
             } catch (IOException ignored) {}
         }
         starters = hasStarters;
+        if (!keepClock) return;
+        if (local && compact && face[1].isMutable() && compatible(face[2]) && compatible(face[3])) {
+            hands = packHands(face[1], face[2], face[3]);
+            if (hands != null) {
+                face[2].recycle();
+                face[3].recycle();
+                face[2] = face[3] = null;
+            }
+        }
         if (!local) {
             for (int i = 0; i < loaded; i++) {
                 face[i].recycle();
@@ -61,17 +70,40 @@ final class Artwork {
             }
         }
     }
+    private boolean compatible(Bitmap other) {
+        return face[1].hasAlpha() && other.hasAlpha() && face[1].isPremultiplied()
+            && other.isPremultiplied() && face[1].getDensity() == other.getDensity()
+            && Objects.equals(face[1].getColorSpace(), other.getColorSpace());
+    }
+    // A raster canvas consumes the pixels before drawBitmap returns. A
+    // recording canvas needs independent images for deferred playback.
+    Bitmap clockLayer(int layer, Canvas canvas) {
+        if (layer == 0 || hands == null) return face[layer];
+        if (!canvas.isHardwareAccelerated() && restoreHand(face[1], hands, layer - 1)) return face[1];
+        for (int i = 1; i <= 3; ++i) {
+            Bitmap b = i == 1 ? face[1] : Bitmap.createBitmap(face[1].getWidth(), face[1].getHeight(),
+                Bitmap.Config.ARGB_8888, true, face[1].getColorSpace());
+            b.setDensity(face[1].getDensity());
+            face[i] = restoreHand(b, hands, i - 1) ? b : read(CLOCK[i]);
+        }
+        hands = null;
+        return face[layer];
+    }
     Bitmap read(String path) {
         return read(path, 1);
     }
     private Bitmap read(String path, int subsample) {
+        return read(path, subsample, false);
+    }
+    private Bitmap read(String path, int subsample, boolean mutable) {
         if (path.indexOf('/') >= 0) return null;
         try (InputStream stream = downloaded == null ? context.getAssets().open("local/" + path)
                                                      : new FileInputStream(new File(downloaded, path))) {
-            if (subsample == 1)
+            if (subsample == 1 && !mutable)
                 return BitmapFactory.decodeStream(stream);
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inSampleSize = subsample;
+            options.inMutable = mutable;
             return BitmapFactory.decodeStream(stream, null, options);
         } catch (IOException ignored) {
             return null;

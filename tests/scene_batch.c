@@ -98,7 +98,69 @@ static void primitives(void) {
     }
 }
 
+static void cached_grids(void) {
+    enum { LAST = MAX_COMMANDS - 1, N = 6 };
+    struct dial_buffer eager = {.scene = {
+        {GRID_RUN, 2, 0, 0, 400, 800, -110.75f, 2},
+        {ICON, 0, -60, 15, 60, 60, 1, 0},
+        {ICON, 1, -10.25f, 20, 61, 61, 1, 0},
+        {GRID_RUN, 3, 0, 0, 400, 800, 289.25f, 1},
+        {ICON, 2, 299.75f, 30, 60, 60, 1, 0},
+        {ICON, 3, 40, 700, 50, 50, 1, 0},
+        [LAST] = {.slot = -1}
+    }};
+    const struct surface_view screen = {400, 800, 0, 2, false};
+    const struct surface_backdrop b = {400, 800, 100, 200, 0, 0, false, 4, 0};
+    struct dial_view v = {.width=400, .height=800, .density=2, .elapsed=-1,
+        .folder_unit=1.375f, .controls=SHOW_LABELS | FOLDER_LENS, .glass_width=200};
+    float tick[DIAL_ANGLES], a[REPLAY_FLOATS], z[REPLAY_FLOATS];
+    dial_tick(388, 23, tick);
+    for (int mode = 0; mode < 4; ++mode) {
+        // Static hit, clock hit, tick change, eviction and software fallback.
+        uint16_t tags[] = {mode == 2 ? UINT16_MAX : 64, mode == 1 ? 87 : 88};
+        memset(eager.draw, 0xa5, sizeof eager.draw);
+        memcpy(eager.draw[LAST].words + CANVAS_PAGES, tags, sizeof tags);
+        struct dial_buffer lazy = eager;
+        struct dial_row stale = lazy.draw[1];
+        v.retained = mode != 3;
+        v.page_tags = nullptr;
+        assert(dial_frame(&v, eager.scene, N, eager.draw));
+        v.page_tags = lazy.draw[LAST].words + CANVAS_PAGES;
+        v.second = 23;
+        assert(dial_frame(&v, lazy.scene, N, lazy.draw));
+        assert(surface_present(&lazy, -N, screen, 23, 388) == -N);
+        assert(surface_present(&eager, -N, screen, 23, 388) == -N);
+        assert(!memcmp(lazy.draw + LAST, eager.draw + LAST, sizeof stale));
+        for (int i = 0; i < N; ++i) {
+            if (v.retained && lazy.scene[i].kind == GRID_RUN) {
+                assert(!memcmp(lazy.draw[i].words + 9, eager.draw[i].words + 9, 8 * sizeof(float)));
+                assert(lazy.draw[i].words[1] == eager.draw[i].words[1]);
+            } else {
+                bool skipped = v.retained && ((i == 1 || i == 2) ? mode != 2 : i == 4 && mode != 1);
+                assert(!memcmp(lazy.draw + i, skipped ? &stale : eager.draw + i, sizeof stale));
+            }
+        }
+        int n = surface_replay(&eager, N, b, a);
+        assert(n == REPLAY_HEADER + 3 * REPLAY_STRIDE);
+        assert(surface_replay(&lazy, N, b, z) == n && !memcmp(a, z, n * sizeof(float)));
+        for (int pass = 0; pass < 2; ++pass) {
+            assert(surface_folder(&eager, N, b, tick) == n);
+            assert(surface_folder(&lazy, N, b, tick) == n);
+            assert(lazy.draw[LAST].words[19] == 2 * DIAL_WORDS);
+            for (int i = 2; i < N; ++i) {
+                if (i == 3) continue;
+                const float *p = lazy.draw[i].words, *q = eager.draw[i].words;
+                assert(((int)p[0] & DRAW_KIND) == ICON && p[1] == q[1]);
+                assert(!memcmp(p + 9, q + 9, 15 * sizeof(float)));
+                assert(!memcmp(p + 27, q + 27, 3 * sizeof(float)));
+            }
+            assert(!memcmp(lazy.scene, eager.scene, sizeof lazy.scene));
+        }
+    }
+}
+
 int main(void) {
+    cached_grids();
     clocks();
     resize();
     primitives();

@@ -54,7 +54,7 @@ public final class MotionEffects implements Workspace.Motion {
                 0, 0, 0, 0, 0) == 0) return false;
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
         manager.getMemoryInfo(memory);
-        power = (PowerManager)home.getSystemService(Context.POWER_SERVICE);
+        power = (PowerManager)home.getApplicationContext().getSystemService(Context.POWER_SERVICE);
         int flags = (power != null ? POWER_SERVICE : 0) | (memory.lowMemory ? LOW_MEMORY : 0);
         return plan(MEMORY, flags, 0, 0, memory.totalMem, 0, 0, 0, 0) != 0;
     }

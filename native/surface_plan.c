@@ -43,15 +43,31 @@ static int replay(const struct dial_buffer *frame, int count, struct surface_bac
 
     float *next = rows ? rows[MAX_COMMANDS - 1].words + 19 : nullptr;
     int used = REPLAY_HEADER;
+    int deferred_end = 0;
+    float offset = 0, unit = 0;
     for (int i = 0; port_scene_command(i, count); ++i) {
         const struct command *c = &frame->scene[i];
+        // Read the run before culling. Only materialize visible children,
+        // even if a previous frame put completely different rows here.
+        if (c->kind == GRID_RUN) {
+            const float *p = frame->draw[i].words;
+            if (p[0] == GRID_RUN && p[PAGE_PREPARED] && p[PAGE_HIT] >= 0 &&
+                c->flags > 0 && c->flags < count - i) {
+                deferred_end = i + 1 + (int)c->flags;
+                offset = c->alpha;
+                unit = p[PAGE_UNIT];
+            }
+            continue;
+        }
         // The original visibility test uses width on both axes, even
         // for a rectangular widget. Retained pages still use screen X.
         if (port_scene_culled(c->x, c->w, v.width, c->y, v.height)) continue;
         int kind = (int)c->kind, slot = (int)c->slot;
         float value;
         if (port_scene_item(kind, slot) && slot < v.items)
-            value = c->x - frame->draw[i].app.x;
+            value = i < deferred_end
+                ? dial_replay_app(c, offset, unit, rows ? rows + i : nullptr)
+                : c->x - frame->draw[i].app.x;
         else if (port_scene_widget(kind) && !(v.hosted & (1u << port_scene_widget_index(kind))))
             value = port_scene_widget_height(c->w, c->h);
         else
@@ -293,22 +309,6 @@ static void app_batch(float *p, const struct command *c, int op, float *meta, co
     }
 }
 
-// render() emits at most two adjacent grids, so page parity identifies
-// the node. Store the page pair plus a static (0) or live (1..60) stamp.
-// Very large page numbers always record and invalidate the previous tag.
-static void retained_page(float *p, const float *meta, unsigned page, int second) {
-    unsigned slot = page & 1, pair = page >> 1;
-    uint16_t tag;
-    memcpy(&tag, (const unsigned char *)(meta + CANVAS_PAGES) + slot * sizeof tag, sizeof tag);
-    bool fits = pair <= (UINT16_MAX >> 6);
-    unsigned fixed = fits ? pair << 6 : UINT16_MAX;
-    unsigned live = fits ? fixed + 1 + second : UINT16_MAX;
-    p[PAGE_NODE] = slot;
-    p[PAGE_HIT] = !fits ? -1 : tag == fixed ? 0 : tag == live ? 1 : -1;
-    p[PAGE_STATIC_TAG] = fixed;
-    p[PAGE_CLOCK_TAG] = live;
-}
-
 int surface_present(struct dial_buffer *f, int result, struct surface_view view, int second, int time) {
     if ((unsigned)second >= 60 || (unsigned)time >= 12 * 60) return INT32_MIN;
     float tick[DIAL_ANGLES];
@@ -350,7 +350,8 @@ int surface_batch(struct dial_buffer *f, int result, struct surface_view v, cons
             if (run < 0 || run > count - start) return -1;
             q[0] = c->slot; q[1] = c->alpha; q[2] = port_surface_retained_row(start);
             q[3] = port_surface_retained_row(start + run);
-            retained_page(p, meta, (unsigned)gp_cast(c->slot), gp_cast(angles[4]) / 6);
+            if (!p[PAGE_PREPARED])
+                dial_page(p, meta + CANVAS_PAGES, (unsigned)gp_cast(c->slot), gp_cast(angles[4]) / 6);
             i += run;
         } else if (port_surface_frame_app(kind)) {
             app_batch(p, c, op, meta, m);

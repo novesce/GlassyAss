@@ -129,6 +129,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         return true;
     }
 
+    // Native capacity tracks vertex lines and bands, or legacy rectangles.
     private int capacity, plannedHeight, batchLeft;
     private boolean batchFlat;
     private float sx, sy, tx, previousY = Float.NaN;
