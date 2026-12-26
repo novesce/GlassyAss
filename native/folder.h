@@ -63,6 +63,8 @@ enum {
 int folder_pages(const struct folder_grid *g, int pixel, int previous, int dot_start,
                  int selected, int members, int icon, float density, int32_t out[FP_WORDS]);
 
+int folder_pack_pages(int32_t plan[FP_WORDS], int words);
+
 struct folder_frame { float radius; int alpha; };
 struct folder_frame folder_frame(float small, float large, float initial, bool open, float fraction);
 int folder_scroll(float start, float end, float fraction);
@@ -144,6 +146,10 @@ enum {
 int folder_motion_plan(struct folder_panel panel, const int32_t *measurements, int count,
                        bool open, float out[FA_CAPACITY]);
 
+// In-place compaction after planning. Each tile's two transform offsets
+// and slot fit in one exactly representable float. Zero offsets mean fade.
+int folder_pack_motion(float *motion, int words);
+
 enum folder_event { FOLDER_START, FOLDER_MOVE, FOLDER_EXIT, FOLDER_ALARM, FOLDER_DROP, FOLDER_END };
 enum folder_action {
     FOLDER_RESET_TIMER = 1, FOLDER_SCROLL = 2, FOLDER_HINT = 4, FOLDER_PREVIEW = 8,
@@ -206,6 +212,19 @@ struct folder_window {
 };
 int folder_window_step(int state, enum folder_window_event event, struct folder_window window);
 
+// Ordered one-shot UI operations, low nibble first. The UI keeps the
+// sequence in a local because dispatch can synchronously reuse scratch.
+enum folder_op {
+    FO_RESET_TIMER = 1, FO_SCROLL, FO_HINT, FO_PREVIEW, FO_COLLAPSE, FO_ALARM, FO_COMMIT, FO_ACCEPT
+};
+int folder_drag_ops(struct folder_effect effect, bool drop, bool reduced);
+enum { FG_PACKED = 3 };
+int folder_pack_gap(int32_t *gap, int words);
+enum { FW_STATE, FW_LABEL, FW_PANEL_ALPHA, FW_NAME_ALPHA, FW_BACKDROP_ALPHA,
+       FW_DISMISS_NOW, FW_SNAP_NOW, FW_DIRECTION, FW_START_SMALL, FW_PLAN };
+void folder_transition(int state, enum folder_window_event event, struct folder_window window,
+                       int32_t out[FW_PLAN]);
+
 enum folder_edit_kind {
     FE_IGNORE, FE_DISMISS, FE_MENU, FE_REORDER, FE_REPLACE, FE_SPLIT, FE_EXTRACT
 };
@@ -241,6 +260,7 @@ enum shortcut_action { SM_APP_INFO, SM_RENAME_APP, SM_EDIT_HOME, SM_REMOVE_APP,
                        SM_MORE, SM_RENAME_FOLDER, SM_REMOVE_FOLDER };
 void shortcut_menu_plan(struct folder_screen s, bool dark, bool modern, bool folder,
                         int32_t out[SM_WORDS]);
+int shortcut_pack_rows(int32_t plan[SM_WORDS]);
 enum shortcut_transition { SM_DETACH = -1, SM_SHOW = 0, SM_ANIMATE = 280 };
 int shortcut_transition(float shown, bool open, bool reduced);
 struct shortcut_frame { float alpha; struct folder_rect clip; };

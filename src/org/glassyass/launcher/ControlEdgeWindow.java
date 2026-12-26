@@ -15,6 +15,7 @@ import android.view.WindowManager.LayoutParams;
 // Owned by the stopped Home. Only the native hit rectangle gets a window.
 final class ControlEdgeWindow extends BroadcastReceiver implements AppOpsManager.OnOpChangedListener,
         SharedPreferences.OnSharedPreferenceChangeListener {
+    private static native int drag(int side, float x, float y, float downX, float downY, int slop);
     private final Home h;
     private Edge edge;
     private boolean watching;
@@ -188,9 +189,11 @@ final class ControlEdgeWindow extends BroadcastReceiver implements AppOpsManager
             if (action != MotionEvent.ACTION_MOVE || e.getPointerCount() != 1) {
                 side = 0;
             } else if (side != 0) {
-                int decision = ControlPosition.direction(side, e.getX() - x, e.getY() - y, slop);
-                if (decision != 0) side = 0;
-                if (decision > 0 && allowed()) h.openEdgeControls();
+                side = drag(side, e.getX(), e.getY(), x, y, slop);
+                if (side == -1) {
+                    side = 0;
+                    if (allowed()) h.openEdgeControls();
+                }
             }
             return true;
         }

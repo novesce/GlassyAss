@@ -1,34 +1,63 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "lock_plan.h"
+#include "lock_controls.h"
 #include "toggle.h"
 #include <jni.h>
 
 #define PANEL(f) Java_org_glassyass_launcher_LockPanel_##f
 
 JNIEXPORT jintArray JNICALL PANEL(layoutPlan)(JNIEnv *env, jclass, jfloat density,
-        jboolean dark, jint card, jint ink, jint line) {
+        jboolean dark, jint card, jint ink, jint line, jbyteArray sections, jobjectArray profiles) {
     jint values[LOCK_LAYOUT_WORDS];
+    jbyte columns[LOCK_BIND_BYTES];
+    float corners[4][8];
     lock_layout(values, density, dark, card, ink, line);
-    jintArray plan = (*env)->NewIntArray(env, LOCK_LAYOUT_WORDS);
-    if (plan) (*env)->SetIntArrayRegion(env, plan, 0, LOCK_LAYOUT_WORDS, values);
+    lock_bindings(values, columns, corners);
+    (*env)->SetByteArrayRegion(env, sections, 0, LOCK_BIND_BYTES, columns);
+    if ((*env)->ExceptionCheck(env)) return nullptr;
+    for (int i = 0; i < 4; ++i) {
+        jfloatArray row = (*env)->GetObjectArrayElement(env, profiles, i);
+        if (!row) return nullptr;
+        (*env)->SetFloatArrayRegion(env, row, 0, 8, corners[i]);
+        if ((*env)->ExceptionCheck(env)) return nullptr;
+    }
+    jintArray plan = (*env)->NewIntArray(env, LOCK_LAYOUT_SIZE);
+    if (plan) (*env)->SetIntArrayRegion(env, plan, 0, LOCK_CORNERS, values);
     return plan;
 }
 
-JNIEXPORT jfloatArray JNICALL PANEL(markPlan)(JNIEnv *env, jclass) {
-    float commands[LOCK_DRAW_WORDS];
-    int n = lock_draw_plan(commands);
-    jfloatArray plan = (*env)->NewFloatArray(env, n);
-    if (plan) (*env)->SetFloatArrayRegion(env, plan, 0, n, commands);
+JNIEXPORT jbyteArray JNICALL PANEL(markPlan)(JNIEnv *env, jclass, jfloatArray table) {
+    jbyte code[LOCK_DRAW_WORDS];
+    float palette[LOCK_PALETTE] = {};
+    int n = lock_glyphs(code, palette);
+    (*env)->SetFloatArrayRegion(env, table, 0, LOCK_PALETTE, palette);
+    if ((*env)->ExceptionCheck(env)) return nullptr;
+    jbyteArray plan = (*env)->NewByteArray(env, n);
+    if (plan) (*env)->SetByteArrayRegion(env, plan, 0, n, code);
     return plan;
+}
+
+JNIEXPORT void JNICALL PANEL(selectionPlan)(JNIEnv *env, jclass, jintArray plan,
+        jint n, jboolean locked, jboolean picker, jboolean all) {
+    jint values[LOCK_SELECTION_WORDS];
+    lock_selection(values, n, locked, picker, all);
+    (*env)->SetIntArrayRegion(env, plan, 0, LOCK_SELECTION_WORDS, values);
 }
 
 JNIEXPORT void JNICALL PANEL(rowPlan)(JNIEnv *env, jclass, jbyteArray plan,
-        jint count, jint split, jboolean picker) {
-    if (!plan || count <= 0 || count > (*env)->GetArrayLength(env, plan) ||
+        jint count, jint split, jboolean picker, jintArray layout, jint n, jboolean locked, jint line) {
+    if (layout) {
+        jint values[LOCK_LAYOUT_SIZE];
+        lock_summary(values, n, locked, line);
+        (*env)->SetIntArrayRegion(env, layout, LOCK_SUMMARY, LOCK_LAYOUT_SIZE - LOCK_SUMMARY,
+                                  values + LOCK_SUMMARY);
+        if ((*env)->ExceptionCheck(env)) return;
+    }
+    if (!plan || count <= 0 || count > (*env)->GetArrayLength(env, plan) - LOCK_BIND_BYTES ||
             split < 0 || split > count) return;
     jbyte *rows = (*env)->GetPrimitiveArrayCritical(env, plan, NULL);
     if (rows) {
-        lock_rows(rows, count, split, picker);
+        lock_rows(rows + LOCK_BIND_BYTES, count, split, picker);
         (*env)->ReleasePrimitiveArrayCritical(env, plan, rows, 0);
     }
 }
@@ -49,19 +78,12 @@ JNIEXPORT void JNICALL PANEL(overlayPlan)(JNIEnv *env, jclass, jintArray plan,
 
 #define INDICATOR(f) Java_org_glassyass_launcher_LockIndicator_##f
 
-JNIEXPORT jintArray JNICALL INDICATOR(restPlan)(JNIEnv *env, jclass, jdoubleArray off, jdoubleArray on) {
-    if (!off || !on || (*env)->GetArrayLength(env, off) < LOCK_FRAME ||
-            (*env)->GetArrayLength(env, on) < LOCK_FRAME) return nullptr;
-    double frames[2][LOCK_FRAME];
-    jint style[LOCK_REST_WORDS];
-    lock_rest(frames, style);
-    (*env)->SetDoubleArrayRegion(env, off, 0, LOCK_FRAME, frames[0]);
-    if ((*env)->ExceptionCheck(env)) return nullptr;
-    (*env)->SetDoubleArrayRegion(env, on, 0, LOCK_FRAME, frames[1]);
-    if ((*env)->ExceptionCheck(env)) return nullptr;
-    jintArray plan = (*env)->NewIntArray(env, LOCK_REST_WORDS);
-    if (plan) (*env)->SetIntArrayRegion(env, plan, 0, LOCK_REST_WORDS, style);
-    return plan;
+JNIEXPORT void JNICALL INDICATOR(restPlan)(JNIEnv *env, jclass, jdoubleArray off, jdoubleArray on) {
+    double frames[2][LOCK_FRAME + 3];
+    lock_switches(frames);
+    (*env)->SetDoubleArrayRegion(env, off, 0, LOCK_FRAME + 3, frames[0]);
+    if (!(*env)->ExceptionCheck(env))
+        (*env)->SetDoubleArrayRegion(env, on, 0, LOCK_FRAME + 3, frames[1]);
 }
 
 JNIEXPORT jint JNICALL INDICATOR(drawSample)(
@@ -73,4 +95,27 @@ JNIEXPORT jint JNICALL INDICATOR(drawSample)(
     lock_thumb(f.knob, values + 2);
     (*env)->SetDoubleArrayRegion(env, frame, 0, LOCK_FRAME, values);
     return f.index;
+}
+
+#define BACKGROUND(f) Java_org_glassyass_launcher_ControlBackground_##f
+
+JNIEXPORT jintArray JNICALL BACKGROUND(previewPlan)(JNIEnv *env, jclass, jint count,
+        jint height, jfloat density) {
+    jint values[BACKGROUND_WORDS];
+    int n = background_preview(values, count, height, density);
+    jintArray plan = (*env)->NewIntArray(env, n);
+    if (plan) (*env)->SetIntArrayRegion(env, plan, 0, n, values);
+    return plan;
+}
+
+JNIEXPORT void JNICALL BACKGROUND(crop)(JNIEnv *env, jclass, jfloatArray out,
+        jint w, jint h, jint sw, jint sh) {
+    float bounds[4];
+    background_crop(bounds, w, h, sw, sh);
+    (*env)->SetFloatArrayRegion(env, out, 0, 4, bounds);
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlEdgeWindow_drag(
+        JNIEnv *, jclass, jint side, jfloat x, jfloat y, jfloat downX, jfloat downY, jint slop) {
+    return overlay_drag(side, x, y, downX, downY, slop);
 }

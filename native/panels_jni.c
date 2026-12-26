@@ -59,7 +59,7 @@ JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass, jobject buffer, jlon
             if (direction)
                 shared->side = 0;
             if (direction > 0)
-                return PANEL_CONTROL;
+                return route_move_action(PANEL_CONTROL);
             // Panel slop is inclusive. Wait on the edge until it decides,
             // otherwise it can steal a panel already mounted at exact slop.
             veto = direction == 0;
@@ -78,7 +78,7 @@ JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass, jobject buffer, jlon
                                                p->progress, reduced);
         shared->display = route_display(p, displayed, f);
     }
-    return action;
+    return event == PANEL_MOVE ? route_move_action(action) : (int)action;
 }
 
 JNIEXPORT jint JNICALL SWIPE(stateBytes)(JNIEnv *, jclass) {

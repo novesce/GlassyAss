@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "trace_scope.h"
 #include "memoryplan.h"
+#include "icon_cache_art.h"
 #include "power.h"
 #include <android/bitmap.h>
 #include <jni.h>
@@ -81,20 +82,25 @@ JNIEXPORT jboolean JNICALL API(transfer)(JNIEnv *env, jclass, jlong handle, jlon
 // ascending bit order. A miss leaves its destination available for the next
 // key, so the cold path can submit a full batch with just one destination.
 enum { READ_BATCH = MEMORYPLAN_BATCH };
-// Pack the candidate mask below the verified reuse mask. A moved row
-// simply takes the normal lookup path. Never compare partial identities.
+static_assert((int)READ_BATCH == (int)ICON_BATCH);
+
 JNIEXPORT jint JNICALL API(candidates)(JNIEnv *env, jclass, jlong handle, jlongArray keys,
-        jint requested, jlongArray previous, jint offset) {
+        jint requested, jlongArray previous, jint offset, jint count, jlongArray current, jintArray fields) {
     struct icon_cache *cache = (struct icon_cache *)(intptr_t)handle;
-    if (!cache || !keys || requested <= 0 || requested >= (1 << READ_BATCH) ||
-        (*env)->GetArrayLength(env, keys) < 2 * READ_BATCH)
+    if (!cache || !keys || !current || !fields || (unsigned)count > READ_BATCH ||
+        (unsigned)requested >= (1u << count) || offset < 0 ||
+        offset > (*env)->GetArrayLength(env, current) / 2 - count ||
+        (*env)->GetArrayLength(env, fields) < ICON_SELECTION ||
+        (*env)->GetArrayLength(env, keys) < 2 * count)
         return 0;
     jlong pairs[2 * READ_BATCH], old[2 * READ_BATCH];
-    (*env)->GetLongArrayRegion(env, keys, 0, 2 * READ_BATCH, pairs);
+    (*env)->GetLongArrayRegion(env, keys, 0, port_icon_pair_length(count), pairs);
+    if ((*env)->ExceptionCheck(env)) return 0;
+    (*env)->SetLongArrayRegion(env, current, port_icon_pair_offset(offset), port_icon_pair_length(count), pairs);
     if ((*env)->ExceptionCheck(env)) return 0;
     int rows = previous ? (*env)->GetArrayLength(env, previous) / 2 : 0;
     int n = offset >= 0 && offset < rows ? rows - offset : 0;
-    if (n > READ_BATCH) n = READ_BATCH;
+    if (n > count) n = count;
     if (n) {
         (*env)->GetLongArrayRegion(env, previous, 2 * offset, 2 * n, old);
         if ((*env)->ExceptionCheck(env)) return 0;
@@ -110,14 +116,19 @@ JNIEXPORT jint JNICALL API(candidates)(JNIEnv *env, jclass, jlong handle, jlongA
             if (same) plan |= 1u << (i + READ_BATCH);
         }
     }
-    return (jint)plan;
+    jint selection[ICON_SELECTION];
+    int pending = icon_cache_select(selection, count, offset, requested, plan);
+    (*env)->SetIntArrayRegion(env, fields, 0, count, selection);
+    (*env)->SetIntArrayRegion(env, fields, ICON_BATCH, 1 + 2 * selection[ICON_BATCH], selection + ICON_BATCH);
+    return pending;
 }
 
 JNIEXPORT jint JNICALL API(readBatch)(JNIEnv *env, jclass, jlong handle, jlongArray keys,
-        jint requested, jobjectArray images, jint capacity) {
+        jint requested, jobjectArray images, jint capacity, jintArray fields) {
     TRACE_SCOPE("Icon batch");
     struct icon_cache *cache = (struct icon_cache *)(intptr_t)handle;
     unsigned edge = icon_cache_edge(cache);
+    if (!fields || (*env)->GetArrayLength(env, fields) < 2 * ICON_BATCH + 1) return 0;
     if (!edge || !keys || !images || requested <= 0 || requested >= (1 << READ_BATCH) ||
         capacity <= 0 || capacity > READ_BATCH ||
         (*env)->GetArrayLength(env, keys) < 2 * READ_BATCH ||
@@ -127,7 +138,7 @@ JNIEXPORT jint JNICALL API(readBatch)(JNIEnv *env, jclass, jlong handle, jlongAr
     (*env)->GetLongArrayRegion(env, keys, 0, 2 * READ_BATCH, pairs);
     if ((*env)->ExceptionCheck(env)) return 0;
 
-    int hits = 0;
+    int pending = requested, hits = 0;
     for (int dst = 0; dst < capacity && requested; ++dst) {
         jobject image = (*env)->GetObjectArrayElement(env, images, dst);
         if (!image) break;
@@ -152,11 +163,29 @@ JNIEXPORT jint JNICALL API(readBatch)(JNIEnv *env, jclass, jlong handle, jlongAr
         if (error) break;
         hits |= found;
     }
-    return hits;
+    jint rows[ICON_BATCH + 1];
+    int next = icon_cache_hits(rows, pending, hits, capacity);
+    (*env)->SetIntArrayRegion(env, fields, ICON_BATCH, rows[0] + 1, rows);
+    return next;
 }
 
 JNIEXPORT void JNICALL API(finish)(JNIEnv *, jclass, jlong handle, jboolean commit) {
     struct icon_cache *cache = (struct icon_cache *)(intptr_t)handle;
     if (commit) icon_cache_close(cache);
     else icon_cache_discard(cache);
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Artwork_shapePlan(
+        JNIEnv *env, jclass, jfloatArray out, jfloat size, jint edge) {
+    jfloat shape[ICON_SHAPE];
+    int density = icon_shape(shape, size, edge);
+    (*env)->SetFloatArrayRegion(env, out, 0, ICON_SHAPE, shape);
+    return density;
+}
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Artwork_sourceBounds(
+        JNIEnv *env, jclass, jintArray out, jint edge, jint width, jint height) {
+    jint bounds[4];
+    icon_bounds(bounds, edge, width, height);
+    (*env)->SetIntArrayRegion(env, out, 0, 4, bounds);
 }

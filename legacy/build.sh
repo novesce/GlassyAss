@@ -64,9 +64,10 @@ javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$jar" 
 jdk=$(dirname "$(readlink -f "$(command -v javac)")")/..
 gcc -std=gnu23 -O2 -shared -fPIC -I "$jdk/include" -I "$jdk/include/linux" \
   "$here/native/fast.c" -o "$work/test.so"
-javac -cp "$work/classes:$jar" -d "$work/test" "$here"/tests/{PlanTest,AttachTest}.java
+javac -cp "$work/classes:$jar" -d "$work/test" "$here"/tests/{PlanTest,AttachTest,LegacyBatchTest}.java
 java -cp "$work/test:$work/classes:$jar" org.glassyass.launcher.legacy.PlanTest "$work/test.so"
 java -cp "$work/test:$work/classes:$jar" org.glassyass.launcher.legacy.AttachTest "$work/test.so"
+java -cp "$work/test:$work/classes:$jar" org.glassyass.launcher.legacy.LegacyBatchTest "$work/test.so"
 
 # Compile against javac's declarations. Only the JNI function table is needed
 # from Android. Current Bionic stubs and CRT objects require much newer CPUs.

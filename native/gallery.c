@@ -29,7 +29,7 @@ int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
     if (rows < 0 || rows > INT32_MAX/2 || units < 0 || length < 0 ||
         base < 0 || base > INT32_MAX-rows || (!ends && rows) || (!text && units) || (!query && length)) return -1;
     int last = 0, longest = 0;
-    for (int i = 0; i < rows * 2; i++) {
+    for (int i = 0; i < port_gallery_name_fields(rows); i++) {
         if (i>=3 && (i&1) && ends[i]==-1) continue;
         if (ends[i] < last || ends[i] > units) return -1;
         longest = gnu_max(longest, ends[i] - last);
@@ -58,7 +58,7 @@ int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
     int count=0, start=0;
     bool folder=false;
     for (int i=0; i<rows; ++i) {
-        int name=ends[2*i], end=ends[2*i+1];
+        int name=ends[port_gallery_filename_end(i)], end=ends[port_gallery_folder_end(i)];
         if (end!=-1) folder=contains(text,name,end,query,length,prefix,folded);
         if (folder || contains(text,start,name,query,length,prefix,folded)) matches[count++]=base+i;
         start=end==-1 ? name : end;
@@ -73,10 +73,20 @@ void gallery_layout(float density, int sdk, int out[GALLERY_LAYOUT]) {
     for (int dp=0; dp<GALLERY_NOTE_WIDTH; ++dp) out[dp]=port_dp(dp,density);
     out[GALLERY_NOTE_WIDTH]=port_dp(340,density);
     int tile=gnu_min(384,port_dp(128,density));
-    out[GALLERY_TILE]=port_gallery_decode_size(true,tile);
-    out[GALLERY_PREVIEW]=port_gallery_decode_size(false,tile);
+    out[port_gallery_request_edge(true)]=port_gallery_decode_size(true,tile);
+    out[port_gallery_request_edge(false)]=port_gallery_decode_size(false,tile);
     out[GALLERY_PROVIDER_THUMBS]=port_gallery_thumbnail(true,sdk);
     out[GALLERY_IMAGE_DECODER]=port_gallery_image_decoder(sdk);
+}
+
+void gallery_screen(float density,int sdk,int out[GALLERY_SCREEN]) {
+    gallery_layout(density,sdk,out);
+    out[GALLERY_SELECTABLE]=port_gallery_selected_access(sdk);
+    out[GALLERY_INSETS]=port_gallery_insets_controller(sdk);
+    out[GALLERY_HIDDEN]=port_gallery_control_visibility(true);
+    out[GALLERY_SHOWN]=port_gallery_control_visibility(false);
+    out[GALLERY_IMMERSIVE]=port_gallery_system_flags(true);
+    out[GALLERY_BARS]=port_gallery_system_flags(false);
 }
 
 bool gallery_decode(int w, int h, int edge, bool legacy, int result[2]) {
@@ -153,12 +163,35 @@ int gallery_event(float *s, int event, float a, float b, float value, int width,
     return 0;
 }
 
+int gallery_gesture(float *state,int event,float a,float b,float value,int w,int h,int index) {
+    int step=gallery_event(state,event,a,b,value,w,h);
+    if (index<0) return step;
+    if (port_gallery_transform_changed(event)) return PHOTO_DIRTY;
+    return port_gallery_swipe_moved(step) ? port_gallery_swipe_target(index,step) : PHOTO_STILL;
+}
+
 int gallery_page(int current, int request, bool loaded, bool empty_query) {
     if (!loaded || (request == GALLERY_BACK && current == GALLERY_LIBRARY)) return GALLERY_FINISH;
     if (request == GALLERY_BACK)
         return current == GALLERY_ALBUM ? GALLERY_COLLECTIONS : GALLERY_LIBRARY;
     if (request == GALLERY_SEARCH) return empty_query ? GALLERY_LIBRARY : GALLERY_RESULTS;
     return request;
+}
+
+int gallery_browse(int current,int request,bool loaded,bool empty,int first,int groups,
+                   int out[BROWSE_FIELDS]) {
+    if (!loaded && port_gallery_forward_request(request)) return GALLERY_IGNORE;
+    int page=gallery_page(current,request,loaded,empty);
+    if (port_gallery_finish_page(page)) return GALLERY_FINISH;
+    if (port_gallery_reset_scroll(page,current)) first=0;
+    bool collections=port_gallery_collections_tab(page);
+    out[BROWSE_FIRST]=first;
+    out[BROWSE_CLEAR]=port_gallery_clear_query(page);
+    out[BROWSE_LIBRARY]=port_gallery_library_tab(collections);
+    out[BROWSE_COLLECTIONS]=collections;
+    out[BROWSE_SINGLE]=port_gallery_single_album(groups);
+    out[BROWSE_SELECTION]=port_gallery_has_albums(groups) ? port_gallery_album_selection(first,groups) : -1;
+    return page;
 }
 
 int gallery_reopen(const int64_t *ids, int rows, const int *subset, int count, int64_t id) {
@@ -171,12 +204,12 @@ int gallery_reopen(const int64_t *ids, int rows, const int *subset, int count, i
 }
 
 bool gallery_strip(int total, int width_dp, int current, int target, int out[STRIP_FIELDS]) {
-    if (!out || target == current || target < 0 || target >= total) return false;
-    int n = total == 1 ? 0 : gnu_min(width_dp < 320 ? 3 : 5, total);
+    if (!out || target == current || port_gallery_before_first(target) || port_gallery_past_last(target,total)) return false;
+    int n = port_gallery_show_strip(total) ? gnu_min(width_dp < 320 ? 3 : 5, total) : 0;
     out[STRIP_COUNT] = n;
     out[STRIP_START] = gnu_clamp(target - n/2, 0, total - n);
-    out[STRIP_PREVIOUS] = target > 0;
-    out[STRIP_NEXT] = target < total-1;
+    out[STRIP_PREVIOUS] = port_gallery_previous_photo(target)>=0;
+    out[STRIP_NEXT] = port_offset_1(target)<total;
     return true;
 }
 
@@ -191,8 +224,8 @@ bool gallery_view(int total, int width_dp, int current, int target, bool widget,
     for (int i=0; i<n; ++i) {
         int position=start+i;
         bool selected=position==target;
-        if (rebind || selected || position==current) p[STRIP_DIRTY]|=1<<i;
-        p[STRIP_POSITIONS+i]=position;
+        if (rebind || selected || position==current) p[STRIP_DIRTY]|=port_gallery_strip_bit(i);
+        p[port_gallery_strip_position(i)]=position;
         view->alpha[i]=selected ? 1.f : .74f;
         view->scale[i]=selected ? 1.f : .83f;
     }

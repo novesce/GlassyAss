@@ -78,3 +78,8 @@ enum control_page_result {
     CONTROL_CAPTURE = 16, CONTROL_SCROLL_UP = 32, CONTROL_SCROLL_DOWN = 64
 };
 int control_navigate(int page, int request, float down, float y, float density, bool reduced);
+
+// Replay prefix followed by six setup-only words per icon. Word 3 is the
+// exclusive end of drawing commands. Returns total words including setup.
+enum { PREVIEW_WORDS = 4 + 8*PREVIEW_CAPACITY };
+int control_preview_pack(int32_t out[PREVIEW_WORDS], const struct control_preview *, int page);

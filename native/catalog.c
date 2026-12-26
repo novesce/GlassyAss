@@ -185,6 +185,32 @@ int catalog_sections(int32_t *data, size_t words, int n, const struct catalog_te
     return (int)plan;
 }
 
+// The sheet only needs the visible rows. Gather their members into the
+// discarded apps/labels prefix before releasing the grouping workspace.
+// Even with three special groups and n recent entries, the output is at
+// most 14 + 3*m + 4*n words, before the first source (4 + 5*m + 8*n)
+// for m >= 3, n >= 1. With zero apps all source lists are empty.
+int catalog_compact(int32_t *data, int plan) {
+    if (port_catalog_invalid_plan(plan)) return -1;
+    int groups = data[port_catalog_sheet_groups(plan)], end = port_catalog_sheet_row(0, groups);
+    memcpy(data, data + plan, end * sizeof *data);
+    for (int i = 0; i < groups; ++i) {
+        int at = port_catalog_sheet_row(0, i);
+        int offset = data[port_catalog_sheet_offset(at)], length = data[port_catalog_sheet_length(at)];
+        if (!offset) continue; // Hidden and suggestions use no native members.
+        data[port_catalog_sheet_offset(at)] = end;
+        for (int k = 0; port_catalog_more_members(k, length); ++k)
+            data[end++] = data[port_catalog_member_index(offset, k)];
+    }
+    int start = data[port_catalog_sheet_headings(plan)], stop = data[port_catalog_sheet_headings_end(plan)];
+    data[CAT_HEADINGS] = end;
+    for (int i = start; i < stop; ++i) data[end++] = data[i];
+    data[CAT_HEADINGS_END] = data[CAT_OFFERS] = end;
+    int offers = data[port_catalog_sheet_offers(plan)], count = data[port_catalog_sheet_offer_count(plan)];
+    for (int i = 0; i < count; ++i) data[end++] = data[offers + i];
+    return end;
+}
+
 struct reader {
     uint16_t *p, *end;
     struct catalog_order order;

@@ -3,7 +3,7 @@
 import sys
 from hashlib import sha256
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZIP_STORED, ZipFile
 
 fonts = {".ttf", ".otf", ".ttc", ".otc", ".woff", ".woff2", ".eot", ".dfont"}
 magic = {b"OTTO", b"ttcf", b"wOFF", b"wOF2", b"\x00\x01\x00\x00"}
@@ -22,6 +22,8 @@ with ZipFile(sys.argv[1]) as apk:
         if name.startswith('res/drawable') and path.name.startswith('local_'):
             private_art += 1
         if name in allowed:
+            if apk.getinfo(name).compress_type != ZIP_STORED:
+                raise SystemExit(f"Font must be memory-mappable: {name}")
             if sha256(apk.read(name)).hexdigest() != allowed.pop(name):
                 raise SystemExit(f"Font checksum mismatch: {name}")
             continue

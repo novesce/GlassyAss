@@ -23,7 +23,7 @@ final class SettingsPreview extends FrameLayout {
     private int length;
     private static native int grid(int[] layout, float density, float[] rects);
     private static native void projectGrid(float[] rects, int length, int width, int height);
-    private static native void gridChoices(int[] out, int shape, int rows, boolean changedColumn);
+    private static native boolean gridChoices(int[] out, int shape, int rows, boolean changedColumn, int offset);
     private static native boolean shrinks(int initial, int next);
 
     // Only column changes need new row choices. Keep edits local until
@@ -52,9 +52,9 @@ final class SettingsPreview extends FrameLayout {
         }
         private int populate(boolean changed) {
             int natural = layoutGrid(cols, 0, 0);
-            gridChoices(tabs, natural, rows, changed);
+            boolean useNatural = gridChoices(tabs, natural, rows, changed, offset);
             rows = tabs[0];
-            return rows == 0 && offset == 0 ? natural : adjust();
+            return useNatural ? natural : adjust();
         }
     }
 
@@ -93,6 +93,11 @@ final class SettingsPreview extends FrameLayout {
     // the two dock transform values immediately after the tile rectangles.
     private void measureCard(int width, int height) {
         naturalCard = height < 0;
+        // A parent may force a taller size in onLayout.
+        if (height > 2L * width && tiles.length < TILE_WORDS + 2) {
+            tiles = new float[TILE_WORDS + 2];
+            if (style) palette = java.util.Arrays.copyOf(palette, 2 + TILE_WORDS / 5);
+        }
         long result = layoutCard(tiles, width, height, style ? palette : null);
         cardWidth = width;
         cardHeight = (int) (result >> 32);
@@ -103,6 +108,8 @@ final class SettingsPreview extends FrameLayout {
     private float[] dock;
     private static native void planCard(boolean style, boolean first, int[] sky, int[] colors, float[] dock);
     private ValueAnimator motion;
+    // At most five four-icon rows below two widgets for h <= 2w.
+    private static final int CARD_TILES = 2 + 5 * 4;
     private static final int TILE_WORDS = (6 * 10 + 2) * 5;
     private float[] transforms;
     static native void metrics(int[] sizes, int edge, int pitch, float density,
@@ -111,18 +118,18 @@ final class SettingsPreview extends FrameLayout {
         int progress, boolean fixed, boolean hidden, int saved, boolean live, boolean user, boolean tracking);
     private static native int layoutTiles(float[] out, int w, int h, int columns, int mask);
     private static native void frame(float[] out, int w, int h, int effect, float progress);
-    private static native int advanceFrame(float[] out, int w, int h, int effect, float progress);
+    private static native long advanceFrame(float[] out, int w, int h, int effect, float progress);
 
-    SettingsPreview(Home home, boolean dark, boolean transitions) {
+    SettingsPreview(Home home, int color, int background, boolean transitions) {
         super(home);
         h = home;
         if (transitions) {
             tiles = new float[TILE_WORDS];
             transforms = new float[14];
         } else columns = h.surface.gridColumns;
-        setBackground(h.rounded(dark ? 0xff434343 : 0xffe8e8e8, 16));
+        if (background != 0) setBackground(h.rounded(background, 16));
         setClipToOutline(true);
-        paint.setColor(dark ? 0xff202020 : 0xffffffff);
+        paint.setColor(color);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         for (int i = 0; i < (transitions ? 2 : 1); i++) {
             addView(new View(home) {
@@ -191,8 +198,8 @@ final class SettingsPreview extends FrameLayout {
         style = homeStyle;
         cardWidth = -1;
         int[] colors = new int[homeStyle ? 3 : 2];
-        tiles = new float[TILE_WORDS + 2];
-        palette = homeStyle ? new int[2 + 6 * 10 + 2] : null;
+        tiles = new float[CARD_TILES * 5 + 2];
+        palette = homeStyle ? new int[2 + CARD_TILES] : null;
         dock = homeStyle ? new float[4 * 5] : null;
         planCard(homeStyle, first, colors, palette, dock);
         GradientDrawable sky = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
@@ -230,20 +237,22 @@ final class SettingsPreview extends FrameLayout {
         // reset all properties, including the previous effect's pivots.
         java.util.Arrays.fill(transforms, Float.NaN);
         motion.addUpdateListener(a -> {
-            int changed = advanceFrame(transforms, getWidth(), getHeight(), effect, (float) a.getAnimatedValue());
-            for (int i = 0; changed != 0; i++, changed >>>= 7) {
-                int k = i * 7;
-                View page = getChildAt(i);
-                if ((changed & 1) != 0) page.setTranslationX(transforms[k]);
-                if ((changed & 2) != 0) page.setPivotX(transforms[k+1]);
-                if ((changed & 4) != 0) page.setPivotY(transforms[k+2]);
-                if ((changed & 8) != 0) page.setRotation(transforms[k+3]);
-                if ((changed & 16) != 0) page.setRotationY(transforms[k+4]);
-                if ((changed & 32) != 0) {
-                    page.setScaleX(transforms[k+5]);
-                    page.setScaleY(transforms[k+5]);
+            long updates = advanceFrame(transforms, getWidth(), getHeight(), effect, (float) a.getAnimatedValue());
+            int child = -1;
+            View page = null;
+            for (; updates != 0; updates >>>= 4) {
+                int index = ((int) updates & 15) - 1;
+                if (index / 7 != child) page = getChildAt(child = index / 7);
+                float value = transforms[index];
+                switch (index % 7) {
+                case 0: page.setTranslationX(value); break;
+                case 1: page.setPivotX(value); break;
+                case 2: page.setPivotY(value); break;
+                case 3: page.setRotation(value); break;
+                case 4: page.setRotationY(value); break;
+                case 5: page.setScaleX(value); page.setScaleY(value); break;
+                case 6: page.setAlpha(value); break;
                 }
-                if ((changed & 64) != 0) page.setAlpha(transforms[k+6]);
             }
         });
         motion.start();

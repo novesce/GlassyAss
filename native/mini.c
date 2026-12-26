@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gnu23.h"
 #include "mini.h"
+#include "ported.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,13 +18,16 @@ void keypad_keys(int keys[MINI_KEYS][KEY_FIELDS], const char *labels[MINI_KEYS])
     static const char *const titles[MINI_KEYS] = {
         "⌫","AC","%","÷","7","8","9","×","4","5","6","−","1","2","3","+","±","0",".","="
     };
+    int style[MINI_KEYS*KEY_FIELDS];
     for (int i=0; i<MINI_KEYS; ++i) {
-        labels[i] = titles[i];
-        keys[i][KEY_ACTION] = key_actions[i];
-        keys[i][KEY_HOLD] = i<2 ? '!' : key_actions[i]=='0' ? 'Z' : 0;
-        keys[i][KEY_FILL] = operator_key(i) ? 0xffff9200 : i<3 ? 0xff5a5a5a : 0xff2f2f2f;
-        keys[i][KEY_EDGE] = operator_key(i) ? 0x65ffffff : 0x22ffffff;
+        int at=port_calculator_style_start(i);
+        labels[i]=titles[i];
+        style[at]=key_actions[i];
+        style[port_offset_1(at)]=i<2 ? '!' : key_actions[i]=='0' ? 'Z' : 0;
+        style[port_offset_2(at)]=operator_key(i) ? 0xffff9200 : i<3 ? 0xff5a5a5a : 0xff2f2f2f;
+        style[port_offset_3(at)]=operator_key(i) ? 0x65ffffff : 0x22ffffff;
     }
+    memcpy(keys,style,sizeof style);
 }
 
 void keypad_sizes(int side, float sizes[MINI_KEYS]) {
@@ -62,6 +66,20 @@ bool keypad_layout(int w, int h, float d, int boxes[MINI_BOXES][4]) {
     memcpy(boxes[20], display, sizeof display);
     memcpy(boxes[21], tools, sizeof tools);
     return true;
+}
+
+void keypad_bind(const int boxes[MINI_BOXES][4], int out[KEYPAD_BINDINGS]) {
+    // MeasureSpec.makeMeasureSpec masks the high two bits, even for a
+    // transient negative display height on a very short split screen.
+    int *edges=out+KEYPAD_EDGES;
+    memcpy(edges,boxes,MINI_BOXES*sizeof *boxes);
+    for (int i=0;i<MINI_BOXES;i++) {
+        int b=port_calculator_measure_offset(i), k=port_calculator_layout_offset(i);
+        *out++=0x40000000 | (edges[port_offset_2(b)] & 0x3fffffff);
+        *out++=0x40000000 | (edges[port_offset_3(b)] & 0x3fffffff);
+        edges[port_offset_2(k)]+=edges[k];
+        edges[port_offset_3(k)]+=edges[port_offset_1(k)];
+    }
 }
 
 int gallery_columns(int width, float density, int zoom) {
@@ -309,7 +327,7 @@ bool weather_update(const double *source, bool fahrenheit, int64_t fetched, int6
     reading(r->readings[0],r->rows[0],false);
     for (int i=0;i<FORECAST_HOURS;++i) {
         const int *row=r->rows+(1+i)*WEATHER_FIELDS;
-        mask|=1<<row[2];
+        mask|=port_weather_bitmap_bit(row[2]);
         reading(r->readings[1+i],row[0],false);
         if (patch) continue;
         char *chance=r->readings[WEATHER_RAIN-WEATHER_TEMP+i];
@@ -318,7 +336,7 @@ bool weather_update(const double *source, bool fahrenheit, int64_t fetched, int6
     }
     for (int i=0;i<FORECAST_DAYS;++i) {
         const int *row=r->rows+(1+FORECAST_HOURS+i)*WEATHER_FIELDS;
-        mask|=1<<row[2];
+        mask|=port_weather_bitmap_bit(row[2]);
         reading(r->readings[WEATHER_LOW-WEATHER_TEMP+i],row[0],false);
         reading(r->readings[WEATHER_HIGH-WEATHER_TEMP+i],row[1],false);
     }
@@ -604,4 +622,16 @@ int mini_task(bool ready, int owner, bool same_home, int revision, int prior_rev
     if (controls==0) return actions|MINI_CLOSE;
     if (!opened) actions|=controls==1 ? MINI_SETUP : MINI_OPEN;
     return actions;
+}
+
+int mini_transition(int plan, uint8_t flags[TASK_FLAGS]) {
+    flags[TASK_PARK]=port_mini_park_owner(plan);
+    flags[TASK_RELEASE]=port_mini_release_task(plan);
+    flags[TASK_ATTACH]=port_mini_attach_task(plan);
+    flags[TASK_RESTORE]=port_mini_restore_dialog(plan);
+    flags[TASK_REOPEN]=port_mini_reopen_task(plan);
+    if (port_mini_wait_home(plan)) return MINI_WAIT;
+    if (port_mini_close_task(plan)) return MINI_CLOSE;
+    if (!port_mini_resume_panel(plan)) return MINI_READY;
+    return port_mini_setup_controls(plan) ? MINI_SETUP : MINI_OPEN;
 }

@@ -5,28 +5,29 @@
 
 enum { COUNT = FORECAST_HOURS + FORECAST_DAYS };
 
-// Fill only after all provider strings for this city have passed validation.
-static bool local_times(JNIEnv *env, jobjectArray times, int start, double *out) {
-    int local[COUNT];
-    for (int i=0; i<COUNT; ++i) {
-        jstring time = (*env)->GetObjectArrayElement(env,times,start+i);
-        if (!time) return JNI_FALSE;
-        int length = (*env)->GetStringLength(env,time);
-        if (length > WEATHER_TIME_MAX) {
-            (*env)->DeleteLocalRef(env,time);
-            return false;
-        }
-        jchar text[WEATHER_TIME_MAX];
-        (*env)->GetStringRegion(env,time,0,length,text);
-        (*env)->DeleteLocalRef(env,time);
-        if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
-        local[i] = weather_local(text,length,i<FORECAST_HOURS);
-        if (local[i] < 0) return JNI_FALSE;
-    }
+static int local_time(JNIEnv *env, jobjectArray times, int at, bool hourly) {
+    jstring time=(*env)->GetObjectArrayElement(env,times,at);
+    if (!time) return -1;
+    int length=(*env)->GetStringLength(env,time);
+    jchar text[WEATHER_TIME_MAX];
+    if (length<=WEATHER_TIME_MAX) (*env)->GetStringRegion(env,time,0,length,text);
+    (*env)->DeleteLocalRef(env,time);
+    if (length>WEATHER_TIME_MAX || (*env)->ExceptionCheck(env)) return -1;
+    return weather_local(text,length,hourly);
+}
+
+// Populate the private city snapshot directly. Publish only on success.
+static bool local_times(JNIEnv *env, jobjectArray times, int offset, double *out) {
     int k=6;
-    for (int i=0; i<COUNT; ++i) {
-        k += i<FORECAST_HOURS ? 5 : 4;
-        out[k-1] = local[i];
+    for (int i=0; port_weather_read_hour(i); ++i) {
+        k+=5;
+        out[k-1]=local_time(env,times,port_weather_hour_time(offset,i),true);
+        if (out[k-1]<0) return false;
+    }
+    for (int i=0; port_weather_read_day(i); ++i) {
+        k+=4;
+        out[k-1]=local_time(env,times,port_weather_day_time(offset,i),false);
+        if (out[k-1]<0) return false;
     }
     return true;
 }
@@ -51,7 +52,7 @@ JNIEXPORT jobjectArray JNICALL Java_org_glassyass_launcher_Weather_citySummaries
     int slots=(*env)->GetArrayLength(env,skies);
     // The optional trailing slot is the paint mask for the whole list.
     static_assert(COUNT==34 && WEATHER_INPUTS==166);
-    if (n>WEATHER_CITIES || length!=port_weather_times(n) || (slots!=n && slots!=n+1) ||
+    if (n>WEATHER_CITIES || length!=port_weather_times(n) || (slots!=n && slots!=port_offset_1(n)) ||
         (*env)->GetArrayLength(env,values)!=port_weather_inputs(n)) return nullptr;
     jclass string=(*env)->FindClass(env,"java/lang/String");
     if (!string) return nullptr;
@@ -59,7 +60,7 @@ JNIEXPORT jobjectArray JNICALL Java_org_glassyass_launcher_Weather_citySummaries
     if (!labels) return nullptr;
     int kinds[WEATHER_CITIES+1];
     kinds[n]=0;
-    for (int i=0;i<n;++i) {
+    for (int i=0;port_weather_more_cards(i,n);++i) {
         double data[WEATHER_INPUTS];
         struct weather_summary card;
         kinds[i]=-1;
@@ -71,11 +72,12 @@ JNIEXPORT jobjectArray JNICALL Java_org_glassyass_launcher_Weather_citySummaries
         if (!weather_summary(data,unit,&card)) continue;
         kinds[i]=card.sky;
         if (port_weather_kind_valid(card.sky)) kinds[n]|=port_weather_kind_bit(card.sky);
+        int indices[]={port_weather_card_condition(i),port_weather_card_degrees(i),port_weather_card_range(i)};
         const char *texts[]={card.condition,card.degrees,card.compact};
         for (int k=0;k<3;++k) {
             jstring text=(*env)->NewStringUTF(env,texts[k]);
             if (!text) return nullptr;
-            (*env)->SetObjectArrayElement(env,labels,3*i+k,text);
+            (*env)->SetObjectArrayElement(env,labels,indices[k],text);
             (*env)->DeleteLocalRef(env,text);
             if ((*env)->ExceptionCheck(env)) return nullptr;
         }

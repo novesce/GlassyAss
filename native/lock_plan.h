@@ -31,3 +31,18 @@ int lock_draw_plan(float out[LOCK_DRAW_WORDS]);
 // triple holds the track index, selection color and selection radius.
 enum { LOCK_FRAME = 6, LOCK_REST_WORDS = 2 * 3 };
 void lock_rest(double frames[2][LOCK_FRAME], int32_t style[LOCK_REST_WORDS]);
+
+// Keep the small row fields in byte columns. The gap is a dp index.
+enum { LOCK_BIND_BYTES = LOCK_ROW_STYLES * LOCK_ROW_WORDS, LOCK_PALETTE = 32, LOCK_END = 8 };
+void lock_bindings(const int32_t *layout, int8_t *columns, float corners[4][8]);
+int lock_glyphs(int8_t *code, float palette[LOCK_PALETTE]);
+void lock_switches(double out[2][LOCK_FRAME + 3]);
+
+// Per-dialog display decisions. The Java caller supplies the actual names.
+enum { LOCK_SUMMARY = LOCK_CORNERS, LOCK_STATUS, LOCK_FILTER_ON, LOCK_FILTER_OFF,
+       LOCK_FILTER_ON_FILL, LOCK_FILTER_OFF_FILL, LOCK_EMPTY, LOCK_LAYOUT_SIZE };
+void lock_summary(int32_t *layout, int n, bool locked, int32_t line);
+enum { LOCK_VERB, LOCK_COUNT, LOCK_ENABLED, LOCK_ALPHA, LOCK_SKIP, LOCK_QUOTED,
+       LOCK_SUBJECT, LOCK_KEEP, LOCK_FEEDBACK_ONE, LOCK_SELECTION_WORDS };
+enum { LOCK_COUNT_PLURAL=-2, LOCK_COUNT_SINGLE=-1, LOCK_SINGLE_NAME=0 };
+void lock_selection(int32_t *out, int n, bool locked, bool picker, bool all);

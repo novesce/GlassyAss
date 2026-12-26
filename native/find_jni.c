@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "find.h"
+#include "ported.h"
 #include "routes.h"
 #include <jni.h>
 
@@ -23,14 +24,16 @@ JNIEXPORT jint JNICALL API(stateBytes)(JNIEnv *, jclass) {
     return sizeof(struct find_state);
 }
 
-JNIEXPORT void JNICALL API(configure)(JNIEnv *env, jclass, jobject buffer, jintArray out,
-        jint columns, jint cell, jint icon, jint width, jint height, jboolean tablet, jfloat density) {
+JNIEXPORT jfloat JNICALL API(configure)(JNIEnv *env, jclass, jobject buffer, jintArray out,
+        jint columns, jint cell, jint icon, jint width, jint height, jboolean tablet, jfloat density, jboolean glass) {
     struct find_state *s = state(env, buffer);
-    if (!s) return;
+    if (!s) return 1.f;
     struct find_grid g = find_grid(columns, cell, icon, width, height, tablet, density);
     *s = (struct find_state){.grid = g};
-    jint values[] = {g.columns, g.pitch, g.icon, g.top, g.cell_top, g.gap, g.label_width};
-    (*env)->SetIntArrayRegion(env, out, 0, 7, values);
+    jint values[] = {g.columns, g.pitch, g.icon, g.top, g.cell_top, g.gap, g.label_width,
+                     port_find_field_tint(glass), port_find_hit_ripple(glass)};
+    (*env)->SetIntArrayRegion(env, out, 0, 9, values);
+    return port_find_lens_alpha(glass);
 }
 
 JNIEXPORT void JNICALL API(margins)(JNIEnv *env, jclass, jobject buffer, jintArray out,
@@ -58,10 +61,9 @@ JNIEXPORT jint JNICALL API(nextChip)(JNIEnv *env, jclass, jobject buffer, jint w
     return s ? find_chip(&s->history, &s->grid, width) : -1;
 }
 
-JNIEXPORT jint JNICALL API(chipPlan)(JNIEnv *env, jclass, jobject buffer, jintArray widths) {
+JNIEXPORT jint JNICALL API(chipPlan)(JNIEnv *env, jclass, jobject buffer, jintArray widths, jint n) {
     struct find_state *s = state(env, buffer);
-    if (!s || !widths) return 0;
-    int n = (*env)->GetArrayLength(env, widths);
+    if (!s || !widths || n < 0 || n > (*env)->GetArrayLength(env, widths)) return 0;
     jint *data = (*env)->GetIntArrayElements(env, widths, nullptr);
     if (!data) return 0;
     int count = find_chips(&s->grid, data, n);
@@ -73,16 +75,16 @@ JNIEXPORT jint JNICALL API(resultPlan)(JNIEnv *env, jclass, jobject buffer, jint
         jintArray indices, jint available, jboolean expanded, jboolean previous,
         jint width, jint padding, jfloat text_width) {
     struct find_state *s = state(env, buffer);
-    if (!s || !indices || !out || (*env)->GetArrayLength(env, out) < 3 ||
+    if (!s || !indices || !out || (*env)->GetArrayLength(env, out) < FIND_WORDS ||
         (unsigned)available > FIND_RESULTS || (*env)->GetArrayLength(env, indices) < available)
         return -1;
     struct route_list rows = route_results(available);
-    int count = expanded ? rows.total : rows.first;
     jint ids[FIND_RESULTS];
-    (*env)->GetIntArrayRegion(env, indices, 0, count, ids);
+    (*env)->GetIntArrayRegion(env, indices, 0, available, ids);
     if (!previous) s->display.count = 0;
-    jint plan[] = {rows.first, rows.total, find_changes(&s->display, ids, count)};
-    (*env)->SetIntArrayRegion(env, out, 0, 3, plan);
+    jint plan[FIND_WORDS];
+    find_rows(plan, &s->display, ids, rows.first, rows.total, expanded);
+    (*env)->SetIntArrayRegion(env, out, 0, FIND_CELLS + plan[FIND_COUNT], plan);
     return find_hit(&s->grid, width, padding, text_width);
 }
 

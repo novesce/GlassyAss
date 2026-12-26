@@ -566,3 +566,119 @@ int64_t control_position(int64_t position, int64_t updated, int64_t now,
     if (duration > 0 && position > duration) return duration;
     return position < 0 ? 0 : position;
 }
+
+// Intern once at load time. The packed stream contains ready-to-call Canvas
+// arguments, including both corner radii and the arc's useCenter flag.
+int control_art(struct control_art *art) {
+    float a[CV_CAPACITY];
+    int end = control_vectors(a);
+    if (!end) return 0;
+    int i = CV_PATHS, used = 0, at = 0;
+    int paths = (int)a[i++], symbol = 0;
+    art->code[at++] = paths;
+    while (i < end) {
+        if (at > CV_CAPACITY-8) return 0;
+        if (!paths && symbol < CV_SYMBOLS && i == (int)a[symbol]) {
+            art->table[CV_VALUES + symbol++] = at;
+        }
+        int op = (int)a[i++];
+        art->code[at++] = op;
+        if (!op) {
+            if (paths) --paths;
+            continue;
+        }
+        // Operands are contiguous in the source program. Consume each
+        // value once, independently of the packed destination offsets.
+        int count;
+        if (paths) {
+            switch (op) {
+            case CP_MOVE: case CP_LINE: count = 2; break;
+            case CP_HOLE: count = 3; break;
+            case CP_QUAD: count = 4; break;
+            case CP_BOX: count = 5; break;
+            case CP_CUBIC: count = 6; break;
+            case CP_CLOSE: continue;
+            default: return 0;
+            }
+        } else {
+            switch (op) {
+            case CV_PATH:
+                if (i >= end) return 0;
+                art->code[at++] = (int)a[i++];
+                continue;
+            case CV_ROTATE: case CV_STROKE: case CV_TRANSLATE: count = 1; break;
+            case CV_CIRCLE: count = 3; break;
+            case CV_LINE: case CV_OVAL: count = 4; break;
+            case CV_BOX: count = 5; break;
+            case CV_ARC: case CV_WEDGE: count = 6; break;
+            default: continue;
+            }
+        }
+        if (count > end - i) return 0;
+        for (int j = 0; j < count; ++j) {
+            float v = a[i++];
+            int k = 0;
+            while (k < used && art->table[k] != v) ++k;
+            if (k == CV_VALUES) return 0;
+            if (k == used) art->table[used++] = v;
+            art->code[at++] = k;
+        }
+        // Rounded rectangles store one radius, Canvas consumes rx and ry.
+        if (count == 5) {
+            art->code[at] = art->code[at - 1];
+            ++at;
+        }
+        if (!paths && (op == CV_ARC || op == CV_WEDGE)) art->code[at++] = port_control_glyph_use_center(op);
+    }
+    if (symbol != CV_SYMBOLS || paths) return 0;
+    // Separate columns remove the per-level stride from the redraw path.
+    // Include the two distinct out-of-range speaker variants.
+    for (int n=-1; n<=CV_LEVELS; ++n) {
+        int row = CV_SYMBOLS + port_control_glyph_level_stride(n);
+        if (port_control_glyph_valid_level(n)) {
+            art->table[CV_LIGHT+n] = a[row];
+            art->table[CV_BATTERY+n] = a[port_offset_1(row)];
+        }
+        float volume = port_control_glyph_below_zero(n) ? a[46] : port_control_glyph_above_full(n) ? a[45] : a[port_offset_2(row)];
+        int id = CV_VOLUME;
+        while (id < CV_SYMBOLS && a[id] != volume) ++id;
+        if (id == CV_SYMBOLS) return 0;
+        art->table[CV_SOUND+n+1] = art->table[CV_VALUES+id];
+    }
+    return at;
+}
+
+int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet, int count) {
+    if (count < 0 || count > 12) return 0;
+    struct control_grid g = control_grid(w,h,tablet,count);
+    struct control_parts p = control_parts(&g);
+    struct control_details d = control_details(&g,&p);
+    static_assert(sizeof p == 84*4 && sizeof d == 245*4 && sizeof p+sizeof d == CC_EXTENT*4);
+    memcpy(out,&p,42 * sizeof *out);
+    memcpy(out+84,&d,sizeof d);
+    // The visual radio order differs from the connection list's id order.
+    // Pack each radio in binding order for a single forward read.
+    for (int j=0; port_control_radio_has_row(j); ++j) {
+        int r = port_control_radio_offset(j);
+        const struct control_radio *a = &p.radio[j];
+        out[r] = a->id;
+        out[port_offset_1(r)] = a->x;
+        out[port_offset_2(r)] = a->y;
+        out[port_offset_3(r)] = a->side;
+        out[port_offset_4(r)] = a->pad;
+        out[port_offset_5(r)] = a->interactive;
+        out[port_offset_6(r)] = a->color;
+    }
+    int32_t *slots = out+CC_EXTENT;
+    slots[0] = g.extent;
+    int total = port_control_layout_slot_count(count);
+    for (int slot=0; slot<total; ++slot) {
+        struct control_rect r = control_rect(&g,slot);
+        int i = port_control_slot_offset(slot);
+        slots[i] = r.x;
+        slots[port_offset_1(i)] = r.y;
+        slots[port_offset_2(i)] = r.w;
+        slots[port_offset_3(i)] = r.h;
+    }
+    return port_control_layout_bytes(port_control_slot_offset(total))/4;
+}

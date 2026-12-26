@@ -64,14 +64,10 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_measureEditor(JNIEn
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_planGrid(JNIEnv *env, jclass,
         jintArray out, jint size, jint columns, jint selected, jint sample_base) {
-    enum { WORDS = 5 };
-    struct custom_cell cells[CUSTOM_CELLS];
-    jint data[CUSTOM_CELLS * WORDS];
-    static_assert(sizeof cells == sizeof data);
-    if (!out || !custom_grid(cells, size, columns, selected, sample_base) ||
-        (*env)->GetArrayLength(env, out) < size * WORDS) return;
-    __builtin_memcpy(data, cells, size * sizeof *cells);
-    (*env)->SetIntArrayRegion(env, out, 0, size * WORDS, data);
+    jint data[CUSTOM_CELLS * CUSTOM_CELL_WORDS];
+    if (!out || !custom_grid(data, size, columns, selected, sample_base) ||
+        (*env)->GetArrayLength(env, out) < size * CUSTOM_CELL_WORDS) return;
+    (*env)->SetIntArrayRegion(env, out, 0, size * CUSTOM_CELL_WORDS, data);
 }
 
 // Build once when the page changes. Slider motion stays on the existing

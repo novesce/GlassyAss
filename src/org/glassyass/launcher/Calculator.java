@@ -130,21 +130,21 @@ public final class Calculator extends Activity {
     }
 
     private final class Keypad extends ViewGroup {
-        final int[] boxes=new int[22*4];
+        // First bind the key styles, then reuse the space for specs and edges.
+        final int[] boxes=new int[22*6];
         final float[] sizes=new float[keys.length];
         int measuredWidth=-1, measuredHeight=-1;
         final float density=getResources().getDisplayMetrics().density;
         Keypad() {
             super(Calculator.this);
             setLayoutDirection(LAYOUT_DIRECTION_LTR);
-            int[] style=new int[keys.length*4];
-            String[] labels=Mini.keyStyles(style);
+            String[] labels=Mini.keyStyles(boxes);
+            int at=0;
             for (int i=0; i<keys.length; ++i) {
-                int at=i*4;
-                char key=(char)style[at], hold=(char)style[at+1];
+                char key=(char)boxes[at++], hold=(char)boxes[at++];
                 TextView v=keys[i]=Mini.text(getContext(),labels[i],36,Color.WHITE,false);
-                GradientDrawable bg=Mini.glass(getContext(),style[at+2],200);
-                bg.setStroke(1,style[at+3]);
+                GradientDrawable bg=Mini.glass(getContext(),boxes[at++],200);
+                bg.setStroke(1,boxes[at++]);
                 v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),bg,null));
                 v.setOnClickListener(b -> key(key));
                 v.setFocusable(true);
@@ -181,19 +181,15 @@ public final class Calculator extends Activity {
                 measuredWidth=w;
                 measuredHeight=h;
             }
-            for (int i=0;i<getChildCount();i++) {
-                int b=i*4;
+            for (int i=0,at=0;i<getChildCount();i++) {
                 if (i<keys.length && keys[i].getTextSize()!=sizes[i])
                     keys[i].setTextSize(TypedValue.COMPLEX_UNIT_PX,sizes[i]);
-                getChildAt(i).measure(MeasureSpec.makeMeasureSpec(boxes[b+2],MeasureSpec.EXACTLY),
-                    MeasureSpec.makeMeasureSpec(boxes[b+3],MeasureSpec.EXACTLY));
+                getChildAt(i).measure(boxes[at++],boxes[at++]);
             }
         }
         @Override protected void onLayout(boolean changed,int l,int t,int r,int b) {
-            for (int i=0;i<getChildCount();i++) {
-                int k=4*i,x=boxes[k],y=boxes[k+1];
-                getChildAt(i).layout(x,y,x+boxes[k+2],y+boxes[k+3]);
-            }
+            for (int i=0,at=22*2;i<getChildCount();i++)
+                getChildAt(i).layout(boxes[at++],boxes[at++],boxes[at++],boxes[at++]);
         }
     }
 }

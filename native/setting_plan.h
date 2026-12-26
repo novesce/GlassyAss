@@ -54,6 +54,10 @@ struct setting_picker {
 };
 struct setting_picker setting_picker(bool style, bool dark, bool first, int mode, float density);
 
+enum { SET_CHOICE_WORDS = 18 };
+void setting_choices(int32_t *out, bool style, bool dark, bool enabled, int mode, float density,
+                     int light, int night);
+
 enum { SET_SIZE_MIN = 80, SET_SIZE_MAX = 120 };
 struct setting_size { int percent; bool commit; };
 struct setting_size setting_size(int progress, int saved, bool live, bool user, bool tracking, bool release);

@@ -69,31 +69,36 @@ struct dial_view {
 
 // One parallel row per home command. Keep the original scene in screen space
 // for launch and badge hit tests, even when recording a page in local space.
+enum { DIAL_WORDS = 32 };
 struct dial_row {
-    float op, moving, pose[3], cx, cy, caption_x, caption_y;
     union {
-        struct { float alpha; } page;
+        float words[DIAL_WORDS];
         struct {
-            float x, y, size, radius, columns[3], rows[3], spot_x, spot_y, tile, opacity;
-        } app;
-        struct {
-            float width, height, dp_width, dp_height, pivot_x, pivot_y, rotation, rotation_y, scale, alpha;
-            float corner, stroke, radius, hand_width, hour_y, minute_y, second_width, tail_y, tip_y;
-            float minute_inset, second_inset, left, top;
-        } widget;
-        struct {
-            float radius, crop[4], target[4], border, inner, small;
-            float alpha, stroke, x, y, lens, x0, y0, x1, y1, text_x, text_y;
-        } pane;
-        struct {
-            float left, top, right, bottom, radius, stroke;
-        } drop;
-        struct {
-            float radius, alpha;
-        } dot;
+            float op, moving, pose[3], cx, cy, caption_x, caption_y;
+            union {
+                struct { float alpha; } page;
+                struct {
+                    float x, y, size, radius, columns[3], rows[3], spot_x, spot_y, tile, opacity;
+                } app;
+                struct {
+                    float width, height, dp_width, dp_height, pivot_x, pivot_y, rotation, rotation_y, scale, alpha;
+                    float corner, stroke, radius, hand_width, hour_y, minute_y, second_width, tail_y, tip_y;
+                    float minute_inset, second_inset, left, top;
+                } widget;
+                struct {
+                    float radius, crop[4], target[4], border, inner, small;
+                    float alpha, stroke, x, y, lens, x0, y0, x1, y1, text_x, text_y;
+                } pane;
+                struct {
+                    float left, top, right, bottom, radius, stroke;
+                } drop;
+                struct {
+                    float radius, alpha;
+                } dot;
+            };
+        };
     };
 };
-enum { DIAL_WORDS = 32 };
 static_assert(sizeof(struct dial_row) == DIAL_WORDS * sizeof(float), "Surface plan stride");
 
 // Android owns the allocation. One aligned window contains both the

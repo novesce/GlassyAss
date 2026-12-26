@@ -183,7 +183,7 @@ final class Artwork {
         if (id != 0) {
             try {
                 Resources res = pm.getResourcesForApplication(app.applicationInfo);
-                Drawable raw = res.getDrawableForDensity(id, edge > 144 ? 640 : 480, null);
+                Drawable raw = res.getDrawableForDensity(id, prepareTile(edge), null);
                 if (raw != null)
                     return render("", raw, edge);
             } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
@@ -205,7 +205,21 @@ final class Artwork {
     private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Paint clear = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Path mask = new Path();
-    private int maskEdge;
+    private static native int shapePlan(float[] out, float size, int edge);
+    private static native void sourceBounds(int[] out, int edge, int width, int height);
+    private final int[] bounds = new int[4];
+    private final float[] shape = new float[14];
+    private int maskEdge, density;
+
+    private int prepareTile(int edge) {
+        if (maskEdge != edge) {
+            density = shapePlan(shape, edge, edge);
+            outline(mask, edge, shape);
+            mask.setFillType(Path.FillType.INVERSE_WINDING);
+            maskEdge = edge;
+        }
+        return density;
+    }
     void releaseScratch() {
         if (scratch == null) return;
         stage.setBitmap(null);
@@ -236,14 +250,8 @@ final class Artwork {
                 if (adaptive.getForeground() != null)
                     adaptive.getForeground().draw(stage);
             } else {
-                int w = src.getIntrinsicWidth(), h = src.getIntrinsicHeight();
-                if (w <= 0 || h <= 0)
-                    w = h = edge;
-                float scale = edge / (float) Math.max(w, h);
-                w = Math.max(1, Math.round(w * scale));
-                h = Math.max(1, Math.round(h * scale));
-                int l = (edge - w) / 2, t = (edge - h) / 2;
-                src.setBounds(l, t, l + w, t + h);
+                sourceBounds(bounds, edge, src.getIntrinsicWidth(), src.getIntrinsicHeight());
+                src.setBounds(bounds[0], bounds[1], bounds[2], bounds[3]);
                 src.draw(stage);
             }
         } finally {
@@ -280,9 +288,9 @@ final class Artwork {
         Canvas canvas = new Canvas(bitmap);
         Paint paint = brush;
         canvas.drawColor(Color.WHITE);
+        prepareTile(edge);
         if (layer != null) {
-            float inset = edge * .25f;
-            target.set(-inset, -inset, edge + inset, edge + inset);
+            target.set(shape[10], shape[11], shape[12], shape[13]);
             // This is a software canvas. Release the full-resolution background
             // before opening the foreground, without sampling either layer.
             drawLayer(canvas, layer);
@@ -294,16 +302,8 @@ final class Artwork {
         } else if (style.isEmpty() || !Mini.settingIcon(bitmap,style)) {
             drawSource(canvas,paint,fallback,edge);
         }
-        roundTile(canvas, edge);
-        return bitmap;
-    }
-    private void roundTile(Canvas canvas, int edge) {
-        if (maskEdge != edge) {
-            outline(mask, edge);
-            mask.setFillType(Path.FillType.INVERSE_WINDING);
-            maskEdge = edge;
-        }
         canvas.drawPath(mask, clear);
+        return bitmap;
     }
     private void drawLayer(Canvas canvas, Bitmap layer) {
         try {
@@ -312,16 +312,26 @@ final class Artwork {
             layer.recycle();
         }
     }
-    static void outline(Path p, float e) {
+    // Keep the clock's most recent fractional size separate from the icons worker.
+    private static final float[] clock = new float[14];
+    private static float clockSize = Float.NaN;
+    static synchronized void outline(Path p, float e) {
+        if (clockSize != e) {
+            shapePlan(clock, e, 0);
+            clockSize = e;
+        }
+        outline(p, e, clock);
+    }
+    private static void outline(Path p, float e, float[] v) {
         p.rewind();
-        float r = e * .299f, k = e * .092f;
+        float r = v[0], k = v[1];
         p.moveTo(r, 0);
-        p.lineTo(e - r, 0);
-        p.cubicTo(e - k, 0, e, k, e, r);
-        p.lineTo(e, e - r);
-        p.cubicTo(e, e - k, e - k, e, e - r, e);
+        p.lineTo(v[2], 0);
+        p.cubicTo(v[3], 0, e, k, e, r);
+        p.lineTo(e, v[4]);
+        p.cubicTo(e, v[5], v[6], e, v[7], e);
         p.lineTo(r, e);
-        p.cubicTo(k, e, 0, e - k, 0, e - r);
+        p.cubicTo(k, e, 0, v[8], 0, v[9]);
         p.lineTo(0, r);
         p.cubicTo(0, k, k, 0, r, 0);
         p.close();

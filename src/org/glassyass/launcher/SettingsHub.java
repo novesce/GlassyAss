@@ -36,7 +36,7 @@ final class SettingsHub {
     private static final int LIGHT_START = 420, DARK_START = 1080;
     private static final int FADE = 5, TINT = 6, PANE = 7, STROKE = 8, SELECTED = 9,
         TRACK_ON = 10, TRACK_OFF = 11, DETAIL = 12, BADGE = 13, PREVIEW = 14, TABS = 15,
-        TAB = 16, MANUAL_MODE = 17;
+        TAB = 16, MANUAL_MODE = 17, PREVIEW_INK = 18;
     private static final int MARGIN = 0, FUNCTION_WIDTH = 1, GRID_WIDTH = 2, GRID_HEIGHT = 3,
         PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7, NAV_WIDTH = 8;
     // Welcome and Home also construct a hub solely to query the launcher role.
@@ -64,7 +64,8 @@ final class SettingsHub {
         boolean functions, int settings, int tools, boolean themed);
     private static native void planTab(int[] out, boolean home, int settings, int tools);
     private static native int bulkState(float[] alpha, int visible, int total);
-    private static native void planChoices(int[] out, boolean style, boolean dark, boolean first, int mode, float density);
+    private static native void planChoices(int[] out, boolean style, boolean dark, boolean first, int mode, float density,
+        int light, int night);
     private static native boolean resolveMode(int mode, boolean systemDark, int now, int light,
         int night, int[] theme);
     private static native boolean resolvePalette(int mode, boolean systemDark, int now, int light,
@@ -97,7 +98,7 @@ final class SettingsHub {
         toolbar = null;
         block = null;
         if (theme == null) {
-            theme = new int[18];
+            theme = new int[19];
             layout = new int[9];
             plan = new int[APP_HEIGHT + 1];
         }
@@ -1078,21 +1079,25 @@ final class SettingsHub {
 
     // Both pickers use two 112:200 cards with the whole column tappable.
     private interface Selection { void accept(boolean first, int mode); }
-    private static final int CARD_WORDS = 5, AUTO_MODE = 10, SCHEDULED = 11,
+    private static final int AUTO_MODE = 10, SCHEDULED = 11,
         SYSTEM_MODE = 12, FOLLOW_SYSTEM = 13;
     private int[] picker(boolean style, boolean first, int current, Selection select) {
         int[] cards = plan; // The page layout is complete. Only card fields are read below.
-        planChoices(cards, style, dark, first, current, h.density);
+        planChoices(cards, style, dark, first, current, h.density,
+            current == AUTO ? h.prefs.getInt("settingsLight", LIGHT_START) : LIGHT_START,
+            current == AUTO ? h.prefs.getInt("settingsDark", DARK_START) : DARK_START);
         section(null);
         LinearLayout choices = new LinearLayout(h);
         block.addView(choices, -1, -2);
-        for (int i = 0; i < 2; i++) {
-            boolean left = i == 0;
-            int k = i * CARD_WORDS, mode = cards[k + 4];
+        for (int k = 0; k < AUTO_MODE;) {
+            boolean left = k == 0;
+            int start = cards[k++], end = cards[k++], color = cards[k++];
+            boolean selected = cards[k++] != 0;
+            int mode = cards[k++];
             LinearLayout column = h.column();
             column.setGravity(Gravity.CENTER_HORIZONTAL);
-            column.setPaddingRelative(cards[k], dp(16), cards[k + 1], dp(18));
-            SettingsPreview scene = new SettingsPreview(h, cards[k + 2] != 0, false);
+            column.setPaddingRelative(start, dp(16), end, dp(18));
+            SettingsPreview scene = new SettingsPreview(h, color, 0, false);
             scene.card(style, left);
             column.addView(scene, -1, -2);
             String name = style ? (left ? "OS 26" : "OS 18") : (left ? "Light" : "Dark");
@@ -1117,7 +1122,7 @@ final class SettingsHub {
                 }
             };
             column.addView(tick, dp(24), dp(24));
-            column.setSelected(cards[k + 3] != 0);
+            column.setSelected(selected);
             column.setFocusable(true);
             column.setOnClickListener(v -> {
                 choices.getChildAt(0).setSelected(left);
@@ -1196,10 +1201,9 @@ final class SettingsHub {
         appearance();
     }
 
-    private void schedule(boolean light) {
+    private void schedule(boolean light, int initialHour, int initialMinute) {
         String key = light ? "settingsLight" : "settingsDark";
-        int minutes = h.prefs.getInt(key, light ? LIGHT_START : DARK_START);
-        String time = String.format(Locale.getDefault(), "%02d:%02d", minutes / 60, minutes % 60);
+        String time = String.format(Locale.getDefault(), "%02d:%02d", initialHour, initialMinute);
         divider(false);
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1224,7 +1228,7 @@ final class SettingsHub {
                 h.prefs.edit().putInt(key, next).apply();
                 h.refreshMode();
                 appearance();
-            }, minutes / 60, minutes % 60, true);
+            }, initialHour, initialMinute, true);
             picker.show();
         });
     }
@@ -1241,15 +1245,15 @@ final class SettingsHub {
     void appearance() {
         open("Appearance", Page.APPEARANCE);
         int mode = h.prefs.getInt("settingsMode", INITIAL);
-        int[] cards = picker(false, !dark, mode, (light, choice) -> setMode(choice));
+        int[] cards = picker(false, false, mode, (light, choice) -> setMode(choice));
         boolean scheduled = cards[SCHEDULED] != 0;
         modeOption("Auto", cards[AUTO_MODE], scheduled);
         note("Your interface will automatically change according to the time of day.");
         if (scheduled) {
             stack.addView(new Space(h), -1, dp(24));
             section(null);
-            schedule(true);
-            schedule(false);
+            schedule(true, cards[14], cards[15]);
+            schedule(false, cards[16], cards[17]);
             note("Schedule automatic interface changes.");
         }
         modeOption("System", cards[SYSTEM_MODE], cards[FOLLOW_SYSTEM] != 0);
@@ -1263,7 +1267,7 @@ final class SettingsHub {
     void grid() {
         if (h.surface.screenProfile == null) return;
         open("Screen Grid", Page.GRID);
-        SettingsPreview preview = new SettingsPreview(h, dark, false);
+        SettingsPreview preview = new SettingsPreview(h, theme[PREVIEW_INK], theme[PREVIEW], false);
         SettingsPreview.Grid selected = preview.new Grid();
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(layout[GRID_WIDTH], layout[GRID_HEIGHT]);
         size.gravity = Gravity.CENTER_HORIZONTAL;
@@ -1389,7 +1393,7 @@ final class SettingsHub {
     }
     private void transitions(Page page) {
         open("Page Transition", page);
-        SettingsPreview preview = new SettingsPreview(h, dark, true);
+        SettingsPreview preview = new SettingsPreview(h, theme[PREVIEW_INK], theme[PREVIEW], true);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(plan[EFFECT_WIDTH], plan[EFFECT_HEIGHT]);
         size.gravity = Gravity.CENTER_HORIZONTAL;
         size.topMargin = plan[EFFECT_TOP];

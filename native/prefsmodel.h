@@ -11,6 +11,7 @@ struct prefs_theme {
     uint32_t ink, background, fill, muted, rule, fade, tint, pane, stroke, selected;
     uint32_t track_on, track_off, detail, badge, preview, tabs, tab;
     int manual_mode;
+    int32_t preview_ink;
 };
 struct prefs_theme prefs_theme(bool dark);
 

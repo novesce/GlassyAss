@@ -1,21 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "surface_plan.h"
 #include <jni.h>
+#include "ported.h"
 
 #define API(f) Java_org_glassyass_launcher_Surface_##f
 
+static struct dial_buffer *canvas(JNIEnv *env, jobject frame, int second, jfloatArray angles,
+                                  float tick[DIAL_ANGLES]) {
+    if (!frame || (*env)->GetDirectBufferCapacity(env, frame) != sizeof(struct dial_buffer) ||
+        !angles || (*env)->GetArrayLength(env, angles) < DIAL_MINUTE || second < 0 || second >= 60)
+        return nullptr;
+    void *base = (*env)->GetDirectBufferAddress(env, frame);
+    if (!base || dial_padding(base)) return nullptr;
+    (*env)->GetFloatArrayRegion(env, angles, port_surface_clock_tick(second), DIAL_ANGLES, tick);
+    return base;
+}
+
+JNIEXPORT jint JNICALL API(canvasBatch)(JNIEnv *env, jclass, jobject frame, jint result,
+        jint width, jint height, jfloat d, jint shade, jboolean editing, jint second, jfloatArray angles) {
+    float tick[DIAL_ANGLES];
+    struct dial_buffer *f = canvas(env, frame, second, angles, tick);
+    struct surface_view view = {width, height, shade, d, editing};
+    return surface_batch(f, result, view, tick);
+}
+
 JNIEXPORT jint JNICALL API(replayPlan)(JNIEnv *env, jclass, jobject frame, jint count,
         jint width, jint height, jint bw, jint bh, jfloat left, jfloat extra, jboolean glass,
-        jint items, jint hosted, jfloatArray out) {
-    if (!frame || !out || (*env)->GetDirectBufferCapacity(env, frame) != sizeof(struct dial_buffer) ||
-        (*env)->GetArrayLength(env, out) < REPLAY_FLOATS) return 0;
-    void *base = (*env)->GetDirectBufferAddress(env, frame);
-    if (!base || dial_padding(base)) return 0;
+        jint items, jint hosted, jint second, jfloatArray angles) {
+    float tick[DIAL_ANGLES];
+    struct dial_buffer *f = canvas(env, frame, second, angles, tick);
     struct surface_backdrop view = {width, height, bw, bh, left, extra, glass, items, hosted};
-    jfloat replay[REPLAY_FLOATS];
-    int used = surface_replay(base, count, view, replay);
-    if (used) (*env)->SetFloatArrayRegion(env, out, 0, used, replay);
-    return used;
+    return surface_folder(f, count, view, tick);
 }
 
 // Called once per dial at Surface class initialization.
@@ -42,4 +57,16 @@ JNIEXPORT jint JNICALL API(monthPlan)(JNIEnv *env, jclass, jint offset, jint day
         (*env)->SetIntArrayRegion(env, colors, 0, n, month.colors);
     }
     return n;
+}
+
+JNIEXPORT jfloatArray JNICALL API(sceneLayout)(JNIEnv *env, jclass, jint w, jint h, jfloat d,
+        jboolean themed, jintArray profile) {
+    if (!profile || (*env)->GetArrayLength(env, profile) < SURFACE_PROFILE) return nullptr;
+    jint grid[SURFACE_PROFILE];
+    (*env)->GetIntArrayRegion(env, profile, 0, SURFACE_PROFILE, grid);
+    float layout[SURFACE_LAYOUT];
+    surface_layout(w, h, d, themed, grid, layout);
+    jfloatArray out = (*env)->NewFloatArray(env, SURFACE_LAYOUT);
+    if (out) (*env)->SetFloatArrayRegion(env, out, 0, SURFACE_LAYOUT, layout);
+    return out;
 }

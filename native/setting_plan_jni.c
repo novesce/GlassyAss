@@ -60,12 +60,9 @@ JNIEXPORT jint JNICALL HUB(bulkState)(JNIEnv *env, jclass, jfloatArray out, jint
 }
 
 JNIEXPORT void JNICALL HUB(planChoices)(JNIEnv *env, jclass, jintArray out, jboolean style,
-        jboolean dark, jboolean first, jint mode, jfloat density) {
-    struct setting_picker p = setting_picker(style, dark, first, mode, density);
-    struct setting_choice a = p.cards[0], b = p.cards[1];
-    jint data[] = {a.start, a.end, a.dark, a.selected, a.mode,
-                   b.start, b.end, b.dark, b.selected, b.mode,
-                   PREFS_AUTO, p.scheduled, PREFS_SYSTEM, p.system};
+        jboolean dark, jboolean first, jint mode, jfloat density, jint light, jint night) {
+    jint data[SET_CHOICE_WORDS];
+    setting_choices(data, style, dark, first, mode, density, light, night);
     write_plan(env, out, data, gnu_countof(data));
 }
 

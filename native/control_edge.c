@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_edge.h"
+#include "ported.h"
 #include <math.h>
 
 static int bound(int n, int lo, int hi) { return n < lo ? lo : n > hi ? hi : n; }
@@ -75,4 +76,23 @@ int cc_direction(int side, float dx, float dy, int slop) {
     if ((x <= 11 && y <= 11) || dx * dx + dy * dy <= (float)slop * slop) return 0;
     if (y > x) return ((side == CC_TOP && dy > 0) || (side == CC_BOTTOM && dy < 0)) ? 1 : -1;
     return ((side == CC_LEFT && dx > 0) || (side == CC_RIGHT && dx < 0)) ? 1 : -1;
+}
+
+struct cc_diagrams cc_diagrams(float d) {
+    static constexpr int sides[] = {CC_LEFT, CC_TOP, CC_BOTTOM, CC_RIGHT};
+    struct cc_diagrams plan = {
+        .outer_x=port_control_diagram_outer_rx(d), .outer_y=port_control_diagram_outer_ry(d), .left=port_control_diagram_left(d), .top=port_control_diagram_top(d),
+        .right=port_control_diagram_right(d), .bottom=port_control_diagram_bottom(d), .inner_x=port_control_diagram_inner_rx(d), .inner_y=port_control_diagram_inner_ry(d)
+    };
+    for (int i=0; i<4; ++i) {
+        int side = sides[i];
+        float x = port_control_diagram_grip_x(side), y = port_control_diagram_grip_y(side);
+        plan.grip[i].left = port_control_diagram_grip_left(x,d);
+        plan.grip[i].top = port_control_diagram_grip_top(y,d);
+        plan.grip[i].right = port_control_diagram_grip_right(x,side,d);
+        plan.grip[i].bottom = port_control_diagram_grip_bottom(y,side,d);
+        plan.grip[i].rx = port_control_diagram_grip_rx(d);
+        plan.grip[i].ry = port_control_diagram_grip_ry(d);
+    }
+    return plan;
 }

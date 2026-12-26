@@ -11,6 +11,9 @@ bool keypad_layout(int width, int height, float density, int boxes[MINI_BOXES][4
 // Key actions, styles and labels are bound once. Sizes depend on the measured side.
 enum { KEY_ACTION, KEY_HOLD, KEY_FILL, KEY_EDGE, KEY_FIELDS };
 void keypad_keys(int keys[MINI_KEYS][KEY_FIELDS], const char *labels[MINI_KEYS]);
+// Two EXACTLY measure specs per child, then four absolute layout edges.
+enum { KEYPAD_EDGES=2*MINI_BOXES, KEYPAD_BINDINGS=6*MINI_BOXES };
+void keypad_bind(const int boxes[MINI_BOXES][4], int out[KEYPAD_BINDINGS]);
 void keypad_sizes(int side, float sizes[MINI_KEYS]);
 int gallery_columns(int width, float density, int zoom);
 // Caller frees the packed array of first indices followed by group sizes.
@@ -74,3 +77,7 @@ enum mini_action {
 };
 int mini_task(bool ready, int owner, bool same_home, int revision, int prior_revision,
               bool opened, int parked, int controls);
+
+// Attachment side effects run before the one action returned for onResume.
+enum { TASK_PARK, TASK_RELEASE, TASK_ATTACH, TASK_RESTORE, TASK_REOPEN, TASK_FLAGS };
+int mini_transition(int plan, uint8_t flags[TASK_FLAGS]);

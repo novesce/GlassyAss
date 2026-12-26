@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "ported.h"
 #include <jni.h>
 #include <string.h>
 #include "look.h"
@@ -29,7 +30,7 @@ static int variants(JNIEnv *env,jintArray a,jint op,jint area,jobjectArray out) 
     int selected=-1;
     LookValues src,row;
     (*env)->GetIntArrayRegion(env,a,0,LK_COUNT,src);
-    for(int i=0;i<count;i++) {
+    for(int i=0;port_look_more_variants(i,count);i++) {
         jintArray dest=(*env)->GetObjectArrayElement(env,out,i);
         if(!valid(env,dest)) return -1;
         __builtin_memcpy(row,src,sizeof row);
@@ -106,6 +107,7 @@ static int swap_slot(JNIEnv *env,jintArray slots,int cursor,int direction,int32_
     if(step.index<0) return cursor;
     int pos=step.index*LK_COUNT;
     LookValues previous;
+    if(pos+LK_COUNT>(*env)->GetArrayLength(env,slots)) return cursor;
     if(direction) (*env)->GetIntArrayRegion(env,slots,pos,LK_COUNT,previous);
     (*env)->SetIntArrayRegion(env,slots,pos,LK_COUNT,live);
     if(direction) __builtin_memcpy(live,previous,sizeof previous);
@@ -128,7 +130,7 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_applyDraft(JNIEnv *
     enum { WORDS=6+LK_RECENT };
     static_assert(sizeof(struct look_editor)==WORDS*sizeof(jint));
     if(!valid(env,draft) || !valid(env,base) || !session || (*env)->GetArrayLength(env,session)!=WORDS ||
-       (unsigned)area>=LK_AREAS || (unsigned)slot>1 || (op!=LK_PLAN && !valid_slots(env,slots))) return;
+       (unsigned)area>=LK_AREAS || (unsigned)slot>1 || (port_custom_changes_draft(op) && !slots)) return;
     jint data[WORDS];
     struct look_editor editor;
     (*env)->GetIntArrayRegion(env,session,0,WORDS,data);
@@ -138,8 +140,8 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_applyDraft(JNIEnv *
     (*env)->GetIntArrayRegion(env,draft,0,LK_COUNT,live);
     (*env)->GetIntArrayRegion(env,base,0,LK_COUNT,before);
     if(op==LK_UNDO || op==LK_REDO) {
-        editor.cursor=swap_slot(env,slots,editor.cursor,op==LK_REDO?1:-1,live);
-    } else if(op!=LK_PLAN) {
+        editor.cursor=swap_slot(env,slots,editor.cursor,port_look_history_direction(op==LK_REDO),live);
+    } else if(port_custom_changes_draft(op)) {
         if(op==LK_REPLACE) {
             if(!valid(env,replacement)) return;
             (*env)->GetIntArrayRegion(env,replacement,0,LK_COUNT,source);
@@ -150,7 +152,7 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_applyDraft(JNIEnv *
         if(!continuing) editor.cursor=swap_slot(env,slots,editor.cursor,0,old);
     }
     look_plan(&editor,live,before,action);
-    if(op!=LK_PLAN) (*env)->SetIntArrayRegion(env,draft,0,LK_COUNT,live);
+    if(port_custom_changes_draft(op)) (*env)->SetIntArrayRegion(env,draft,0,LK_COUNT,live);
     __builtin_memcpy(data,&editor,sizeof editor);
     (*env)->SetIntArrayRegion(env,session,0,WORDS,data);
 }

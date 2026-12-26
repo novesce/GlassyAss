@@ -13,7 +13,23 @@ final class ControlBackground {
     private Bitmap sharp, soft;
     private boolean loading, photo, image, blur;
     private int generation;
+    private static native int[] previewPlan(int count, int height, float density);
+    private static native void crop(float[] out, int w, int h, int sw, int sh);
     private final RectF dest = new RectF();
+    private int viewW, viewH, sourceW, sourceH;
+    private float[] bounds;
+    private RectF destination(int w, int ht, int sw, int sh) {
+        if (bounds == null) bounds = new float[4];
+        if (w != viewW || ht != viewH || sw != sourceW || sh != sourceH) {
+            crop(bounds, w, ht, sw, sh);
+            dest.set(bounds[0], bounds[1], bounds[2], bounds[3]);
+            viewW = w;
+            viewH = ht;
+            sourceW = sw;
+            sourceH = sh;
+        }
+        return dest;
+    }
     private final Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
     private java.lang.ref.WeakReference<View> preview, panel;
     void attach(View root) { panel = new java.lang.ref.WeakReference<>(root); }
@@ -91,10 +107,8 @@ final class ControlBackground {
         Bitmap source = cache.image && cache.photo ? (cache.blur ? cache.soft : cache.sharp) : null;
         if (source == null) source = cache.blur ? h.surface.controlBlur : h.surface.wallpaper;
         if (source != null && !source.isRecycled()) {
-            float scale = Math.max((float)w/source.getWidth(), (float)ht/source.getHeight());
-            float x = (w-source.getWidth()*scale)*.5f, y = (ht-source.getHeight()*scale)*.5f;
-            cache.dest.set(x,y,w-x,ht-y);
-            c.drawBitmap(source,null,cache.dest,cache.filter);
+            RectF dest = cache.destination(w, ht, source.getWidth(), source.getHeight());
+            c.drawBitmap(source,null,dest,cache.filter);
         } else c.drawColor(0xff172039);
         c.drawColor(cache.image ? 0x54000000 : 0x74000000);
     }
@@ -105,17 +119,17 @@ final class ControlBackground {
         content.setGravity(Gravity.CENTER_HORIZONTAL);
         ControlBackground cache = h.controlBackground;
         cache.prepare(h);
-        int width = Math.min(h.dp(170), Math.max(h.dp(106),h.surface.getHeight()/5));
-        int[] grid = {8,35,18,40,4};
-        ControlEditorPreview controls = new ControlEditorPreview(h,0,grid);
         String[] ids = ControlEditor.items(h);
+        // Five editor fields, preview size, then bounds and center per symbol.
+        int[] grid = previewPlan(ids.length, h.surface.getHeight(), h.density);
+        ControlEditorPreview controls = new ControlEditorPreview(h,0,grid);
         android.graphics.drawable.Drawable[] symbols = new android.graphics.drawable.Drawable[ids.length];
         for (int i=0;i<ids.length;i++) {
             Bitmap app = ControlEditor.icon(h,ids[i]);
             symbols[i] = app == null ? new ControlGlyphs(h,ids[i])
                 : new android.graphics.drawable.BitmapDrawable(h.getResources(),app);
-            int x = 13 + (i%4)*22, y = 128 + (i/4)*22;
-            symbols[i].setBounds(x,y,x+8,y+8);
+            int at = 7 + 6*i;
+            symbols[i].setBounds(grid[at++],grid[at++],grid[at++],grid[at]);
         }
         View sample = new View(h) {
             final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -125,9 +139,11 @@ final class ControlBackground {
                 canvas.scale(getWidth()/100f,getWidth()/100f);
                 controls.onDraw(canvas);
                 ink.setColor(0x40ffffff);
-                for (int i=0;i<symbols.length;i++) {
-                    canvas.drawCircle(17+(i%4)*22,132+(i/4)*22,9,ink);
-                    symbols[i].draw(canvas);
+                int at = 11;
+                for (android.graphics.drawable.Drawable symbol : symbols) {
+                    canvas.drawCircle(grid[at],grid[at+1],9,ink);
+                    symbol.draw(canvas);
+                    at += 6;
                 }
                 canvas.restore();
             }
@@ -137,7 +153,7 @@ final class ControlBackground {
         sample.setClipToOutline(true);
         sample.setContentDescription("Preview Control Center");
         sample.setOnClickListener(v -> h.showControls(() -> show(h)));
-        content.addView(sample,width,width*2);
+        content.addView(sample,grid[5],grid[6]);
         TextView change = ControlPosition.label(h,"Change Image");
         change.setTextColor(0xff0a84ff);
         change.setGravity(Gravity.CENTER);

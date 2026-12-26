@@ -1,21 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_edit.h"
+#include "ported.h"
 #include "gnu23.h"
 #include <jni.h>
 #include <string.h>
 #define API(f) Java_org_glassyass_launcher_ControlEditor_##f
 
-JNIEXPORT void JNICALL API(geometry)(JNIEnv *env, jclass, jintArray out,
-        jint width, jint height, jint side, jboolean tablet, jint header, jint footer, jint margin) {
-    struct control_edit_grid g = control_edit_grid(width, height, side, tablet, header, footer, margin);
-    static_assert(sizeof(struct control_board) == 27 * sizeof(jint), "editor layout");
-    jint result[35] = {g.left, g.top, g.small, g.large, g.gap, g.tiles, g.add, g.height};
-    bool board = (*env)->GetArrayLength(env, out) >= 35;
-    if (board) {
-        struct control_board b = control_board(&g, height);
-        memcpy(result+8, &b, sizeof b);
+static jint preview(JNIEnv *env, jintArray out, const struct control_edit_grid *g,
+                    int page, int width, int height, float density) {
+    struct control_preview p;
+    jint words[PREVIEW_WORDS];
+    control_preview(&p,g,page,width,height,density);
+    int n = control_preview_pack(words,&p,page);
+    (*env)->SetIntArrayRegion(env,out,0,n,words);
+    return n;
+}
+
+JNIEXPORT jint JNICALL API(geometry)(JNIEnv *env, jclass, jintArray out, jintArray commands,
+        jint width, jint height, jboolean tablet, jint header, jint footer, jint margin) {
+    struct control_edit_grid g = control_edit_grid(width,height,port_control_board_short_side(width,height),tablet,header,footer,margin);
+    struct control_board b = control_board(&g,height);
+    jint result[35] = {g.left, g.top, g.small, g.large, g.gap, g.tiles, g.add, g.height,
+                       b.padding, b.remove, b.height};
+    for (int i=0; port_control_board_has_slot(i); ++i) {
+        result[port_control_board_left_word(i)] = b.slots[i].x;
+        result[port_control_board_top_word(i)] = b.slots[i].y;
     }
-    (*env)->SetIntArrayRegion(env, out, 0, board ? 35 : 8, result);
+    (*env)->SetIntArrayRegion(env,out,0,35,result);
+    if ((*env)->ExceptionCheck(env)) return 0;
+    return preview(env,commands,&g,0,0,0,0);
 }
 
 JNIEXPORT jint JNICALL API(change)(JNIEnv *env, jclass, jintArray order,
@@ -96,22 +109,16 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlCatalog_scan(
     return n;
 }
 
-JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlEditorPreview_plan(
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlEditorPreview_plan(
         JNIEnv *env, jclass, jintArray out, jintArray grid, jint page, jint width, jint height, jfloat density) {
-    struct control_preview p;
-    jint words[4 + 8*PREVIEW_CAPACITY];
-    static_assert(sizeof words == sizeof p && sizeof(struct control_preview_item) == 8*sizeof(jint));
-    if (!out || (*env)->GetArrayLength(env,out) < (jsize)gnu_countof(words)) return;
     struct control_edit_grid g = {};
     if (!page) {
-        if (!grid || (*env)->GetArrayLength(env,grid) < 5) return;
+        if (!grid || (*env)->GetArrayLength(env,grid) < 5) return 0;
         jint fields[5];
         (*env)->GetIntArrayRegion(env,grid,0,5,fields);
-        if ((*env)->ExceptionCheck(env)) return;
+        if ((*env)->ExceptionCheck(env)) return 0;
         g = (struct control_edit_grid){.left=fields[0], .top=fields[1], .small=fields[2],
                                        .large=fields[3], .gap=fields[4]};
     }
-    control_preview(&p,&g,page,width,height,density);
-    int n = control_preview_words(words,&p,page);
-    (*env)->SetIntArrayRegion(env,out,0,n,words);
+    return preview(env,out,&g,page,width,height,density);
 }

@@ -29,7 +29,7 @@ JNIEXPORT void JNICALL API(frame)(JNIEnv *env, jclass, jfloatArray out, jint wid
     (*env)->SetFloatArrayRegion(env, out, 0, PREVIEW_FRAME, values);
 }
 
-JNIEXPORT jint JNICALL API(advanceFrame)(JNIEnv *env, jclass, jfloatArray out, jint width,
+JNIEXPORT jlong JNICALL API(advanceFrame)(JNIEnv *env, jclass, jfloatArray out, jint width,
         jint height, jint effect, jfloat progress) {
     if (!out || (*env)->GetArrayLength(env, out) < PREVIEW_FRAME) return 0;
     jfloat values[PREVIEW_FRAME], previous[PREVIEW_FRAME];
@@ -37,7 +37,7 @@ JNIEXPORT jint JNICALL API(advanceFrame)(JNIEnv *env, jclass, jfloatArray out, j
     preview_frame(values, width, height, effect, progress);
     unsigned mask = preview_changes(previous, values);
     if (mask) (*env)->SetFloatArrayRegion(env, out, 0, PREVIEW_FRAME, values);
-    return mask;
+    return preview_updates(mask);
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_LookPreview_planScene(JNIEnv *env, jclass,

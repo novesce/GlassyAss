@@ -38,12 +38,11 @@ final class IconCache implements AutoCloseable {
             images = new WeakReference[capacity];
         }
 
-        void append(int offset, int count, long[] pairs) {
+        void reserve(int offset, int count) {
             if (offset + count > images.length) {
                 images = Arrays.copyOf(images, images.length * 2);
                 keys = Arrays.copyOf(keys, images.length * 2);
             }
-            System.arraycopy(pairs, 0, keys, 2 * offset, 2 * count);
         }
     }
     private final int revision;
@@ -69,7 +68,8 @@ final class IconCache implements AutoCloseable {
     // another string pass. Only misses need this index.
     private ResolveInfo[] pending;
     private String[] pendingStyles;
-    private long[] pendingKeys; // stamp, row in the current key array
+    private long[] pendingStamps;
+    private int[] pendingRows;
     private int size;
 
     interface Miss {
@@ -82,9 +82,9 @@ final class IconCache implements AutoCloseable {
         int requested, long[] keys);
     private static native long open(String directory, int edge, long context, long heap);
     private static native int candidates(long handle, long[] keys, int requested,
-        long[] previous, int offset);
+        long[] previous, int offset, int count, long[] current, int[] fields);
     private static native int readBatch(long handle, long[] keys, int requested,
-        Bitmap[] destinations, int capacity);
+        Bitmap[] destinations, int capacity, int[] fields);
     private static native boolean transfer(long handle, long activity, long revision, boolean shortcut,
         Bitmap image, boolean put);
     private static native void finish(long handle, boolean commit);
@@ -166,19 +166,21 @@ final class IconCache implements AutoCloseable {
     private void flush(Miss miss) {
         if (requested != 0)
             requested = applicationKeys(names, fields, stamps, requested, keys);
-        int eligible = requested;
-        if (current != null) current.append(offset, count, keys);
-        if (requested != 0) {
-            int plan = candidates(handle, keys, requested, previous == null ? null : previous.keys, offset);
-            requested &= plan;
-            for (int bits = plan >>> BATCH; bits != 0; bits &= bits - 1) {
-                int i = Integer.numberOfTrailingZeros(bits);
-                WeakReference<Bitmap> ref = previous.images[offset + i];
+        // Hashing is done. Borrow fields for the absolute tile indices
+        // followed by the dense weak-reference and disk-hit lists.
+        if (current != null && count != 0) {
+            current.reserve(offset, count);
+            requested = candidates(handle, keys, requested, previous == null ? null : previous.keys,
+                offset, count, current.keys, fields);
+            int at = BATCH + 1;
+            for (int n = fields[BATCH]; n > 0; --n) {
+                int i = fields[at++], clear = fields[at++], tile = fields[i];
+                WeakReference<Bitmap> ref = previous.images[tile];
                 Bitmap image = ref == null ? null : ref.get();
                 if (image != null && !image.isRecycled()) {
                     entries[i].image = image;
-                    current.images[offset + i] = ref;
-                    requested &= ~(1 << i);
+                    current.images[tile] = ref;
+                    requested &= clear;
                 }
             }
         }
@@ -195,40 +197,29 @@ final class IconCache implements AutoCloseable {
                 }
             }
             if (capacity == 0) break;
-            int hits = readBatch(handle, keys, requested, destinations, capacity);
-            if (hits == 0)
-                break;
-            int used = 0;
-            for (int bits = hits; bits != 0; bits &= bits - 1) {
-                int row = Integer.numberOfTrailingZeros(bits);
-                entries[row].image = destinations[used];
-                current.images[offset + row] = new WeakReference<>(destinations[used]);
-                // Ownership passes to the item. Never recycle a published hit.
-                used++;
+            requested = readBatch(handle, keys, requested, destinations, capacity, fields);
+            int used = fields[BATCH];
+            for (int j = 0; j < used; ++j) {
+                int row = fields[BATCH + 1 + j];
+                entries[row].image = destinations[j];
+                current.images[fields[row]] = new WeakReference<>(destinations[j]);
             }
-            // Reuse the unused tail first, even for a smaller next batch.
+            // Keep only the unused tail. Published hits now belong to their items.
             available -= used;
-            if (available > 0)
-                System.arraycopy(destinations, used, destinations, 0, available);
-            for (int i = available; i < available + used; i++) destinations[i] = null;
-            if (used < capacity)
-                break;
-            // A full window stops exactly at the last hit, including when
-            // there are bypassed rows or misses between hits.
-            requested &= ~((Integer.highestOneBit(hits) << 1) - 1);
+            System.arraycopy(destinations, used, destinations, 0, available);
+            Arrays.fill(destinations, available, available + used, null);
         }
         // Include bypassed activities in their original positions. Keeping
         // this order preserves the offscreen decode queue on partial hits.
-        for (int i = 0; i < count; i++) {
-            if (entries[i].image == null) {
-                if ((eligible & (1 << i)) != 0)
-                    remember(activities[i], names[3 * i + 2], stamps[i], i);
-                miss.enqueue(entries[i], activities[i], names[3 * i + 2], stamps[i]);
-            }
-            entries[i] = null;
-            activities[i] = null;
-            names[3 * i] = names[3 * i + 1] = names[3 * i + 2] = null;
+        for (int i = 0, style = 2; i < count; i++, style += 3) {
+            if (entries[i].image != null) continue;
+            if (current != null && fields[i] >= 0)
+                remember(activities[i], names[style], stamps[i], fields[i]);
+            miss.enqueue(entries[i], activities[i], names[style], stamps[i]);
         }
+        Arrays.fill(entries, 0, count, null);
+        Arrays.fill(activities, 0, count, null);
+        Arrays.fill(names, 0, 3 * count, null);
         offset += count;
         count = requested = 0;
     }
@@ -302,11 +293,13 @@ final class IconCache implements AutoCloseable {
         if (pending == null || size * 2 == pending.length) {
             ResolveInfo[] old = pending;
             String[] styles = pendingStyles;
-            long[] values = pendingKeys;
+            long[] updates = pendingStamps;
+            int[] rows = pendingRows;
             int capacity = old == null ? 32 : old.length * 2;
             pending = new ResolveInfo[capacity];
             pendingStyles = new String[capacity];
-            pendingKeys = new long[2 * capacity];
+            pendingStamps = new long[capacity];
+            pendingRows = new int[capacity];
             if (old != null) {
                 for (int i = 0; i < old.length; i++) {
                     if (old[i] == null)
@@ -314,7 +307,8 @@ final class IconCache implements AutoCloseable {
                     int j = slot(old[i]);
                     pending[j] = old[i];
                     pendingStyles[j] = styles[i];
-                    System.arraycopy(values, 2 * i, pendingKeys, 2 * j, 2);
+                    pendingStamps[j] = updates[i];
+                    pendingRows[j] = rows[i];
                 }
             }
         }
@@ -323,8 +317,8 @@ final class IconCache implements AutoCloseable {
             ++size;
         pending[i] = ri;
         pendingStyles[i] = style;
-        pendingKeys[2 * i] = stamp;
-        pendingKeys[2 * i + 1] = offset + row;
+        pendingStamps[i] = stamp;
+        pendingRows[i] = row;
     }
 
     void put(ResolveInfo ri, String style, long stamp, Bitmap icon) {
@@ -333,8 +327,8 @@ final class IconCache implements AutoCloseable {
             return;
         if (pending != null) {
             int i = slot(ri);
-            if (pending[i] == ri && pendingKeys[2 * i] == stamp && Objects.equals(style, pendingStyles[i])) {
-                int row = (int) pendingKeys[2 * i + 1];
+            if (pending[i] == ri && pendingStamps[i] == stamp && Objects.equals(style, pendingStyles[i])) {
+                int row = pendingRows[i];
                 if (transfer(handle, current.keys[2 * row], current.keys[2 * row + 1], false, icon, true))
                     current.images[row] = new WeakReference<>(icon);
                 return;

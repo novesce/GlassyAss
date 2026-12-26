@@ -3,6 +3,7 @@
 #include "launcher_math.h"
 #include "look.h"
 #include "ported.h"
+#include "folder.h"
 #include <math.h>
 #include <string.h>
 
@@ -145,6 +146,48 @@ void edit_pose(int slot, bool widget, int64_t t, float out[3]) {
     out[0] = distance * (float)sin(rate * phase(t, dx, period));
     out[1] = distance * (float)cos(rate * phase(t, dy, period));
     out[2] = (widget ? -.4f : -1.5f) * (float)cos(pi * phase(t, delay, 2 * turn) / turn);
+}
+
+// Expand just the arguments consumed by each Canvas call. Keep each cap,
+// repeated radius and rotation in draw order, without padded primitive rows.
+int widget_glyph_plan(const float *a, float *out) {
+    static_assert(MG_COUNT * (1 + 4 * 7 + 5) <= WIDGET_GLYPH_WORDS);
+    enum { ROTATE = 5, FILL, STROKE };
+    int n = MG_COUNT;
+    for (int symbol = 0; symbol < MG_COUNT; ++symbol) {
+        out[symbol] = n;
+        int base = symbol * MG_STRIDE;
+        if (a[base] != 0) {
+            out[n++] = ROTATE;
+            out[n++] = a[base];
+        }
+        float stroke = a[port_offset_1(base)];
+        out[n++] = port_widget_glyph_fill(stroke) ? FILL : STROKE;
+        if (port_widget_glyph_has_width(stroke)) out[n++] = stroke;
+        int end = port_offset_3(base) + (int)a[port_offset_2(base)] * MG_STEP;
+        for (int i = port_offset_3(base); port_widget_glyph_more(i, end); i += MG_STEP) {
+            out[n++] = a[i];
+            out[n++] = a[port_offset_1(i)];
+            out[n++] = a[port_offset_2(i)];
+            switch ((int)a[i]) {
+            case MG_RECT:
+                out[n++] = a[port_offset_3(i)];
+                out[n++] = a[port_offset_4(i)];
+                out[n++] = a[port_offset_5(i)];
+                out[n++] = a[port_offset_5(i)];
+                break;
+            case MG_CIRCLE:
+                out[n++] = a[port_offset_3(i)];
+                break;
+            case MG_LINE:
+                out[n++] = a[port_offset_3(i)];
+                out[n++] = a[port_offset_4(i)];
+                break;
+            }
+        }
+        out[n++] = 0;
+    }
+    return n;
 }
 
 // Widget preferences store unsigned bytes, even for invalid or stale
@@ -364,7 +407,7 @@ int widget_filter_plan(const uint16_t *labels, int units, int32_t *index, int wo
     if (!index || count <= 0 || offset < 0 || offset > INT32_MAX / 16 - count ||
         words < count + 1) return -1;
     int out = words - count - 1;
-    if (out < port_widget_filter_words(count)) return -1;
+    if (words < port_widget_picker_capacity(count)) return -1;
     int matches = widget_filter_changes(labels, units, index, count, query, length, narrowing);
     if (matches < 0) return -1;
     index[out++] = port_widget_empty_visibility(matches > 0); // Empty-state visibility.
@@ -414,7 +457,7 @@ unsigned widget_inventory(int *owned, int count, int left, int right, int pendin
         int id = owned[i];
         if (id == left) present |= LEFT_WIDGET;
         if (id == right) present |= RIGHT_WIDGET;
-        if (id <= 0 || id == left || id == right || id == pending) owned[i] = 0;
+        if (!port_widget_inventory_positive(id) || id == left || id == right || id == pending) owned[i] = 0;
     }
     return present;
 }
@@ -437,8 +480,8 @@ bool widget_pickable(int category, int features) {
 
 int widget_providers(int32_t *pairs, int count) {
     int used = 0;
-    for (int i = 0; i < count; ++i)
-        if (widget_pickable(pairs[2*i], pairs[2*i + 1])) pairs[used++] = i;
+    for (int i = 0; port_widget_provider_more(i, count); ++i)
+        if (widget_pickable(pairs[port_widget_provider_category(i)], pairs[port_widget_provider_features(i)])) pairs[used++] = i;
     return used;
 }
 
@@ -492,7 +535,13 @@ unsigned widget_frames(struct widget_host *host, const float *plan, int length,
         struct widget_slot_sample s = slots[i];
         if ((unsigned)s.at > (unsigned)(length - 10) ||
             (unsigned)s.pose > (unsigned)(length - 3)) continue;
-        const float *row = plan + s.at, *pose = plan + s.pose;
+        int at = s.at, pose = s.pose;
+        struct widget_operands next = {
+            {plan[at], plan[port_offset_1(at)], plan[at + 2], plan[at + 3]},
+            {plan[pose], plan[port_offset_1(pose)], plan[port_offset_2(pose)]}, s.x, s.y,
+            plan[port_offset_4(at)], plan[port_offset_5(at)], plan[port_offset_6(at)],
+            plan[port_offset_7(at)], plan[port_offset_8(at)], plan[port_offset_9(at)]
+        };
         auto old = &host->last[i];
         unsigned dirty = WH_ALL;
         unsigned state = host->state[i];
@@ -500,22 +549,20 @@ unsigned widget_frames(struct widget_host *host, const float *plan, int length,
         if (state & (WH_FRESH | WH_RETRY)) old->published = (struct widget_size){};
         if ((previous & port_widget_slot_bit(i)) && !(state & WH_FRESH)) {
             dirty = 0;
-            if (old->inset != s.inset || memcmp(old->row, row, 4 * sizeof(float))) dirty |= WH_SIZE;
-            if (old->x != s.x || old->y != s.y) dirty |= WH_POSITION;
-            if (old->row[4] != row[4] || old->row[5] != row[5]) dirty |= WH_PIVOT;
-            if (old->row[6] != row[6]) dirty |= WH_ROTATION;
-            if (old->row[7] != row[7]) dirty |= WH_TILT;
-            if (old->row[8] != row[8]) dirty |= WH_SCALE;
-            if (old->row[9] != row[9]) dirty |= WH_ALPHA;
-            if (memcmp(old->pose, pose, sizeof old->pose)) dirty |= WH_POSE;
+            const struct widget_operands *v = &old->values;
+            if (old->inset != s.inset || memcmp(v->size, next.size, sizeof next.size)) dirty |= WH_SIZE;
+            if (v->x != s.x || v->y != s.y) dirty |= WH_POSITION;
+            if (v->pivot_x != next.pivot_x || v->pivot_y != next.pivot_y) dirty |= WH_PIVOT;
+            if (v->rotation != next.rotation) dirty |= WH_ROTATION;
+            if (v->tilt != next.tilt) dirty |= WH_TILT;
+            if (v->scale != next.scale) dirty |= WH_SCALE;
+            if (v->alpha != next.alpha) dirty |= WH_ALPHA;
+            if (memcmp(v->pose, next.pose, sizeof next.pose)) dirty |= WH_POSE;
         }
         if (port_widget_size_dirty(dirty))
-            host->content[i] = widget_content((int)row[2], (int)row[3], s.inset);
+            host->content[i] = widget_content((int)next.size[2], (int)next.size[3], s.inset);
         if (dirty) {
-            memcpy(old->row, row, sizeof old->row);
-            memcpy(old->pose, pose, sizeof old->pose);
-            old->x = s.x;
-            old->y = s.y;
+            old->values = next;
             old->inset = s.inset;
         }
         // Drag previews resize the local frame only. The first committed
@@ -536,6 +583,19 @@ unsigned widget_frames(struct widget_host *host, const float *plan, int length,
         changes |= dirty << (8 * i);
     }
     return changes;
+}
+
+unsigned widget_updates(unsigned changes, unsigned shown) {
+    unsigned updates = 0;
+    for (int i = 0; port_widget_update_more(i); ++i, changes >>= 8) {
+        if (port_widget_update_hidden(shown, i)) continue;
+        unsigned ops = 0x8000u | port_widget_update_size(changes) | port_widget_update_publish(changes) << 2 | port_widget_update_edit(changes) << 3 |
+            port_widget_update_pose(changes) << 4 | port_widget_update_position(changes) << 7 | port_widget_update_pivot(changes) << 9 |
+            port_widget_update_rotation(changes) << 11 | port_widget_update_tilt(changes) << 12 | port_widget_update_scale(changes) << 13 |
+            port_widget_update_alpha(changes) << 14;
+        updates |= ops << (16 * i);
+    }
+    return updates;
 }
 
 bool widget_editable(int slot, int rows, unsigned mask) {

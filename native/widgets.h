@@ -20,6 +20,11 @@ void clock_dial(bool icon, float out[DIAL_FLOATS]);
 bool month_layout(int offset, int days, float header, int width, int height, float out[MONTH_FLOATS]);
 void edit_pose(int slot, bool widget, int64_t elapsed_ms, float out[3]);
 
+// Offset table, then variable-length Canvas commands. At most four
+// round rectangles and a rotate, paint and stop per menu symbol.
+enum { WIDGET_GLYPH_WORDS = 8 * (1 + 4 * 7 + 5) };
+int widget_glyph_plan(const float *a, float *out);
+
 // The first eight words of the editor preview are the two cell requests.
 // Word nine is Home.size's collision priority on input (0 left, -1 right).
 struct widget_request {
@@ -120,15 +125,20 @@ enum widget_dirty {
 };
 enum widget_view_state { WH_PROVIDER = 1, WH_FRESH = 2, WH_RETRY = 4 };
 struct widget_slot_sample { int at, pose, inset; float x, y; };
+// The setter bit is also the first operand word within this record.
+// Size words 2 and 3 are used for publication and edit has no float input.
+struct widget_operands {
+    float size[4], pose[3], x, y, pivot_x, pivot_y, rotation, tilt, scale, alpha;
+};
 struct widget_host {
     // Output prefix read by WidgetSlots on publish or edit transitions.
     struct widget_size content[2];
     int accessibility, focus;
     // Inputs for this frame. The owner retains fresh/retry until shown.
-    unsigned state[2];
+    uint8_t state[2];
     bool preview, editing;
     struct {
-        float row[10], pose[3], x, y;
+        struct widget_operands values;
         int inset;
         struct widget_size published;
         bool editing;
@@ -136,6 +146,9 @@ struct widget_host {
 };
 unsigned widget_frames(struct widget_host *host, const float *plan, int length,
                        const struct widget_slot_sample slots[2], unsigned shown, unsigned previous);
+// Bits in Android setter order, 16 per slot. The operands are already
+// cached in host.last, so no second copy of the frame crosses JNI.
+unsigned widget_updates(unsigned changes, unsigned shown);
 bool widget_editable(int slot, int rows, unsigned mask);
 enum { WIDGET_OUTLINE = 10 };
 void widget_outline(struct widget_view v, struct widget_cells cells, float out[WIDGET_OUTLINE]);

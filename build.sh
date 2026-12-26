@@ -41,7 +41,9 @@ if [[ -z ${GLASSYASS_VERSION_CODE:-} && -e .git ]]; then
   code=$((10000 + $(git rev-list --count HEAD)))
 fi
 [[ $code =~ ^[1-9][0-9]{4,9}$ && $code -le 2100000000 ]] || { echo "Invalid Android version code" >&2; exit 1; }
-"$tools/aapt2" link -o "$out/unsigned.apk" -I "$jar" --manifest AndroidManifest.xml \
+# Keep FreeSans directly mappable from the aligned APK. Android otherwise
+# inflates both faces into private buffers for each Resources font load.
+"$tools/aapt2" link -0 ttf -o "$out/unsigned.apk" -I "$jar" --manifest AndroidManifest.xml \
   --replace-version --version-code "$code" --java "$out/gen" "$out/res.zip" "${extra[@]}"
 find "$out/classes" -type f -name '*.class' -delete
 find "$out/jni" -name 'org_glassyass_launcher_*.h' -delete

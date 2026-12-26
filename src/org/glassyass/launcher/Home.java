@@ -691,6 +691,7 @@ public final class Home extends Activity {
         final ResolveInfo info;
         final String style;
         final long stamp;
+        Bitmap decoded;
         Pending(Item it, ResolveInfo ri, String type, long update) {
             item = it;
             info = ri;
@@ -704,6 +705,17 @@ public final class Home extends Activity {
             resolved(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org"))),
             resolved(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")))};
     }
+    // Only these two primitives survive the PackageManager pass. Keeping
+    // entire PackageInfo graphs here pins all their ApplicationInfo data
+    // through label resolution, sorting and the last deferred icon decode.
+    private static final class InstallTimes {
+        final long lastUpdateTime, firstInstallTime;
+        InstallTimes(PackageInfo pkg) {
+            lastUpdateTime = pkg.lastUpdateTime;
+            firstInstallTime = pkg.firstInstallTime;
+        }
+    }
+    private static native int iconEdge(long heap, float density, int apps, boolean fast, boolean tiny);
     void scan() {
         int version = ++revision;
         boolean usePack = themed;
@@ -720,11 +732,8 @@ public final class Home extends Activity {
             List<ResolveInfo> visible = pm.queryIntentActivities(q, 0);
             Artwork.Roles roles = new Artwork.Roles(visible, handlers(), getPackageName(), usePack);
             loaded("query", scanning);
-            int budget = Math.min(32 * 1024 * 1024, (int) (Runtime.getRuntime().maxMemory() / 9));
-            int edge =
-                Math.min(dp(76), Math.max(48, (int) Math.sqrt(budget / 4f / Math.max(1, visible.size()))));
-            if (fast()) edge = Math.min(64, edge);
-            else if (lite() && powerBudget.tiny) edge = Math.min(80, edge);
+            int edge = iconEdge(Runtime.getRuntime().maxMemory(), density, visible.size(), fast(),
+                lite() && powerBudget.tiny);
             try (IconCache cache = new IconCache(this, edge, usePack, version)) {
                 collect(version, usePack, scanning, pm, visible, roles, edge, cache);
             } finally {
@@ -736,7 +745,7 @@ public final class Home extends Activity {
         Artwork.Roles roles, int edge, IconCache cache) {
         ArrayList<Item> result = new ArrayList<>();
         LinkedHashMap<String, Pending> pending = new LinkedHashMap<>();
-        Map<String, PackageInfo> packages = new HashMap<>();
+        Map<String, InstallTimes> packages = new HashMap<>();
         Set<ComponentName> found = new HashSet<>();
         Map<String, ?> settings = prefs.getAll();
         IconCache.Miss miss = (item, activity, style, stamp) ->
@@ -757,9 +766,10 @@ public final class Home extends Activity {
                 labels[row] = "";
                 continue;
             }
-            PackageInfo pkg = packages.computeIfAbsent(info.packageName, name -> {
+            InstallTimes pkg = packages.computeIfAbsent(info.packageName, name -> {
                 try {
-                    return pm.getPackageInfo(name, 0);
+                    PackageInfo infoForPackage = pm.getPackageInfo(name, 0);
+                    return infoForPackage == null ? null : new InstallTimes(infoForPackage);
                 } catch (PackageManager.NameNotFoundException | SecurityException ignored) {
                     return null;
                 }
@@ -812,7 +822,7 @@ public final class Home extends Activity {
                 label = "Photos";
             Item entry = new Item(key, label, null, null, roles, row);
             type = Artwork.chosenIcon(settings, entry.key, type, usePack);
-            PackageInfo pkg = packages.get(info.packageName);
+            InstallTimes pkg = packages.get(info.packageName);
             long stamp = pkg == null ? 0 : pkg.lastUpdateTime;
             entry.live = usePack && !type.isEmpty() && type.equals(entry.style);
             entry.installed = pkg == null ? 0 : pkg.firstInstallTime;
@@ -863,15 +873,20 @@ public final class Home extends Activity {
             ui.post(publish);
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
         // Offscreen bitmaps arrive without rebuilding the model or resetting a swipe.
-        ArrayList<Pending> rest = new ArrayList<>(pending.values());
-        if (rest.isEmpty()) return;
+        if (pending.isEmpty()) return;
+        Pending[] rest = pending.values().toArray(new Pending[pending.size()]);
+        pending.clear();
         IconFeed feed = new IconFeed(version, rest);
         boolean batch = PowerBudget.batchWorker(true);
         try {
-            for (int i = 0; i < rest.size(); ++i) {
-                if (version != revision || Thread.currentThread().isInterrupted()) return;
-                feed.images[i] = decode(rest.get(i), pm, edge, cache);
-                if ((i + 1) % 12 == 0 || i + 1 == rest.size()) feed.publish(i + 1);
+            for (int i = 0; i < rest.length;) {
+                int end = i + Math.min(12, rest.length - i);
+                do {
+                    if (version != revision || Thread.currentThread().isInterrupted()) return;
+                    Pending job = rest[i++];
+                    job.decoded = decode(job, pm, edge, cache);
+                } while (i < end);
+                feed.publish(end);
             }
         } finally {
             if (batch) PowerBudget.batchWorker(false);
@@ -882,16 +897,16 @@ public final class Home extends Activity {
     // One producer, one UI consumer. A burst of cache hits must not queue
     // multiple invalidations and page rebuilds ahead of touch input.
     private final class IconFeed implements Runnable {
-        final ArrayList<Pending> jobs;
-        final Bitmap[] images;
+        // Publishing ready transfers ownership of that prefix to the UI.
+        // The worker never reads those jobs again.
+        final Pending[] jobs;
         final int version;
         final java.util.concurrent.atomic.AtomicBoolean posted = new java.util.concurrent.atomic.AtomicBoolean();
         volatile int ready;
         int applied;
-        IconFeed(int version, ArrayList<Pending> jobs) {
+        IconFeed(int version, Pending[] jobs) {
             this.version = version;
             this.jobs = jobs;
-            images = new Bitmap[jobs.size()];
         }
         void publish(int count) {
             ready = count;
@@ -907,8 +922,11 @@ public final class Home extends Activity {
             if (ptr == 0 || revision != version) return;
             int end = ready;
             if (applied >= end) return;
-            for (; applied < end; ++applied)
-                jobs.get(applied).item.image = images[applied];
+            for (; applied < end; ++applied) {
+                Pending job = jobs[applied];
+                job.item.image = job.decoded;
+                jobs[applied] = null;
+            }
             surface.releasePages();
             surface.invalidate();
             waiting.removeIf(tile -> {

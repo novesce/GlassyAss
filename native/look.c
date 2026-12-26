@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "ported.h"
 #include "look.h"
 #include "prefsmodel.h"
 #include <string.h>
@@ -200,7 +201,8 @@ void look_theme(struct prefs_theme *t, const int32_t *v) {
 
 struct look_step look_history(int cursor, int direction) {
     unsigned next=(unsigned)cursor>>16, redo=cursor>>8&255, undo=cursor&255;
-    if(next>=LK_STEPS || undo+redo>LK_STEPS || (direction<0 && !undo) || (direction>0 && !redo))
+    if(next>=LK_STEPS || undo+redo>LK_STEPS || (direction<0 && !port_look_can_undo(cursor)) ||
+       (direction>0 && !port_look_can_redo(cursor)))
         return (struct look_step){cursor,-1};
     if(direction<0) {
         next=next ? next-1 : LK_STEPS-1;
@@ -218,7 +220,7 @@ struct look_step look_history(int cursor, int direction) {
 
 static int preview_target(struct look_action a,int focus) {
     if(a.page==LK_MATERIALS) return a.area;
-    if(a.page==LK_WIDGETS) return LK_LEFT+a.slot;
+    if(port_custom_widget_page(a.page)) return port_custom_widget_target(a.slot);
     if(a.page==LK_COLORS) switch(focus) {
         case LK_PEBBLE: case LK_DOT: case LK_RESULT: return LK_SEARCH;
         case LK_FOLDER: return LK_FOLDERS;
@@ -233,13 +235,13 @@ void look_plan(struct look_editor *e, const int32_t *v, const int32_t *before, s
     if(v[LK_SIZE]!=before[LK_SIZE] || v[LK_LABELS]!=before[LK_LABELS]) flags|=LK_REFLOW;
     e->overrides=0;
     for(int i=1;i<LK_AREAS;i++)
-        e->overrides+=v[LK_OFFSET+i*LK_STRIDE]>=0;
-    if(a.area && v[LK_OFFSET+a.area*LK_STRIDE]<0) flags|=LK_LINKED;
+        e->overrides+=v[port_look_record_start(i)]>=0;
+    if(port_look_can_link(a.area) && v[port_look_record_start(a.area)]<0) flags|=LK_LINKED;
     const int32_t *p=look_surface(v,a.area);
     int mode=p[LK_MODE];
-    if(mode!=LK_ORIGINAL && mode!=LK_BARE) {
+    if(mode!=LK_ORIGINAL && !port_custom_is_bare(mode)) {
         flags|=LK_EDGES;
-        if(mode!=LK_GLASS) flags|=LK_RADIUS;
+        if(!port_custom_is_glass(mode)) flags|=LK_RADIUS;
         if(mode!=LK_OUTLINE) {
             flags|=LK_PALETTE;
             if(mode!=LK_GLASS && mode!=LK_MATTE && mode!=LK_CLAY) flags|=LK_SECOND;
@@ -260,6 +262,12 @@ void look_plan(struct look_editor *e, const int32_t *v, const int32_t *before, s
         flags|=LK_ICON_NAMES;
         if(v[LK_SHADOW]) flags|=LK_SHADOW_COLOR;
     }
+    if(port_custom_has_controls(a.page)) flags|=LK_CONTROLS;
+    if(port_custom_is_glass(mode)) flags|=LK_TINTED;
+    if(port_custom_is_clay(mode)) flags|=LK_RAISED;
+    if(port_custom_image_pattern(p[LK_PATTERN])) flags|=LK_IMAGE_PATTERN;
+    if(port_look_can_undo(e->cursor)) flags|=LK_CAN_UNDO;
+    if(port_look_can_redo(e->cursor)) flags|=LK_CAN_REDO;
     e->flags=flags;
     e->target=preview_target(a,e->focus);
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "ported.h"
 #include "gnu23.h"
 #include "prefsmodel.h"
 #include <math.h>
@@ -37,7 +38,7 @@ struct prefs_theme prefs_theme(bool dark) {
         .track_off = dark ? 0x33ffffff : 0x1a000000,
         .detail = dark ? 0xffc6c6c6 : 0xff5e5e5e,
         .badge = dark ? 0xff4b4b4b : 0xfff3f3f3,
-        .preview = dark ? 0xff434343 : 0xffe8e8e8,
+        .preview = port_settings_preview_surface(dark), .preview_ink = port_settings_preview_ink(dark),
         .tabs = dark ? 0xff303034 : 0x1f767680,
         .tab = dark ? 0xff58585c : 0xffffffff,
         .manual_mode = dark ? PREFS_DARK : PREFS_LIGHT,

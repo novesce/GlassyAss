@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_settings.h"
+#include "ported.h"
 #include "launcher_math.h"
 #include "gnu23.h"
 #include <math.h>
@@ -74,5 +75,18 @@ void control_slides(void *rows, int count, float density, bool dark) {
                                                            s.rtl,s.start,s.on,s.fraction);
         memcpy(ptr,&result,sizeof result);
         ptr += sizeof result;
+    }
+}
+
+struct control_style control_style(float density, int width, bool dark, int ink) {
+    return (struct control_style){control_options(density,width), port_control_style_accent(dark),
+        port_control_style_ripple(dark), port_control_style_stroke(dark), port_control_style_hint(dark), port_control_style_note(dark), port_control_style_arrow(true,ink), port_control_style_arrow(false,ink)};
+}
+
+void control_switch_rows(int32_t *rows, int count, float density, bool dark) {
+    for (int i=0; i<count; ++i, rows+=CONTROL_SLIDE_WORDS) {
+        if (!rows[0]) continue;
+        control_slides(rows+1,1,density,dark);
+        rows[0] = 0;
     }
 }

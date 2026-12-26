@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "find.h"
+#include "ported.h"
 #include "gnu23.h"
 #include <stdint.h>
 #include <math.h>
@@ -123,6 +124,19 @@ int find_changes(struct find_display *previous, const int *ids, int count) {
     if (count) memcpy(previous->ids, ids, count * sizeof *ids);
     previous->count = count;
     return mask;
+}
+
+void find_rows(int *out, struct find_display *previous, const int *ids,
+               int first, int total, bool expanded) {
+    int count = (int[]){first, total}[port_find_count_index(expanded)];
+    int changes = find_changes(previous, ids, count);
+    out[FIND_MORE] = total > first;
+    out[FIND_COUNT] = count;
+    out[FIND_TOGGLE] = port_find_toggle_rows(expanded);
+    out[FIND_TITLE] = changes & FIND_ARRIVE;
+    for (int i = 0; port_find_more_rows(i, count); ++i)
+        out[FIND_CELLS + i] = (changes & port_find_arrival_bit(i + 1) ? FIND_ARRIVE : 0)
+            | (port_find_first_result(i) ? FIND_FIRST : 0) | (port_find_row_divider(i, count) ? FIND_DIVIDER : 0);
 }
 
 struct find_arrival find_arrival(int position, float fraction) {

@@ -53,34 +53,30 @@ final class EditMotion {
         }
     }
 
-    private static native void menuGlyphs(float[] commands);
+    private static native float[] glyphPlan();
     static final int WIDGET = 5, GRID = 6, WALLPAPER = 7;
 
     // Loaded only on first menu draw. Both menus replay the same immutable
     // batch with their own Canvas transform and one Paint per menu.
     private static final class Glyphs {
-        static final int STRIDE = 27, STEP = 6;
-        static final float[] data = new float[8 * STRIDE];
-        static { menuGlyphs(data); }
+        static final float[] data = glyphPlan();
     }
 
     static void drawGlyph(Canvas c, Paint pen, int symbol, int ink) {
         float[] a = Glyphs.data;
-        int base = symbol * Glyphs.STRIDE;
-        if (a[base] != 0) c.rotate(a[base]);
-        float stroke = a[base + 1];
+        int i = (int)a[symbol];
         pen.setColor(ink);
         pen.setStrokeCap(Paint.Cap.ROUND);
-        pen.setStyle(stroke == 0 ? Paint.Style.FILL : Paint.Style.STROKE);
-        if (stroke != 0) pen.setStrokeWidth(stroke);
-        int end = base + 3 + (int)a[base + 2] * Glyphs.STEP;
-        for (int i = base + 3; i < end; i += Glyphs.STEP) {
-            float x = a[i + 1], y = a[i + 2];
-            switch ((int)a[i]) {
-                case 1: c.drawRoundRect(x, y, a[i + 3], a[i + 4], a[i + 5], a[i + 5], pen); break;
-                case 2: c.drawCircle(x, y, a[i + 3], pen); break;
-                case 3: c.drawLine(x, y, a[i + 3], a[i + 4], pen); break;
-                case 4: c.drawPoint(x, y, pen); break;
+        for (;;) {
+            switch ((int)a[i++]) {
+                case 0: return;
+                case 1: c.drawRoundRect(a[i++], a[i++], a[i++], a[i++], a[i++], a[i++], pen); break;
+                case 2: c.drawCircle(a[i++], a[i++], a[i++], pen); break;
+                case 3: c.drawLine(a[i++], a[i++], a[i++], a[i++], pen); break;
+                case 4: c.drawPoint(a[i++], a[i++], pen); break;
+                case 5: c.rotate(a[i++]); break;
+                case 6: pen.setStyle(Paint.Style.FILL); break;
+                case 7: pen.setStyle(Paint.Style.STROKE); pen.setStrokeWidth(a[i++]); break;
             }
         }
     }
@@ -100,11 +96,5 @@ final class EditMotion {
         c.save();
         c.translate(plan[pose], plan[pose + 1]);
         c.rotate(plan[pose + 2], plan[geometry], plan[geometry + 1]);
-    }
-
-    static void place(View child, FloatBuffer plan, int pose) {
-        child.setTranslationX(plan.get(pose));
-        child.setTranslationY(plan.get(pose + 1));
-        child.setRotation(plan.get(pose + 2));
     }
 }

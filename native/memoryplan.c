@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "memoryplan.h"
 #include "gnu23.h"
+#include "ported.h"
+#include <math.h>
 
 #define OFFSET UINT64_C(0xcbf29ce484222325)
 #define PRIME UINT64_C(0x100000001b3)
@@ -42,6 +44,16 @@ unsigned memory_reuse(const int64_t *keys, const int64_t *previous, unsigned row
             mask &= ~(1u << i);
     }
     return mask;
+}
+
+// Match the Android scan exactly: narrow to int before the budget cap,
+// divide in binary32, then widen for Math.sqrt, including on 32-bit ARM.
+int memory_icon_edge(int64_t heap, float density, int apps, bool fast, bool tiny) {
+    int budget = gnu_min(32 * 1024 * 1024, (int)(heap / 9));
+    float pixels = port_scan_pixels(budget) / gnu_max(1, apps);
+    int side = pixels > 0 ? (int)sqrt((double)pixels) : 0;
+    int edge = gnu_min(port_scan_dp(76.f, density), gnu_max(48, side));
+    return fast ? port_scan_fast_edge(edge) : tiny ? port_scan_tiny_edge(edge) : edge;
 }
 
 unsigned memory_window(unsigned edge, uint64_t heap) {

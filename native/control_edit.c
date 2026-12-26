@@ -326,3 +326,40 @@ int control_navigate(int page, int request, float down, float y, float density, 
     if (target == page || reduced) return target;
     return target | (target > page ? CONTROL_FORWARD : CONTROL_BACK);
 }
+
+int control_preview_pack(int32_t out[PREVIEW_WORDS], const struct control_preview *p, int page) {
+    int32_t src[PREVIEW_WORDS];
+    int end = control_preview_words(src,p,page);
+    memcpy(out,src,3*sizeof *src);
+    int at = 4;
+    for (int i=4; i<end; i+=8) {
+        int op = src[i];
+        out[at++] = op;
+        if (op == PREVIEW_ICON) continue;
+        out[at++] = src[port_offset_1(i)];
+        if (op == PREVIEW_TEXT || port_control_preview_title(op)) {
+            out[at++] = src[port_offset_7(i)];
+            out[at++] = src[port_offset_6(i)];
+            out[at++] = src[port_offset_2(i)];
+            out[at++] = src[port_offset_3(i)];
+        } else {
+            out[at++] = src[port_offset_2(i)];
+            out[at++] = src[port_offset_3(i)];
+            out[at++] = src[port_offset_4(i)];
+            out[at++] = src[port_offset_5(i)];
+            out[at++] = src[port_offset_6(i)];
+            if (port_control_preview_meter(op)) out[at++] = src[port_offset_7(i)];
+        }
+    }
+    out[3] = at;
+    for (int i=4; i<end; i+=8) {
+        if (src[i] != PREVIEW_ICON) continue;
+        out[at++] = src[port_offset_1(i)];
+        out[at++] = src[port_offset_6(i)];
+        out[at++] = src[port_offset_2(i)];
+        out[at++] = src[port_offset_3(i)];
+        out[at++] = src[port_offset_4(i)];
+        out[at++] = src[port_offset_5(i)];
+    }
+    return at;
+}

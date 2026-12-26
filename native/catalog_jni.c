@@ -96,14 +96,14 @@ JNIEXPORT jboolean JNICALL API(identify)(JNIEnv *env, jclass, jintArray rows, jo
     return ok;
 }
 
-JNIEXPORT jint JNICALL API(sectionPlan)(JNIEnv *env, jclass, jintArray rows, jint apps,
+JNIEXPORT jintArray JNICALL API(sectionPlan)(JNIEnv *env, jclass, jintArray rows, jint apps,
         jobjectArray names, jstring target, jint mode, jboolean hidden, jint suggestions) {
-    if (!rows || !names || apps < 0) return -1;
+    if (!rows || !names || apps < 0) return nullptr;
     int words = (*env)->GetArrayLength(env, rows);
     int m = (*env)->GetArrayLength(env, names);
-    if (!words || m < 3) return -1;
+    if (!words || m < 3) return nullptr;
     struct strings strings = {};
-    int plan = -1;
+    jintArray result = nullptr;
     if (!collect(env, names, m, &strings)) goto done;
     struct catalog_text name = {};
     if (target) {
@@ -113,14 +113,19 @@ JNIEXPORT jint JNICALL API(sectionPlan)(JNIEnv *env, jclass, jintArray rows, jin
     }
     jint *data = (*env)->GetIntArrayElements(env, rows, nullptr);
     if (data) {
-        plan = catalog_sections(data, words, apps, strings.values, m, target ? &name : nullptr,
+        int plan = catalog_sections(data, words, apps, strings.values, m, target ? &name : nullptr,
                                 mode, hidden, suggestions);
-        (*env)->ReleaseIntArrayElements(env, rows, data, plan < 0 ? JNI_ABORT : 0);
+        int size = catalog_compact(data, plan);
+        if (size > 0) {
+            result = (*env)->NewIntArray(env, size);
+            if (result) (*env)->SetIntArrayRegion(env, result, 0, size, data);
+        }
+        (*env)->ReleaseIntArrayElements(env, rows, data, JNI_ABORT);
     }
     if (target) (*env)->ReleaseStringChars(env, target, name.data);
 done:
     release(&strings);
-    return plan;
+    return result;
 }
 
 JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_HomeOrder_decode(

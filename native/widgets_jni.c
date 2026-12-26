@@ -247,6 +247,9 @@ JNIEXPORT jint JNICALL SLOTS(hostBytes)(JNIEnv *, jclass) {
     static_assert(sizeof(struct widget_size) == 2 * sizeof(jint));
     static_assert(offsetof(struct widget_host, accessibility) == 16);
     static_assert(offsetof(struct widget_host, focus) == 20);
+    static_assert(offsetof(struct widget_host, last) == 28);
+    static_assert(offsetof(struct widget_host, last[1]) == 104);
+    static_assert(sizeof(struct widget_operands) == 15 * sizeof(jfloat));
     return sizeof(struct widget_host);
 }
 
@@ -266,7 +269,7 @@ JNIEXPORT jint JNICALL SLOTS(frameChanges)(JNIEnv *env, jclass, jobject buffer, 
     host->preview = preview;
     host->editing = editing;
     struct widget_slot_sample slots[] = {{at0, pose0, inset0, x0, y0}, {at1, pose1, inset1, x1, y1}};
-    return widget_frames(host, rows, length, slots, shown, previous);
+    return widget_updates(widget_frames(host, rows, length, slots, shown, previous), shown);
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_PhotoWidget_completion(

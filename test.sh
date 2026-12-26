@@ -46,9 +46,9 @@ build/test-roles
 build/test-blur
 "$cc" "${flags[@]}" native/mobile.c tests/scratch.c -pthread -o build/test-scratch
 build/test-scratch
-"$cc" "${flags[@]}" native/{scene_cache,icon_cache}.c tests/scene_cache.c -o build/test-scene-cache
+"$cc" "${flags[@]}" native/{scene_cache,icon_cache}.c tests/scene_cache.c -lm -o build/test-scene-cache
 build/test-scene-cache
-"$cc" "${flags[@]}" native/{label_cache,icon_cache}.c tests/label_cache.c -o build/test-label-cache
+"$cc" "${flags[@]}" native/{label_cache,icon_cache}.c tests/label_cache.c -lm -o build/test-label-cache
 build/test-label-cache
 "$cc" "${flags[@]}" native/{dialplan,widgets}.c tests/dialplan.c -lm -o build/test-dialplan
 build/test-dialplan
@@ -76,3 +76,12 @@ check_plan folder_plan native/folder.c
 check_plan lock_plan native/{lock_plan,indicator,toggle}.c
 check_plan catalog_sections native/{catalog,sections}.c
 check_plan launch_shell native/{launch_shell,routes,widgets,find,launch,panels}.c
+check_plan surface_batch native/{surface_plan,dialplan,widgets}.c
+check_plan control_batch native/control_{layout,edit,edge,settings}.c
+check_plan library_batch native/{library,cards}.c
+check_plan widgets_batch native/{widgets,feed}.c
+check_plan folders_batch native/{folder,routes,find,launch,widgets}.c
+check_plan mini_batch native/{mini,gallery,weather_plan}.c
+check_plan settings_batch native/{custom,look,preview,setting_plan,home,panels,indicator}.c
+check_plan icons_batch native/{catalog,sections,find,icon_cache}.c
+check_plan lock_batch native/{lock_plan,lock_controls,control_edge,control_edit,indicator,toggle}.c

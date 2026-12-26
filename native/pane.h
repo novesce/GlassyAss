@@ -3,8 +3,20 @@
 #include "prefsmodel.h"
 
 enum pane_flags {
-    PANE_CELL = 1, PANE_FOLDER = 2, PANE_SOURCE = 4, PANE_NAV = 8, PANE_RIM = 16
+    PANE_CELL = 1, PANE_FOLDER = 2, PANE_SOURCE = 4, PANE_NAV = 8, PANE_RIM = 16,
+    PANE_FIXED = 32, PANE_PANEL = 64, PANE_SHADED = 128, PANE_FROST = 256, PANE_LIGHT = 512
 };
+// Resolved once at creation. Blur preference and available bitmaps remain live.
+struct pane_style {
+    int flags;
+    uint32_t fill;
+    float radius;
+    int right, bottom;
+};
+struct pane_style pane_style(uint32_t color, uint32_t wallpaper, float radius, float depth,
+                             bool rim, bool source, bool folder, bool nav, int scrim,
+                             bool cell, int x, int y, int size);
+
 // Coordinates in the source view. Wallpaper pixel dimensions are unused
 // for live captures, which draw the view directly at the sample scale.
 struct pane_view {

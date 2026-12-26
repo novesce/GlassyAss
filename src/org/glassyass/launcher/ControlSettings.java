@@ -3,7 +3,6 @@ package org.glassyass.launcher;
 
 import android.animation.ValueAnimator;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import android.app.Dialog;
 import android.content.Intent;
 import android.content.ComponentName;
@@ -30,9 +29,10 @@ final class ControlSettings {
     private final boolean dark;
     private final int ink, background, fill, blue, rule;
     private final Words words;
-    private static native void options(int[] out, float density, int screenWidth);
+    private static native void options(int[] out, float density, int screenWidth, boolean dark, int ink);
     private static final int PLAIN=0, ICON=4, START=8, SYMBOL=9, VERTICAL=10, GAP=11,
-        NEXT=12, TRACK_W=13, TRACK_H=14, LINE=15, CHECK_SIZE=16;
+        NEXT=12, TRACK_W=13, TRACK_H=14, LINE=15, CHECK_SIZE=16, ACCENT=17,
+        RIPPLE=18, STROKE=19, HINT=20, NOTE=21, BACK_INK=22, NEXT_INK=23;
     private final int[] metrics;
     private Switches switches;
     private static final int MUTED = 0xff8b8b8b;
@@ -57,17 +57,17 @@ final class ControlSettings {
 
     ControlSettings(Home home) {
         h = home;
-        int[] theme = new int[18];
+        int[] theme = new int[24];
         dark = SettingsHub.readMode(h,theme);
         ink = theme[0];
         background = theme[1];
         fill = theme[2];
-        blue = dark ? 0xff0a84ff : 0xff007aff;
         rule = theme[4];
         words = Words.current(h);
         // The theme values are copied above. Reuse their storage for control_options.
         metrics = theme;
-        options(metrics, h.density, h.getResources().getDisplayMetrics().widthPixels);
+        options(metrics, h.density, h.getResources().getDisplayMetrics().widthPixels, dark, ink);
+        blue = metrics[ACCENT];
     }
 
     private int dp(float v) { return h.dp(v); }
@@ -86,7 +86,7 @@ final class ControlSettings {
     }
 
     private void tap(View v, Runnable action) {
-        v.setForeground(new RippleDrawable(ColorStateList.valueOf(dark ? 0x33ffffff : 0x33000000),
+        v.setForeground(new RippleDrawable(ColorStateList.valueOf(metrics[RIPPLE]),
             null, h.rounded(Color.WHITE, 12)));
         v.setOnClickListener(view -> action.run());
         v.setFocusable(true);
@@ -130,7 +130,7 @@ final class ControlSettings {
         View arrow = new Mark(Icon.BACK);
         arrow.setContentDescription(words.back);
         GradientDrawable circle = h.rounded(fill, 20);
-        circle.setStroke(Math.max(1, dp(.75f)), dark ? 0x44ffffff : 0xbfffffff);
+        circle.setStroke(Math.max(1, dp(.75f)), metrics[STROKE]);
         arrow.setBackground(circle);
         arrow.setElevation(dp(2));
         arrow.setClipToOutline(true);
@@ -270,7 +270,7 @@ final class ControlSettings {
         preview.setVisibility(enabled ? View.VISIBLE : View.GONE);
         LinearLayout enable = row(access, null, words.enable);
         Slide master = addSwitch(enable, enabled, words.enable);
-        TextView hint = text(ControlPosition.hint(h), 14, dark ? 0xffbebec5 : 0xff595961);
+        TextView hint = text(ControlPosition.hint(h), 14, metrics[HINT]);
         hint.setPadding(dp(12), dp(10), dp(12), 0);
         hint.setVisibility(enabled ? View.VISIBLE : View.GONE);
         tap(enable, () -> {
@@ -406,7 +406,7 @@ final class ControlSettings {
         TextView name = text(title, 16, ink);
         name.setTypeface(h.art.bold);
         labels.addView(name);
-        TextView note = text(detail, 13, dark ? 0xffbebec5 : 0xff595961);
+        TextView note = text(detail, 13, metrics[NOTE]);
         note.setPadding(0, dp(4), dp(12), 0);
         labels.addView(note);
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
@@ -472,58 +472,46 @@ final class ControlSettings {
 
     private static native int switchFrame(ByteBuffer out, int width, int height, float density,
         boolean dark, boolean rtl, float start, boolean on, float fraction);
-    private static native void switchFrames(ByteBuffer rows, int count, float density, boolean dark);
+    private static native void switchFrames(int[] rows, int count, float density, boolean dark);
 
     // One batch per page. A focus change can animate all four permissions
     // together. The first dirty slide samples the others before replay.
     private final class Switches {
-        private static final int STRIDE = 24;
+        private static final int STRIDE = 7;
         final ArrayList<Slide> slides = new ArrayList<>(4);
-        ByteBuffer rows = ByteBuffer.allocateDirect(4*STRIDE).order(ByteOrder.nativeOrder());
+        int[] rows = new int[4*STRIDE];
 
         void add(Slide slide) {
             slides.add(slide);
-            if (slides.size()*STRIDE > rows.capacity())
-                rows = ByteBuffer.allocateDirect(2*rows.capacity()).order(ByteOrder.nativeOrder());
+            if (slides.size()*STRIDE > rows.length)
+                rows = java.util.Arrays.copyOf(rows,2*rows.length);
         }
         void sample() {
-            int count = 0;
             for (int i=0; i<slides.size(); ++i) {
                 Slide s = slides.get(i);
                 if (!s.changed()) continue;
-                int offset = s.pending = STRIDE*count++;
-                rows.putInt(offset, s.lastWidth = s.getWidth());
-                rows.putInt(offset+4, s.lastHeight = s.getHeight());
+                int at = s.offset;
+                rows[at++] = 1;
+                rows[at++] = s.lastWidth = s.getWidth();
+                rows[at++] = s.lastHeight = s.getHeight();
                 s.lastRtl = s.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
                 s.lastDensity = h.density;
-                rows.putInt(offset+8, s.lastRtl ? 1 : 0);
-                rows.putInt(offset+12, s.on ? 1 : 0);
-                rows.putFloat(offset+16, s.start);
-                rows.putFloat(offset+20, s.lastFraction = s.fraction);
+                rows[at++] = s.lastRtl ? 1 : 0;
+                rows[at++] = s.on ? 1 : 0;
+                rows[at++] = Float.floatToRawIntBits(s.start);
+                rows[at] = Float.floatToRawIntBits(s.lastFraction = s.fraction);
             }
-            switchFrames(rows,count,h.density,dark);
-            for (int i=0; i<slides.size(); ++i) {
-                Slide s = slides.get(i);
-                int offset = s.pending;
-                if (offset < 0) continue;
-                s.pending = -1;
-                s.track = rows.getInt(offset);
-                s.sampled = rows.getFloat(offset+4);
-                s.left = rows.getFloat(offset+8);
-                s.top = rows.getFloat(offset+12);
-                s.right = rows.getFloat(offset+16);
-                s.bottom = rows.getFloat(offset+20);
-            }
+            switchFrames(rows,slides.size(),h.density,dark);
         }
     }
 
     private final class Slide extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Switches batch = switches;
-        private int pending = -1, track, lastWidth = -1, lastHeight;
-        private float sampled;
+        private final int offset = batch.slides.size()*Switches.STRIDE;
+        private int lastWidth = -1, lastHeight;
         private boolean lastRtl;
-        private float lastDensity, lastFraction, progress, left, top, right, bottom;
+        private float lastDensity, lastFraction, progress;
         private ValueAnimator motion;
         private boolean on;
         private float start, fraction = 1;
@@ -572,12 +560,16 @@ final class ControlSettings {
             if (changed()) batch.sample();
             // A reversal starts at the last drawn frame, even if a sibling
             // sampled this slide while it was clipped by the scroll view.
-            progress = sampled;
+            int[] rows = batch.rows;
+            int at = offset;
+            int track = rows[++at];
+            progress = Float.intBitsToFloat(rows[++at]);
             int width = getWidth(), height = getHeight();
             paint.setColor(track);
             c.drawRoundRect(0, 0, width, height, height, height, paint);
             paint.setColor(Color.WHITE);
-            c.drawRoundRect(left, top, right, bottom, height, height, paint);
+            c.drawRoundRect(Float.intBitsToFloat(rows[++at]), Float.intBitsToFloat(rows[++at]),
+                Float.intBitsToFloat(rows[++at]), Float.intBitsToFloat(rows[++at]), height, height, paint);
         }
     }
 
@@ -779,7 +771,7 @@ final class ControlSettings {
                 boolean back = icon == Icon.BACK;
                 if (back != (getLayoutDirection() == LAYOUT_DIRECTION_RTL))
                     c.scale(-1, 1, 15, 15);
-                p.setColor(back ? ink : MUTED);
+                p.setColor(metrics[back ? BACK_INK : NEXT_INK]);
             } else p.setColor(icon == Icon.CHECK ? blue : Color.WHITE);
             ControlGlyphs.drawMark(c, p, program);
         }

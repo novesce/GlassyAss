@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "ported.h"
 #include "prefsmodel.h"
 #include "look.h"
 #include <jni.h>
@@ -25,8 +26,8 @@ static jboolean resolve(JNIEnv *env, jint mode, jboolean system_dark, jint now, 
         }
         jint data[] = {t.ink, t.background, t.fill, t.muted, t.rule, t.fade, t.tint, t.pane, t.stroke,
                        t.selected, t.track_on, t.track_off, t.detail, t.badge, t.preview, t.tabs,
-                       t.tab, t.manual_mode};
-        write_ints(env, theme, data, sizeof data / sizeof *data);
+                       t.tab, t.manual_mode, t.preview_ink};
+        write_ints(env, theme, data, (*env)->GetArrayLength(env, theme) >= 19 ? 19 : 18);
     }
     return dark;
 }
@@ -53,15 +54,16 @@ JNIEXPORT void JNICALL HUB(measurePage)(JNIEnv *env, jclass, jintArray out, jint
     write_ints(env, out, data, sizeof data / sizeof *data);
 }
 
-JNIEXPORT void JNICALL PREVIEW(gridChoices)(JNIEnv *env, jclass, jintArray out, jint shape,
-        jint rows, jboolean changed) {
+JNIEXPORT jboolean JNICALL PREVIEW(gridChoices)(JNIEnv *env, jclass, jintArray out, jint shape,
+        jint rows, jboolean changed, jint offset) {
     struct prefs_grid g = prefs_grid(shape, rows, changed);
     jint data[5 + PREFS_COLUMNS + PREFS_ROWS] = {
         g.stored_rows, g.effective_columns, g.first, g.last, g.current
     };
-    memcpy(data + 5, g.columns, sizeof g.columns);
-    memcpy(data + 5 + PREFS_COLUMNS, g.choices, sizeof g.choices);
+    for (int index = 0; index < PREFS_COLUMNS; ++index) data[port_settings_column_index(index)] = g.columns[index];
+    for (int row = 0; row < PREFS_ROWS; ++row) data[port_settings_row_index(row)] = g.choices[row];
     write_ints(env, out, data, sizeof data / sizeof *data);
+    return port_settings_natural_grid(g.stored_rows, offset);
 }
 
 JNIEXPORT jboolean JNICALL PREVIEW(shrinks)(JNIEnv *, jclass, jint initial, jint next) {
@@ -118,7 +120,7 @@ JNIEXPORT void JNICALL PREVIEW(planCard)(JNIEnv *env, jclass, jboolean style, jb
     jint data[PREFS_SWATCHES + 2] = {card.dock, card.stroke};
     memcpy(data + 2, card.colors, sizeof card.colors);
     jint stops[] = {card.sky[0], card.sky[1], card.sky[2]};
-    write_ints(env, sky, stops, style ? 3 : 2);
+    write_ints(env, sky, stops, port_settings_card_stops(style));
     write_ints(env, colors, data, PREFS_SWATCHES + 2);
     if (icons && (*env)->GetArrayLength(env, icons) >= PREFS_DOCK * 5)
         (*env)->SetFloatArrayRegion(env, icons, 0, PREFS_DOCK * 5, card.icons);

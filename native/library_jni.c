@@ -8,13 +8,13 @@
 
 JNIEXPORT void JNICALL SHELF(metrics)(JNIEnv *env, jclass, jintArray out, jfloat density,
         jint width, jint top, jint bottom, jint left, jint right, jint cell_width,
-        jint cell_height, jint icon, jint side, jint span, jint mini) {
-    jint plan[LIB_METRICS];
-    library_metrics((struct library_screen){density, width, top, bottom, left, right,
-        cell_width, cell_height, icon, side, span, mini}, plan);
+        jint cell_height, jint icon, jint side, jint span, jint mini, jboolean legacy, jboolean night) {
+    jint plan[LIB_PROFILE];
+    library_profile((struct library_screen){density, width, top, bottom, left, right,
+        cell_width, cell_height, icon, side, span, mini}, legacy, night, plan);
     // Older callers request only the original 19-word prefix.
     int count = (*env)->GetArrayLength(env, out);
-    (*env)->SetIntArrayRegion(env, out, 0, count < LIB_METRICS ? count : LIB_METRICS, plan);
+    (*env)->SetIntArrayRegion(env, out, 0, count < LIB_PROFILE ? count : LIB_PROFILE, plan);
 }
 
 JNIEXPORT jint JNICALL SHELF(groupPlan)(JNIEnv *env, jclass, jintArray groups, jint columns) {
@@ -50,7 +50,7 @@ JNIEXPORT void JNICALL SHELF(iconPlan)(JNIEnv *env, jclass, jintArray plan, jint
     int words = (*env)->GetArrayLength(env, plan);
     jint *data = (*env)->GetPrimitiveArrayCritical(env, plan, nullptr);
     if (!data) return;
-    library_icons(data, words, first);
+    library_bounds(data, words, first);
     (*env)->ReleasePrimitiveArrayCritical(env, plan, data, 0);
 }
 

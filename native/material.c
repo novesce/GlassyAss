@@ -89,11 +89,19 @@ bool material_compile(const int32_t *restrict p,float density,Material *restrict
         int px=(int)((double)f[MAT_SCALE]+.5);
         px=gnu_clamp(px,3,96);
         out[MAT_PIXELS]=px;
+        // Dots have no gradient. Reuse its direction slots for the Canvas center.
+        if(mode==LK_DOTS) { f[MAT_X]=port_texture_dot_x(px); f[MAT_Y]=port_texture_dot_y(px); }
         f[MAT_LINE]=mode==LK_GRID ? fmaxf(1,px*.06f) : mode==LK_DOTS ? px*.14f : px*.38f;
     }
     out[MAT_OPS] = coating_ops(out, false);
     out[MAT_OPS_TEXTURED] = coating_ops(out, true);
     return true;
+}
+
+int material_dimensions(const int32_t plan[static MAT_COUNT]) {
+    if (!port_coating_has_gradient(plan[MAT_FILL_COUNT])) return MAT_FLOATS;
+    return MAT_FLOATS + (port_coating_clay_stops(plan[MAT_MODE]) && (plan[MAT_FLAGS] & MAT_RAISED)
+        ? MAT_GEOMETRY : MAT_BEVEL_WIDTH);
 }
 
 void material_geometry(float out[static MAT_GEOMETRY], int mode, float w, float h,
@@ -128,11 +136,11 @@ void material_samples(const int32_t *src, unsigned area, int count, float densit
         return;
     Material m = {};
     LookValues draft;
-    for (int i = 0; i < count; ++i, colors += MAT_SAMPLE_WORDS, dims += MAT_FLOATS) {
+    for (int i = 0; i < count; ++i) {
         const int32_t *v = src;
         if (count == MAT_GALLERY) {
             // Preserve saved-slot holes and resolve linked docks against All.
-            v += i * MAT_PREFIX;
+            v += port_coating_gallery_offset(i, MAT_PREFIX);
             if (!v[LK_SIZE]) continue;
             area = i < LK_PRESETS ? LK_ALL : LK_DOCK;
         } else if (i <= MAT_FINISHES) {
@@ -149,9 +157,9 @@ void material_samples(const int32_t *src, unsigned area, int count, float densit
         } else if (!material_compile(look_surface(v, area), density, &m)) {
             m = (Material){};
         }
-        memcpy(colors, m.color, sizeof m.color);
-        memcpy(dims, m.dim, sizeof m.dim);
-        colors[MAT_COUNT] = ((v[LK_SKY] ?: sky) & 0xffffff) | ((uint32_t)v[LK_WASH] * 255 / 100 << 24);
+        memcpy(colors + port_coating_plan_offset(i), m.color, sizeof m.color);
+        memcpy(dims + port_coating_dim_offset(i), m.dim, sizeof m.dim);
+        colors[port_coating_wash_index(i)] = ((v[LK_SKY] ?: sky) & 0xffffff) | ((uint32_t)v[LK_WASH] * 255 / 100 << 24);
     }
 }
 

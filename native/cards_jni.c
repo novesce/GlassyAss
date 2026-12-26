@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "trace_scope.h"
 #include "cards.h"
+#include "shelf.h"
+#include "ported.h"
 #include "power.h"
 #include "launcher_glass.h"
 #include <jni.h>
@@ -20,9 +22,15 @@ static void read_ram(void) {
         total_ram = (uint64_t)info.totalram * info.mem_unit;
 }
 
-JNIEXPORT jint JNICALL API(slideLayers)(JNIEnv *, jclass, jint w, jint h, jint span, jint pitch) {
+// One sample at slide start. Row indices are nonnegative, so the sign bit
+// carries the separate home-layer decision even when no shelf rows fit.
+JNIEXPORT jlong JNICALL API(slideLayers)(JNIEnv *, jclass, jint w, jint h, jint span, jint pitch,
+        jint count, jint scroll, jint padding, jfloat shift, jint covered, jint height, jboolean visible) {
     pthread_once(&ram_once, read_ram);
-    return slide_layers(current_budget(), total_ram, w, h, span, pitch);
+    int layers = slide_layers(current_budget(), total_ram, w, h, span, pitch);
+    if (port_shelf_no_slide_layers(layers)) return 0;
+    struct shelf_rows r = shelf_slide(count, pitch, layers, scroll, padding, shift, covered, height, visible);
+    return (port_shelf_cache_home(layers) ? INT64_MIN : 0) | ((jlong)r.first << 32) | r.end;
 }
 
 static struct card_mesh *state(JNIEnv *env, jobject buffer) {
@@ -146,14 +154,14 @@ JNIEXPORT jboolean JNICALL API(coverage)(JNIEnv *env, jclass, jobject buffer,
 
 JNIEXPORT jint JNICALL API(exposed)(JNIEnv *env, jclass, jobject buffer, jobject masks, jshortArray faces) {
     struct card_mesh *m = state(env, buffer);
-    if (!m || !masks || !faces) return -1;
-    jlong bytes = (*env)->GetDirectBufferCapacity(env, masks);
-    if (bytes <= 0 || bytes > 1024 * (jlong)sizeof(struct card_cover)) return -1;
-    const struct card_cover *covers = (*env)->GetDirectBufferAddress(env, masks);
+    if (!m || !faces) return -1;
+    jlong bytes = masks ? (*env)->GetDirectBufferCapacity(env, masks) : 0;
+    if (bytes < 0 || bytes > 1024 * (jlong)sizeof(struct card_cover)) return -1;
+    const struct card_cover *covers = masks ? (*env)->GetDirectBufferAddress(env, masks) : nullptr;
     int size = (*env)->GetArrayLength(env, faces);
     int16_t *out = (*env)->GetPrimitiveArrayCritical(env, faces, nullptr);
     if (!out) return -1;
-    int n = cards_exposed(out, size, m, covers, bytes / sizeof *covers);
+    int n = cards_select(out, size, m, covers, bytes / sizeof *covers);
     (*env)->ReleasePrimitiveArrayCritical(env, faces, out, 0);
     return n;
 }

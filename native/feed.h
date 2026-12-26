@@ -31,3 +31,11 @@ enum feed_display {
 struct feed_metrics { int top, edit_top; float clock; int alpha, night; };
 struct feed_plan { int flags, duration, bar, clock_max; uint32_t fill, shade; };
 struct feed_plan feed_plan(struct feed, enum feed_event, unsigned effects, struct feed_metrics);
+
+// Low nibble first, in dispatch order. Render options travel with the
+// transition so a delayed fade callback can retain its own snapshot.
+enum feed_command {
+    FEED_CMD_HIDE = 1, FEED_CMD_CANCEL, FEED_CMD_TOP, FEED_CMD_SCROLL, FEED_CMD_SAVE, FEED_CMD_OPEN, FEED_CMD_FADE, FEED_CMD_RENDER
+};
+enum feed_render { FR_FADE = 128, FR_WRAP = 256, FR_EMPTY = 512 };
+unsigned feed_commands(unsigned effects, struct feed_plan *plan);

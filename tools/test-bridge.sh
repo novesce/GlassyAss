@@ -14,8 +14,8 @@ sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.local/share/pear-music/android-pl
 jar=${ANDROID_JAR:-$sdk/platforms/android-36/android.jar}
 if [[ ! -f "$jar" ]]; then jar="$HOME/.cache/pear-launcher/android-36/android.jar"; fi
 cp="$out:build/classes:$jar"
-javac -cp "$cp" -d "$out" tests/{WidgetEditorTest,ControlEntryTest,look_editor,PaneTest,CoatingPlanTest,SettingsPresentationTest,MiniBridgeTest,MiniLayoutTest,WeatherBridgeTest,AppIconTest,LabelsTest}.java
-for test in WidgetEditorTest ControlEntryTest LookEditorTest PaneTest CoatingPlanTest SettingsPresentationTest MiniBridgeTest MiniLayoutTest WeatherBridgeTest AppIconTest LabelsTest; do
+javac -cp "$cp" -d "$out" tests/{WidgetEditorTest,ControlEntryTest,look_editor,PaneTest,CoatingPlanTest,GlassTest,SettingsPresentationTest,MiniBridgeTest,MiniLayoutTest,WeatherBridgeTest,AppIconTest,LabelsTest}.java
+for test in WidgetEditorTest ControlEntryTest LookEditorTest PaneTest CoatingPlanTest GlassTest SettingsPresentationTest MiniBridgeTest MiniLayoutTest WeatherBridgeTest AppIconTest LabelsTest; do
     java -ea -Xcheck:jni -Djava.library.path="$out" -cp "$cp" "org.glassyass.launcher.$test"
 done
 

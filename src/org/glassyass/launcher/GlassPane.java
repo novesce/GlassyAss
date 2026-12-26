@@ -16,17 +16,14 @@ final class GlassPane extends GradientDrawable
     private final int[] position = new int[2], base = new int[2];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Rect clip = new Rect();
-    private final Matrix shaderMatrix = new Matrix();
     private final int fill;
     private Rect homeCell;
-    private LauncherRim rim;
-    private final RectF face = new RectF();
+    private final LauncherRim rim;
+    private final RectF face;
     static GlassPane folder(Surface screen, int x, int y, int size) {
         GlassPane cell = new GlassPane(screen.host, screen, null,
             screen.homeColors[screen.host.glass.hasLens() ? Surface.CELL_TINT : Surface.FLAT_TINT],
-            .25f * size, .2f);
-        cell.finish = null; // Surface also draws moving and uncached cells.
-        cell.homeCell = new Rect(x, y, x + size, y + size);
+            0, .2f, -1, 0, false, x, y, size);
         cell.setBounds(0, 0, size, size);
         cell.setStroke(Math.max(1, screen.host.dp(.5f)), 0x38ffffff);
         cell.schedule(0);
@@ -44,7 +41,10 @@ final class GlassPane extends GradientDrawable
     // This backing never becomes a shader or enters a RenderNode.
     // native/pane.h. Live navigation has one worker at a time. Its packet
     // can be reused once finished() has acknowledged the previous frame.
-    private static final int CELL = 1, FOLDER = 2, CONTENT = 4, NAV = 8, RIM = 16;
+    private static final int FIXED = 32, PANEL = 64, SHADED = 128, FROST = 256, LIGHT = 512;
+    private final int flags;
+    private static native void planStyle(int[] out, int color, int wallpaper, float radius, float depth,
+        boolean rim, boolean source, boolean folder, boolean nav, int scrim, boolean cell, int x, int y, int size);
     private static final int PAD = 21, DENSITY = 23, BACKING = 24, POST_BLUR = 25,
         ALPHA = 26, TINT = 27, BITMAP_W = 28, BITMAP_H = 29, CAPTURE_FILL = 30,
         TX = 31, TY = 32, SX = 33, SY = 34, LENS_RADIUS = 35, OUTPUT_X = 36, OUTPUT_Y = 37, WORDS = 38;
@@ -59,22 +59,15 @@ final class GlassPane extends GradientDrawable
     }
 
     static GradientDrawable abovePanel(Home h, View view, int color, float r, float depth, int scrim) {
-        GlassPane pane = new GlassPane(h, view, null, color, r, depth);
-        pane.panelScrim = scrim;
-        pane.finish = Coating.forArea(h,Look.SEARCH);
-        return pane;
+        return new GlassPane(h, view, null, color, r, depth, Look.SEARCH, scrim, false, 0, 0, 0);
     }
 
     static GlassPane folderPanel(Home h, View panel, int color, float radius, float depth) {
-        GlassPane pane = new GlassPane(h, panel, null, color, radius, depth);
-        pane.blurContainer = true;
+        GlassPane pane = new GlassPane(h, panel, null, color, radius, depth, Look.FOLDERS, 0, false, 0, 0, 0);
         // Only the static fallback needs a solid backing. Both glass engines
         // sample the same undimmed Home scene and keep their own edge optics.
         if (h.glass.hasLens()) pane.setColor(h.surface.homeColors[Surface.FOLDER_TINT]);
-        pane.finish = Coating.forArea(h,Look.FOLDERS);
         pane.preparingFolder = h.blur();
-        if (pane.rim != null)
-            pane.rim = new LauncherRim(true);
         return pane;
     }
     void folderReady(Bitmap image) {
@@ -98,33 +91,46 @@ final class GlassPane extends GradientDrawable
         return new GlassPane(h, view, behind, color, r, .2f);
     }
     static GlassPane navigation(Home h, View view, View behind, int color, float r) {
-        GlassPane pane = new GlassPane(h, view, behind, color, r, .2f);
-        pane.navigation = true;
-        return pane;
+        return new GlassPane(h, view, behind, color, r, .2f, Look.MENU, 0, true, 0, 0, 0);
     }
     private GlassPane(Home h, View v, View source, int color, float r, float depth) {
+        this(h,v,source,color,r,depth,Look.MENU,0,false,0,0,0);
+    }
+    private GlassPane(Home h, View v, View source, int color, float r, float depth,
+                      int area, int scrim, boolean nav, int x, int y, int size) {
         this.h = h;
-        finish = Coating.forArea(h,Look.MENU);
         owner = v;
         this.source = source;
-        rim = h.glass.launcher() ? new LauncherRim() : null;
-        fill = rim == null || source != null || depth <= .1f || depth >= .3f || Color.alpha(color) >= 190
-            ? color : LauncherRim.wallpaper(h);
-        radius = r;
         this.depth = depth;
+        boolean launcher = h.glass.launcher(), folder = area == Look.FOLDERS;
+        int[] style = h.glass.paneStyle;
+        planStyle(style,color,LauncherRim.wallpaper(h),r,depth,launcher,source!=null,folder,nav,scrim,area<0,x,y,size);
+        flags = style[0];
+        fill = style[1];
+        radius = Float.intBitsToFloat(style[2]);
+        if (area < 0) homeCell = new Rect(x,y,style[3],style[4]);
+        rim = launcher ? new LauncherRim(folder) : null;
+        face = launcher ? new RectF() : null;
         setColor(fill);
-        if (h.aero()) {
-            // Translucent white search fields use white labels even by day.
-            boolean light = Color.alpha(fill) >= 160 && Color.red(fill) > 195 && Color.green(fill) > 195;
-            LiteFinish.coat(this, light, h.density);
-        }
+        if (h.aero()) LiteFinish.coat(this, (flags & LIGHT) != 0, h.density);
         setCornerRadius(radius);
-        if (h.lite() || v == h.surface)
-            return;
-        v.addOnAttachStateChangeListener(this);
-        v.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, i) -> schedule(48));
-        if (v.isAttachedToWindow())
-            onViewAttachedToWindow(v);
+        boolean listen = !h.lite() && v != h.surface;
+        boolean attached = listen && v.isAttachedToWindow();
+        // An already attached owner historically schedules as a plain menu
+        // before the factory installs its panel, folder or navigation role.
+        if (area == Look.MENU || attached) finish = Coating.forArea(h,Look.MENU);
+        if (listen) {
+            v.addOnAttachStateChangeListener(this);
+            v.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, i) -> schedule(48));
+            if (attached) {
+                v.getViewTreeObserver().addOnScrollChangedListener(this);
+                schedule(0);
+            }
+        }
+        panelScrim = scrim;
+        blurContainer = folder;
+        navigation = nav;
+        if (area >= 0 && area != Look.MENU) finish = Coating.forArea(h,area);
     }
     @Override
     public void setCornerRadius(float r) {
@@ -133,7 +139,7 @@ final class GlassPane extends GradientDrawable
     }
     @Override
     public void onViewAttachedToWindow(View v) {
-        if (panelScrim == 0 && !blurContainer)
+        if ((flags & FIXED) == 0)
             v.getViewTreeObserver().addOnScrollChangedListener(this);
         schedule(0);
     }
@@ -161,7 +167,7 @@ final class GlassPane extends GradientDrawable
     public void onScrollChanged() {
         // Panel headers are outside the scrolling content. A list movement
         // must not enqueue a second lens at an intermediate slide offset.
-        if (panelScrim != 0) return;
+        if ((flags & PANEL) != 0) return;
         if (source != null)
             sampledX = Integer.MIN_VALUE;
         else if (sampledX != Integer.MIN_VALUE) {
@@ -223,7 +229,7 @@ final class GlassPane extends GradientDrawable
     }
     private Bitmap backdrop(Surface screen) {
         if (folderBackdrop != null) return folderBackdrop;
-        boolean soft = depth == 0 || (panelScrim != 0 && rim != null && h.blur());
+        boolean soft = (flags & FROST) != 0 || ((flags & SHADED) != 0 && h.blur());
         return soft ? screen.softened : screen.wallpaper;
     }
     @Override
@@ -262,7 +268,7 @@ final class GlassPane extends GradientDrawable
             height = homeCell == null ? owner.getHeight() : homeCell.height();
         if (preparingFolder || w < 2 || height < 2 || h.ptr == 0 || !owner.isAttachedToWindow() || !owner.isShown())
             return;
-        if (!h.glass.enabled || (!h.glass.launcher() && h.glass.values[1] == 0) || (depth == 0 && !h.blur())) {
+        if (!h.glass.enabled || (!h.glass.launcher() && h.glass.values[1] == 0) || ((flags & FROST) != 0 && !h.blur())) {
             cancelSample();
             setColor(fill);
             revision = screen.generation;
@@ -285,7 +291,7 @@ final class GlassPane extends GradientDrawable
             origin.getLocationOnScreen(base);
             x = position[0] - base[0] + owner.getLeft() - parent.getScrollX();
             y = position[1] - base[1] + owner.getTop() - parent.getScrollY();
-        } else if (panelScrim != 0 && owner.getWindowToken()==h.panels.getWindowToken()) {
+        } else if ((flags & PANEL) != 0 && owner.getWindowToken()==h.panels.getWindowToken()) {
             // The fixed header and its shaded wallpaper move as one. Use
             // layout coordinates even while the panel is still off screen.
             // Screen coordinates clamp the first sample to a wallpaper edge
@@ -315,16 +321,12 @@ final class GlassPane extends GradientDrawable
             return;
         if (navigation && livePacket == null) livePacket = new int[WORDS];
         int[] style = navigation ? livePacket : new int[WORDS];
-        int flags = (homeCell != null ? CELL : 0) | (blurContainer ? FOLDER : 0)
-            | (source != null ? CONTENT : 0) | (navigation ? NAV : 0) | (rim != null ? RIM : 0);
         if (!h.glass.sample(style, w, height, flags, blurContainer && folderBackdrop != null, fill,
                 minimumTint, x, y, fullW, fullH, wallpaper, radius)) {
             revision = screen.generation;
             cancelSample();
             return;
         }
-        boolean frost = depth == 0;
-        boolean panel = panelScrim != 0 && rim != null;
         int serial = ++request, gen = screen.generation;
         sampledX = x;
         sampledY = y;
@@ -371,10 +373,11 @@ final class GlassPane extends GradientDrawable
                         image.setLocalMatrix(matrix);
                         p.setShader(image);
                         c.drawPaint(p);
-                        if (panel)
+                        if ((flags & SHADED) != 0)
                             c.drawColor(panelScrim);
                     }
                     if (serial != request || gen != screen.generation) return;
+                    boolean frost = (flags & FROST) != 0;
                     result = frost ? bg : Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
                     Bitmap done = result;
                     if (serial != request || gen != screen.generation)
@@ -432,6 +435,8 @@ final class GlassPane extends GradientDrawable
         int pad = style[PAD];
         BitmapShader shader =
             new BitmapShader(done, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        // Shader.setLocalMatrix copies the matrix before publication.
+        Matrix shaderMatrix = h.glass.shaderMatrix;
         shaderMatrix.setTranslate(-pad, -pad);
         shaderMatrix.postScale(Float.intBitsToFloat(style[OUTPUT_X]), Float.intBitsToFloat(style[OUTPUT_Y]));
         shader.setLocalMatrix(shaderMatrix);

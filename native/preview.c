@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "ported.h"
 #include "preview.h"
 #include "look.h"
 #include <math.h>
@@ -71,7 +72,7 @@ static inline void text(struct preview_scene *plan, int *count, int index, float
 }
 
 static inline int32_t color(const int32_t *v, const int32_t *defaults, int key) {
-    return v[key] ? v[key] : defaults[key - LK_INK];
+    return v[key] ? v[key] : defaults[port_look_color_index(key)];
 }
 
 int preview_look(struct preview_scene *p, struct preview_sample sample,
@@ -79,12 +80,12 @@ int preview_look(struct preview_scene *p, struct preview_sample sample,
     float w = sample.width, b = sample.height, d = sample.density;
     int area = sample.area, key = sample.key, n = 0;
     float m = 9 * d, rad = fminf(24 * d, b * .24f);
-    p->sky_top = sample.sky_width > 0 ? b - fmaxf(b, w * sample.sky_height / sample.sky_width) : 0;
+    p->sky_top = sample.sky_width > 0 ? port_look_preview_sky_top(sample.height, sample.width, sample.sky_height, sample.sky_width) : 0;
     p->margin = m;
-    p->right = w - m;
-    p->bottom = b - m;
-    p->inner_w = w - 2 * m;
-    p->inner_h = b - 2 * m;
+    p->right = port_look_preview_right(sample.width, m);
+    p->bottom = port_look_preview_bottom(sample.height, m);
+    p->inner_w = port_look_preview_inner_width(sample.width, m);
+    p->inner_h = port_look_preview_inner_height(sample.height, m);
     p->radius = rad;
     p->wash = (color(v, defaults, LK_SKY) & 0xffffff) | ((uint32_t)(v[LK_WASH] * 255 / 100) << 24);
     p->shadow = color(v, defaults, LK_SHADE);
@@ -153,4 +154,24 @@ unsigned preview_changes(const float *before, const float *after) {
     for (int i = 0; i < PREVIEW_FRAME; ++i)
         if (before[i] != after[i]) mask |= 1u << i;
     return mask;
+}
+
+// Preserve View setter order (especially pivot before rotation). A zero
+// nibble terminates the list, even when page zero needs no updates.
+uint64_t preview_updates(unsigned changes) {
+    static_assert(PREVIEW_FRAME == 14);
+    uint64_t list = 0;
+    for (int i = 1; i >= 0; --i) {
+        int k = port_preview_transform_base(i);
+        unsigned page = changes >> k;
+        if (!port_preview_has_changes(page)) continue;
+        if (port_preview_alpha_changed(page)) list = (list << 4) | (port_offset_6(k) + 1);
+        if (port_preview_scale_changed(page)) list = (list << 4) | (port_offset_5(k) + 1);
+        if (port_preview_rotation_y_changed(page)) list = (list << 4) | (port_offset_4(k) + 1);
+        if (port_preview_rotation_changed(page)) list = (list << 4) | (port_offset_3(k) + 1);
+        if (port_preview_pivot_y_changed(page)) list = (list << 4) | (port_offset_2(k) + 1);
+        if (port_preview_pivot_x_changed(page)) list = (list << 4) | (port_offset_1(k) + 1);
+        if (port_preview_translate_changed(page)) list = (list << 4) | (k + 1);
+    }
+    return list;
 }

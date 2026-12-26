@@ -40,8 +40,8 @@ struct custom_picker custom_picker(const float *hsv, int channel, int progress) 
     };
     struct custom_picker p = {.changed = (unsigned)channel < 3 ? changes[channel] :
         changes[0] | changes[1] | changes[2]};
-    for (int i = 0; i < 3; ++i) {
-        int scale = i == 0 ? 1 : 100, max = i == 0 ? 360 : 100;
+    for (int i = 0; port_picker_more_channels(i); ++i) {
+        int scale = port_picker_is_hue(i) ? 1 : 100, max = port_picker_channel_max(i);
         float value = channel == i ? gnu_clamp(progress, 0, max) / (float)scale : hsv[i];
         p.hsv[i] = value;
         p.progress[i] = (int)roundf(value * scale);
@@ -62,23 +62,19 @@ struct custom_layout custom_layout(int width, int height, int insets, float d, f
     };
 }
 
-bool custom_grid(struct custom_cell *cells, int size, int columns, int selected, int sample_base) {
+bool custom_grid(int32_t *cells, int size, int columns, int selected, int sample_base) {
     static_assert((int)CUSTOM_CELLS == LK_IMAGE && LK_IMAGE > (int)LK_CLAY && LK_IMAGE >= LK_PRESETS);
     if (!cells || size < 1 || size > CUSTOM_CELLS || columns < 1 || columns > CUSTOM_CELLS)
         return false;
     bool tiles = sample_base >= 0;
-    for (int start = 0; port_customize_has_row(start, size); start += columns) {
-        int used = port_customize_used(columns, size, start);
-        for (int i = 0; port_customize_valid(i, used); ++i) {
-            int index = port_customize_index(start, i);
-            bool active = tiles ? port_customize_selected(index, selected) : port_customize_selected(index, selected);
-            cells[index] = (struct custom_cell){
-                .new_row = i == 0, .selected = active,
-                .background = tiles ? port_customize_tile_color(index, selected) : port_customize_color(active),
-                .sample = tiles ? port_customize_index(sample_base, index) : -1,
-            };
-        }
-        if (port_customize_has_gap(used, columns)) cells[start + used - 1].spacer = port_customize_gap(columns, used);
+    for (int i = 0, at = 0; port_custom_more_cells(i, size); ++i, at += CUSTOM_CELL_WORDS) {
+        int column = i % columns;
+        bool active = port_customize_selected(i, selected);
+        cells[at] = column == 0;
+        cells[port_offset_1(at)] = i == size - 1 ? port_customize_gap(columns, column + 1) : 0;
+        cells[port_offset_2(at)] = active;
+        cells[port_offset_3(at)] = tiles ? port_customize_tile_color(i, selected) : port_customize_color(active);
+        cells[port_offset_4(at)] = tiles ? port_customize_index(sample_base, i) : -1;
     }
     return true;
 }
@@ -120,7 +116,7 @@ struct custom_panel custom_panel(const int32_t *draft, unsigned area, int flags,
 
 static void add_ink(struct custom_swatch *out, int *count, const int32_t *v,
                     const int32_t *defaults, int key) {
-    int32_t value = v[key] ? v[key] : defaults[key - LK_INK];
+    int32_t value = v[key] ? v[key] : defaults[port_look_color_index(key)];
     out[(*count)++] = (struct custom_swatch){value, key, LK_GLOBAL, LK_GLOBAL, !v[key]};
 }
 
@@ -160,7 +156,7 @@ int custom_swatches(struct custom_swatch *out, const int32_t *v, const int32_t *
         break;
     }
     case LK_WIDGETS:
-        if (!active && !slot) {
+        if (!active && port_custom_clock_slot(slot)) {
             if (flags & LK_CLOCK_FACE) {
                 add_ink(out, &n, v, defaults, LK_FACE);
                 add_ink(out, &n, v, defaults, LK_MARK);

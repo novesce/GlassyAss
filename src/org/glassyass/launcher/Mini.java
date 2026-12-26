@@ -24,8 +24,15 @@ final class Mini {
     static native int columns(int width, float density, int zoom);
     static native int[] albums(int[] ids, boolean subset, int target);
     static native int photoMatches(char[] names, int units, int[] ends, int rows, String needle, int base);
-    static native int[] photoDecode(int width, int height, int edge, boolean legacy);
-    static native int photoEvent(float[] state, int event, float a, float b, float value, int width, int height);
+    static native boolean decodeInto(int width,int height,int edge,boolean legacy,int[] out);
+    static int[] photoDecode(int width,int height,int edge,boolean legacy) {
+        int[] out=new int[2];
+        return decodeInto(width,height,edge,legacy,out)?out:null;
+    }
+    static native int photoGesture(float[] state,int event,float a,float b,float value,int width,int height,int index);
+    static int photoEvent(float[] state,int event,float a,float b,float value,int width,int height) {
+        return photoGesture(state,event,a,b,value,width,height,-1);
+    }
     static native String forecast(float[] data, boolean fahrenheit, int[] result);
     static native String[] weatherReport(double[] source, boolean fahrenheit, long fetched, long now,
                                          int[] result);
@@ -35,8 +42,12 @@ final class Mini {
     static native void paintWeather(Bitmap bitmap, int symbol, boolean sky);
     static native void paintWeatherBatch(Bitmap[] images, int mask, boolean sky);
     static native boolean settingIcon(Bitmap bitmap, String name);
-    static native int taskPlan(boolean ready, int owner, boolean sameHome, int revision, int priorRevision,
-                               boolean opened, int parked, int controls);
+    static int taskPlan(boolean ready, int owner, boolean sameHome, int revision, int priorRevision,
+                               boolean opened, int parked, int controls) {
+        return taskTransition(ready,owner,sameHome,revision,priorRevision,opened,parked,controls,null);
+    }
+    static native int taskTransition(boolean ready,int owner,boolean sameHome,int revision,int priorRevision,
+                                     boolean opened,int parked,int controls,boolean[] flags);
     static void handleBack(Activity page) {
         if (Build.VERSION.SDK_INT>=33)
             page.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(

@@ -32,7 +32,6 @@ enum control_setup_flag {
 };
 int control_setup(int event, bool enable, bool enabled, bool wanted, bool granted);
 
-#endif
 
 // The UI thread stages only changed switches. Each request is overwritten
 // by its corresponding frame in the same six native-order words.
@@ -41,3 +40,13 @@ struct control_slide {
     float start, fraction;
 };
 void control_slides(void *rows, int count, float density, bool dark);
+
+struct control_style {
+    struct control_options metrics;
+    int accent, ripple, stroke, hint, note, back, next;
+};
+struct control_style control_style(float density, int width, bool dark, int ink);
+
+enum { CONTROL_SLIDE_WORDS = 7 }; // dirty word and six in-place words
+void control_switch_rows(int32_t *rows, int count, float density, bool dark);
+#endif

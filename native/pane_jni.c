@@ -4,6 +4,16 @@
 #include <jni.h>
 #include <string.h>
 
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_GlassPane_planStyle(
+        JNIEnv *env, jclass, jintArray out, jint color, jint wallpaper, jfloat radius, jfloat depth,
+        jboolean rim, jboolean source, jboolean folder, jboolean nav, jint scrim,
+        jboolean cell, jint x, jint y, jint size) {
+    if (!out || (*env)->GetArrayLength(env,out) != 5) return;
+    struct pane_style s = pane_style(color,wallpaper,radius,depth,rim,source,folder,nav,scrim,cell,x,y,size);
+    jint words[] = {s.flags,(jint)s.fill,gp_bits(s.radius),s.right,s.bottom};
+    (*env)->SetIntArrayRegion(env,out,0,5,words);
+}
+
 // Copy only the selected optics record. No pointer into the preference
 // array escapes. Disabling blur also overrides a prepared folder backdrop.
 JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_GlassOptions_planPane(

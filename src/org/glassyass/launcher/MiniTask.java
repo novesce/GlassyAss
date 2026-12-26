@@ -99,8 +99,9 @@ public abstract class MiniTask extends Activity {
         }
     }
     // Matches mini_action. Android alone holds Home, Activity and Dialog references.
-    private static final int WAIT=0, PARK=2, RELEASE=4, ATTACH=8, RESTORE=16,
-        OPEN=32, CLOSE=64, SETUP=128;
+    private static final int WAIT=0, OPEN=32, CLOSE=64, SETUP=128;
+    private static final int PARK=0, RELEASE=1, ATTACH=2, RESTORE=3, REOPEN=4;
+    private final boolean[] flags=new boolean[5];
 
     private int acquire(boolean resume) {
         Home h=live.get();
@@ -110,18 +111,18 @@ public abstract class MiniTask extends Activity {
             ControlPosition.Entry entry=ControlPosition.entry(h.prefs);
             controls=entry==ControlPosition.Entry.DISABLED ? 0 : entry==ControlPosition.Entry.SETUP ? 1 : 2;
         }
-        int plan=Mini.taskPlan(ready,h==null || h.tool==null ? 0 : h.tool==this ? 1 : 2,
+        int plan=Mini.taskTransition(ready,h==null || h.tool==null ? 0 : h.tool==this ? 1 : 2,
             home==h,h==null?0:h.revision,revision,opened,
-            parked==null ? 0 : parked.isShowing() ? 2 : 1,controls);
-        if ((plan&PARK)!=0) h.tool.park();
-        if ((plan&RELEASE)!=0) release();
-        if ((plan&ATTACH)!=0) {
+            parked==null ? 0 : parked.isShowing() ? 2 : 1,controls,flags);
+        if (flags[PARK]) h.tool.park();
+        if (flags[RELEASE]) release();
+        if (flags[ATTACH]) {
             home=h;
             revision=h.revision;
             h.tool=this;
-            if ((plan&RESTORE)!=0) h.popup=parked;
+            if (flags[RESTORE]) h.popup=parked;
             parked=null;
-            if ((plan&(OPEN|SETUP))!=0) opened=false;
+            if (flags[REOPEN]) opened=false;
         }
         return plan;
     }
@@ -137,14 +138,14 @@ public abstract class MiniTask extends Activity {
             finish();
             return;
         }
-        if ((plan&CLOSE)!=0) {
+        if (plan==CLOSE) {
             release();
             finishAndRemoveTask();
             return;
         }
-        if ((plan&(OPEN|SETUP))!=0) {
+        if (plan==OPEN || plan==SETUP) {
             opened=true;
-            if ((plan&SETUP)!=0) ControlSettings.setup(home);
+            if (plan==SETUP) ControlSettings.setup(home);
             else if (this instanceof Controls) home.controls();
             else if (this instanceof Settings) {
                 if (settingsPage==null) home.settings();

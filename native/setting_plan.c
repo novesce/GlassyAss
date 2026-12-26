@@ -45,7 +45,7 @@ struct setting_page_plan setting_page_plan(int page, float d, bool pinned,
         .top = dp(root ? 44 : 8, d), .bottom = dp(root ? 96 : 36, d),
     };
     if (root) {
-        p.saved = setting_tab(!functions, settings_y, tools_y).scroll;
+        p.saved = setting_tab(port_settings_main_selected(functions), settings_y, tools_y).scroll;
         p.nav_pad = dp(4, d);
         p.nav_height = dp(56, d) + 2 * p.nav_pad;
         p.nav_stroke = gnu_max(1, dp(.5f, d));
@@ -89,13 +89,35 @@ struct setting_bulk setting_bulk(int visible, int total) {
 
 struct setting_picker setting_picker(bool style, bool dark, bool first, int mode, float d) {
     int outer = dp(32, d), inner = dp(20, d);
-    return (struct setting_picker){
-        .cards = {
-            {outer, inner, PREFS_LIGHT, style && dark, first},
-            {inner, outer, PREFS_DARK, !style || dark, !first},
-        },
-        .scheduled = mode == PREFS_AUTO, .system = mode == PREFS_SYSTEM,
-    };
+    struct setting_picker p = {.scheduled = mode == PREFS_AUTO, .system = mode == PREFS_SYSTEM};
+    for (int i = 0; port_settings_more_choices(i); ++i) {
+        bool left = port_settings_left_choice(i);
+        p.cards[i] = (struct setting_choice){left ? outer : inner, left ? inner : outer,
+            left ? PREFS_LIGHT : PREFS_DARK, style ? dark : port_settings_right_choice(left), first == left};
+    }
+    return p;
+}
+
+// The first 18 page words are scratch once the picker page is open.
+// Keep the text row height and divider metrics used below the picker.
+void setting_choices(int32_t *out, bool style, bool dark, bool enabled, int mode, float d,
+                     int light, int night) {
+    struct setting_picker p = setting_picker(style, dark, style ? enabled : port_settings_light_selected(dark), mode, d);
+    for (int i = 0; port_settings_more_choices(i); ++i) {
+        struct setting_choice c = p.cards[i];
+        int k = port_settings_choice_base(i), minutes = port_settings_left_choice(i) ? light : night;
+        out[k] = c.start;
+        out[port_offset_1(k)] = c.end;
+        out[port_offset_2(k)] = port_settings_preview_ink(c.dark);
+        out[port_offset_3(k)] = c.selected;
+        out[port_offset_4(k)] = c.mode;
+        out[14 + 2*i] = port_settings_schedule_hour(minutes);
+        out[15 + 2*i] = port_settings_schedule_minute(minutes);
+    }
+    out[10] = PREFS_AUTO;
+    out[11] = p.scheduled;
+    out[12] = PREFS_SYSTEM;
+    out[13] = p.system;
 }
 
 struct setting_size setting_size(int progress, int saved, bool live,
@@ -110,7 +132,7 @@ struct setting_size setting_size(int progress, int saved, bool live,
 struct setting_card setting_card(int width, int height, bool style) {
     // Android measures using integer truncation, but the dock is positioned
     // in float canvas units. Keep those two roundings independent.
-    if (height < 0) height = (int32_t)((uint32_t)width * 200u) / 112;
+    if (port_settings_natural_card(height)) height = (int32_t)((uint32_t)width * 200u) / 112;
     float unit = width / 24.f;
     return (struct setting_card){
         .height = height, .tile_height = style ? height - width / 4 : height,

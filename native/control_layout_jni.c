@@ -11,42 +11,11 @@ static_assert(offsetof(struct control_parts, wide) == 20 * 4 &&
               offsetof(struct control_parts, radio) == 42 * 4 &&
               sizeof(struct control_parts) == 84 * 4, "ControlPanel part offsets");
 
-JNIEXPORT jint JNICALL API(layout)(JNIEnv *env, jclass, jobject out, jint w, jint h, jboolean tablet) {
-    if (!out) return 0;
-    jlong bytes = (*env)->GetDirectBufferCapacity(env, out);
-    // Accept the original slot-only buffer as well as the extended layout.
-    // The details suffix is larger than every earlier complete layout.
-    bool details = bytes > (jlong)sizeof(struct control_parts) + (1 + 4*(CC_SHORTCUT+12))*4;
-    if (details) bytes -= (jlong)sizeof(struct control_details);
-    bool parts = bytes > (1 + 4*(CC_SHORTCUT+12))*4;
-    if (parts) bytes -= (jlong)sizeof(struct control_parts);
-    if ((details && !parts) || bytes < (1 + 4*CC_SHORTCUT)*4 || bytes > (1 + 4*(CC_SHORTCUT+12))*4 ||
-        (bytes-4)%16 != 0) return 0;
-    int slots = (int)(bytes-4)/16;
-    struct control_grid g = control_grid(w, h, tablet, slots - CC_SHORTCUT);
-    jint *p = (*env)->GetDirectBufferAddress(env, out);
-    if (!p || (uintptr_t)p % alignof(jint)) return 0;
-    p[0] = g.extent;
-    for (int i = 0; i < slots; ++i) {
-        struct control_rect r = control_rect(&g, i);
-        int j = 1 + 4 * i;
-        p[j] = r.x;
-        p[j + 1] = r.y;
-        p[j + 2] = r.w;
-        p[j + 3] = r.h;
-    }
-    if (parts) {
-        struct control_parts extra = control_parts(&g);
-        jint *tail = p + 1 + 4*slots;
-        memcpy(tail, &extra, sizeof extra);
-        if (details) {
-            static_assert(offsetof(struct control_details, normal) == 35*4 &&
-                          sizeof(struct control_details) == 245*4, "control details");
-            struct control_details d = control_details(&g, &extra);
-            memcpy(tail + 84, &d, sizeof d);
-        }
-    }
-    return g.base;
+JNIEXPORT void JNICALL API(layout)(JNIEnv *env, jclass, jintArray out, jint w, jint h,
+                                    jboolean tablet, jint count) {
+    jint words[CC_LAYOUT_WORDS];
+    int n = control_panel_layout(words,w,h,tablet,count);
+    if (n) (*env)->SetIntArrayRegion(env,out,0,n,words);
 }
 
 JNIEXPORT jint JNICALL API(sample)(JNIEnv *env, jclass, jobject buffer, jint active, jint battery,
@@ -148,11 +117,16 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_ZeroPage_measure(
     memcpy(out, &layout, sizeof layout);
 }
 
-JNIEXPORT jfloatArray JNICALL Java_org_glassyass_launcher_ControlGlyphs_vectors(JNIEnv *env, jclass) {
-    jfloat data[CV_CAPACITY];
-    int n = control_vectors(data);
+JNIEXPORT jbyteArray JNICALL Java_org_glassyass_launcher_ControlGlyphs_vectors(
+        JNIEnv *env, jclass, jfloatArray table) {
+    if (!table || (*env)->GetArrayLength(env,table) != CV_TABLE) return nullptr;
+    struct control_art art = {};
+    int n = control_art(&art);
     if (!n) return nullptr;
-    jfloatArray out = (*env)->NewFloatArray(env,n);
-    if (out) (*env)->SetFloatArrayRegion(env,out,0,n,data);
+    jbyteArray out = (*env)->NewByteArray(env,n);
+    if (out) {
+        (*env)->SetByteArrayRegion(env,out,0,n,art.code);
+        (*env)->SetFloatArrayRegion(env,table,0,CV_TABLE,art.table);
+    }
     return out;
 }

@@ -31,7 +31,7 @@ final class Textures {
     // fractional Canvas coverage, share the bitmap, rotate each shader locally.
     private final Bitmap[] strokes=new Bitmap[4];
     private final int[] strokeColors=new int[4];
-    Bitmap lines(int mode,int px,int color,float line) {
+    Bitmap lines(int mode,int px,int color,float line,float x,float y) {
         int slot=mode==Look.METAL ? 0 : mode-Look.STRIPE+1;
         Bitmap tile=strokes[slot];
         if (tile!=null && tile.getWidth()==px && (mode==Look.METAL || strokeColors[slot]==color))
@@ -43,7 +43,7 @@ final class Textures {
         Canvas canvas=new Canvas(tile);
         Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);
         brush.setColor(color);
-        if(mode==Look.DOTS) canvas.drawCircle(px*.5f,px*.5f,line,brush);
+        if(mode==Look.DOTS) canvas.drawCircle(x,y,line,brush);
         else {
             canvas.drawRect(0,0,px,line,brush);
             if(mode==Look.GRID) canvas.drawRect(0,0,line,px,brush);

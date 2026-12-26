@@ -19,10 +19,10 @@ final class LockIndicator extends View {
     private final int[] track;
     // Position, velocity and LTR/RTL knob bounds. Resting rows never
     // sample the spring individually or allocate a private animation frame.
-    private static final double[] OFF = new double[6], ON = new double[6];
-    private static native int[] restPlan(double[] off, double[] on);
-    // Track index, selection color and radius for off, then on.
-    private static final int[] REST = restPlan(OFF, ON);
+    private static final double[] OFF = new double[9], ON = new double[9];
+    // Rest frames append track index, selection color and radius.
+    private static native void restPlan(double[] off, double[] on);
+    static { restPlan(OFF, ON); }
     private double[] frame = OFF, moving;
     private int trackIndex;
     private boolean selection, on;
@@ -61,7 +61,7 @@ final class LockIndicator extends View {
     private void update(float fraction) {
         if (fraction >= 1) {
             frame = on ? ON : OFF;
-            trackIndex = REST[on ? 3 : 0];
+            trackIndex = (int)frame[6];
         } else {
             if (moving == null) moving = new double[6];
             frame = moving;
@@ -84,11 +84,10 @@ final class LockIndicator extends View {
         canvas.translate(getWidth() * .5f, getHeight() * .5f);
         canvas.scale(h.density, h.density);
         if (selection) {
-            int at = on ? 3 : 0;
-            paint.setColor(REST[at + 1]);
+            paint.setColor((int)frame[7]);
             paint.setStyle(on ? Paint.Style.FILL : Paint.Style.STROKE);
             paint.setStrokeWidth(2);
-            canvas.drawCircle(0, 0, REST[at + 2], paint);
+            canvas.drawCircle(0, 0, (float)frame[8], paint);
             if (on) {
                 paint.setColor(Color.WHITE);
                 paint.setStrokeCap(Paint.Cap.ROUND);

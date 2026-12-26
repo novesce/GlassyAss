@@ -45,7 +45,9 @@ public final class Gallery extends Activity {
     private Button libraryTab, albumsTab;
     private LinearLayout tabs;
     private static final int LIBRARY=0, COLLECTIONS=1, ALBUM=2, RESULTS=3, BACK=4, SEARCH=5;
-    private static native int pageFor(int current,int request,boolean loaded,boolean empty);
+    private static native int pageFor(int current,int request,boolean loaded,boolean empty,
+                                      int first,int groups,int[] fields);
+    private final int[] navigation=new int[6];
     private static native int findPhoto(long[] ids,int[] subset,int count,long id);
     static native String selectPhoto(int count,int widthDp,int current,int target,boolean widget,
                                      int[] strip,float[] style,float[] viewport);
@@ -67,7 +69,11 @@ public final class Gallery extends Activity {
     // gallery_layout reserves slots 0..84 for whole dp, then the notice
     // width, thumbnail and preview edges, and the available decoder paths.
     private static final int NOTE_WIDTH=85, TILE=86, PREVIEW=87, PROVIDER_THUMBS=88, IMAGE_DECODER=89;
-    private final int[] layout=new int[IMAGE_DECODER+1];
+    private static final int SELECTABLE=90, INSETS=91, HIDDEN=92, SHOWN=93, IMMERSIVE=94, BARS=95;
+    private final int[] layout=new int[BARS+1];
+    // Decodes are serialized on the Gallery worker.
+    private final int[] target=new int[2];
+    private Size tileSize;
     static native void layoutPlan(float density,int sdk,int[] layout);
     private int dp(int n) { return layout[n]; }
 
@@ -130,6 +136,7 @@ public final class Gallery extends Activity {
         thread.start();
         worker = new Handler(thread.getLooper());
         layoutPlan(getResources().getDisplayMetrics().density,SDK_INT,layout);
+        tileSize=new Size(layout[TILE],layout[TILE]);
         ink = Color.WHITE;
         muted = 0xffaeaeb2;
         panel = 0xff1c1c1e;
@@ -284,7 +291,7 @@ public final class Gallery extends Activity {
     }
 
     private void manageAccess() {
-        if (SDK_INT < 34 || granted(PHOTOS) || !granted(READ_MEDIA_VISUAL_USER_SELECTED)) {
+        if (layout[SELECTABLE]==0 || granted(PHOTOS) || !granted(READ_MEDIA_VISUAL_USER_SELECTED)) {
             settings();
             return;
         }
@@ -301,7 +308,7 @@ public final class Gallery extends Activity {
     }
 
     private void requestAccess() {
-        requestPermissions(SDK_INT >= 34
+        requestPermissions(layout[SELECTABLE]!=0
             ? new String[] {READ_MEDIA_IMAGES, READ_MEDIA_VISUAL_USER_SELECTED}
             : new String[] {PHOTOS}, READ);
     }
@@ -396,7 +403,7 @@ public final class Gallery extends Activity {
         }
         boolean optedIn = getPreferences(MODE_PRIVATE).getBoolean("optIn", false);
         boolean full = granted(PHOTOS);
-        boolean partial = !full && SDK_INT >= 34 && granted(READ_MEDIA_VISUAL_USER_SELECTED);
+        boolean partial = !full && layout[SELECTABLE]!=0 && granted(READ_MEDIA_VISUAL_USER_SELECTED);
         access.setVisibility(optedIn && (full || partial) ? VISIBLE : GONE);
         subtitle.setText("On this device");
         if (!optedIn) {
@@ -449,6 +456,13 @@ public final class Gallery extends Activity {
             int at=2*(i%BLOCK);
             return text.substring(at==0?0:Math.max(ends[at-1],ends[at-2]),ends[at]);
         }
+        // Each block starts with an explicit folder, so a run can never
+        // reach into another block. Only album headers need these strings.
+        String folder(int i) {
+            int end=2*(i%BLOCK)+1;
+            while (ends[end]<0) end-=2;
+            return text.substring(ends[end-1],ends[end]);
+        }
         int search(String needle,int base,int[] matches) {
             if (folded==null) {
                 int count=searchBlock(text,ends,needle,base,false,matches);
@@ -473,14 +487,13 @@ public final class Gallery extends Activity {
     private static final class Library {
         final long[] ids, dates;
         final int[] buckets, rotations;
-        final String[] folders;
         final Names[] names;
+        String folder(int i) { return names[i/BLOCK].folder(i); }
         Library(int count,boolean legacy) {
             ids=new long[count];
             dates=new long[count];
             buckets=new int[count];
             rotations=legacy?new int[count]:null;
-            folders=new String[count];
             names=new Names[(count+BLOCK-1)/BLOCK];
         }
     }
@@ -492,35 +505,36 @@ public final class Gallery extends Activity {
                 Media.DATE_ADDED + " DESC, " + Media._ID + " DESC", signal)) {
             if (c == null) return null;
             Library rows = new Library(c.getCount(),layout[IMAGE_DECODER]==0);
-            // Bounded interning during the query. Even rows with the same
-            // bucket ID can have distinct names on different volumes.
-            String[] folders=new String[256];
+            String previous=null;
             CharArrayBuffer name=new CharArrayBuffer(128);
             StringBuilder text=new StringBuilder(8192);
             Names block=null;
+            int at=0;
             for (int i=0; i<rows.ids.length; i++) {
                 if (signal.isCanceled() || !c.moveToNext()) return null;
                 rows.ids[i]=c.getLong(0);
                 if (rows.rotations!=null) rows.rotations[i]=c.getInt(1);
                 long taken=c.getLong(2);
                 rows.dates[i]=taken>0?taken:c.getLong(3)*1000L;
-                int bucket=rows.buckets[i]=c.getInt(4);
-                int slot=bucket & (folders.length-1);
+                rows.buckets[i]=c.getInt(4);
                 String folder=c.isNull(5)?"Photos":c.getString(5);
-                if (!folder.equals(folders[slot])) folders[slot]=folder;
-                rows.folders[i]=folders[slot];
-                int at=i%BLOCK;
-                if (at==0) {
+                if (block==null) {
                     block=rows.names[i/BLOCK]=new Names(Math.min(BLOCK,rows.ids.length-i));
                     text.setLength(0);
+                    previous=null;
                 }
                 if (!c.isNull(6)) {
                     c.copyStringToBuffer(6,name);
                     text.append(name.data,0,name.sizeCopied);
                 }
-                block.ends[2*at]=text.length();
-                block.ends[2*at+1]=at>0 && rows.folders[i]==rows.folders[i-1] ? -1 : text.append(folder).length();
-                if (2*at+2==block.ends.length) block.text=text.toString();
+                block.ends[at++]=text.length();
+                block.ends[at++]=folder.equals(previous) ? -1 : text.append(folder).length();
+                previous=folder;
+                if (at==block.ends.length) {
+                    block.text=text.toString();
+                    block=null;
+                    at=0;
+                }
             }
             return rows;
         } catch (RuntimeException e) {
@@ -562,24 +576,23 @@ public final class Gallery extends Activity {
     }
 
     private void browse(int page) {
-        if (library==null && page!=BACK) return;
-        page=pageFor(mode,page,library!=null,query.isEmpty());
-        if (page<0) { finish(); return; }
+        int count=groups==null?0:groups.length/2;
+        page=pageFor(mode,page,library!=null,query.isEmpty(),first,count,navigation);
+        if (page==-2) return;
+        if (page==-1) { finish(); return; }
         int request=++searchId;
         subset=null;
         photoCount=0;
-        if (page!=mode) first=0;
+        first=navigation[0];
         grid.setAdapter(null);
         body.removeAllViews();
         mode = page;
-        if (mode!=RESULTS) query="";
-        boolean collections = mode==COLLECTIONS || mode==ALBUM;
-        tab(libraryTab,!collections);
-        tab(albumsTab,collections);
+        if (navigation[1]!=0) query="";
+        tab(libraryTab,navigation[2]!=0);
+        tab(albumsTab,navigation[3]!=0);
         if (mode==COLLECTIONS) {
             title.setText("Collections");
-            int count = groups.length/2;
-            subtitle.setText(count+(count==1?" album":" albums"));
+            subtitle.setText(count+(navigation[4]!=0?" album":" albums"));
             ListView list=new ListView(this);
             list.setDivider(null);
             list.setPadding(dp(16),dp(84),dp(16),dp(82));
@@ -587,7 +600,7 @@ public final class Gallery extends Activity {
             list.setRecyclerListener(v->((AlbumRow)v).cover.clear());
             list.setAdapter(new BaseAdapter() {
                 public int getCount(){return count;}
-                public String getItem(int i){return library.folders[groups[i]];}
+                public String getItem(int i){return library.folder(groups[i]);}
                 public long getItemId(int i){return library.ids[groups[i]];}
                 public View getView(int i,View old,ViewGroup parent) {
                     AlbumRow row=old==null?new AlbumRow():(AlbumRow)old;
@@ -602,14 +615,14 @@ public final class Gallery extends Activity {
                 browse(ALBUM);
             });
             body.addView(list);
-            if (count>0) list.setSelection(Math.min(first,count-1));
+            if (count!=0) list.setSelection(navigation[5]);
             return;
         }
         if (mode==ALBUM) {
             subset=Mini.albums(library.buckets,true,album);
             if (subset==null || subset.length==0) {browse(COLLECTIONS); return;}
             photoCount=subset.length;
-            title.setText(library.folders[subset[0]]);
+            title.setText(library.folder(subset[0]));
         } else if (mode==RESULTS) {
             title.setText("Search");
             subtitle.setText("Searching…");
@@ -770,7 +783,7 @@ public final class Gallery extends Activity {
         try {
             if (small && layout[PROVIDER_THUMBS]!=0) {
                 try {
-                    return resolver.loadThumbnail(uri, new Size(edge, edge), signal);
+                    return resolver.loadThumbnail(uri, tileSize, signal);
                 } catch (IOException unavailable) {
                     if (signal.isCanceled()) return null;
                     // A readable image may have no provider thumbnail. Sample it below.
@@ -779,8 +792,8 @@ public final class Gallery extends Activity {
             if (layout[IMAGE_DECODER]!=0) {
                 return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri), (d, info, src) -> {
                     Size s = info.getSize();
-                    int[] target = Mini.photoDecode(s.getWidth(),s.getHeight(),edge,false);
-                    if (target != null) d.setTargetSize(target[0],target[1]);
+                    if (Mini.decodeInto(s.getWidth(),s.getHeight(),edge,false,target))
+                        d.setTargetSize(target[0],target[1]);
                 });
             }
             BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -790,13 +803,16 @@ public final class Gallery extends Activity {
             }
             if (opts.outWidth <= 0 || opts.outHeight <= 0 || signal.isCanceled()) return null;
             opts.inJustDecodeBounds = false;
-            opts.inSampleSize = Mini.photoDecode(opts.outWidth,opts.outHeight,edge,true)[0];
+            if (!Mini.decodeInto(opts.outWidth,opts.outHeight,edge,true,target)) return null;
+            opts.inSampleSize=target[0];
             try (InputStream in = resolver.openInputStream(uri)) {
                 Bitmap b = BitmapFactory.decodeStream(in, null, opts);
                 if (b == null || rotation == 0) return b;
                 Matrix m = new Matrix();
                 m.setRotate(rotation);
-                return Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+                Bitmap rotated=Bitmap.createBitmap(b,0,0,b.getWidth(),b.getHeight(),m,true);
+                if (rotated!=b) b.recycle(); // Private decoder input, never published.
+                return rotated;
             }
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
             return null;
@@ -929,17 +945,16 @@ public final class Gallery extends Activity {
         private void toggleControls() {
             if (!dialog.isShowing()) return;
             boolean hide = controls.getVisibility() == VISIBLE;
-            controls.setVisibility(hide ? INVISIBLE : VISIBLE);
+            controls.setVisibility(layout[hide ? HIDDEN : SHOWN]);
             Window w = dialog.getWindow();
-            if (SDK_INT >= 30) {
+            if (layout[INSETS]!=0) {
                 WindowInsetsController bars = w.getInsetsController();
                 if (bars == null) return;
                 bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 if (hide) bars.hide(WindowInsets.Type.systemBars());
                 else bars.show(WindowInsets.Type.systemBars());
             } else {
-                w.getDecorView().setSystemUiVisibility(hide ? SYSTEM_UI_FLAG_FULLSCREEN
-                    | SYSTEM_UI_FLAG_HIDE_NAVIGATION | SYSTEM_UI_FLAG_IMMERSIVE_STICKY : SYSTEM_UI_FLAG_VISIBLE);
+                w.getDecorView().setSystemUiVisibility(layout[hide ? IMMERSIVE : BARS]);
             }
         }
 
@@ -998,16 +1013,17 @@ public final class Gallery extends Activity {
                     event(CANCEL,0,0,0);
                     break;
                 case MotionEvent.ACTION_UP:
-                    int step=event(UP,e.getX(),e.getY(),dp(48));
-                    if (step!=0) go(index+step);
+                    int target=event(UP,e.getX(),e.getY(),dp(48));
+                    if (target>=0) go(target);
                     break;
             }
             return true;
         }
 
         private int event(int action,float x,float y,float value) {
-            if (action==PAN || action==SCALE || action==TOGGLE) dirty=true;
-            return Mini.photoEvent(viewport,action,x,y,value,getWidth(),getHeight());
+            int result=Mini.photoGesture(viewport,action,x,y,value,getWidth(),getHeight(),index);
+            if (result==-2) dirty=true;
+            return result;
         }
 
         private void toggleZoom(float fx, float fy) {

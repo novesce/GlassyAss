@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "legacy_kernels.h"
 
-// One direct buffer per package scan. Only the worker mutates order, then
+// One direct buffer per package scan. The worker sorts it, then the
 // Handler publishes the complete snapshot to the UI thread. No process-wide
-// state, JNI references or native addresses outlive a call.
+// state, JNI references or native addresses outlive a call. Up to 65536
+// apps, each order word holds the original index below a search result.
+// Dock updates only touch scratch, so both projections survive each other.
 //
 // Native endian u32: count, [keyStart, labelStart] * count, end,
 // order[count], scratch[5 + count]. The remaining u16s are Java UTF-16
@@ -16,21 +19,27 @@ typedef struct {
     const jchar *text;
 } LegacyCatalog;
 
+static unsigned legacy_original(const LegacyCatalog *c, unsigned i) {
+    return c->n <= 65536 ? c->order[i] & 0xffffu : c->order[i];
+}
+
 static bool legacy_catalog(LegacyCatalog *c, unsigned *data, unsigned bytes, bool sorted) {
-    if (!data || ((uintptr_t)data & 3u) || bytes < 28 || (bytes & 1u)) return false;
+    if (!data || ((uintptr_t)data & 3u) || bytes < 28 || bytes > INT32_MAX || (bytes & 1u)) return false;
     unsigned n = data[0];
     if (n > (bytes - 28) / 16) return false;
+    int header = port_legacy_catalog_header(n), order = port_legacy_catalog_order(n), scratch = port_legacy_catalog_scratch(order, n);
     c->n = n;
     c->offsets = data + 1;
-    c->order = data + 2 + 2 * n;
-    c->scratch = c->order + n;
-    c->text = (const jchar *)(c->scratch + 5 + n);
-    unsigned units = (bytes - 28 - 16 * n) >> 1;
-    if (c->offsets[0] || c->offsets[2 * n] != units) return false;
+    c->order = data + order / 4;
+    c->scratch = data + scratch / 4;
+    c->text = (const jchar *)data + port_legacy_catalog_text_start(header);
+    unsigned units = c->offsets[2 * n];
+    if (c->offsets[0] || units > INT32_MAX / 2 || (unsigned)port_legacy_catalog_bytes(header, units) != bytes)
+        return false;
     for (unsigned i = 0; i < n; ++i) {
         if (c->offsets[2 * i] >= c->offsets[2 * i + 1] ||
             c->offsets[2 * i + 1] > c->offsets[2 * i + 2] ||
-            (sorted && c->order[i] >= n)) return false;
+            (sorted && (legacy_original(c, i) >= n || (c->order[i] >> 16) >= n))) return false;
     }
     return true;
 }
@@ -86,18 +95,24 @@ static void legacy_sort(LegacyCatalog *c) {
     if (src != c->order)
         for (unsigned i = 0; i < n; ++i) c->order[i] = src[i];
 
-    // Store one leader per nontrivial permutation cycle for the worker's
-    // in-place list reorder. The compact list only overwrites visited flags
-    // at or before i, so no additional allocation or Java scan is needed.
-    unsigned *visited = c->scratch + 1, cycles = 0;
-    for (unsigned i = 0; i < n; ++i) visited[i] = 0;
+    // Flatten cycles into sequential moves for the Java reference list.
+    // Complement the first destination of each cycle. The next destination
+    // is its source unless we reach another leader (or the end sentinel).
+    // Order has a spare top bit even for the largest valid direct buffer.
+    unsigned moves = 0;
     for (unsigned i = 0; i < n; ++i) {
-        if (visited[i] || c->order[i] == i) continue;
-        for (unsigned next = c->order[i]; next != i; next = c->order[next])
-            visited[next] = 1;
-        visited[cycles++] = i;
+        if (c->order[i] >= n || c->order[i] == i) continue;
+        c->scratch[++moves] = ~i;
+        for (unsigned src = c->order[i]; port_legacy_cycle_continues(src, i);) {
+            c->scratch[++moves] = src;
+            unsigned next = c->order[src];
+            c->order[src] |= 0x80000000u;
+            src = next;
+        }
     }
-    c->scratch[0] = cycles;
+    for (unsigned i = 0; i < n; ++i) c->order[i] &= 0x7fffffffu;
+    c->scratch[0] = moves;
+    c->scratch[moves + 1] = ~0u;
 }
 
 static bool legacy_contains(LegacyText label, LegacyText query) {
@@ -112,11 +127,18 @@ static bool legacy_contains(LegacyText label, LegacyText query) {
     return false;
 }
 
-static unsigned legacy_filter(const LegacyCatalog *c, LegacyText query, unsigned *results) {
-    unsigned count = 0;
-    for (unsigned i = 0; i < c->n; ++i)
-        if (legacy_contains(legacy_field(c, c->order[i], true), query))
-            results[count++] = i;
+// A longer prefix can only lose matches. Compact from left to right,
+// preserving every low-half sort index when the destination is the catalog.
+static int legacy_matches(const LegacyCatalog *c, LegacyText query, unsigned *rows, int previous) {
+    int count = 0, end = previous < 0 ? (int)c->n : previous;
+    for (int i = 0; i < end; ++i) {
+        unsigned id = previous < 0 ? (unsigned)i : rows ? rows[i] : c->order[i] >> 16;
+        if (port_legacy_row_outside(id, c->n)) return -1;
+        if (!legacy_contains(legacy_field(c, legacy_original(c, id), true), query)) continue;
+        if (rows) rows[count] = id;
+        else c->order[count] = legacy_original(c, count) | (id << 16);
+        ++count;
+    }
     return count;
 }
 
@@ -142,7 +164,7 @@ static unsigned legacy_role(LegacyText key) {
 }
 
 static LegacyText legacy_key(const LegacyCatalog *c, unsigned i) {
-    return legacy_field(c, c->order[i], false);
+    return legacy_field(c, legacy_original(c, i), false);
 }
 
 static bool legacy_key_equal(LegacyText a, LegacyText b) {
@@ -173,7 +195,7 @@ static unsigned legacy_project(LegacyCatalog *c, const LegacyText *keys, unsigne
             if (i < pins[j]) pins[j] = i;
             pinned = true;
         }
-        if (!pinned) c->scratch[5 + desktop++] = i;
+        if (!pinned) c->scratch[port_legacy_desktop_slot(desktop++)] = i;
     }
     c->scratch[4] = desktop;
     unsigned found = 0;

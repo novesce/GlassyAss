@@ -24,13 +24,8 @@ struct custom_layout custom_layout(int width, int height, int insets, float dens
 
 // One descriptor per button in display order. A negative sample base means
 // plain choices. Only the last cell of a short row has a spacer weight.
-enum { CUSTOM_CELLS = 14 };
-struct custom_cell {
-    int new_row, spacer, selected;
-    int32_t background;
-    int sample;
-};
-bool custom_grid(struct custom_cell *cells, int size, int columns, int selected, int sample_base);
+enum { CUSTOM_CELLS = 14, CUSTOM_CELL_WORDS = 5 };
+bool custom_grid(int32_t *cells, int size, int columns, int selected, int sample_base);
 
 // In display order within each editor section. Numeric labels show the
 // persisted value, even if SeekBar clamps an old value to a newer minimum.

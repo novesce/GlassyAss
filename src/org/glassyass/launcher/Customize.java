@@ -25,7 +25,9 @@ final class Customize {
     private static final int CURSOR=0, FOCUS=1, TARGET=2, FLAGS=3, OVERRIDES=4, COUNT_RECENT=5, RECENT=6;
     private static final int DIRTY=1, REFLOW=2, LINKED=4, PALETTE=8,
         EDGES=32, RADIUS=64, TILE_SIZE=128, HAS_TEXTURE=256, CLOCK_FACE=512,
-        WIDGET_NAMES=2048, LABEL_HINT=4096, ICON_NAMES=16384;
+        WIDGET_NAMES=2048, LABEL_HINT=4096, ICON_NAMES=16384,
+        CONTROLS=65536, TINTED=131072, RAISED=262144, IMAGE_PATTERN=524288,
+        CAN_UNDO=1048576, CAN_REDO=2097152;
     private final int[] session=new int[RECENT+6];
     private int[] slots, controls;
     private static final int FINISH_MODE=0, PATTERN_ID=1, PHOTO_ID=2, ACTIONS=3, SLIDERS=4,
@@ -104,7 +106,7 @@ final class Customize {
         shell.addView(header);
         preview=new LookPreview(h,false);
         preview.setContentDescription("Look preview");
-        int[] layout=new int[3];
+        int[] layout=cells;
         measureEditor(layout,h.surface.getWidth(),h.surface.getHeight(),h.surface.top+h.surface.bottom,
             h.density,h.getResources().getConfiguration().fontScale);
         columns=layout[0];
@@ -187,7 +189,13 @@ final class Customize {
             .setNegativeButton("Stay here",null).show();
     }
     private void transact(int op,int key,int value,boolean continuing,boolean remember,Look source) {
-        if (slots==null && op!=PLAN) slots=new int[HISTORY_WORDS];
+        // The high word is the next ring slot. Only a new mark can
+        // reach an unallocated slot. Drag continuations never grow it.
+        if (!continuing && op!=PLAN && op!=UNDO && op!=REDO) {
+            if (slots==null) slots=new int[4*look.v.length];
+            else if ((session[CURSOR]>>>16)*look.v.length>=slots.length)
+                slots=Arrays.copyOf(slots,Math.min(HISTORY_WORDS,slots.length*2));
+        }
         applyDraft(look.v,before.v,slots,session,page,area,slot,op,key,value,continuing,remember,
             source==null?null:source.v);
     }
@@ -201,8 +209,8 @@ final class Customize {
         preview.update(draft,session[TARGET],session[FOCUS]);
     }
     private void refreshActions() {
-        back.setEnabled((session[CURSOR]&255)!=0);
-        forward.setEnabled((session[CURSOR]&0xff00)!=0);
+        back.setEnabled(has(CAN_UNDO));
+        forward.setEnabled(has(CAN_REDO));
         back.setAlpha(back.isEnabled()?1:.45f); forward.setAlpha(forward.isEnabled()?1:.45f);
         String caption=has(DIRTY)?"Apply":"Done";
         if (!caption.contentEquals(apply.getText())) apply.setText(caption);
@@ -215,7 +223,7 @@ final class Customize {
         body.removeAllViews();
         textureTitle=paletteTitle=edgesTitle=null;
         boolean active=page==WIDGETS && h.slots.active(slot);
-        if (page==MATERIALS || page==COLORS || page==WIDGETS || page==ICONS) {
+        if (has(CONTROLS)) {
             if (controls==null) {
                 controls=new int[SWATCHES+3*DIAL];
                 swatchLabels=new String[DIAL];
@@ -267,10 +275,10 @@ final class Customize {
     private void grid(int size,int count,int selected,int sampleBase,Cell cell) {
         planGrid(cells,size,count,selected,sampleBase);
         LinearLayout row=null;
-        for(int i=0,at=0;i<size;i++,at+=CELL_WORDS) {
-            if(cells[at]!=0) { row=bar(); body.addView(row); }
-            flex(row,cell.create(i,cells[at+2]!=0,cells[at+3],cells[at+4]),1);
-            int spacer=cells[at+1];
+        for(int i=0,at=0;i<size;i++) {
+            if(cells[at++]!=0) { row=bar(); body.addView(row); }
+            int spacer=cells[at++];
+            flex(row,cell.create(i,cells[at++]!=0,cells[at++],cells[at++]),1);
             if(spacer!=0) flex(row,new Space(h),spacer);
         }
     }
@@ -441,17 +449,17 @@ final class Customize {
             return;
         }
         if(has(PALETTE)) {
-            paletteTitle=section(mode==GLASS?"Glass tint":"Palette");
+            paletteTitle=section(has(TINTED)?"Glass tint":"Palette");
             ink("Base color",TINT);
             ink("Second color",END);
-            if(mode==GLASS) note("Tint overlays your current material. Full rendering with Liquid Ass enabled keeps refraction.");
+            if(has(TINTED)) note("Tint overlays your current material. Full rendering with Liquid Ass enabled keeps refraction.");
         }
-        slider(mode==GLASS?"Tint strength":"Opacity",S_OPACITY,"%");
+        slider(has(TINTED)?"Tint strength":"Opacity",S_OPACITY,"%");
         if(has(PALETTE)) {
             textures(samples);
             section("Lighting");
             ink("Highlight color",LIGHT);
-            slider(mode==CLAY?"Raised edge":"Shine",S_SHINE,"%");
+            slider(has(RAISED)?"Raised edge":"Shine",S_SHINE,"%");
             slider("Direction",S_ANGLE,"°");
         }
         edgesTitle=section("Edges");
@@ -487,7 +495,7 @@ final class Customize {
         int current=controls[PATTERN_ID], photo=controls[PHOTO_ID];
         tiles(patterns,samples,finishes.length,IMAGE,current,i->edit(TEXTURE,0,i));
         section("My textures");
-        if (current==IMAGE && h.textures.images.get(photo)==null)
+        if (has(IMAGE_PATTERN) && h.textures.images.get(photo)==null)
             note("This texture is missing. Choose an image below.");
         LinearLayout row=null;
         for(int i=0;i<h.textures.images.size();i++) {
@@ -496,7 +504,7 @@ final class Customize {
             ImageView image=new ImageView(h);
             image.setImageBitmap(h.textures.images.valueAt(i));
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            image.setBackground(h.rounded(current==IMAGE && id==photo?MINT:TILE,12));
+            image.setBackground(h.rounded(has(IMAGE_PATTERN) && id==photo?MINT:TILE,12));
             image.setPadding(dp(3),dp(3),dp(3),dp(3));
             image.setClipToOutline(true);
             image.setContentDescription("Texture "+(i+1));
@@ -517,7 +525,7 @@ final class Customize {
         body.addView(button("＋  Import texture",()->h.textures.pick(h,this::photo)),-1,-2);
         note("Add up to eight images. Small private copies stay here. Press and hold one to delete it.");
         if(has(HAS_TEXTURE)) {
-            ink(current==IMAGE?"Image tint":"Texture color",PIGMENT);
+            ink(has(IMAGE_PATTERN)?"Image tint":"Texture color",PIGMENT);
             slider("Texture strength",S_DEPTH,"%");
         }
         if(has(TILE_SIZE))
@@ -550,12 +558,12 @@ final class Customize {
         choices(new String[]{"1 · "+names[0],"2 · "+names[1]},slot,2,i->{slot=i;render(0);});
         section("Widget finish");
         body.addView(button("Material, texture & corners   ›",()->{
-            area=LEFT+slot;
+            area=session[TARGET];
             select(MATERIALS);
         }),-1,-2);
         LinearLayout direct=bar();
-        flex(direct,button("Material colors",()->{ area=LEFT+slot; select(MATERIALS); jump(false); }),1);
-        flex(direct,button("Texture",()->{ area=LEFT+slot; select(MATERIALS); jump(true); }),1);
+        flex(direct,button("Material colors",()->{ area=session[TARGET]; select(MATERIALS); jump(false); }),1);
+        flex(direct,button("Texture",()->{ area=session[TARGET]; select(MATERIALS); jump(true); }),1);
         body.addView(direct);
         if (active) {
             note("A finish frames your photo or installed widget. Apps control the contents inside their frames.");

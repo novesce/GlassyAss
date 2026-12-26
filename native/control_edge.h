@@ -8,3 +8,10 @@ void cc_edge(int *box, int width, int height, int side, int thickness, int lengt
 void cc_limit_overlay(int *box, int side, int depth);
 int cc_direction(int side, float dx, float dy, int slop);
 int cc_alpha(int percent);
+
+// Two shared frames followed by the four grips in display order.
+struct cc_diagrams {
+    float outer_x, outer_y, left, top, right, bottom, inner_x, inner_y;
+    struct { float left, top, right, bottom, rx, ry; } grip[4];
+};
+struct cc_diagrams cc_diagrams(float density);

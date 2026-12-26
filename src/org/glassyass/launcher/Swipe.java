@@ -61,10 +61,9 @@ final class Swipe {
         active = moveSwipe(state, pixels, event.getX(i), event.getY(i), width, count, rightOnly);
         return pixels[1];
     }
-    int[] finish(MotionEvent e, int width, int count) {
+    void finish(MotionEvent e, int width, int count, int[] result) {
         int i = e.findPointerIndex(pointer);
         boolean up = i >= 0 && tracker != null && active && e.getActionMasked() == MotionEvent.ACTION_UP;
-        int[] result = new int[2];
         if (up) {
             tracker.addMovement(e);
             tracker.computeCurrentVelocity(1000, maximum);
@@ -73,7 +72,6 @@ final class Swipe {
             endSwipe(state, result, width, count, 0, 0, density, tablet, false);
         }
         close();
-        return result;
     }
     void close() {
         if (tracker != null) {

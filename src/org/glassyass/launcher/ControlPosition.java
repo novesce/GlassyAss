@@ -11,6 +11,7 @@ import android.widget.*;
 final class ControlPosition {
     private static native int bounds(int[] out, int w, int h, int side, int thickness,
             int length, int offset, int dp, int opacity, int overlayDepth);
+    private static native float[] diagrams(float density);
     static native int direction(int side, float dx, float dy, int slop);
     private final Home h;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -105,25 +106,24 @@ final class ControlPosition {
         LinearLayout choices = new LinearLayout(h);
         group(h, page).addView(choices, -1, -2);
         int[] sides = {3, 1, 2, 4};
+        float[] frame = diagrams(h.density);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         String[] names = {"Left", "Top", "Bottom", "Right"};
         int color = dark(h) ? 0xff0a84ff : 0xff007aff;
         for (int i = 0; i < sides.length; ++i) {
-            int side = sides[i];
+            int side = sides[i], grip = 8 + 6*i;
             LinearLayout column = h.column();
             column.setGravity(Gravity.CENTER);
             column.setPadding(0, h.dp(14), 0, h.dp(12));
             View diagram = new View(h) {
-                final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
                 @Override protected void onDraw(Canvas c) {
-                    float d = h.density;
                     p.setColor(dark(h) ? 0xff48484a : 0xffc7c7cc);
-                    c.drawRoundRect(0,0,getWidth(),getHeight(),9*d,9*d,p);
+                    c.drawRoundRect(0,0,getWidth(),getHeight(),frame[0],frame[1],p);
                     p.setColor(dark(h) ? 0xff19191c : 0xfff2f2f7);
-                    c.drawRoundRect(2*d,2*d,getWidth()-2*d,getHeight()-2*d,7*d,7*d,p);
+                    c.drawRoundRect(frame[2],frame[3],getWidth()-frame[4],getHeight()-frame[5],frame[6],frame[7],p);
                     p.setColor(color);
-                    float x = side == 3 ? 3 : side == 4 ? 33 : 21;
-                    float y = side == 1 ? 3 : side == 2 ? 65 : 15;
-                    c.drawRoundRect(x*d,y*d,(x+(side <= 2 ? 16 : 4))*d,(y+(side <= 2 ? 4 : 24))*d,2*d,2*d,p);
+                    int at = grip;
+                    c.drawRoundRect(frame[at++],frame[at++],frame[at++],frame[at++],frame[at++],frame[at],p);
                 }
             };
             column.addView(diagram, h.dp(40), h.dp(72));
@@ -202,6 +202,14 @@ final class ControlPosition {
         int color = h.prefs.getInt("cc_tint",Color.WHITE);
         SeekBar[] rgb = {new SeekBar(h),new SeekBar(h),new SeekBar(h)};
         String[] names = {"Red","Green","Blue"};
+        SeekBar.OnSeekBarChangeListener update = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar b) {}
+            @Override public void onStopTrackingTouch(SeekBar b) {}
+            @Override public void onProgressChanged(SeekBar b,int n,boolean user) {
+                preview.setBackground(h.rounded(Color.rgb(rgb[0].getProgress(),rgb[1].getProgress(),
+                    rgb[2].getProgress()),12));
+            }
+        };
         for (int i=0;i<3;i++) {
             SeekBar channel = rgb[i];
             channel.setContentDescription(names[i]);
@@ -209,14 +217,7 @@ final class ControlPosition {
             channel.setProgress((color >> (16-8*i)) & 255);
             channel.setProgressTintList(ColorStateList.valueOf(0xff000000 | (255 << (16-8*i))));
             panel.addView(channel,-1,h.dp(48));
-            channel.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override public void onStartTrackingTouch(SeekBar b) {}
-                @Override public void onStopTrackingTouch(SeekBar b) {}
-                @Override public void onProgressChanged(SeekBar b,int n,boolean user) {
-                    preview.setBackground(h.rounded(Color.rgb(rgb[0].getProgress(),rgb[1].getProgress(),
-                        rgb[2].getProgress()),12));
-                }
-            });
+            channel.setOnSeekBarChangeListener(update);
         }
         preview.setBackground(h.rounded(color,12));
         android.app.AlertDialog picker = new android.app.AlertDialog.Builder(h.owner()).setTitle("Color").setView(panel)

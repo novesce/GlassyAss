@@ -43,3 +43,6 @@ bool cards_cover(struct card_cover *out, const struct card_mesh *mesh, const int
                  const uint32_t *pixels, int width, int height, int stride);
 int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *mesh,
                   const struct card_cover *covers, int count);
+// Select into the active Canvas array. Null coverage restores all indices.
+int cards_select(int16_t *dst, int capacity, struct card_mesh *m,
+                 const struct card_cover *covers, int count);

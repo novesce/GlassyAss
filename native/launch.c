@@ -51,7 +51,7 @@ struct launch_plan launch_plan(const struct command *scene, int count, int slot,
 // Expand from the touched tile, without reading pixels from the target app.
 // Sample by elapsed time so a late display frame skips work instead of
 // extending the animation. The icon grows independently of the window.
-bool launch_zoom(float *out, int width, int height, float density, struct rect tile) {
+bool launch_curve(float out[Z_PARAMS], int width, int height, float density, struct rect tile) {
     if (!out || width <= 0 || height <= 0 || !(density > 0 && density <= 32) ||
         !(tile.w > 0 && tile.h > 0 && tile.w <= width && tile.h <= height) ||
         !(tile.x < width && tile.y < height && tile.x > -tile.w && tile.y > -tile.h))
@@ -61,22 +61,42 @@ bool launch_zoom(float *out, int width, int height, float density, struct rect t
     float final_size = fminf(76 * density, side * .25f);
     float radius = fminf(32 * density, side * .5f);
     float right = tile.x + tile.w, bottom = tile.y + tile.h;
-    for (int i = 0; i <= ZOOM_MS; ++i) {
-        float t = i * (1.f / ZOOM_MS), u = 1 - t;
-        // Velocity 20t(1-t)^3 starts and ends at rest. Reach 95.5% by
-        // handoff without moving a quarter screen on the first vsync.
-        float left = u * u * u * u * (1 + 4 * t), fill = 1 - left;
-        float fade = fminf(1, t * 3);
-        out[0] = tile.x * left;
-        out[1] = tile.y * left;
-        out[2] = right + (width - right) * fill;
-        out[3] = bottom + (height - bottom) * fill;
-        out[4] = size * .23f * left + radius * fill * u * u * (1 + 2 * t);
-        out[5] = size + (final_size - size) * fill;
-        out[6] = 88 * fill;
-        out[7] = 255 * fade * fade * (3 - 2 * fade);
-        out += ZOOM_FIELDS;
-    }
+    out[Z_LEFT] = tile.x;
+    out[Z_TOP] = tile.y;
+    out[Z_RIGHT] = right;
+    out[Z_BOTTOM] = bottom;
+    out[Z_WIDTH] = width;
+    out[Z_HEIGHT] = height;
+    out[Z_SIZE] = size;
+    out[Z_FINAL] = final_size;
+    out[Z_RADIUS] = radius;
+    return true;
+}
+
+void launch_sample(const float curve[Z_PARAMS], int i, float out[ZOOM_FIELDS]) {
+    float right = curve[Z_RIGHT], bottom = curve[Z_BOTTOM], size = curve[Z_SIZE];
+    float width = curve[Z_WIDTH], height = curve[Z_HEIGHT];
+    float final_size = curve[Z_FINAL], radius = curve[Z_RADIUS];
+    float t = i * (1.f / ZOOM_MS), u = 1 - t;
+    // Velocity 20t(1-t)^3 starts and ends at rest. Reach 95.5% by
+    // handoff without moving a quarter screen on the first vsync.
+    float left = u * u * u * u * (1 + 4 * t), fill = 1 - left;
+    float fade = fminf(1, t * 3);
+    out[0] = curve[Z_LEFT] * left;
+    out[1] = curve[Z_TOP] * left;
+    out[2] = right + (width - right) * fill;
+    out[3] = bottom + (height - bottom) * fill;
+    out[4] = size * .23f * left + radius * fill * u * u * (1 + 2 * t);
+    out[5] = size + (final_size - size) * fill;
+    out[6] = 88 * fill;
+    out[7] = 255 * fade * fade * (3 - 2 * fade);
+}
+
+bool launch_zoom(float *out, int width, int height, float density, struct rect tile) {
+    float curve[Z_PARAMS];
+    if (!out || !launch_curve(curve, width, height, density, tile)) return false;
+    for (int i = 0; i <= ZOOM_MS; ++i)
+        launch_sample(curve, i, out + i * ZOOM_FIELDS);
     return true;
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "routes.h"
+#include "look.h"
 #include "gnu23.h"
 #include "launcher_math.h"
 #include "widgets.h"
@@ -20,10 +21,21 @@ struct route_display route_display(const struct panel_host *p, int kind, struct 
     int flags = route_frame(p->progress);
     for (int sampled = 0; sampled <= 1; ++sampled) {
         bool covered = port_panel_covered(sampled, flags);
-        view.frame[8 + 2 * sampled] = port_panel_sample(sampled, covered) ? 1 : f.home_alpha;
-        view.frame[9 + 2 * sampled] = covered ? flags : flags & ~ROUTE_COVER;
+        int base = port_panel_backdrop_offset(sampled);
+        view.frame[base] = port_panel_sample(sampled, covered) ? 1 : f.home_alpha;
+        view.frame[port_offset_1(base)] = covered ? flags : flags & ~ROUTE_COVER;
     }
     return view;
+}
+
+// Return the preference index so Java reads its live value after cancelling
+// children. A negative result ends tracking and consumes the pointer stream.
+int route_move_action(int result) {
+    if (port_panel_shortcut_move(result)) return -(port_panel_shortcut_up(result) ? LK_UP : LK_DOWN);
+    if (port_panel_move_control(result)) return -PANEL_CONTROL;
+    if (port_panel_move_settle(result)) return -PANEL_SETTLE;
+    if (port_panel_move_display(result)) return port_panel_move_capture(result) ? PANEL_CAPTURE : PANEL_DRAW;
+    return port_panel_move_block(result) ? PANEL_BLOCK : PANEL_PASS;
 }
 
 int route_shortcuts(bool editing, int up, int down) {
@@ -112,26 +124,57 @@ struct route_list route_results(int available) {
     return (struct route_list){gnu_min(available, 3), gnu_min(available, 8)};
 }
 
-bool route_zoom(float out[ROUTE_ZOOM_FLOATS], int width, int height, float d, bool night,
-                int screen_x, int screen_y, int x, int y, int w, int h) {
-    // Expand the compact launch_zoom records backwards in the same array.
-    // Preserve the original integer subtraction before float conversion.
+static void zoom_row(float *out, int i, const float src[ZOOM_FIELDS]) {
+    float cx = (src[0] + src[2]) * .5f, cy = (src[1] + src[3]) * .5f, half = src[5] * .5f;
+    out[i] = src[0];
+    out[port_offset_1(i)] = src[1];
+    out[port_offset_2(i)] = src[2];
+    out[port_offset_3(i)] = src[3];
+    out[port_offset_4(i)] = src[4];
+    out[port_offset_5(i)] = (int)src[6];
+    out[port_offset_6(i)] = (int)src[7];
+    out[port_offset_7(i)] = cx - half;
+    out[port_offset_8(i)] = cy - half;
+    out[port_offset_9(i)] = cx + half;
+    out[port_offset_10(i)] = cy + half;
+}
+
+int route_zoom_tick(const float curve[Z_PARAMS], int pos, float t, float row[ROUTE_STRIDE]) {
+    static_assert(ROUTE_HEADER == 5 && ROUTE_STRIDE == 11);
+    int next = port_launch_frame_offset(t, ZOOM_MS);
+    if (!port_launch_frame_changed(pos, next) || next < ROUTE_HEADER || next > ROUTE_ZOOM_FLOATS - ROUTE_STRIDE)
+        return -1;
+    float src[ZOOM_FIELDS];
+    launch_sample(curve, (next - ROUTE_HEADER) / ROUTE_STRIDE, src);
+    zoom_row(row, 0, src);
+    // Negative surface alpha encodes the two distinct endpoint draws.
+    if (!port_launch_after_first(next)) row[6] = RZ_ICON_ONLY;
+    else if (next == ROUTE_ZOOM_FLOATS - ROUTE_STRIDE) row[6] = RZ_FILLED;
+    return next;
+}
+
+bool route_zoom_start(float out[RZ_WORDS], int width, int height, float d, bool night,
+                      int screen_x, int screen_y, int x, int y, int w, int h) {
     struct rect tile = {(int32_t)((uint32_t)x - screen_x), (int32_t)((uint32_t)y - screen_y), w, h};
-    if (!out || !launch_zoom(out, width, height, d, tile)) return false;
-    static_assert(ROUTE_STRIDE >= (int)ZOOM_FIELDS);
-    for (int i = ZOOM_MS; i >= 0; --i) {
-        const float *src = out + i * ZOOM_FIELDS;
-        float *dst = out + ROUTE_HEADER + i * ROUTE_STRIDE;
-        float cx = (src[0] + src[2]) * .5f, cy = (src[1] + src[3]) * .5f, half = src[5] * .5f;
-        float row[] = {src[0], src[1], src[2], src[3], src[4], (int)src[6], (int)src[7],
-                       cx - half, cy - half, cx + half, cy + half};
-        static_assert(gnu_countof(row) == ROUTE_STRIDE);
-        for (int j = 0; j < ROUTE_STRIDE; ++j) dst[j] = row[j];
-    }
+    if (!out || !launch_curve(out + RZ_CURVE, width, height, d, tile)) return false;
+    route_zoom_tick(out + RZ_CURVE, -1, 0, out + ROUTE_HEADER);
     out[ROUTE_DURATION] = ZOOM_MS;
     out[ROUTE_HANDOFF] = 2.f / 3;
     out[ROUTE_DEADLINE] = 300;
     out[ROUTE_CLEANUP] = 900;
     out[ROUTE_FILL] = (int32_t)(night ? 0xff18181bu : 0xfff9f9fbu);
+    return true;
+}
+
+bool route_zoom(float out[ROUTE_ZOOM_FLOATS], int width, int height, float d, bool night,
+                int screen_x, int screen_y, int x, int y, int w, int h) {
+    if (!route_zoom_start(out, width, height, d, night, screen_x, screen_y, x, y, w, h))
+        return false;
+    float curve[Z_PARAMS], src[ZOOM_FIELDS];
+    for (int i = 0; i < Z_PARAMS; ++i) curve[i] = out[RZ_CURVE + i];
+    for (int ms = 0; ms <= ZOOM_MS; ++ms) {
+        launch_sample(curve, ms, src);
+        zoom_row(out, ROUTE_HEADER + ms * ROUTE_STRIDE, src);
+    }
     return true;
 }

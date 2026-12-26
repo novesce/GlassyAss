@@ -27,6 +27,7 @@ enum {
     MAT_X0, MAT_Y0, MAT_X1, MAT_Y1, MAT_BEVEL_WIDTH, MAT_INSETS,
     MAT_GEOMETRY = MAT_INSETS + 3 * 3 // pad, right, bottom for each bevel
 };
+int material_dimensions(const int32_t plan[static MAT_COUNT]);
 void material_geometry(float out[static MAT_GEOMETRY], int mode, float w, float h,
                        float x, float y, float step);
 

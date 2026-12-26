@@ -384,7 +384,7 @@ final class Catalog {
     private static final int APP = 8, LABEL = 5;
     private static final int AUTOMATIC = 1, SCOPE = 3, LOW = 5, HIGH = 6, SELECTED = 7;
     private static native boolean identify(int[] rows, String[] columns);
-    private static native int sectionPlan(int[] data, int apps, String[] names, String target,
+    private static native int[] sectionPlan(int[] data, int apps, String[] names, String target,
         int mode, boolean hidden, int suggestions);
     private Inventory inventory;
 
@@ -457,7 +457,6 @@ final class Catalog {
         // catalog.h: header followed by (group, first item, length) in display order.
         private static final int GROUPS = 0, HEADINGS = 1, HEADINGS_END = 2, OFFERS = 3, OFFER_COUNT = 4;
         private static final int HEADER = 5, STRIDE = 3, OFFSET = 1, LENGTH = 2;
-        private final int plan;
 
         Sections(int mode, String target, int suggestions) {
             Inventory scan = inventory();
@@ -466,23 +465,23 @@ final class Catalog {
             // After the members, headings and offers, reuse the native
             // grouping scratch for the plan, allowing three special cards.
             long tail = Math.max(n, HEADER + STRIDE * (m + 3L));
-            data = Arrays.copyOf(scan.rows, Math.toIntExact(start + 6L * m + 15 + 3L * n + tail));
+            int[] workspace = Arrays.copyOf(scan.rows, Math.toIntExact(start + 6L * m + 15 + 3L * n + tail));
             int j = 0;
-            for (int id : labels.keySet()) data[start + LABEL * j++] = id;
+            for (int id : labels.keySet()) workspace[start + LABEL * j++] = id;
             for (int i = 0; i < n; i++) {
                 int at = APP * i;
                 if (!h.visible(h.apps.get(i)))
-                    data[at] |= CONCEALED;
+                    workspace[at] |= CONCEALED;
                 else
-                    data[at + SELECTED] = h.prefs.getInt(scan.keys[i], data[at + AUTOMATIC]);
+                    workspace[at + SELECTED] = h.prefs.getInt(scan.keys[i], workspace[at + AUTOMATIC]);
             }
-            plan = sectionPlan(data, n, names, target, mode, !h.concealed.isEmpty(), suggestions);
-            if (plan < 0)
+            data = sectionPlan(workspace, n, names, target, mode, !h.concealed.isEmpty(), suggestions);
+            if (data == null)
                 throw new IllegalStateException("Invalid catalog sections");
         }
 
-        int size() { return data[plan + GROUPS]; }
-        private int row(int i) { return plan + HEADER + STRIDE * i; }
+        int size() { return data[GROUPS]; }
+        private int row(int i) { return HEADER + STRIDE * i; }
         String name(int i) {
             int group = data[row(i)];
             switch (group) {
@@ -506,10 +505,10 @@ final class Catalog {
             return result;
         }
         int[] positions() {
-            return Arrays.copyOfRange(data, data[plan + HEADINGS], data[plan + HEADINGS_END]);
+            return Arrays.copyOfRange(data, data[HEADINGS], data[HEADINGS_END]);
         }
-        int offered() { return data[plan + OFFER_COUNT]; }
-        int offer(int i) { return data[data[plan + OFFERS] + i]; }
+        int offered() { return data[OFFER_COUNT]; }
+        int offer(int i) { return data[data[OFFERS] + i]; }
     }
 
     Sections shelf(int suggestions) {

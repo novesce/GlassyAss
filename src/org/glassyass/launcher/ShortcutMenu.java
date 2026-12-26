@@ -20,20 +20,19 @@ final class ShortcutMenu extends FrameLayout {
     private static native void place(int[] rect, float density);
     private static native void menuPlan(int[] box, float density, int width, int height,
         int left, int top, int right, int bottom, boolean dark, boolean modern, boolean folder);
-    private static native int transitionPlan(float shown, boolean opening, boolean reduced);
+    private static native int transitionPlan(int[] box, float shown, float target, boolean reduced);
     private static native float revealFrame(int[] box, int width, int height, int x, int y,
         float start, float target, float fraction);
     // Words 0..9 are shared with the existing shortcut_rect placement API.
     private static final int WIDTH = 8, HEIGHT = 9, LIMIT = 10, PADDING = 11, RADIUS = 12,
         COLOR = 13, ELEVATION = 14, PAD_START = 15, PAD_END = 16, ROW = 17,
         MARGIN_X = 18, MARGIN_Y = 19, LTR_LEFT = 20, ICON_INSET = 21, MASK_DP = 22,
-        COUNT = 23, ROWS = 24, ROW_WORDS = 3;
+        COUNT = 23, ROWS = 24, ROW_WORDS = 2;
     private static final int APP_INFO = 0, RENAME_APP = 1, EDIT_HOME = 2, REMOVE_APP = 3,
         MORE = 4, RENAME_FOLDER = 5, REMOVE_FOLDER = 6;
     private final Home h;
     final Home.Item item;
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final LinearLayout rows;
     private final ScrollView card;
     private final Rect reveal = new Rect();
     private final int[] box = new int[ROWS + 5 * ROW_WORDS];
@@ -49,7 +48,7 @@ final class ShortcutMenu extends FrameLayout {
         System.arraycopy(bounds, 0, box, 0, 4);
         menuPlan(box, h.density, s.getWidth(), s.getHeight(), s.left, s.top, s.right, s.bottom,
             h.look.darkSurface(Look.MENU, SettingsHub.isDark(h)), h.glass.active(), item.folder());
-        rows = h.column();
+        LinearLayout rows = h.column();
         rows.setPadding(0, box[PADDING], 0, box[PADDING]);
         card = new ScrollView(h);
         card.addView(rows, -1, -2);
@@ -66,10 +65,10 @@ final class ShortcutMenu extends FrameLayout {
         card.setVerticalScrollBarEnabled(false);
         setOnClickListener(v -> dismiss(true));
         setFocusableInTouchMode(true);
-        for (int i = 0; i < box[COUNT]; i++) {
+        for (int i = 0, at = ROWS; i < box[COUNT]; i++) {
             LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, box[ROW]);
             row.setMargins(box[MARGIN_X], box[MARGIN_Y], box[MARGIN_X], box[MARGIN_Y]);
-            rows.addView(new Option(ROWS + i * ROW_WORDS), row);
+            rows.addView(new Option(box[at++], box[at++]), row);
         }
         card.measure(MeasureSpec.makeMeasureSpec(box[WIDTH], MeasureSpec.EXACTLY),
                      MeasureSpec.makeMeasureSpec(box[LIMIT], MeasureSpec.AT_MOST));
@@ -84,11 +83,11 @@ final class ShortcutMenu extends FrameLayout {
     private final class Option extends TextView implements OnClickListener {
         private final int symbol, action, ink;
 
-        Option(int offset) {
+        Option(int command, int color) {
             super(ShortcutMenu.this.h);
-            symbol = box[offset];
-            action = box[offset + 1];
-            ink = box[offset + 2];
+            symbol = command & 255;
+            action = command >>> 8;
+            ink = color;
             setTypeface(h.art.font);
             switch (action) {
                 case APP_INFO: setText("App info"); break;
@@ -154,7 +153,10 @@ final class ShortcutMenu extends FrameLayout {
         else detach();
     }
     private void frame(float start, float target, float fraction) {
-        shown = revealFrame(box, box[2], box[3], box[4], box[5], start, target, fraction);
+        applyFrame(revealFrame(box, box[2], box[3], box[4], box[5], start, target, fraction));
+    }
+    private void applyFrame(float alpha) {
+        shown = alpha;
         setAlpha(shown);
         reveal.set(box[6], box[7], box[8], box[9]);
         card.invalidateOutline();
@@ -175,14 +177,13 @@ final class ShortcutMenu extends FrameLayout {
     }
     private void transition(float target) {
         stop();
-        int duration = transitionPlan(shown, target == 1, h.reduced);
-        if (duration <= 0) {
-            if (duration < 0) detach();
-            else frame(1, 1, 0);
-            return;
-        }
         float start = shown;
-        frame(start, target, 0);
+        int duration = transitionPlan(box, start, target, h.reduced);
+        switch (duration) {
+            case -1: detach(); return;
+            case 0: applyFrame(1); return;
+        }
+        applyFrame(start);
         animator = ValueAnimator.ofFloat(start, target);
         animator.setDuration(duration);
         animator.setInterpolator(new AccelerateDecelerateInterpolator());

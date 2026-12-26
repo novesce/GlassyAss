@@ -44,7 +44,8 @@ public class Workspace {
     static native int legacyPage(int[] measured, int[] plan, int offset, int count, int state,
             int shadow, ByteBuffer catalog, String query, int[] rows, int previous);
     static native int legacyStyle(int action, int choice, boolean names);
-    static native boolean arrange(ByteBuffer buffer);
+    private static native long legacyArrange(ByteBuffer buffer);
+    static boolean arrange(ByteBuffer buffer) { return legacyArrange(buffer) != 0; }
     static native int select(ByteBuffer buffer, String text, boolean dock);
     static native int legacySearch(ByteBuffer buffer, String text, int[] rows, int previous);
     static native int legacyLibrary(ByteBuffer buffer, String text, int[] rows, int previous, int[] plan);
@@ -227,7 +228,7 @@ public class Workspace {
 
     // UI thread only. The first eleven slots supply the snapshot. Binding a
     // recycled view reads the finished plan, including the label shadow.
-    static final int WAS_LIBRARY=2, HAS_APPS=4, LABELS=8, STAGE=16;
+    static final int WAS_LIBRARY=2, HAS_APPS=4, LABELS=8, STAGE=16, PACKED_SEARCH=32;
     static final int FIRST=0, NUMBER=1, TOTAL=2, COUNT=3, PREVIOUS=4, FOLLOWING=5,
             HEADER=6, TRAY=7, TITLE=8, EMPTY=9, REVEAL=10, HEIGHT=11, TOP=12,
             INK=13, SHADOW=14, SHADE=15, BACKGROUND=16, ACCENT=17, HINT=18,
@@ -470,56 +471,60 @@ public class Workspace {
     static final class Batch {
         final ByteBuffer data;
         private CharBuffer strings;
-        private final int order, scratch;
-        private int cursor = 4;
+        private int order, scratch;
 
         Batch(int count, int units) {
             int header = 28 + 16 * count;
             data = ByteBuffer.allocateDirect(header + 2 * units).order(ByteOrder.nativeOrder());
-            data.putInt(0, count);
-            order = 8 + 8 * count;
-            scratch = order + 4 * count;
+            ((Buffer)data).position(header);
             strings = data.asCharBuffer();
-            ((Buffer)strings).position(header / 2);
-            start = header / 2;
+            ((Buffer)data).rewind();
+            data.putInt(count);
         }
-        private final int start;
         void append(String key, String label) {
-            data.putInt(cursor, strings.position() - start);
+            data.putInt(strings.position());
             strings.put(key);
-            data.putInt(cursor + 4, strings.position() - start);
+            data.putInt(strings.position());
             strings.put(label);
-            cursor += 8;
         }
         boolean finish() {
-            data.putInt(cursor, strings.position() - start);
-            strings = null; // The writer is only needed during the scan.
-            return arrange(data);
+            data.putInt(strings.position());
+            strings = null;
+            ((Buffer)data).rewind();
+            long layout = legacyArrange(data);
+            order = (int)(layout >>> 32);
+            scratch = (int)layout;
+            return layout != 0;
         }
         // Keep the exact scan-time locale folding even on a failed select.
         String label(int sorted) {
             int offset = 8 + 8 * original(sorted);
             CharBuffer text = data.asCharBuffer();
+            int start = text.capacity() - data.getInt(order - 4);
             ((Buffer)text).position(start + data.getInt(offset));
             ((Buffer)text).limit(start + data.getInt(offset + 4));
             return text.toString();
         }
-        // Scratch identifies each cycle once, before the first dock/search.
-        // Only reference moves happen here. No JNI call per app.
+        // Native sort flattens the moves into scratch. A negative entry
+        // begins a cycle and saves the reference needed by its last move.
         <T> void reorder(ArrayList<T> list) {
-            int cycles = result(0);
-            for (int cycle = 1; cycle <= cycles; ++cycle) {
-                int i = result(cycle);
-                T saved = list.get(i);
-                int dest = i;
-                for (int src = original(i); src != i; src = original(src)) {
-                    list.set(dest, list.get(src));
-                    dest = src;
+            int moves = result(0), next = result(1);
+            T saved = null;
+            for (int i = 1; i <= moves; ++i) {
+                int dest = next;
+                if (dest < 0) {
+                    dest = ~dest;
+                    saved = list.get(dest);
                 }
-                list.set(dest, saved);
+                next = result(i + 1);
+                list.set(dest, next < 0 ? saved : list.get(next));
             }
         }
-        int original(int i) { return data.getInt(order + 4 * i); }
+        int original(int i) {
+            int word = data.getInt(order + 4 * i);
+            return data.getInt(0) <= 65536 ? word & 65535 : word;
+        }
+        int match(int i) { return data.getInt(order + 4 * i) >>> 16; }
         int result(int i) { return data.getInt(scratch + 4 * i); }
     }
 
@@ -528,26 +533,38 @@ public class Workspace {
     static final class Rows<T> extends AbstractList<T> {
         private final ArrayList<T> all;
         private final Batch batch;
-        private final int[] ids;
+        private final boolean search;
+        private int[] ids;
         private int count;
 
         Rows(ArrayList<T> all, Batch batch, boolean search) {
             this.all = all;
             this.batch = batch;
-            ids = search ? new int[all.size()] : null;
+            this.search = search;
+            if (search && all.size() > 65536) ids = new int[all.size()];
             count = search ? 0 : batch.result(4);
         }
         public int size() { return count; }
         int index(int i) {
             if (i < 0 || i >= count) throw new IndexOutOfBoundsException();
-            return ids == null ? batch.result(5 + i) : ids[i];
+            if (!search) return batch.result(5 + i);
+            return ids == null ? batch.match(i) : ids[i];
         }
         public T get(int i) { return all.get(index(i)); }
         int previous(String text, String last) {
             return last != null && text.startsWith(last) ? count : -1;
         }
+        int page(int[] measured, int[] display, int offset, int state, int shadow, String query, String last) {
+            if (ids == null) state |= PACKED_SEARCH;
+            int changes = legacyPage(measured, display, offset, count, state, shadow,
+                    batch.data, query, ids, previous(query, last));
+            if (changes >= 0) count = display[COUNT];
+            return changes;
+        }
         boolean search(String text, String last) { return search(text, last, null); }
         boolean search(String text, String last, int[] plan) {
+            // Standalone projections can coexist with the live library.
+            if (ids == null) ids = new int[all.size()];
             int previous = previous(text, last);
             int n = plan == null ? legacySearch(batch.data, text, ids, previous)
                     : legacyLibrary(batch.data, text, ids, previous, plan);
@@ -866,13 +883,10 @@ public class Workspace {
         int state = frameState(vertical), shadow = metrics[CELL_INSET];
         if (nativeReady) {
             try {
-                changes = legacyPage(measured, display, offset, results.size(), state, shadow,
-                        query == null ? null : batch.data, query, query == null ? null : indexedSearch.ids,
-                        query == null ? -1 : indexedSearch.previous(query, lastQuery));
-                if (changes >= 0) {
-                    if (query != null) indexedSearch.count = display[COUNT];
-                    return results;
-                }
+                changes = query == null
+                        ? legacyPage(measured, display, offset, results.size(), state, shadow, null, null, null, -1)
+                        : indexedSearch.page(measured, display, offset, state, shadow, query, lastQuery);
+                if (changes >= 0) return results;
             } catch (UnsatisfiedLinkError stale) {
                 nativeReady = false;
             }

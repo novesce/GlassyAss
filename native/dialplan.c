@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "dialplan.h"
+#include "ported.h"
 #include "look.h"
 #include "widgets.h"
 #include "power.h"
@@ -96,11 +97,8 @@ static unsigned app_plan(const struct dial_view *v, const struct command *c, flo
         c->slot >= (v->controls >> DOCK_SHIFT)) op |= DRAW_TITLE;
     // Bitmap alpha truncates, rim and placeholder alpha round. Pack all
     // three in one exactly representable word, shared by folder children.
-    if (c->alpha < 1) {
-        float alpha = fmaxf(0, c->alpha), a = alpha * 255;
-        p->app.opacity = (int)a | ((int)pixel(a) << 8) | ((int)pixel(alpha * 48) << 16);
-        op |= DRAW_DIMMED;
-    }
+    p->app.opacity = port_surface_tile_opacity(c->alpha < 1 ? fmaxf(0, c->alpha) : 1);
+    if (c->alpha < 1) op |= DRAW_DIMMED;
     p->app.spot_x = .24f * w;
     p->app.spot_y = .24f * c->h;
     if (c->flags || c->alpha < 1) {

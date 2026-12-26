@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "mini.h"
+#include "ported.h"
 #include <jni.h>
 #include <stdlib.h>
 
@@ -14,7 +15,9 @@ static bool put_string(JNIEnv *env, jobjectArray out, int at, const char *text) 
 }
 
 JNIEXPORT jobjectArray JNICALL MINI(keyStyles)(JNIEnv *env, jclass, jintArray out) {
-    if (!out || (*env)->GetArrayLength(env,out)!=MINI_KEYS*KEY_FIELDS) return nullptr;
+    if (!out) return nullptr;
+    int length=(*env)->GetArrayLength(env,out);
+    if (length!=MINI_KEYS*KEY_FIELDS && length!=KEYPAD_BINDINGS) return nullptr;
     int keys[MINI_KEYS][KEY_FIELDS];
     const char *labels[MINI_KEYS];
     keypad_keys(keys,labels);
@@ -30,11 +33,17 @@ JNIEXPORT jobjectArray JNICALL MINI(keyStyles)(JNIEnv *env, jclass, jintArray ou
 
 static void measure_keypad(JNIEnv *env, int width, int height, float density,
                            jintArray out, jfloatArray sizes) {
-    if (!out || (*env)->GetArrayLength(env,out)!=MINI_BOXES*4) return;
+    if (!out) return;
+    int length=(*env)->GetArrayLength(env,out);
+    if (length!=MINI_BOXES*4 && length!=KEYPAD_BINDINGS) return;
     // A transient zero-size measure must not reuse the previous viewport.
     int boxes[MINI_BOXES][4]={};
     keypad_layout(width,height,density,boxes);
-    (*env)->SetIntArrayRegion(env,out,0,MINI_BOXES*4,&boxes[0][0]);
+    if (length==KEYPAD_BINDINGS) {
+        int bindings[KEYPAD_BINDINGS];
+        keypad_bind(boxes,bindings);
+        (*env)->SetIntArrayRegion(env,out,0,length,bindings);
+    } else (*env)->SetIntArrayRegion(env,out,0,length,&boxes[0][0]);
     if (sizes) {
         float text[MINI_KEYS];
         keypad_sizes(boxes[0][2],text);
@@ -121,7 +130,7 @@ JNIEXPORT void JNICALL MINI(paintWeather)(JNIEnv *env,jclass,jobject bitmap,jint
 JNIEXPORT void JNICALL MINI(paintWeatherBatch)(JNIEnv *env,jclass,jobjectArray images,jint mask,jboolean sky) {
     if (!images || (*env)->GetArrayLength(env,images)!=UNKNOWN+1) return;
     for (int symbol=SUN;symbol<=UNKNOWN;symbol++) {
-        if (!(mask & (1<<symbol))) continue;
+        if (port_weather_skip_bitmap(mask,symbol)) continue;
         jobject bitmap=(*env)->GetObjectArrayElement(env,images,symbol);
         if (!bitmap) return;
         paint_weather(env,bitmap,symbol,sky);
@@ -169,9 +178,9 @@ static jobjectArray report(JNIEnv *env, jdoubleArray source, jboolean f, jlong f
         if (!string) return nullptr;
         labels=(*env)->NewObjectArray(env,WEATHER_LABELS,string,nullptr);
         if (!labels || !put_string(env,labels,0,r.condition)) return nullptr;
-        for (int i=0;i<FORECAST_HOURS;++i)
+        for (int i=0;port_valid_forecast_hour(i);++i)
             if (!put_string(env,labels,4+i,r.hours[i])) return nullptr;
-        for (int i=0;i<FORECAST_DAYS;++i)
+        for (int i=0;port_valid_forecast_day(i);++i)
             if (!put_string(env,labels,4+FORECAST_HOURS+i,r.days[i])) return nullptr;
     }
     if (!put_string(env,labels,1,r.compact) || !put_string(env,labels,2,r.range) ||
@@ -209,7 +218,13 @@ JNIEXPORT jintArray JNICALL MINI(cityOrder)(JNIEnv *env, jclass, jlongArray save
     return order;
 }
 
-JNIEXPORT jint JNICALL MINI(taskPlan)(JNIEnv *, jclass, jboolean ready, jint owner, jboolean same_home,
-        jint revision, jint prior_revision, jboolean opened, jint parked, jint controls) {
-    return mini_task(ready,owner,same_home,revision,prior_revision,opened,parked,controls);
+JNIEXPORT jint JNICALL MINI(taskTransition)(JNIEnv *env, jclass, jboolean ready, jint owner, jboolean same_home,
+        jint revision, jint prior_revision, jboolean opened, jint parked, jint controls, jbooleanArray out) {
+    int plan=mini_task(ready,owner,same_home,revision,prior_revision,opened,parked,controls);
+    if (!out) return plan;
+    if ((*env)->GetArrayLength(env,out)!=TASK_FLAGS) return MINI_WAIT;
+    jboolean flags[TASK_FLAGS];
+    int action=mini_transition(plan,flags);
+    (*env)->SetBooleanArrayRegion(env,out,0,TASK_FLAGS,flags);
+    return action;
 }

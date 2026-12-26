@@ -43,3 +43,22 @@ int surface_month(int offset, int days, float header, int width, int height,
 // exact in a float across the entire supported 1..4096 range.
 enum { ICON_CROP_WORDS = 8 };
 bool surface_icon(struct icon_fit box, int edge, float out[ICON_CROP_WORDS]);
+
+// After framePlan and before Android draws, lower the parallel rows in place.
+// The touch stream, pose, label, hosted-view fields and app origins stay put.
+// Word 1 links drawable rows by absolute word offset (-1 ends the chain).
+// The reserved draw row holds frame timing, wallpaper edges and clock angles.
+struct surface_view {
+    int width, height, shade;
+    float density;
+    bool editing;
+};
+int surface_batch(struct dial_buffer *frame, int result, struct surface_view view,
+                  const float angles[DIAL_ANGLES]);
+int surface_folder(struct dial_buffer *frame, int count, struct surface_backdrop view,
+                   const float angles[DIAL_ANGLES]);
+
+// Layout is captured by the worker. Keep one immutable snapshot per resize.
+enum { SURFACE_LAYOUT = 21, SURFACE_PROFILE = 37 };
+void surface_layout(int width, int height, float density, bool themed,
+                    const int32_t profile[SURFACE_PROFILE], float out[SURFACE_LAYOUT]);

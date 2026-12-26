@@ -18,6 +18,10 @@ int badge_at(const struct home *s, const struct command *scene, int count, float
 // bottom, corner radius, centered icon size, workspace dim and surface
 // alpha. LaunchZoom hands off at 2/3 time while the surface settles.
 enum { ZOOM_MS = 180, ZOOM_FIELDS = 8, ZOOM_FLOATS = (ZOOM_MS + 1) * ZOOM_FIELDS };
+// Invariant bounds and scales for one launch, shared by both sampling paths.
+enum { Z_LEFT, Z_TOP, Z_RIGHT, Z_BOTTOM, Z_WIDTH, Z_HEIGHT, Z_SIZE, Z_FINAL, Z_RADIUS, Z_PARAMS };
+bool launch_curve(float curve[Z_PARAMS], int width, int height, float density, struct rect tile);
+void launch_sample(const float curve[Z_PARAMS], int ms, float out[ZOOM_FIELDS]);
 bool launch_zoom(float *out, int width, int height, float density, struct rect tile);
 
 struct spotlight { float scale, dim; };

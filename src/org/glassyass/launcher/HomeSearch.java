@@ -31,13 +31,13 @@ final class HomeSearch {
     private static final int HIDE_IME = 1, SHOW_IME = 2;
     private static final LinearInterpolator LINEAR = new LinearInterpolator();
     private static native int stateBytes();
-    private static native void configure(ByteBuffer state, int[] grid, int columns, int cell, int icon,
-        int width, int height, boolean tablet, float density);
+    private static native float configure(ByteBuffer state, int[] grid, int columns, int cell, int icon,
+        int width, int height, boolean tablet, float density, boolean glass);
     private static native void margins(ByteBuffer state, int[] out, int width, int surfaceWidth,
         int left, int right, int paddingBottom, int insetBottom, int surfaceBottom);
     private static native int hitStart(ByteBuffer state, int width, int padding, float textWidth);
     private static native int nextChip(ByteBuffer state, int width);
-    private static native int chipPlan(ByteBuffer state, int[] widths);
+    private static native int chipPlan(ByteBuffer state, int[] widths, int count);
     private static native int focusOffset(int height, int top, int row);
     private static native int pull(ByteBuffer state, int action, int pointer, float x, float y, int slop,
         boolean canUp, boolean canDown, boolean focused, boolean hasText);
@@ -63,7 +63,9 @@ final class HomeSearch {
 
     private final int[] px = new int[23];
     private final float[] detail = new float[2]; // locator center, caption increment
-    private final int[] rows = new int[3]; // collapsed, expanded, arrival mask
+    // Reuse the grid snapshot for suggestions, then the title and eight cells.
+    private static final int ARRIVE = 1, FIRST = 2, DIVIDE = 4;
+    private final int[] rows = new int[12];
     private final int[] indices = new int[8]; // FIND_RESULTS, also fits both suggestion rows
     private final Home h;
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
@@ -91,9 +93,10 @@ final class HomeSearch {
     HomeSearch(Home home, LinearLayout box) {
         h = home;
         Surface s = h.surface;
-        int[] grid = new int[7];
-        configure(state, grid, s.gridColumns, s.cellWidth, s.iconSize, s.getWidth(), s.getHeight(),
-            s.tabletMotion, h.density);
+        boolean glass = h.blur() || h.look.get(Look.SEARCH,Look.MODE)!=Look.ORIGINAL;
+        int[] grid = rows;
+        float lensAlpha = configure(state, grid, s.gridColumns, s.cellWidth, s.iconSize, s.getWidth(), s.getHeight(),
+            s.tabletMotion, h.density, glass);
         columns = grid[0];
         pitch = grid[1];
         icon = grid[2];
@@ -131,7 +134,6 @@ final class HomeSearch {
         field.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         viewport.addView(bar, field);
         bar.setClickable(true);
-        boolean glass = h.blur() || h.look.get(Look.SEARCH,Look.MODE)!=Look.ORIGINAL;
         GradientDrawable background = glass
             ? GlassPane.abovePanel(h, bar, 0x80868686, px[CORNER], .3f, PanelHost.SEARCH_TINT)
             : h.rounded(0xfff1f1f1, 24);
@@ -140,7 +142,7 @@ final class HomeSearch {
         bar.setBackground(background);
         bar.setElevation(px[ELEVATION]);
         bar.setClipToOutline(true);
-        int tint = glass ? 0x99ffffff : 0xff8b8b8b;
+        int tint = grid[7];
         int ink = h.look.color(Look.PEBBLE,glass ? Color.WHITE : Color.BLACK);
         input = h.field("Search");
         input.setMinHeight(0);
@@ -167,7 +169,7 @@ final class HomeSearch {
         ImageView lens = new ImageView(h);
         lens.setImageResource(R.drawable.search);
         lens.setColorFilter(glass ? Color.WHITE : tint);
-        lens.setAlpha(glass ? .70f : 1f);
+        lens.setAlpha(lensAlpha);
         // Compensate for the inset path in the local magnifier vector.
         lens.setScaleX(1.28f);
         lens.setScaleY(1.28f);
@@ -178,7 +180,7 @@ final class HomeSearch {
         bar.addView(lens, glassIcon);
         hit = label("", 18, ink);
         hit.setPadding(px[INSET], 0, px[INSET], 0);
-        hit.setBackground(ripple(glass ? 0x33ffffff : 0x1a000000, 12));
+        hit.setBackground(ripple(grid[8], 12));
         hit.setOnClickListener(v -> submit());
         FrameLayout.LayoutParams tag = new FrameLayout.LayoutParams(-2, px[TAG], Gravity.CENTER_VERTICAL | Gravity.START);
         tag.setMarginEnd(px[END]);
@@ -567,7 +569,7 @@ final class HomeSearch {
             suggestions.removeView(history);
         });
         View[] chips = new View[recent.size()];
-        int[] gaps = new int[chips.length];
+        int[] gaps = indices; // History has at most six chips.
         for (int i = 0; i < chips.length; i++) {
             Item app = recent.get(i);
             LinearLayout chip = new LinearLayout(h);
@@ -586,7 +588,7 @@ final class HomeSearch {
             gaps[i] = chip.getMeasuredWidth();
         }
         LinearLayout line = null;
-        int count = chipPlan(state, gaps);
+        int count = chipPlan(state, gaps, chips.length);
         for (int i = 0; i < count; i++) {
             if (gaps[i] == 0) {
                 line = new LinearLayout(h);
@@ -640,14 +642,14 @@ final class HomeSearch {
         LinearLayout title = h.column();
         title.setPadding(px[INSET], px[TITLE_TOP], px[INSET], px[ELEVATION]);
         String button = expanded ? "Show Less" : "Show More";
-        TextView more = heading(title, "Apps", rows[1] > rows[0] ? button + "  →" : null, true);
+        TextView more = heading(title, "Apps", rows[0] != 0 ? button + "  →" : null, true);
         more.setOnClickListener(v -> {
-            expanded = !expanded;
+            expanded = rows[2] != 0;
             results(true, 0);
         });
-        append(title);
-        int count = rows[expanded ? 1 : 0];
-        for (int i = 0; i < count; i++) {
+        append(title, rows[3]);
+        for (int i = 0; i < rows[1]; i++) {
+            int flags = rows[4 + i];
             Item app = matches.get(i);
             LinearLayout cell = h.column();
             cell.setPadding(px[INSET], 0, px[INSET], 0);
@@ -656,7 +658,7 @@ final class HomeSearch {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, px[ROW], 0, px[ROW]);
             Home.Tile source = tile(app);
-            if (i == 0)
+            if ((flags & FIRST) != 0)
                 firstIcon = source;
             row.addView(source, icon, icon);
             TextView name = label(app.name, 16, h.look.color(Look.RESULT));
@@ -665,10 +667,10 @@ final class HomeSearch {
             if (h.homeSlot(app) >= 0)
                 row.addView(locator(app), px[SCAN], px[SCAN]);
             cell.addView(row, -1, -2);
-            if (i < count - 1)
+            if ((flags & DIVIDE) != 0)
                 divider(cell, px[DIVIDER]);
             bind(cell, source, app, true);
-            append(cell);
+            append(cell, flags);
         }
         return start;
     }
@@ -704,10 +706,10 @@ final class HomeSearch {
         return pin;
     }
 
-    private void append(View v) {
+    private void append(View v, int flags) {
         int position = content.getChildCount();
         content.addView(v, -1, -2);
-        if (h.reduced || (rows[2] & (1 << position)) == 0)
+        if (h.reduced || (flags & ARRIVE) == 0)
             return;
         ValueAnimator arrival = ValueAnimator.ofFloat(0, 1);
         arrival.setStartDelay(applyArrival(v, position, 0));

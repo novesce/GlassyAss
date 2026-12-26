@@ -52,6 +52,9 @@ final class GlassOptions {
     private String iconKey() { return state[MODE_SELECTED] != 0 ? "launcherIconRims" : "pearIconRims"; }
     private boolean rimsSelected() { return h.prefs.getBoolean(iconKey(), true); }
     boolean iconRims() { return !h.lite() && state[RIMS] != 0 && rimsSelected(); }
+    // Pane construction and shader publication run synchronously on the UI thread.
+    final int[] paneStyle = new int[5];
+    final Matrix shaderMatrix = new Matrix();
     static native void planRim(int[] out, int w, int h, float r, float d, boolean moving);
     private static native boolean planPane(int[] state, boolean blur, boolean folder, int[] out,
         int w, int height, float density, int flags, int color, int minTint,

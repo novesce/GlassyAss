@@ -9,7 +9,6 @@ import android.widget.LinearLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
-import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 // One position sample for the entire shelf just before Android records this
@@ -32,7 +31,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
 
         Texture(Bitmap bg, Bitmap control, int w, int h, int[] mix, boolean direct) {
             this.bg = bg;
-            this.control = control;
+            this.control = mix[0] > 0 ? control : null;
             this.w = w;
             this.h = h;
             blur = mix[0];
@@ -70,7 +69,8 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
 
     // Layout-only byte offsets following the Canvas frame in library_viewport.
     private static final int FLOATS = 40, INDICES = 44, SLOTS = 48, BOX_BYTES = 52, MASK_BYTES = 56;
-    static native int slideLayers(int w, int h, int span, int pitch);
+    static native long slideLayers(int w, int h, int span, int pitch, int count, int scroll,
+        int padding, float shift, int covered, int height, boolean visible);
     private static native int meshBytes();
     private static native float mesh(ByteBuffer state, int side, float radius, float density,
         int[] settings);
@@ -87,7 +87,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private final ByteBuffer state, frame;
     private final int[] origin, location;
     private float[] vertices, coords;
-    private short[] faces, visibleFaces;
+    private short[] faces;
     private int exposedIndices = -1;
     private ByteBuffer masks;
     private IntBuffer boxes;
@@ -108,23 +108,22 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             boxes = ByteBuffer.allocateDirect(frame.getInt(BOX_BYTES)).order(ByteOrder.nativeOrder()).asIntBuffer();
             masks = ByteBuffer.allocateDirect(frame.getInt(MASK_BYTES));
         } else java.util.Arrays.fill(icons, null);
-        for (int i = 0; i < cards.size(); ++i) shelf.collectIcons(cards.get(i), icons, boxes, 4 * i);
+        for (int i = 0, start = 0; i < cardCount; ++i, start += 4)
+            shelf.collectIcons(cards[i], icons, boxes, start);
         covered = coverage(state, icons, boxes, masks);
-        if (covered && (visibleFaces == null || visibleFaces.length < faces.length))
-            visibleFaces = new short[faces.length];
     }
 
     private boolean canSkip() {
         if (!covered || scale != 1 || subpixelX != 0 || shiftY != 0 || !shelf.steady() ||
-                home.surface.iconFilter != null || visibleFaces.length < faces.length) return false;
-        if (exposedIndices < 0) exposedIndices = exposed(state, masks, visibleFaces);
+                home.surface.iconFilter != null) return false;
+        if (exposedIndices < 0) exposedIndices = exposed(state, masks, faces);
         if (exposedIndices < 0) return false;
         // The native batch reports only cards where a face was removed.
         // A recycled or animated tile restores the full mesh immediately.
         for (int i = 0; i < 16; ++i) {
             int slot = state.get(i) & 255;
             if (slot == 0) break;
-            if (!shelf.stableIcons(cards.get(slot - 1), icons, 4 * (slot - 1))) return false;
+            if (!shelf.stableIcons(cards[slot - 1], icons, 4 * (slot - 1))) return false;
         }
         return true;
     }
@@ -140,7 +139,8 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private final LibraryShelf shelf;
     private final int side;
     private final float radius;
-    private final ArrayList<View> cards;
+    private final View[] cards;
+    private int cardCount;
     private final Rect rect;
     private IntBuffer positions;
     private int minTop = 1, maxTop;
@@ -153,7 +153,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private int fallbackFill;
     private final Coating finish;
 
-    LibraryGlass(Home h, LibraryShelf v, int size) {
+    LibraryGlass(Home h, LibraryShelf v, int size, int groups) {
         super(h);
         setOrientation(VERTICAL);
         setWillNotDraw(false);
@@ -190,7 +190,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         location = new int[2];
         matrix = new Matrix();
         image = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        cards = new ArrayList<>();
+        cards = new View[groups];
         rect = new Rect();
         image.setAlpha(opacity);
         if (launcher)
@@ -226,27 +226,27 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         if (home.aero()) LiteFinish.coat(pane, false, home.density);
         if (home.frost()) pane.setColor(home.night ? 0x783d4150 : 0x59f5f8ff);
         card.setBackground(pane);
-        if (opacity != 0) cards.add(card);
+        if (opacity != 0) cards[cardCount++] = card;
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
         if (opacity == 0)
             return;
-        int words = cards.size() * 2 + 2;
+        int words = cardCount * 2 + 2;
         boolean moved = positions == null || positions.capacity() != words;
         if (moved)
             positions = ByteBuffer.allocateDirect(words * Integer.BYTES)
                 .order(ByteOrder.nativeOrder()).asIntBuffer();
-        for (int i = 0; i < cards.size(); i++) {
-            View card = cards.get(i);
+        for (int i = 0, at = 0; i < cardCount; i++, at += 2) {
+            View card = cards[i];
             card.getDrawingRect(rect);
             offsetDescendantRectToMyCoords(card, rect);
-            if (!moved && positions.get(2 * i) == rect.left && positions.get(2 * i + 1) == rect.top)
+            if (!moved && positions.get(at) == rect.left && positions.get(at + 1) == rect.top)
                 continue;
             moved = true;
-            positions.put(2 * i, rect.left);
-            positions.put(2 * i + 1, rect.top);
+            positions.put(at, rect.left);
+            positions.put(at + 1, rect.top);
         }
         // A parent relayout (such as changing the search field width) can
         // leave every measured card in place. Keep both arrays and interval.
@@ -343,8 +343,8 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             boolean combined = !launcher && source != s.wallpaper;
             if (combined != fused) {
                 fused = combined;
-                for (int i = 0; i < cards.size(); i++)
-                    ((GradientDrawable) cards.get(i).getBackground())
+                for (int i = 0; i < cardCount; i++)
+                    ((GradientDrawable) cards[i].getBackground())
                         .setColor(fused ? Color.TRANSPARENT : fallbackFill);
             }
             image.setAlpha(fused ? s.libraryAlpha : opacity);
@@ -412,7 +412,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             image.getShader().setLocalMatrix(matrix);
             previousY = ty;
         }
-        // At rest only. No geometry edits or Bitmap locks in a scroll frame.
+        // Only the index order can change here. No vertex edits or Bitmap locks.
         boolean skip = !flat && !canvas.isHardwareAccelerated() && (result >>> 32) == 0 && canSkip();
         for (;;) {
             int floats = (int) result & 0xffff, indices = (int) (result >>> 16) & 0xffff;
@@ -422,10 +422,16 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
                     canvas.drawRoundRect(x, y, x + side, y + side, radius, radius, image);
                 }
             } else if (indices > 0) {
-                boolean compact = skip && exposedIndices >= 0 && exposedIndices < indices;
-                if (!compact || exposedIndices > 0)
+                // A retained frame can lose coverage without a geometry change.
+                // The first verification slot is nonzero only for a reduced mesh.
+                if (skip) indices = exposedIndices;
+                else if (state.get(0) != 0) {
+                    indices = exposed(state, null, faces);
+                    exposedIndices = -1;
+                }
+                if (indices > 0)
                     canvas.drawVertices(Canvas.VertexMode.TRIANGLES, floats, vertices, 0, coords, 0,
-                        null, 0, compact ? visibleFaces : faces, 0, compact ? exposedIndices : indices, image);
+                        null, 0, faces, 0, indices, image);
             }
             int first = (int) (result >>> 32);
             if (first == 0) break;

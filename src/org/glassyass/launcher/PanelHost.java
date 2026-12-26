@@ -22,7 +22,6 @@ final class PanelHost extends FrameLayout {
     private static final int DOWN = 0, SWITCH = 1, MOVE = 2, UP = 3, DIRECT = 4, FRAME = 5, REST = 6,
         RESET = 7, CANCEL = 8;
     private static final int BLOCK = 1, RESUME = 2, CAPTURE = 3, DRAW = 4, SETTLE = 5, CONTROL = 6;
-    private static final int SHORTCUT_UP=7, SHORTCUT_DOWN=8;
     static final int SEARCH_TINT = 0x99000000;
     private static final int KIND = 0, PROGRESS = 1, PANEL_X = 2, PANEL_Y = 3,
         HOME_X = 4, SCALE = 5, OPEN = 6, DURATION = 7, SCRIM = 8, SAMPLED = 10;
@@ -34,8 +33,8 @@ final class PanelHost extends FrameLayout {
     private static native int backAction(boolean editing, int kind, boolean text);
     private static final int SLIDING = 256, COVER = 512, REVEAL = 1024;
     private static final int BACK_PASS = 0, BACK_EDIT = 1, BACK_CLEAR = 2;
-    private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
-    private final java.nio.FloatBuffer frame = state.order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
+    private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes()).order(java.nio.ByteOrder.nativeOrder());
+    private float frame(int index) { return state.getFloat(index * Float.BYTES); }
     private final ControlPosition edge;
     private final Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint dimmed = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -270,28 +269,28 @@ final class PanelHost extends FrameLayout {
         step(event, 0, 0, 0, 0, false);
     }
     private void display() {
-        panel.setTranslationX(frame.get(PANEL_X));
-        h.slots.setTranslationX(frame.get(HOME_X));
+        panel.setTranslationX(frame(PANEL_X));
+        h.slots.setTranslationX(frame(HOME_X));
         if (kind == SEARCH)
-            panel.setTranslationY(frame.get(PANEL_Y));
-        h.slots.setScaleX(frame.get(SCALE));
-        h.slots.setScaleY(frame.get(SCALE));
-        panel.setAlpha(frame.get(PROGRESS));
+            panel.setTranslationY(frame(PANEL_Y));
+        h.slots.setScaleX(frame(SCALE));
+        h.slots.setScaleY(frame(SCALE));
+        panel.setAlpha(frame(PROGRESS));
         updateBackdrop(false);
     }
     private void updateBackdrop(boolean changed) {
-        float value = frame.get(PROGRESS);
+        float value = frame(PROGRESS);
         // A wallpaper can arrive or be trimmed while the panel is stationary.
         boolean sampled = h.fast() || (blur && (h.aero() ? h.surface.wallpaper : h.surface.softened) != null);
         int base = sampled ? SAMPLED : SCRIM;
-        int frameFlags = (int)frame.get(base + 1);
+        int frameFlags = (int)frame(base + 1);
         if (h.slots.getAlpha() == 0 && (frameFlags & REVEAL) != 0)
             h.surface.invalidate();
         // The full-screen scrim follows the playhead. With a wallpaper
         // sample it covers Home by itself, so avoid fading the icons twice.
         backdrop.setAlpha(value);
         boolean covered = (frameFlags & COVER) != 0;
-        h.slots.setAlpha(frame.get(base));
+        h.slots.setAlpha(frame(base));
         if (shelf != null) {
             shelf.sliding((frameFlags & SLIDING) != 0, panel.getTranslationX());
             shelf.backdrop(covered, changed);
@@ -358,8 +357,8 @@ final class PanelHost extends FrameLayout {
     }
     private void settle() {
         stop();
-        boolean open = frame.get(OPEN) != 0;
-        int ms = (int) frame.get(DURATION);
+        boolean open = frame(OPEN) != 0;
+        int ms = (int) frame(DURATION);
         closing = !open;
         if (closing) {
             searchShown = false;
@@ -539,10 +538,15 @@ final class PanelHost extends FrameLayout {
                     return super.dispatchTouchEvent(e);
                 }
                 int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), 0, false);
-                if (result==SHORTCUT_UP || result==SHORTCUT_DOWN) {
-                    pointer=-1;
+                if (result < 0) {
+                    pointer = -1;
+                    if (result == -SETTLE) {
+                        captured = false;
+                        settle();
+                        return true;
+                    }
                     cancelChildren(e);
-                    switch (h.look.v[result==SHORTCUT_UP ? Look.UP : Look.DOWN]) {
+                    switch (result == -CONTROL ? 3 : h.look.v[-result]) {
                     case 1: open(LIBRARY); break;
                     case 2: open(SEARCH); break;
                     case 3: h.controls(); break;
@@ -552,28 +556,16 @@ final class PanelHost extends FrameLayout {
                     }
                     return true;
                 }
-                if (result == SETTLE) {
-                    pointer = -1;
-                    captured = false;
-                    settle();
-                    return true;
+                switch (result) {
+                    case BLOCK: pointer = -1; break;
+                    case CAPTURE:
+                        cancelChildren(e);
+                        captured = true;
+                        closing = kind != 0;
+                        mount((int) frame(KIND));
+                        // Fall through to draw the first captured position.
+                    case DRAW: display(); break;
                 }
-                if (result == CONTROL) {
-                    pointer = -1;
-                    cancelChildren(e);
-                    h.controls();
-                    return true;
-                }
-                if (result == CAPTURE) {
-                    cancelChildren(e);
-                    captured = true;
-                    closing = kind != 0;
-                    mount((int) frame.get(KIND));
-                }
-                if (result == CAPTURE || result == DRAW)
-                    display();
-                else if (result == BLOCK)
-                    pointer = -1;
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL || i < 0) {
                 pointer = -1;
                 if (captured) {

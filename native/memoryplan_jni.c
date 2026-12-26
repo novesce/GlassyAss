@@ -6,6 +6,11 @@
 
 #define API(f) Java_org_glassyass_launcher_IconCache_##f
 
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Home_iconEdge(
+        JNIEnv *, jclass, jlong heap, jfloat density, jint count, jboolean fast, jboolean tiny) {
+    return memory_icon_edge(heap, density, count, fast, tiny);
+}
+
 // Keep ordinary names on the stack. GetStringRegion preserves embedded NULs,
 // surrogate pairs and unpaired code units without a modified UTF-8 round trip.
 struct field {

@@ -127,16 +127,14 @@ final class ControlGlyphs extends Drawable {
         selectLevel(getLevel());
     }
     private void selectLevel(int n) {
-        float[] ops = Vectors.ops;
-        int i = Vectors.LEVELS + 3*n;
+        float[] t = Vectors.table;
         if (symbol == VOLUME) {
-            program = (int)(n<0 ? ops[46] : n>100 ? ops[45] : ops[i+2]);
+            program = (int)t[Vectors.SOUND + Math.max(-1,Math.min(101,n))];
         } else {
-            program = (int)ops[symbol==LIGHT && n<=0 ? 30 : symbol];
-            // Android Drawable levels are not clamped. Preserve unusual values
-            // supplied by a provider outside the normal percentage range.
-            if (symbol==LIGHT) extent = n>=0 && n<=100 ? ops[i] : 4.6f-.04f*n;
-            if (symbol==BATTERY) extent = n>=0 && n<=100 ? ops[i+1] : 3+15*n/100f;
+            program = (int)t[Vectors.PROGRAMS + (symbol==LIGHT && n<=0 ? 30 : symbol)];
+            // Provider levels outside 0..100 still extrapolate, including int overflow.
+            if (symbol==LIGHT) extent = n>=0 && n<=100 ? t[Vectors.RAYS+n] : 4.6f-.04f*n;
+            if (symbol==BATTERY) extent = n>=0 && n<=100 ? t[Vectors.CHARGE+n] : 3+15*n/100f;
         }
     }
 
@@ -177,33 +175,34 @@ final class ControlGlyphs extends Drawable {
         }
     }
 
-    private static native float[] vectors();
-    static int markProgram(int ordinal) { return (int)Vectors.ops[31+ordinal]; }
+    private static native byte[] vectors(float[] table);
+    static int markProgram(int ordinal) { return (int)Vectors.table[Vectors.PROGRAMS+31+ordinal]; }
     static void drawMark(Canvas c, Paint p, int program) { Vectors.draw(c,p,program,15,0); }
 
     // One lazy load for the whole process. Paths are built once and are
     // read-only thereafter. Paint, tint and alpha still belong to the Drawable.
     private static final class Vectors {
-        static final int LEVELS=47;
-        static final float[] ops=vectors();
+        static final int PROGRAMS=128, RAYS=PROGRAMS+47, CHARGE=RAYS+101, SOUND=CHARGE+102;
+        static final float[] table=new float[SOUND+102];
+        static final byte[] ops=vectors(table);
         static final Path[] paths=paths();
 
         private static Path[] paths() {
-            float[] a=ops;
-            int i=LEVELS+3*101;
-            Path[] result=new Path[(int)a[i++]];
+            byte[] a=ops;
+            float[] v=table;
+            int i=0;
+            Path[] result=new Path[a[i++]];
             for (int k=0; k<result.length; k++) {
                 Path path=result[k]=new Path();
                 while (a[i]!=0) {
-                    switch ((int)a[i++]) {
-                    case 1: path.moveTo(a[i],a[i+1]); i+=2; break;
-                    case 2: path.lineTo(a[i],a[i+1]); i+=2; break;
-                    case 3: path.cubicTo(a[i],a[i+1],a[i+2],a[i+3],a[i+4],a[i+5]); i+=6; break;
-                    case 4: path.quadTo(a[i],a[i+1],a[i+2],a[i+3]); i+=4; break;
+                    switch (a[i++]) {
+                    case 1: path.moveTo(v[a[i++]],v[a[i++]]); break;
+                    case 2: path.lineTo(v[a[i++]],v[a[i++]]); break;
+                    case 3: path.cubicTo(v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]]); break;
+                    case 4: path.quadTo(v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]]); break;
                     case 5: path.close(); break;
-                    case 6: path.addCircle(a[i],a[i+1],a[i+2],Path.Direction.CCW); i+=3; break;
-                    case 7: path.addRoundRect(a[i],a[i+1],a[i+2],a[i+3],a[i+4],a[i+4],Path.Direction.CW);
-                            i+=5; break;
+                    case 6: path.addCircle(v[a[i++]],v[a[i++]],v[a[i++]],Path.Direction.CCW); break;
+                    case 7: path.addRoundRect(v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],Path.Direction.CW); break;
                     default: throw new AssertionError("Unknown control path verb");
                     }
                 }
@@ -215,24 +214,25 @@ final class ControlGlyphs extends Drawable {
         // Opcodes from control_vector_op. Preserve separate Canvas calls for
         // overlapping strokes, transforms, round caps and filled sectors.
         static void draw(Canvas c, Paint p, int i, float center, float extent) {
-            float[] a=ops;
+            byte[] a=ops;
+            float[] v=table;
             for (;;) {
-                int op=(int)a[i++];
+                int op=a[i++];
                 switch (op) {
                 case 0: return;
                 case 1: p.setStyle(Paint.Style.FILL); break;
-                case 2: p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(a[i++]); break;
-                case 3: c.drawLine(a[i],a[i+1],a[i+2],a[i+3],p); i+=4; break;
-                case 4: c.drawCircle(a[i],a[i+1],a[i+2],p); i+=3; break;
-                case 5: c.drawRoundRect(a[i],a[i+1],a[i+2],a[i+3],a[i+4],a[i+4],p); i+=5; break;
-                case 6: c.drawOval(a[i],a[i+1],a[i+2],a[i+3],p); i+=4; break;
+                case 2: p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(v[a[i++]]); break;
+                case 3: c.drawLine(v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],p); break;
+                case 4: c.drawCircle(v[a[i++]],v[a[i++]],v[a[i++]],p); break;
+                case 5: c.drawRoundRect(v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],p); break;
+                case 6: c.drawOval(v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],p); break;
                 case 7: case 8:
-                    c.drawArc(a[i],a[i+1],a[i+2],a[i+3],a[i+4],a[i+5],op==8,p); i+=6; break;
-                case 9: c.drawPath(paths[(int)a[i++]],p); break;
-                case 10: c.rotate(a[i++],center,center); break;
+                    c.drawArc(v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],a[i++]!=0,p); break;
+                case 9: c.drawPath(paths[a[i++]],p); break;
+                case 10: c.rotate(v[a[i++]],center,center); break;
                 case 11: p.setStrokeCap(Paint.Cap.BUTT); break;
                 case 12: p.setStrokeCap(Paint.Cap.ROUND); break;
-                case 13: c.translate(a[i++],0); break;
+                case 13: c.translate(v[a[i++]],0); break;
                 case 14: c.drawLine(12,4.6f,12,extent,p); break;
                 case 15: c.drawRoundRect(3,8,extent,16,1,1,p); break;
                 case 16: c.scale(-1,1,center,center); break;

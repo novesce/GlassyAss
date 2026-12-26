@@ -96,8 +96,7 @@ final class WidgetSlots extends FrameLayout {
             int[] owned = host.getAppWidgetIds();
             present = inventory(owned, ids[0], ids[1], allocated);
             if (owned != null)
-                for (int id : owned)
-                    if (id > 0) release(id);
+                for (int id : owned) release(id);
         } catch (RuntimeException ignored) {
             // Still try the saved IDs if the host inventory was unavailable.
         }
@@ -362,11 +361,11 @@ final class WidgetSlots extends FrameLayout {
             try {
                 List<AppWidgetProviderInfo> installed = manager.getInstalledProviders();
                 int[] pairs = new int[installed.size() * 2];
-                for (int i = 0; i < installed.size(); ++i) {
+                for (int i = 0, at = 0; i < installed.size(); ++i, at += 2) {
                     AppWidgetProviderInfo info = installed.get(i);
                     if (info == null || info.provider == null) continue;
-                    pairs[2*i] = info.widgetCategory;
-                    pairs[2*i + 1] = features(info);
+                    pairs[at] = info.widgetCategory;
+                    pairs[at + 1] = features(info);
                 }
                 int count = providers(pairs);
                 for (int i = 0; i < count; ++i) {
@@ -732,11 +731,9 @@ final class WidgetSlots extends FrameLayout {
         }
     }
     // widget_host starts with two content sizes, then accessibility and focus.
-    // Geometry and View actions each use one byte per slot in the return word.
+    // Cached operands follow at byte 28 with a 76-byte stride.
     private static final int ACCESSIBILITY_OFFSET = 16, FOCUS_OFFSET = 20;
     private static final int PROVIDER = 1, FRESH = 2, RETRY_SIZE = 4;
-    private static final int SIZE = 1, POSITION = 2, PIVOT = 4, ROTATION = 8,
-        TILT = 16, SCALE = 32, ALPHA = 64, POSE = 128, PUBLISH = 1 << 16, EDIT_MODE = 1 << 17;
     private static native int hostBytes();
     private static native int frameChanges(ByteBuffer state, FloatBuffer plan, int shown, int previous,
         boolean preview, boolean editing,
@@ -777,36 +774,41 @@ final class WidgetSlots extends FrameLayout {
                 b == null ? 0 : b.at, b == null ? 0 : b.pose, b == null ? 0 : b.inset,
                 b == null ? 0 : b.x, b == null ? 0 : b.y);
         }
-        for (int i = 0; i < 2; i++, dirty >>>= 8) {
+        for (int i = 0; i < children.length; i++, dirty >>>= 16) {
             Slot v = children[i];
             if (v == null) continue;
-            if ((shown & (1 << i)) == 0) {
+            if ((dirty & 0xffff) == 0) {
                 if (v.getVisibility() != INVISIBLE) v.setVisibility(INVISIBLE);
                 continue;
             }
-            int at = v.at;
-            FloatBuffer plan = pendingPlan;
             v.state &= PROVIDER;
-            if ((dirty & SIZE) != 0) v.size((int) plan.get(at), (int) plan.get(at + 1));
-            if ((dirty & PUBLISH) != 0) v.publishSize(i);
-            if ((dirty & EDIT_MODE) != 0) v.editMode(editing);
-            if ((dirty & POSE) != 0) EditMotion.place(v.widget, plan, v.pose);
-            if ((dirty & POSITION) != 0) {
-                v.setTranslationX(v.x);
-                v.setTranslationY(v.y);
+            int base = i == 0 ? 28 : 104;
+            // The high bit marks a shown slot. Each lower bit addresses
+            // the arguments for one setter group, already in replay order.
+            for (int ops = dirty & 0x7fff; ops != 0; ops &= ops - 1) {
+                int op = Integer.numberOfTrailingZeros(ops);
+                frames.position(base + 4 * op);
+                switch (op) {
+                case 0: v.size((int)frames.getFloat(), (int)frames.getFloat()); break;
+                case 2: v.publishSize(i); break;
+                case 3: v.editMode(editing); break;
+                case 4:
+                    v.widget.setTranslationX(frames.getFloat());
+                    v.widget.setTranslationY(frames.getFloat());
+                    v.widget.setRotation(frames.getFloat());
+                    break;
+                case 7: v.setTranslationX(frames.getFloat()); v.setTranslationY(frames.getFloat()); break;
+                case 9: v.setPivotX(frames.getFloat()); v.setPivotY(frames.getFloat()); break;
+                case 11: v.setRotation(frames.getFloat()); break;
+                case 12: v.setRotationY(frames.getFloat()); break;
+                case 13:
+                    float scale = frames.getFloat();
+                    v.setScaleX(scale);
+                    v.setScaleY(scale);
+                    break;
+                case 14: v.setAlpha(frames.getFloat()); break;
+                }
             }
-            if ((dirty & PIVOT) != 0) {
-                v.setPivotX(plan.get(at + 4));
-                v.setPivotY(plan.get(at + 5));
-            }
-            if ((dirty & ROTATION) != 0) v.setRotation(plan.get(at + 6));
-            if ((dirty & TILT) != 0) v.setRotationY(plan.get(at + 7));
-            if ((dirty & SCALE) != 0) {
-                float scale = plan.get(at + 8);
-                v.setScaleX(scale);
-                v.setScaleY(scale);
-            }
-            if ((dirty & ALPHA) != 0) v.setAlpha(plan.get(at + 9));
             if (v.getVisibility() != VISIBLE) v.setVisibility(VISIBLE);
         }
         pendingPlan = null;

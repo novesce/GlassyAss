@@ -55,13 +55,15 @@ static bool batch(JNIEnv *env, jobject buffer, LegacyCatalog *c, bool sorted) {
     return legacy_catalog(c, (*env)->GetDirectBufferAddress(env, buffer), (unsigned)size, sorted);
 }
 
-JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_arrange(
+JNIEXPORT jlong JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyArrange(
         JNIEnv *env, jclass cls, jobject buffer) {
     (void)cls;
     LegacyCatalog c;
-    if (!batch(env, buffer, &c, false)) return JNI_FALSE;
+    if (!batch(env, buffer, &c, false)) return 0;
     legacy_sort(&c);
-    return JNI_TRUE;
+    // Publish both byte offsets with the move plan. Zero means rejected.
+    int order = port_legacy_catalog_order(c.n);
+    return ((jlong)order << 32) | port_legacy_catalog_scratch(order, c.n);
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_select(
@@ -73,19 +75,20 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_select(
     const jchar *p = text ? (*env)->GetStringChars(env, text, NULL) : NULL;
     if (text && !p) return -1;
     LegacyText input = {p, length};
-    unsigned count = dock ? legacy_dock(&c, input) : legacy_filter(&c, input, c.scratch);
+    unsigned count = dock ? legacy_dock(&c, input) : (unsigned)legacy_matches(&c, input, c.scratch, -1);
     if (text) (*env)->ReleaseStringChars(env, text, p);
     return dock && count > 4 ? -1 : (int)count;
 }
 
-// Leave the desktop in catalog scratch. The library has one lazily allocated
-// index array, reused across queries. A longer prefix can only lose matches,
-// so compact the previous indices in place. No per-match JNI or Java list.
-static int legacy_search(JNIEnv *env, jobject buffer, jstring text, jintArray rows, jint previous) {
+// The UI can store search results in the unused high halves of order.
+// Standalone queries and larger catalogs use the caller's own row array.
+static int legacy_search(JNIEnv *env, jobject buffer, jstring text, jintArray rows, jint previous,
+        bool packed) {
     LegacyCatalog c;
-    if (!text || !rows || !batch(env, buffer, &c, true) ||
-            (*env)->GetArrayLength(env, rows) < (jint)c.n ||
-            previous < -1 || previous > (jint)c.n) return -1;
+    if (!text || !batch(env, buffer, &c, true) || previous < -1 || previous > (jint)c.n)
+        return -1;
+    if (packed ? rows || c.n > 65536 : !rows || (*env)->GetArrayLength(env, rows) < (jint)c.n)
+        return -1;
     if (!previous || !c.n) return 0;
     unsigned length = (*env)->GetStringLength(env, text);
     jchar small[64];
@@ -104,30 +107,21 @@ static int legacy_search(JNIEnv *env, jobject buffer, jstring text, jintArray ro
     unsigned candidates = previous < 0 ? c.n : (unsigned)previous;
     jint *ids = local;
     int count = -1;
-    if (candidates > sizeof local / sizeof *local) {
+    if (packed) {
+        count = legacy_matches(&c, query, NULL, previous);
+    } else if (candidates > sizeof local / sizeof *local) {
         ids = (*env)->GetIntArrayElements(env, rows, NULL);
-    } else if (previous > 0) {
-        (*env)->GetIntArrayRegion(env, rows, 0, previous, ids);
-        if ((*env)->ExceptionCheck(env)) ids = NULL;
-    }
-    if (ids) {
-        if (previous == -1) count = legacy_filter(&c, query, (unsigned *)ids);
-        else {
-            count = 0;
-            for (int i = 0; i < previous; ++i) {
-                unsigned id = ids[i];
-                if (id >= c.n) {
-                    count = -1;
-                    break;
-                }
-                if (legacy_contains(legacy_field(&c, c.order[id], true), query))
-                    ids[count++] = (jint)id;
-            }
-        }
-        if (ids != local)
+        if (ids) {
+            count = legacy_matches(&c, query, (unsigned *)ids, previous);
             (*env)->ReleaseIntArrayElements(env, rows, ids, count < 0 ? JNI_ABORT : 0);
-        else if (count > 0 && count != previous)
-            (*env)->SetIntArrayRegion(env, rows, 0, count, ids);
+        }
+    } else {
+        if (previous > 0) (*env)->GetIntArrayRegion(env, rows, 0, previous, ids);
+        if (!(*env)->ExceptionCheck(env)) {
+            count = legacy_matches(&c, query, (unsigned *)ids, previous);
+            if (count > 0 && count != previous)
+                (*env)->SetIntArrayRegion(env, rows, 0, count, ids);
+        }
     }
     if (p != small) (*env)->ReleaseStringChars(env, text, p);
     return count;
@@ -135,7 +129,7 @@ static int legacy_search(JNIEnv *env, jobject buffer, jstring text, jintArray ro
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacySearch(
         JNIEnv *env, jclass, jobject buffer, jstring text, jintArray rows, jint previous) {
-    return legacy_search(env, buffer, text, rows, previous);
+    return legacy_search(env, buffer, text, rows, previous, false);
 }
 
 // Touch uses the full MotionEvent action, including pointer index bits. The
@@ -249,7 +243,7 @@ enum {
     F_SHADE, F_BACKGROUND, F_ACCENT, F_HINT, F_GLASS_TOP,
     F_GLASS_BOTTOM, F_BAKED, F_SCROLL, FRAME_WORDS,
     FRAME_INPUTS = 11,
-    STAGE = 16,
+    STAGE = 16, PACKED_SEARCH = 32,
     VISIBLE = 0, INVISIBLE = 4, GONE = 8
 };
 static bool legacy_frame_valid(const jint *v) {
@@ -405,7 +399,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyLibrar
     (*env)->GetIntArrayRegion(env, plan, 0, FRAME_INPUTS, v);
     if ((*env)->ExceptionCheck(env) || !legacy_frame_valid(v) ||
             (v[4] & (LIBRARY | STAGE)) != LIBRARY) return -1;
-    int count = legacy_search(env, buffer, text, rows, previous);
+    int count = legacy_search(env, buffer, text, rows, previous, false);
     if (count < 0 || (*env)->ExceptionCheck(env)) return -1;
     v[3] = count;
     if (!frame(v)) return -1;
@@ -447,7 +441,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPage(
         if (!(state & LIBRARY) || !legacy_frame_valid(v) ||
                 (*env)->IsSameObject(env, rows, plan) || (*env)->IsSameObject(env, rows, measured))
             return -1;
-        int matches = legacy_search(env, buffer, query, rows, previous);
+        int matches = legacy_search(env, buffer, query, rows, previous, state & PACKED_SEARCH);
         if (matches < 0 || (*env)->ExceptionCheck(env)) return -1;
         v[3] = matches;
     }

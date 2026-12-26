@@ -82,26 +82,25 @@ bool weather_sizes(float density, int out[WEATHER_SIZES]) {
 bool weather_layout(float density, int out[WEATHER_LAYOUT]) {
     if (!weather_sizes(density,out)) return false;
     for (int dp=0; dp<WEATHER_HOURS_AT-WEATHER_PX; ++dp)
-        out[WEATHER_PX+dp]=port_dp(dp,density);
+        out[port_weather_dp_slot(dp)]=port_dp(dp,density);
 
     // These offsets stay valid when a unit toggle replaces temperature
     // labels in place. Keep the actual forecast and artwork out of the layout.
     static_assert(FORECAST_HOURS==24 && FORECAST_DAYS==10 && WEATHER_FIELDS==5);
-    for (int i=0; port_valid_forecast_hour(i); ++i) {
-        int *hour=out+WEATHER_HOURS_AT+i*WEATHER_HOUR_FIELDS;
-        hour[0]=port_forecast_hour(i);
-        hour[1]=port_forecast_condition(port_forecast_hour_row(i));
-        hour[2]=port_forecast_rain(i);
-        hour[3]=port_forecast_temperature(i);
+    static_assert(WEATHER_PX==16 && WEATHER_DAYS_AT==237 && WEATHER_LAYOUT==297);
+    for (int at=WEATHER_HOURS_AT,i=0; port_weather_more_hour_rows(at); at+=WEATHER_HOUR_FIELDS,++i) {
+        out[port_weather_hour_label_slot(at)]=port_forecast_hour(i);
+        out[port_weather_hour_icon_slot(at)]=port_forecast_condition(port_forecast_hour_row(i));
+        out[port_weather_hour_chance_slot(at)]=port_forecast_rain(i);
+        out[port_weather_hour_degrees_slot(at)]=port_forecast_temperature(i);
     }
-    for (int i=0; port_valid_forecast_day(i); ++i) {
-        int *day=out+WEATHER_DAYS_AT+i*WEATHER_DAY_FIELDS;
-        day[0]=port_forecast_day(i);
-        day[1]=port_forecast_condition(port_forecast_day_row(i));
-        day[2]=port_forecast_low(i);
-        day[3]=port_forecast_high(i);
-        day[4]=port_forecast_min_index(i);
-        day[5]=port_forecast_max_index(i);
+    for (int at=WEATHER_DAYS_AT,i=0; port_weather_more_day_rows(at); at+=WEATHER_DAY_FIELDS,++i) {
+        out[port_weather_day_label_slot(at)]=port_forecast_day(i);
+        out[port_weather_day_icon_slot(at)]=port_forecast_condition(port_forecast_day_row(i));
+        out[port_weather_day_low_slot(at)]=port_forecast_low(i);
+        out[port_weather_day_high_slot(at)]=port_forecast_high(i);
+        out[port_weather_band_left_slot(at)]=port_forecast_min_index(i);
+        out[port_weather_band_right_slot(at)]=port_forecast_max_index(i);
     }
     return true;
 }

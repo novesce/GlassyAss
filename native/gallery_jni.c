@@ -24,20 +24,21 @@ JNIEXPORT jint JNICALL MINI(photoMatches)(JNIEnv *env, jclass, jcharArray names,
     return count;
 }
 
-JNIEXPORT jintArray JNICALL MINI(photoDecode)(JNIEnv *env, jclass, jint w, jint h, jint edge, jboolean legacy) {
+JNIEXPORT jboolean JNICALL MINI(decodeInto)(JNIEnv *env,jclass,jint w,jint h,jint edge,
+                                            jboolean legacy,jintArray out) {
     int result[2];
-    if (!gallery_decode(w,h,edge,legacy,result)) return nullptr;
-    jintArray out = (*env)->NewIntArray(env,2);
-    if (out) (*env)->SetIntArrayRegion(env,out,0,2,result);
-    return out;
+    if (!out || (*env)->GetArrayLength(env,out)!=2 || !gallery_decode(w,h,edge,legacy,result))
+        return JNI_FALSE;
+    (*env)->SetIntArrayRegion(env,out,0,2,result);
+    return JNI_TRUE;
 }
 
-JNIEXPORT jint JNICALL MINI(photoEvent)(JNIEnv *env, jclass, jfloatArray state, jint event,
-                                         jfloat a, jfloat b, jfloat value, jint width, jint height) {
-    if (!state || (*env)->GetArrayLength(env,state) != PHOTO_STATE) return 0;
+JNIEXPORT jint JNICALL MINI(photoGesture)(JNIEnv *env, jclass, jfloatArray state, jint event,
+        jfloat a, jfloat b, jfloat value, jint width, jint height, jint index) {
+    if (!state || (*env)->GetArrayLength(env,state) != PHOTO_STATE) return index<0 ? 0 : PHOTO_STILL;
     float s[PHOTO_STATE];
     (*env)->GetFloatArrayRegion(env,state,0,PHOTO_STATE,s);
-    int move = gallery_event(s,event,a,b,value,width,height);
+    int move = gallery_gesture(s,event,a,b,value,width,height,index);
     (*env)->SetFloatArrayRegion(env,state,0,PHOTO_STATE,s);
     return move;
 }
@@ -45,10 +46,12 @@ JNIEXPORT jint JNICALL MINI(photoEvent)(JNIEnv *env, jclass, jfloatArray state, 
 #define GALLERY(name) Java_org_glassyass_launcher_Gallery_##name
 
 JNIEXPORT void JNICALL GALLERY(layoutPlan)(JNIEnv *env, jclass, jfloat density, jint sdk, jintArray out) {
-    if (!out || (*env)->GetArrayLength(env,out)!=GALLERY_LAYOUT) return;
-    jint plan[GALLERY_LAYOUT];
-    gallery_layout(density,sdk,plan);
-    (*env)->SetIntArrayRegion(env,out,0,GALLERY_LAYOUT,plan);
+    if (!out) return;
+    int n=(*env)->GetArrayLength(env,out);
+    if (n!=GALLERY_LAYOUT && n!=GALLERY_SCREEN) return;
+    jint plan[GALLERY_SCREEN];
+    gallery_screen(density,sdk,plan);
+    (*env)->SetIntArrayRegion(env,out,0,n,plan);
 }
 
 JNIEXPORT jint JNICALL GALLERY(searchBlock)(JNIEnv *env, jclass, jstring block, jintArray bounds,
@@ -72,9 +75,13 @@ JNIEXPORT jint JNICALL GALLERY(searchBlock)(JNIEnv *env, jclass, jstring block, 
     return count;
 }
 
-JNIEXPORT jint JNICALL GALLERY(pageFor)(JNIEnv *, jclass, jint current, jint request,
-                                        jboolean loaded, jboolean empty) {
-    return gallery_page(current,request,loaded,empty);
+JNIEXPORT jint JNICALL GALLERY(pageFor)(JNIEnv *env,jclass,jint current,jint request,
+        jboolean loaded,jboolean empty,jint first,jint groups,jintArray out) {
+    if (!out || (*env)->GetArrayLength(env,out)!=BROWSE_FIELDS) return GALLERY_IGNORE;
+    int fields[BROWSE_FIELDS];
+    int page=gallery_browse(current,request,loaded,empty,first,groups,fields);
+    if (page>=0) (*env)->SetIntArrayRegion(env,out,0,BROWSE_FIELDS,fields);
+    return page;
 }
 
 JNIEXPORT jint JNICALL GALLERY(findPhoto)(JNIEnv *env, jclass, jlongArray ids, jintArray subset,

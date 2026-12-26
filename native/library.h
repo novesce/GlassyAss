@@ -26,6 +26,11 @@ struct library_screen {
 };
 void library_metrics(struct library_screen s, int32_t out[LIB_METRICS]);
 
+// Header and search states follow the construction-only quadrants.
+enum { LIB_SCROLL_BOTTOM = LIB_METRICS, LIB_CANCEL_MAX, LIB_FIELD_COLOR, LIB_CARD_COLOR,
+       LIB_BROWSE, LIB_QUERY = LIB_BROWSE + 5, LIB_PROFILE = LIB_QUERY + 5 };
+void library_profile(struct library_screen s, bool legacy, bool night, int32_t out[LIB_PROFILE]);
+
 // One record per group. Input is the member count in the first word.
 // Output describes the row break, direct targets, expansion tile and the
 // offset of each occupied quadrant in the shared measured-icon stream.
@@ -47,6 +52,7 @@ void library_clear(float *out, int width, int height, int size, int inset, bool 
 enum { LIB_NEXT, LIB_COUNT, LIB_LEFT, LIB_CELL_TOP, LIB_WIDTH, LIB_HEIGHT, LIB_RECTS };
 enum { LIB_READY = -2, LIB_CLIPPED = -3, LIB_END = -1 };
 void library_icons(int32_t *data, int words, int first);
+void library_bounds(int32_t *data, int words, int first);
 
 struct library_category {
     int columns, width, height, edge, y, rows;

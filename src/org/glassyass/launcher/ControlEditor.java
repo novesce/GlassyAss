@@ -20,7 +20,7 @@ final class ControlEditor {
     private static final String[] LABELS = {"Flash", "Alarm", "Calculator", "Camera", "Screen Record",
         "Appearance", "Battery", "Voice Memo", "Settings"};
     private static final int LIMIT = 12, INITIAL = -1, SET = 0, REMOVE = 1, SWAP = 2;
-    private static native void geometry(int[] out, int width, int height, int side, boolean tablet,
+    private static native int geometry(int[] out, int[] commands, int width, int height, boolean tablet,
         int header, int footer, int margin);
     private static native int change(int[] order, int count, int action, int index, int value);
 
@@ -260,8 +260,8 @@ final class ControlEditor {
     }
     void select(int index, int value) { edit(SET, index, value); }
     private void refresh() {
-        for (int j = 0, at = UPDATES; j < bindings[2]; j++, at += 2) {
-            int i = bindings[at], kind = bindings[at+1];
+        for (int j = 0, at = UPDATES; j < bindings[2]; j++) {
+            int i = bindings[at++], kind = bindings[at++];
             FrameLayout slot = slots[i];
             slot.removeAllViews();
             slot.setOnClickListener(null);
@@ -372,20 +372,20 @@ final class ControlEditor {
             boolean tablet = getResources().getConfiguration().smallestScreenWidthDp >= 600;
             if (width != lastWidth || available != lastHeight || tablet != lastTablet ||
                     header != lastHeader || footer != lastFooter || margin != lastMargin) {
-                geometry(grid, width, available, Math.min(width, available), tablet, header, footer, margin);
-                preview.layoutControls(grid);
+                preview.prepare(geometry(grid, preview.commands, width, available, tablet, header, footer, margin));
+                preview.invalidate();
                 lastWidth = width;
                 lastHeight = available;
                 lastTablet = tablet;
                 lastHeader = header;
                 lastFooter = footer;
                 lastMargin = margin;
-                for (int i = 0; i < LIMIT; i++) {
-                    FrameLayout slot = slots[i];
+                int at = POSITIONS;
+                for (FrameLayout slot : slots) {
                     LayoutParams lp = (LayoutParams)slot.getLayoutParams();
                     lp.width = lp.height = grid[2];
-                    lp.leftMargin = grid[POSITIONS + 2*i];
-                    lp.topMargin = grid[POSITIONS + 2*i + 1];
+                    lp.leftMargin = grid[at++];
+                    lp.topMargin = grid[at++];
                     if (slot.getChildCount() != 0) sizeTile(slot);
                 }
                 ((LayoutParams)add.getLayoutParams()).topMargin = grid[6];

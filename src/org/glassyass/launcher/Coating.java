@@ -17,54 +17,48 @@ final class Coating {
     private static final int X=0, Y=1, SCALE=2, RADIUS=3, WIDTH=4, LINE=5, STEP=6, STOP=7;
     private static final int HIGHLIGHT=1, RAISED=2;
     private static final float[] CLAY_STOPS={0,.55f,1};
-    private static final int WORDS=30, FLOATS=8, CHIP=WORDS+1;
-    // Only the live instance caches gradient endpoints and three inset rects.
-    private static final int X0=8, Y0=9, X1=10, Y1=11, BEVEL_WIDTH=12, INSETS=13, GEOMETRY=14;
-    private final int[] plan=new int[WORDS];
-    private final float[] dim=new float[FLOATS+GEOMETRY];
+    private static final int WORDS=30, GRADIENT_DIMS=12, BEVEL_DIMS=22;
+    // Only clay needs room for bevel width and three inset rects.
+    private static final int X0=8, Y0=9, X1=10, Y1=11, BEVEL_WIDTH=12, INSETS=13;
+    private final int[] plan;
+    private final float[] dim;
     private static native void layoutGradient(float[] dim,int mode,float w,float h,float x,float y,float step);
     private static native void compile(int[] v,int area,float density,int[] plan,float[] dim);
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-    private final RectF box = new RectF();
     private Shader fill, texture, gloss, pattern, bevel;
     private ColorFilter pigment;
     private final Textures textures;
     private float width, height;
     Coating(Home h,Look look, int area) {
+        plan=new int[WORDS];
+        dim=new float[look.get(area,MODE)==CLAY?BEVEL_DIMS:GRADIENT_DIMS];
         compile(look.v,area,h.density,plan,dim);
         textures=h.textures;
     }
-    private static native void compileSamples(int[] input,int area,float density,int sky,int[] plans,float[] dims);
-    // Temporary during page construction. Each View retains just its own plan.
+    private static native void compileSamples(int[] input,int area,boolean textures,int[][] styles,
+        int[][] saved,float density,int sky,int[][] plans,float[][] dims);
+    // Each chip takes ownership of its row. No packed page or draft survives construction.
     static final class Samples {
-        private final int[] plans;
-        private final float[] dims;
+        private final int[][] plans=new int[finishes.length+IMAGE][];
+        private final float[][] dims=new float[plans.length][];
         Samples(Home h,Look look,int area,boolean textures) {
-            this(h,look.v,area,finishes.length+(textures?IMAGE:0));
+            compileSamples(look.v,area,textures,null,null,h.density,colors[SKY-INK],plans,dims);
         }
         Samples(Home h,Look.Gallery gallery) {
-            this(h,pack(gallery),ALL,gallery.styles.length+gallery.saved.length);
+            compileSamples(null,ALL,false,rows(gallery.styles),rows(gallery.saved),
+                h.density,colors[SKY-INK],plans,dims);
         }
-        private static int[] pack(Look.Gallery g) {
-            int prefix=OFFSET+2*STRIDE, n=g.styles.length;
-            int[] data=new int[(n+g.saved.length)*prefix];
-            for(int i=0;i<n+g.saved.length;i++) {
-                Look item=i<n?g.styles[i]:g.saved[i-n];
-                if(item!=null) System.arraycopy(item.v,0,data,i*prefix,prefix);
-            }
-            return data;
+        private static int[][] rows(Look[] looks) {
+            int[][] rows=new int[looks.length][];
+            for(int i=0;i<looks.length;i++) if(looks[i]!=null) rows[i]=looks[i].v;
+            return rows;
         }
-        private Samples(Home h,int[] input,int area,int count) {
-            plans=new int[CHIP*count];
-            dims=new float[FLOATS*count];
-            compileSamples(input,area,h.density,colors[SKY-INK],plans,dims);
-        }
-        int wash(int i) { return plans[CHIP*i+WORDS]; }
+        int wash(int i) { return plans[i][WORDS]; }
     }
     Coating(Home h,Samples samples,int i) {
         textures=h.textures;
-        System.arraycopy(samples.plans,CHIP*i,plan,0,WORDS);
-        System.arraycopy(samples.dims,FLOATS*i,dim,0,FLOATS);
+        plan=samples.plans[i];
+        dim=samples.dims[i];
     }
     static Coating forArea(Home h,int area) {
         return h.look.get(area,MODE)==ORIGINAL ? null : new Coating(h,h.look,area);
@@ -97,7 +91,7 @@ final class Coating {
                 : new PorterDuffColorFilter(plan[DYE],PorterDuff.Mode.SRC_IN);
         }
         if (texture==null && plan[PIXELS]>0) {
-            Bitmap tile=textures.lines(mode,plan[PIXELS],plan[SECOND],dim[LINE]);
+            Bitmap tile=textures.lines(mode,plan[PIXELS],plan[SECOND],dim[LINE],dim[X],dim[Y]);
             texture=new BitmapShader(tile,Shader.TileMode.REPEAT,Shader.TileMode.REPEAT);
             Matrix tilt=new Matrix();
             tilt.setRotate(plan[ROTATION]);
@@ -113,7 +107,6 @@ final class Coating {
         c.translate(left,top);
         float half=Math.min(w,h)*.5f;
         float r=Math.min(half,radius*dim[RADIUS]);
-        box.set(0,0,w,h);
         paint.setStyle(Paint.Style.FILL);
         for (;ops!=0;ops>>>=4) {
             int op=ops&15;
@@ -141,25 +134,24 @@ final class Coating {
                 paint.setStrokeWidth(dim[BEVEL_WIDTH]);
                 for (int i=0, at=INSETS;i<3;i++,at+=3) {
                     float pad=dim[at];
-                    box.set(pad,pad,dim[at+1],dim[at+2]);
                     paint.setAlpha(plan[BEVEL_ALPHA+i]);
                     float corner=Math.max(0,r-pad);
-                    c.drawRoundRect(box,corner,corner,paint);
+                    c.drawRoundRect(pad,pad,dim[at+1],dim[at+2],corner,corner,paint);
                 }
-                box.set(0,0,w,h);
                 continue;
             case BORDER_LAYER:
                 float stroke=Math.min(dim[WIDTH],half);
-                box.inset(stroke/2,stroke/2);
+                float inset=stroke/2;
                 paint.setShader(null);
                 paint.setColor(plan[BORDER]);
                 paint.setAlpha(plan[BORDER_ALPHA]);
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(stroke);
-                r=Math.max(0,r-stroke/2);
-                break;
+                float corner=Math.max(0,r-inset);
+                c.drawRoundRect(inset,inset,w-inset,h-inset,corner,corner,paint);
+                continue;
             }
-            c.drawRoundRect(box,r,r,paint);
+            c.drawRoundRect(0,0,w,h,r,r,paint);
             if (op==PATTERN_LAYER) paint.setColorFilter(null);
         }
         paint.setShader(null);

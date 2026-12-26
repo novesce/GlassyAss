@@ -15,18 +15,19 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
     // Keep the compact launch.h binding for existing JNI clients.
     private static native float[] plan(int width, int height, float density,
         int x, int y, int tileWidth, int tileHeight);
-    private static native float[] timeline(int width, int height, float density, boolean night,
+    private static native float[] startFrame(int width, int height, float density, boolean night,
         int screenX, int screenY, int x, int y, int tileWidth, int tileHeight);
-    // routes.h supplies the clock settings and complete Canvas records.
+    private static native int sampleFrame(float[] frame, int pos, float fraction);
+    // routes.h supplies the clock settings and one reusable Canvas record.
     private static final int DURATION = 0, HANDOFF = 1, DEADLINE = 2, CLEANUP = 3, FILL = 4,
-        HEADER = 5, STRIDE = 11;
+        HEADER = 5, FILLED = -2;
     private final Home home;
     private final ViewGroup host;
     private final ViewTreeObserver observer;
     private final Bitmap image;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF icon = new RectF();
-    private final float[] frames;
+    private final float[] frame;
     private final int fill;
     private final ValueAnimator clock = ValueAnimator.ofFloat(0, 1);
     private final Runnable deadline = this::finishLate;
@@ -49,7 +50,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         int[] screen = new int[2];
         root.getLocationOnScreen(screen);
         int mode = home.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        float[] rows = timeline(root.getWidth(), root.getHeight(), home.density,
+        float[] rows = startFrame(root.getWidth(), root.getHeight(), home.density,
             mode == Configuration.UI_MODE_NIGHT_YES, screen[0], screen[1],
             source.left, source.top, source.width(), source.height());
         if (rows == null) return false;
@@ -72,21 +73,21 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         host = root;
         observer = root.getViewTreeObserver();
         image = bitmap;
-        frames = rows;
+        frame = rows;
         pending = open;
-        fill = (int) frames[FILL];
-        int duration = (int) frames[DURATION];
+        fill = (int) frame[FILL];
+        int duration = (int) frame[DURATION];
         clock.setDuration(duration);
-        clock.setInterpolator(null); // The GNU23 table already includes easing.
+        clock.setInterpolator(null); // The GNU23 curve already includes easing.
         clock.addUpdateListener(a -> {
             if (home.zoom != this) return;
             float t = a.getAnimatedFraction();
-            int next = HEADER + Math.round(t * duration) * STRIDE;
-            if (pos != next) {
+            int next = sampleFrame(frame, pos, t);
+            if (next >= 0) {
                 pos = next;
                 invalidate();
             }
-            if (pending != null && t >= frames[HANDOFF]) handoff();
+            if (pending != null && t >= frame[HANDOFF]) handoff();
         });
     }
 
@@ -96,7 +97,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         if (home.zoom != this || pending == null) return;
         // Don't replay stale frames over a task that's already opening.
         clock.cancel();
-        pos = frames.length - STRIDE;
+        sampleFrame(frame, pos, 1);
         invalidate();
         handoff();
     }
@@ -112,7 +113,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         Runnable send = pending;
         pending = null;
         home.ui.removeCallbacks(deadline);
-        home.ui.postDelayed(cleanup, (int) frames[CLEANUP]);
+        home.ui.postDelayed(cleanup, (int) frame[CLEANUP]);
         send.run();
     }
 
@@ -140,20 +141,18 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        int i = pos;
-        float l = frames[i], t = frames[i+1], r = frames[i+2], b = frames[i+3];
-        float radius = frames[i+4];
-        if (i == frames.length - STRIDE) {
+        int alpha = (int)frame[11];
+        if (alpha == FILLED) {
             canvas.drawColor(fill);
-        } else if (i != HEADER) {
-            canvas.drawColor((int)frames[i+5] << 24);
+        } else if (alpha >= 0) {
+            canvas.drawColor((int)frame[10] << 24);
             paint.setColor(fill);
-            paint.setAlpha((int)frames[i+6]);
-            canvas.drawRoundRect(l, t, r, b, radius, radius, paint);
+            paint.setAlpha(alpha);
+            canvas.drawRoundRect(frame[5], frame[6], frame[7], frame[8], frame[9], frame[9], paint);
         }
         if (image.isRecycled()) return;
         paint.setAlpha(255);
-        icon.set(frames[i+7], frames[i+8], frames[i+9], frames[i+10]);
+        icon.set(frame[12], frame[13], frame[14], frame[15]);
         canvas.drawBitmap(image, null, icon, paint);
     }
 }

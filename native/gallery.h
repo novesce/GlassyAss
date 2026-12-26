@@ -20,6 +20,9 @@ int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
 enum { GALLERY_NOTE_WIDTH=85, GALLERY_TILE, GALLERY_PREVIEW,
        GALLERY_PROVIDER_THUMBS, GALLERY_IMAGE_DECODER, GALLERY_LAYOUT };
 void gallery_layout(float density, int sdk, int out[GALLERY_LAYOUT]);
+enum { GALLERY_SELECTABLE=GALLERY_LAYOUT, GALLERY_INSETS, GALLERY_HIDDEN,
+       GALLERY_SHOWN, GALLERY_IMMERSIVE, GALLERY_BARS, GALLERY_SCREEN };
+void gallery_screen(float density, int sdk, int out[GALLERY_SCREEN]);
 
 // Exact target size for ImageDecoder (false if unnecessary), or power of two
 // sample factor in result[0] for BitmapFactory.
@@ -34,10 +37,18 @@ enum { PHOTO_FACTOR, PHOTO_X, PHOTO_Y, PHOTO_DOWN_X, PHOTO_DOWN_Y, PHOTO_SWIPE,
 // Pan is clamped only at draw time so multiple deltas in a frame accumulate.
 int gallery_event(float *state, int event, float a, float b, float value, int width, int height);
 
+// Raw event when index is negative, otherwise a target or a view action.
+enum { PHOTO_DIRTY=-2, PHOTO_STILL=-1 };
+int gallery_gesture(float *state,int event,float a,float b,float value,int w,int h,int index);
+
 enum gallery_page { GALLERY_LIBRARY, GALLERY_COLLECTIONS, GALLERY_ALBUM, GALLERY_RESULTS,
                     GALLERY_BACK, GALLERY_SEARCH, GALLERY_FINISH = -1 };
 // Submitting a search is distinct from restoring the results page.
 int gallery_page(int current, int request, bool loaded, bool empty_query);
+enum { BROWSE_FIRST, BROWSE_CLEAR, BROWSE_LIBRARY, BROWSE_COLLECTIONS,
+       BROWSE_SINGLE, BROWSE_SELECTION, BROWSE_FIELDS, GALLERY_IGNORE=-2 };
+int gallery_browse(int current,int request,bool loaded,bool empty,int first,int groups,
+                   int out[BROWSE_FIELDS]);
 int gallery_reopen(const int64_t *ids, int rows, const int *subset, int count, int64_t id);
 
 // Thumbnail window and selection. An unchanged or out-of-bounds move is ignored.

@@ -192,6 +192,20 @@ int folder_pages(const struct folder_grid *g, int pixel, int previous, int dot_s
     return n;
 }
 
+// The Android strip only needs rank and a populated count per insertion.
+// A live edit can leave a stale limit below the first rank.
+int folder_pack_pages(int32_t plan[FP_WORDS], int words) {
+    if (!port_folder_has_page_edits(words)) return words;
+    int n = FP_INSERT;
+    for (int i = FP_INSERT; port_folder_has_insertion(i, words); i += FP_STRIDE) {
+        int rank = plan[port_offset_1(i)], limit = plan[port_offset_2(i)];
+        int count = port_folder_empty_slot(rank, limit) ? 0 : plan[port_offset_3(i)];
+        plan[n++] = plan[i] | (count << 2);
+        plan[n++] = rank;
+    }
+    return n;
+}
+
 struct folder_snap folder_snap(const struct folder_grid *g, int page, int shown, int duration) {
     int target = gnu_clamp(page, 0, g->pages - 1);
     if (duration < 0)
@@ -272,6 +286,16 @@ int folder_motion_plan(struct folder_panel panel, const int32_t *measurements, i
         out[n++] = i;
         out[n++] = offset;
         out[n++] = fade ? FA_FADE : port_folder_tile_target(open, offset);
+    }
+    return n;
+}
+
+int folder_pack_motion(float *motion, int words) {
+    int n = FA_COMMANDS;
+    for (int at = FA_COMMANDS; port_folder_has_motion(at, words); at += FA_STEP) {
+        int slot = motion[at], collapsed = motion[port_offset_1(at)];
+        int target = motion[port_offset_2(at)];
+        motion[n++] = port_folder_fade_only(collapsed) ? slot : slot | (collapsed << 4) | (target << 10);
     }
     return n;
 }
@@ -545,7 +569,7 @@ static int plan_moves(const struct folder_grid *g, int current, int origin, int 
             }
         }
         if (compact) {
-            bool measured = laid_out & (1u << (page - first));
+            bool measured = laid_out & port_folder_measured_page(page - first);
             int w = measured ? widths[rank % g->columns] : 0;
             int h = measured ? heights[rank % g->size / g->columns] : 0;
             out[n + FG_INDEX] = rank - first * g->size;
@@ -569,6 +593,21 @@ int folder_gap(const struct folder_grid *g, int current, int origin, int gap, in
     return plan_moves(g, current, origin, gap, target, animate, reduced, true, laid_out, out);
 }
 
+// The low six bits identify one of 48 cells. Preserve both signed pixel
+// offsets in full. Delay codes 0 and 1 mean keep and place respectively.
+int folder_pack_gap(int32_t *gap, int words) {
+    int n = 0;
+    for (int at = 0; port_folder_gap_has_cell(at, words); at += FG_STRIDE) {
+        int delay = gap[port_offset_4(at)];
+        int code = port_folder_gap_keep(delay) ? 0 : port_folder_gap_animated(delay) ? delay + 2 : 1;
+        int command = gap[at] | (gap[port_offset_3(at)] << 6) | (code << 7);
+        gap[n++] = command;
+        gap[n++] = gap[port_offset_1(at)];
+        gap[n++] = gap[port_offset_2(at)];
+    }
+    return n;
+}
+
 int folder_moves(const struct folder_grid *g, int current, int origin, int gap,
                  int target, bool animate, bool reduced, int32_t out[FOLDER_WORDS]) {
     return plan_moves(g, current, origin, gap, target, animate, reduced, false, 0, out);
@@ -586,6 +625,20 @@ int folder_preview(const struct folder_grid *g, int current, int origin, int gap
         sizes += 2;
     }
     return n;
+}
+
+int folder_drag_ops(struct folder_effect r, bool drop, bool reduced) {
+    int a = r.actions;
+    if (port_folder_drag_idle(a)) return drop ? 0 : FO_ACCEPT;
+    unsigned ops = port_folder_drag_accept(drop, a) ? FO_ACCEPT : 0;
+    if (port_folder_drag_commit(a)) ops = ops * 16 + FO_COMMIT;
+    if (port_folder_drag_alarm(r.delay)) ops = ops * 16 + FO_ALARM;
+    if (port_folder_drag_collapse(a)) ops = ops * 16 + FO_COLLAPSE;
+    if (port_folder_drag_preview(a)) ops = ops * 16 + FO_PREVIEW;
+    if (port_folder_drag_hint(a) && !reduced) ops = ops * 16 + FO_HINT;
+    if (port_folder_drag_scroll(a)) ops = ops * 16 + FO_SCROLL;
+    if (port_folder_drag_reset_timer(a)) ops = ops * 16 + FO_RESET_TIMER;
+    return ops;
 }
 
 int folder_window_step(int state, enum folder_window_event event, struct folder_window w) {
@@ -624,6 +677,23 @@ int folder_window_step(int state, enum folder_window_event event, struct folder_
     if ((result & FW_OPEN) && w.transparent) result |= FW_RESET;
     if ((result & FW_CLOSE) && w.settling) result |= FW_SNAP;
     return result | FW_ANIMATE;
+}
+
+void folder_transition(int state, enum folder_window_event event, struct folder_window w,
+                       int32_t out[FW_PLAN]) {
+    int effects = folder_window_step(state, event, w);
+    bool open = port_folder_opening(effects), instant = port_folder_instant(effects);
+    bool alpha = instant && port_folder_apply_alpha(effects);
+    out[FW_STATE] = port_folder_window_state(effects);
+    out[FW_LABEL] = port_folder_rename_pending(effects) ? FW_RENAME : port_folder_restore_strip(effects) ? FW_RESET_STRIP :
+                    port_folder_drag_leaving(event) ? FW_LEAVE : 0;
+    out[FW_PANEL_ALPHA] = port_folder_hide_panel(effects) ? 0 : alpha ? port_folder_panel_alpha(open) : -1;
+    out[FW_NAME_ALPHA] = alpha ? port_folder_name_alpha(open) : -1;
+    out[FW_BACKDROP_ALPHA] = alpha ? port_folder_backdrop_alpha(open) : -1;
+    out[FW_DISMISS_NOW] = instant && port_folder_dismiss_now(effects);
+    out[FW_SNAP_NOW] = !instant && port_folder_snap_now(effects);
+    out[FW_DIRECTION] = instant ? -1 : open;
+    out[FW_START_SMALL] = port_folder_reset_pose(effects);
 }
 
 struct folder_edit folder_member_edit(int slot, int slots, int pins, int members,
@@ -721,6 +791,16 @@ void shortcut_menu_plan(struct folder_screen s, bool dark, bool modern, bool fol
                                      (dark ? 0xffffffff : 0xff161618);
     }
     out[SM_COUNT] = n;
+}
+
+int shortcut_pack_rows(int32_t plan[SM_WORDS]) {
+    int n = SM_ROWS;
+    for (int i = 0; i < plan[SM_COUNT]; ++i) {
+        int offset = port_shortcut_row_index(i);
+        plan[n++] = plan[offset] | (plan[port_offset_1(offset)] << 8);
+        plan[n++] = plan[port_offset_2(offset)];
+    }
+    return n;
 }
 
 int shortcut_transition(float shown, bool open, bool reduced) {

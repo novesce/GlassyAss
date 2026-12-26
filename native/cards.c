@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "cards.h"
+#include "ported.h"
 #include <math.h>
 
 // Both edges of a horizontal band bow at the rounded corners. Derive
 // conservative bounds from the actual mesh once, including those vertices.
 void cards_prepare(struct card_mesh *m) {
     m->valid = 0;
+    m->verify[0] = 0;
     for (int i = 0; i < CARD_GRID; ++i) {
         const float *y = m->xy + i * 2 * CARD_ROW + 1;
         float lo = y[0], hi = y[0];
@@ -118,6 +120,12 @@ static inline struct card_draw visible(struct card_mesh *m, const int32_t *origi
             break;
         }
     }
+    // A nonempty verification list means the previous index prefix may
+    // contain holes. Never inherit it into a new batch (including a spill).
+    if (m->verify[0]) {
+        batch.face_start = 0;
+        m->verify[0] = 0;
+    }
     m->valid = rectangles ? 0 : batch.count;
     batch.floats = lines * 2 * CARD_ROW;
     batch.indices = indices;
@@ -199,7 +207,7 @@ bool cards_cover(struct card_cover *out, const struct card_mesh *m, const int32_
 }
 
 // Preserve index ordering, vertex offsets and UVs. Only the index buffer
-// changes. The full buffer remains available throughout every transition.
+// changes. The template can rebuild the complete prefix on demand.
 int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *m,
                   const struct card_cover *covers, int count) {
     if (!dst || !m || !covers || m->valid < 1 || m->valid > CARD_BATCH) return -1;
@@ -242,4 +250,26 @@ int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *m,
     }
     if (checks < CARD_BATCH) m->verify[checks] = 0;
     return n;
+}
+
+int cards_select(int16_t *dst, int capacity, struct card_mesh *m,
+                 const struct card_cover *covers, int count) {
+    if (!dst || !m || m->valid < 1 || m->valid > CARD_BATCH) return -1;
+    int lines = 0;
+    for (int i = 0; i < m->valid; ++i) {
+        struct card_part p = m->part[i];
+        if (p.line != lines || !p.bands || p.first + p.bands > CARD_GRID) return -1;
+        lines += p.bands + 1;
+    }
+    int indices = (lines - m->valid) * (6 * CARD_GRID);
+    if (!port_shelf_has_indices(indices) || capacity < indices) return -1;
+    int used = covers ? cards_exposed(dst, capacity, m, covers, count) : -1;
+    bool compact = port_shelf_compact_faces(covers != nullptr, used, indices);
+    if (port_shelf_exposure_failed(used)) {
+        // Includes failed validation after a partial write. The original
+        // band topology is still in part[], even on a retained frame.
+        cards_faces(dst, m, (struct card_draw){.count = m->valid});
+        m->verify[0] = 0;
+    }
+    return port_shelf_draw_indices(compact, used, indices);
 }

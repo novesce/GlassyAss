@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <jni.h>
 #include "folder.h"
+#include "ported.h"
 #include "widgets.h"
 #include <string.h>
 #include "desk.h"
@@ -44,6 +45,7 @@ JNIEXPORT void JNICALL API(openLayout)(JNIEnv *env, jclass, jobject buffer, jint
     *d = (struct folder_drag){.grid = layout.grid};
     jint plan[FL_WORDS];
     folder_open_plan(&layout, density, dark, initial, plan);
+    plan[FL_GAP_WORDS] = plan[FL_GAP_WORDS] / FG_STRIDE * FG_PACKED;
     (*env)->SetIntArrayRegion(env, out, 0, FL_WORDS, plan);
 }
 
@@ -75,6 +77,7 @@ JNIEXPORT jint JNICALL API(pagePlan)(JNIEnv *env, jclass, jobject buffer, jintAr
     if (!d) return 0;
     jint plan[FP_WORDS];
     int n = folder_pages(&d->grid, pixel, previous, start, selected, members, icon, density, plan);
+    n = folder_pack_pages(plan, n);
     (*env)->SetIntArrayRegion(env, out, 0, n, plan);
     return n;
 }
@@ -167,6 +170,7 @@ JNIEXPORT jint JNICALL API(motionPlan)(JNIEnv *env, jclass, jintArray geometry,
     if ((*env)->ExceptionCheck(env)) return 0;
     jfloat result[FA_CAPACITY];
     int n = folder_motion_plan(panel, data, count, open, result);
+    n = folder_pack_motion(result, n);
     (*env)->SetFloatArrayRegion(env, out, 0, n, result);
     return n;
 }
@@ -183,7 +187,7 @@ JNIEXPORT void JNICALL API(startNativeDrag)(JNIEnv *env, jclass, jobject buffer,
 }
 
 JNIEXPORT jint JNICALL API(step)(JNIEnv *env, jclass, jobject buffer, jintArray out,
-        jint event, jfloat x, jfloat y, jint box_left, jint box_top, jint panel_left,
+        jint event, jboolean drop, jboolean reduced, jfloat x, jfloat y, jint box_left, jint box_top, jint panel_left,
         jint panel_top, jint panel_height, jint title_top, jint grid_top, jint dots_top,
         jint dots_bottom, jint dot_left, jint pitch, jint first_dot, jint exit_left,
         jint exit_top, jint exit_right, jint exit_bottom) {
@@ -192,12 +196,13 @@ JNIEXPORT jint JNICALL API(step)(JNIEnv *env, jclass, jobject buffer, jintArray 
     struct folder_bounds bounds = {box_left, box_top, panel_left, panel_top, panel_height,
         title_top, grid_top, dots_top, dots_bottom, dot_left, pitch, first_dot,
         exit_left, exit_top, exit_right, exit_bottom};
+    if (event == FOLDER_MOVE) event = port_folder_drag_event(drop);
     struct folder_effect r = folder_step(d, event, folder_sample(d, event, x, y, &bounds));
     if (r.actions) {
         jint effect[] = {r.delay, r.pixel, r.rank};
         (*env)->SetIntArrayRegion(env, out, 0, 3, effect);
     }
-    return r.actions;
+    return folder_drag_ops(r, drop, reduced);
 }
 
 JNIEXPORT void JNICALL API(moves)(JNIEnv *env, jclass, jobject buffer, jintArray out,
@@ -219,15 +224,18 @@ JNIEXPORT jint JNICALL API(gapPlan)(JNIEnv *env, jclass, jobject buffer, jintArr
     if (!d || current < 0 || current >= d->grid.pages) return 0;
     jint plan[FG_WORDS];
     int n = folder_gap(&d->grid, current, origin, gap, target, animate, reduced, laid_out, plan);
+    n = folder_pack_gap(plan, n);
     if (n) (*env)->SetIntArrayRegion(env, out, 0, n, plan);
     return n;
 }
 
-JNIEXPORT jint JNICALL API(windowStep)(JNIEnv *, jclass, jint state_bits, jint event,
+JNIEXPORT void JNICALL API(windowStep)(JNIEnv *env, jclass, jintArray out, jint state_bits, jint event,
         jboolean current, jboolean attached, jboolean finishing, jboolean editing, jboolean dragging,
         jboolean measured, jboolean source, jboolean reduced, jboolean transparent, jboolean settling) {
-    return folder_window_step(state_bits, event, (struct folder_window){
-        current, attached, finishing, editing, dragging, measured, source, reduced, transparent, settling});
+    jint plan[FW_PLAN];
+    folder_transition(state_bits, event, (struct folder_window){
+        current, attached, finishing, editing, dragging, measured, source, reduced, transparent, settling}, plan);
+    (*env)->SetIntArrayRegion(env, out, 0, FW_PLAN, plan);
 }
 
 JNIEXPORT jlong JNICALL API(memberEdit)(JNIEnv *, jclass, jint slot, jint slots, jint pins,
@@ -263,13 +271,6 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_EditBar_barPlan(JNIEnv *env, 
     (*env)->SetIntArrayRegion(env, out, 0, EB_WORDS, plan);
 }
 
-JNIEXPORT void JNICALL Java_org_glassyass_launcher_EditMotion_menuGlyphs(
-        JNIEnv *env, jclass, jfloatArray out) {
-    jfloat commands[MG_WORDS];
-    menu_glyphs(commands);
-    (*env)->SetFloatArrayRegion(env, out, 0, MG_WORDS, commands);
-}
-
 #define SHORTCUT(f) Java_org_glassyass_launcher_ShortcutMenu_##f
 JNIEXPORT void JNICALL SHORTCUT(menuPlan)(JNIEnv *env, jclass, jintArray box, jfloat density,
         jint width, jint height, jint left, jint top, jint right, jint bottom,
@@ -279,12 +280,23 @@ JNIEXPORT void JNICALL SHORTCUT(menuPlan)(JNIEnv *env, jclass, jintArray box, jf
         .density = density, .width = width, .height = height, .left = left,
         .top = top, .right = right, .bottom = bottom
     }, dark, modern, folder, plan);
-    (*env)->SetIntArrayRegion(env, box, SM_LEFT, SM_WORDS - SM_LEFT, plan + SM_LEFT);
+    int words = shortcut_pack_rows(plan);
+    (*env)->SetIntArrayRegion(env, box, SM_LEFT, words - SM_LEFT, plan + SM_LEFT);
 }
 
-JNIEXPORT jint JNICALL SHORTCUT(transitionPlan)(JNIEnv *, jclass,
-        jfloat shown, jboolean opening, jboolean reduced) {
-    return shortcut_transition(shown, opening, reduced);
+JNIEXPORT jint JNICALL SHORTCUT(transitionPlan)(JNIEnv *env, jclass, jintArray box,
+        jfloat shown, jfloat target, jboolean reduced) {
+    jint bounds[4];
+    (*env)->GetIntArrayRegion(env, box, 2, 4, bounds);
+    if ((*env)->ExceptionCheck(env)) return SM_DETACH;
+    int duration = shortcut_transition(shown, port_shortcut_opening(target), reduced);
+    if (!port_shortcut_detach(duration)) {
+        float start = port_shortcut_instant(duration) ? 1 : shown;
+        struct shortcut_frame f = shortcut_frame(bounds[0], bounds[1], bounds[2], bounds[3], start, target, 0);
+        jint clip[] = {f.clip.left, f.clip.top, f.clip.right, f.clip.bottom};
+        (*env)->SetIntArrayRegion(env, box, 6, 4, clip);
+    }
+    return duration;
 }
 
 JNIEXPORT jfloat JNICALL SHORTCUT(revealFrame)(JNIEnv *env, jclass, jintArray box,

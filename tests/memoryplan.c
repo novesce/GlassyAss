@@ -2,6 +2,7 @@
 #include "memoryplan.h"
 #include <assert.h>
 #include <stdio.h>
+#include <math.h>
 #include <uchar.h>
 
 #define TEXT(s) ((struct memory_text){u##s, (int32_t)(sizeof(u##s) / sizeof(char16_t) - 1)})
@@ -105,7 +106,25 @@ static void windows(void) {
     assert(memory_staging(UINT64_MAX, false) == ICON_CACHE_LIMIT);
 }
 
+static void icon_edges(void) {
+    for (int mb = 8; mb <= 1024; mb *= 2)
+        for (int apps = 0; apps < 4096; apps += 7)
+            for (int dpi = 120; dpi <= 640; dpi += 20) {
+                int64_t heap = mb * MIB;
+                float density = dpi / 160.f;
+                int cap = (int)floor((double)(76.f * density) + .5);
+                int budget = heap / 9 < (32 << 20) ? (int)(heap / 9) : 32 << 20;
+                int side = (int)sqrt(budget / 4.f / (apps ? apps : 1));
+                if (side < 48) side = 48;
+                if (side > cap) side = cap;
+                assert(memory_icon_edge(heap, density, apps, false, false) == side);
+                assert(memory_icon_edge(heap, density, apps, true, true) == (side < 64 ? side : 64));
+                assert(memory_icon_edge(heap, density, apps, false, true) == (side < 80 ? side : 80));
+            }
+}
+
 int main(void) {
+    icon_edges();
     vectors();
     changes();
     windows();

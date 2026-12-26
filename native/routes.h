@@ -16,6 +16,7 @@ struct route_display {
     int32_t tint;
 };
 struct route_display route_display(const struct panel_host *host, int kind, struct panel_frame f);
+int route_move_action(int result);
 int route_shortcuts(bool editing, int up, int down);
 int route_padding(int kind, int navigation, int ime);
 enum route_back { ROUTE_PASS, ROUTE_EDIT, ROUTE_CLEAR, ROUTE_CLOSE };
@@ -57,3 +58,10 @@ enum { ROUTE_DURATION, ROUTE_HANDOFF, ROUTE_DEADLINE, ROUTE_CLEANUP, ROUTE_FILL,
        ROUTE_ZOOM_FLOATS = ROUTE_HEADER + (ZOOM_MS + 1) * ROUTE_STRIDE };
 bool route_zoom(float out[ROUTE_ZOOM_FLOATS], int width, int height, float density, bool night,
                 int screen_x, int screen_y, int x, int y, int w, int h);
+
+// The overlay retains only the clock, the current draw record and the curve.
+enum { RZ_CURVE = ROUTE_HEADER + ROUTE_STRIDE, RZ_WORDS = RZ_CURVE + Z_PARAMS,
+       RZ_ICON_ONLY = -1, RZ_FILLED = -2 };
+bool route_zoom_start(float out[RZ_WORDS], int width, int height, float density, bool night,
+                      int screen_x, int screen_y, int x, int y, int w, int h);
+int route_zoom_tick(const float curve[Z_PARAMS], int pos, float t, float row[ROUTE_STRIDE]);

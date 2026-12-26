@@ -22,5 +22,6 @@ struct icon_key memory_application(struct memory_text package, struct memory_tex
 struct icon_key memory_shortcut(struct memory_text id, struct memory_text style, int version);
 // Return only requested rows with both fields present and unchanged.
 unsigned memory_reuse(const int64_t *keys, const int64_t *previous, unsigned rows, unsigned requested);
+int memory_icon_edge(int64_t heap, float density, int apps, bool fast, bool tiny);
 unsigned memory_window(unsigned edge, uint64_t heap);
 size_t memory_staging(uint64_t heap, bool constrained);

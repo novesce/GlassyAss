@@ -1,5 +1,41 @@
 # GNU23 migration and Home appearance
 
+## UI and memory changes since 673bb78
+
+The two batches started from 2,112 expressions in 62 Android files. Of
+those, 624 now use 518 named GNU23 functions, sharing identical buffer
+offsets. Sequential glyph reads also replaced 50 repeated index
+expressions. Five older references became unused and were removed.
+
+The new scan finds 1,636 candidates, a net reduction of 476. The scanner
+also counts arithmetic in new view bindings and checks in compatibility
+paths. It reports 342 native declarations, five complete return bodies,
+529 partially extractable methods and 1,131 methods for manual review.
+Platform callbacks, Canvas calls and the API 1–2 fallback still use Java.
+
+- Home plans retained pages, dial layers, widget positions and glass
+  geometry together. Icon scans keep two timestamps per package and
+  release decoded jobs as the UI takes ownership.
+- App Library reuses its face indices and can restore full coverage
+  when an icon changes. Launch animation samples one frame at a time.
+- The editor grows its undo storage from four to forty entries on demand.
+  Control Center and App Lock use compact programs for drawing icons.
+  Legacy reuses the order buffer for search up to 65,536 apps.
+- The regular APK stores both unchanged FreeSans files uncompressed.
+  This costs about 0.9 MiB in the APK and allows Android to map the fonts
+  directly. The previous emulator heap contained two copies of both
+  faces after opening App Library. The build checks the font hashes and
+  storage method.
+
+The [GNU23 verification harness](tools/port/README.md) compared 13,680,640
+results from all 835 shipped functions with Java on GCC and CUDA. A
+separate sweep compared 26,804,224 results from the remaining candidates.
+Both had zero mismatches. Native tests matched 450 glass planes against
+673bb78. The Android emulator matched all 12 lens hashes and checked
+covered frames, opaque copies, texture handoff and cache trimming.
+These checks cover specific inputs and do not guarantee identical output
+on every Android version.
+
 ## Batched UI plans since 685aa78
 
 Both integration waves use the [reviewed GNU23 generator](tools/port/README.md).

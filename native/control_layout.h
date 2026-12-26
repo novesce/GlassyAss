@@ -161,3 +161,20 @@ int control_vectors(float out[CV_CAPACITY]);
 // A zero update timestamp freezes stopped, paused and buffering tracks.
 int64_t control_position(int64_t position, int64_t updated, int64_t now,
                          float speed, int64_t duration);
+
+// Shared Canvas bytecode. Nonnegative signed bytes index exact binary32
+// operands, so Java can replay them without masking, scaling or rounding.
+enum {
+    CV_VALUES = 128, CV_LIGHT = CV_VALUES + CV_SYMBOLS,
+    CV_BATTERY = CV_LIGHT + CV_LEVELS, CV_SOUND = CV_BATTERY + CV_LEVELS,
+    CV_TABLE = CV_SOUND + CV_LEVELS + 2
+};
+struct control_art {
+    float table[CV_TABLE];
+    int8_t code[CV_CAPACITY];
+};
+int control_art(struct control_art *art);
+
+// Fixed part offsets, then the extent and the live slot rectangles.
+enum { CC_EXTENT=329, CC_LAYOUT_WORDS=CC_EXTENT+1+4*(CC_SHORTCUT+12) };
+int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet, int count);

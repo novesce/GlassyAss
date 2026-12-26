@@ -80,3 +80,27 @@ GA_PORT_INLINE int32_t port_legacy_center(int32_t v_a, int32_t v_edge) {
 GA_PORT_INLINE int32_t port_legacy_inset(int32_t v_padding, int32_t v_b, int32_t v_edge) {
     return gp_min(v_padding, ((int32_t)((uint32_t)(v_b) - (uint32_t)(v_edge))));
 }
+GA_PORT_INLINE int32_t port_legacy_catalog_header(int32_t v_count) {
+    return ((int32_t)((uint32_t)(28) + (uint32_t)(((int32_t)((uint32_t)(16) * (uint32_t)(v_count))))));
+}
+GA_PORT_INLINE int32_t port_legacy_catalog_bytes(int32_t v_header, int32_t v_units) {
+    return ((int32_t)((uint32_t)(v_header) + (uint32_t)(((int32_t)((uint32_t)(2) * (uint32_t)(v_units))))));
+}
+GA_PORT_INLINE int32_t port_legacy_catalog_order(int32_t v_count) {
+    return ((int32_t)((uint32_t)(8) + (uint32_t)(((int32_t)((uint32_t)(8) * (uint32_t)(v_count))))));
+}
+GA_PORT_INLINE int32_t port_legacy_catalog_scratch(int32_t v_order, int32_t v_count) {
+    return ((int32_t)((uint32_t)(v_order) + (uint32_t)(((int32_t)((uint32_t)(4) * (uint32_t)(v_count))))));
+}
+GA_PORT_INLINE int32_t port_legacy_catalog_text_start(int32_t v_header) {
+    return (v_header / 2);
+}
+GA_PORT_INLINE bool port_legacy_cycle_continues(int32_t v_src, int32_t v_i) {
+    return (v_src != v_i);
+}
+GA_PORT_INLINE bool port_legacy_row_outside(int32_t v_i, int32_t v_count) {
+    return ((v_i < 0) || (v_i >= v_count));
+}
+GA_PORT_INLINE int32_t port_legacy_desktop_slot(int32_t v_i) {
+    return ((int32_t)((uint32_t)(5) + (uint32_t)(v_i)));
+}

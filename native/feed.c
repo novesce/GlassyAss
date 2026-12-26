@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "feed.h"
 #include "launcher_math.h"
+#include "ported.h"
 
 unsigned feed_step(struct feed *s, enum feed_event event, bool reduced) {
     unsigned effects = FEED_RENDER;
@@ -84,4 +85,19 @@ struct feed_plan feed_plan(struct feed s, enum feed_event event, unsigned effect
         .fill = m.night ? 0x40868587 : 0x33efefef,
         .shade = (uint32_t)m.alpha << 24 | 0x000c0c0c
     };
+}
+
+unsigned feed_commands(unsigned effects, struct feed_plan *p) {
+    if (port_feed_ignored(effects)) return 0;
+    if (port_feed_fade_in(effects)) p->flags |= FR_FADE;
+    if (port_feed_wrap_clock(effects)) p->flags |= FR_WRAP;
+    if (port_feed_empty_row(effects)) p->flags |= FR_EMPTY;
+    bool immediate = p->flags & FEED_IMMEDIATE;
+    unsigned ops = port_feed_fade_out(effects) ? FEED_CMD_FADE : port_feed_render_now(effects) ? FEED_CMD_RENDER : 0;
+    if (port_feed_open_picker(effects)) ops = ops << 4 | FEED_CMD_OPEN;
+    if (port_feed_persist(effects)) ops = ops << 4 | FEED_CMD_SAVE;
+    if (port_feed_scroll_top(effects)) ops = ops << 4 | (immediate ? FEED_CMD_TOP : FEED_CMD_SCROLL);
+    if (immediate) ops = ops << 4 | FEED_CMD_CANCEL;
+    if (port_feed_hide_picker(effects)) ops = ops << 4 | FEED_CMD_HIDE;
+    return ops;
 }

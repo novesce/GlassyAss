@@ -19,15 +19,12 @@ import android.widget.*;
 import java.util.ArrayList;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.IntBuffer;
 
 final class ControlPanel {
     private static final int MUSIC = AudioManager.STREAM_MUSIC;
-    private static final int STATUS=0, EDIT=1, NETWORK=2, PLAYER=3, ROTATION=4, SILENT=5,
-        TIMEOUT=6, LIGHT=7, AUDIO=8, FIRST=9;
     private static final String[] RADIOS = {"airplane","wifi","data","bluetooth","hotspot","sync"};
     private static final String[] LABELS = {"Airplane Mode","Wi-Fi","Cellular Data","Bluetooth","Personal Hotspot","Sync"};
-    private static native int layout(ByteBuffer bounds, int width, int height, boolean tablet);
+    private static native void layout(int[] parts, int width, int height, boolean tablet, int count);
     private static native int sample(ByteBuffer state, int active, int battery, int timeoutMs,
         int volume, int maximum, boolean playing, long position, long duration);
     private static native int samplePlayback(ByteBuffer state, int active, int battery, int timeoutMs,
@@ -67,20 +64,21 @@ final class ControlPanel {
     private View expanded;
     private int width, height, gap, small, battery;
     private boolean landscape, playing;
-    // Word offsets into control_parts, returned along with the slot rectangles.
+    // Word offsets into control_parts. Slot rectangles follow control_details in control_slot order.
     private static final int TIME_VALUE=0, TIME_LABEL=4, TRACK=8, KEYS=12, SETTINGS=16,
         WIDE=20, GAP=21, BUTTON_PAD=22, APP_PAD=23, METER_W=24, METER_H=25,
         LIST_WIDTH=26, ROW_GAP=27, RADIO_SIDE=28, ROW_PAD=29, LINE_PAD=30,
         COVER=31, CARD_PAD=32, CARD_WIDTH=33, KEY_SMALL=34, KEY_LARGE=35,
-        DETAIL_COLOR=36, RADIO=42, RADIO_WORDS=7, PART_WORDS=84;
+        DETAIL_COLOR=36, RADIO=42;
     // control_details follows the original layout prefix without moving any field.
     private static final int STATUS_PAD=84, BARS_W=85, BARS_H=86, THIRD=87, WIFI=88,
         LOCK=89, WIFI_W=90, ICON_H=91, LOCK_W=92, PCT_PAD=93, CELL=94, ARTIST_H=95,
         KEYS_H=96, VOLUME_H=97, ART_SIZE=98, LABEL_TEXT=99, TIME_TEXT=100, STATUS_TEXT=101,
         CONNECTION_TEXT=102, ARTIST_TEXT=103, TRACK_TEXT=104, CLOCK_TEXT=105,
-        SETTINGS_TEXT=106, BARS=107, NORMAL=119, EXPANDED=224, DETAIL_WORDS=245;
-    private IntBuffer bounds, parts;
-    private float px(int index) { return Float.intBitsToFloat(parts.get(index)); }
+        SETTINGS_TEXT=106, BARS=107, NORMAL=119, EXPANDED=224, EXTENT=329, SLOTS=EXTENT+1;
+    private final int[] parts = new int[SLOTS+4*(9+12)];
+    private int nextSlot; // The guide skips the status strip.
+    private float px(int index) { return Float.intBitsToFloat(parts[index]); }
     private SeekBar musicVolume;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -197,15 +195,11 @@ final class ControlPanel {
         snapshot.putInt(PENDING,0);
         Configuration cfg = h.getResources().getConfiguration();
         String[] items = ControlEditor.items(h);
-        int slotWords = 1 + (FIRST + items.length)*4;
-        ByteBuffer slots = ByteBuffer.allocateDirect((slotWords + PART_WORDS + DETAIL_WORDS)*4).order(ByteOrder.nativeOrder());
-        layout(slots, w, ht, cfg.smallestScreenWidthDp >= 600);
-        bounds = slots.asIntBuffer();
-        slots.position(slotWords*4);
-        parts = slots.asIntBuffer();
-        landscape = parts.get(WIDE) != 0;
-        small = bounds.get(3+4*ROTATION);
-        gap = parts.get(GAP);
+        layout(parts,w,ht,cfg.smallestScreenWidthDp >= 600,items.length);
+        landscape = parts[WIDE] != 0;
+        small = parts[SLOTS+4*4+2]; // rotation slot width
+        nextSlot = dialog == null ? SLOTS+4 : SLOTS;
+        gap = parts[GAP];
         pager = new Pager();
         root.addView(pager,-1,-1);
         FrameLayout grid = new FrameLayout(h);
@@ -214,21 +208,21 @@ final class ControlPanel {
         if (landscape) {
             HorizontalScrollView scroll = new HorizontalScrollView(h);
             scroll.setHorizontalScrollBarEnabled(false);
-            scroll.addView(grid,bounds.get(0),-1);
+            scroll.addView(grid,parts[EXTENT],-1);
             pager.pages[0].addView(scroll,-1,-1);
         } else pager.pages[0].addView(grid,-1,-1);
-        if (dialog != null) slot(root, status(), STATUS);
-        View add = icon("plus",parts.get(KEY_SMALL));
+        if (dialog != null) slot(root, status());
+        View add = icon("plus",parts[KEY_SMALL]);
         bind(add,"Edit controls",glass(100), h::editControls);
-        slot(pager.pages[0],add,EDIT);
-        slot(grid,network(),NETWORK);
-        slot(grid,player(),PLAYER);
-        slot(grid,button("rotation","Portrait Orientation Lock"),ROTATION);
-        slot(grid,button("silent","Silent Mode"),SILENT);
-        slot(grid,timeoutTile(),TIMEOUT);
-        slot(grid,new Meter(false),LIGHT);
-        slot(grid,new Meter(true),AUDIO);
-        for (int i=0; i<items.length; ++i) slot(grid,shortcut(items[i]),FIRST+i);
+        slot(pager.pages[0],add);
+        slot(grid,network());
+        slot(grid,player());
+        slot(grid,button("rotation","Portrait Orientation Lock"));
+        slot(grid,button("silent","Silent Mode"));
+        slot(grid,timeoutTile());
+        slot(grid,new Meter(false));
+        slot(grid,new Meter(true));
+        for (String item : items) slot(grid,shortcut(item));
         // The guide never accepts input. For a real dialog attach the pages
         // before the first drag so no views are inflated during a swipe.
         if (dialog != null) {
@@ -309,16 +303,16 @@ final class ControlPanel {
             audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,code));
         } catch (SecurityException denied) { run("sound"); }
     }
-    private void slot(FrameLayout parent, View v, int slot) {
-        int i = 1 + slot*4;
-        put(parent,v,bounds.get(i),bounds.get(i+1),bounds.get(i+2),bounds.get(i+3));
+    private void slot(FrameLayout parent, View v) {
+        part(parent,v,nextSlot);
+        nextSlot += 4;
         if (!h.reduced) {
             v.setScaleX(.8f); v.setScaleY(.8f); v.setAlpha(0);
             v.animate().scaleX(1).scaleY(1).alpha(1).setDuration(250).start();
         }
     }
     private void part(FrameLayout parent, View v, int i) {
-        put(parent,v,parts.get(i),parts.get(i+1),parts.get(i+2),parts.get(i+3));
+        put(parent,v,parts[i++],parts[i++],parts[i++],parts[i]);
     }
     private static void put(FrameLayout parent, View child, int x, int y, int w, int h) {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w,h);
@@ -353,7 +347,7 @@ final class ControlPanel {
     private static void pad(View v,int n) { v.setPadding(n,n,n,n); }
     private ImageView button(String id, String name) {
         ImageView v = icon(id,small);
-        pad(v,parts.get(BUTTON_PAD));
+        pad(v,parts[BUTTON_PAD]);
         bind(v,name,glass(100),() -> run(id,v));
         int field = id.equals("rotation") ? LOCK_STATE : id.equals("silent") ? MUTE_STATE : -1;
         refresh.add(() -> {
@@ -382,7 +376,7 @@ final class ControlPanel {
                 FrameLayout cell = new FrameLayout(h);
                 Home.Tile tile = h.new Tile();
                 tile.item = app;
-                pad(cell,parts.get(APP_PAD));
+                pad(cell,parts[APP_PAD]);
                 cell.addView(tile,-1,-1);
                 bind(cell,app.name,glass(100),() -> run(id,tile));
                 return cell;
@@ -414,7 +408,7 @@ final class ControlPanel {
     private View status() {
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(parts.get(STATUS_PAD),0,parts.get(STATUS_PAD),0);
+        row.setPadding(parts[STATUS_PAD],0,parts[STATUS_PAD],0);
         TelephonyManager tel = h.getSystemService(TelephonyManager.class);
         String carrier = "";
         try {
@@ -441,20 +435,20 @@ final class ControlPanel {
                 }
             }
         };
-        row.addView(bars,parts.get(BARS_W),parts.get(BARS_H));
-        name.setMaxWidth(parts.get(THIRD));
+        row.addView(bars,parts[BARS_W],parts[BARS_H]);
+        name.setMaxWidth(parts[THIRD]);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(name,-2,-2);
-        ImageView wifi=icon("wifi",parts.get(WIFI)), lock=icon("rotation",parts.get(LOCK)), mute=icon("silent",parts.get(LOCK));
-        row.addView(wifi,parts.get(WIFI_W),parts.get(ICON_H));
+        ImageView wifi=icon("wifi",parts[WIFI]), lock=icon("rotation",parts[LOCK]), mute=icon("silent",parts[LOCK]);
+        row.addView(wifi,parts[WIFI_W],parts[ICON_H]);
         row.addView(new Space(h),new LinearLayout.LayoutParams(0,1,1));
-        row.addView(lock,parts.get(LOCK_W),parts.get(ICON_H));
-        row.addView(mute,parts.get(LOCK_W),parts.get(ICON_H));
+        row.addView(lock,parts[LOCK_W],parts[ICON_H]);
+        row.addView(mute,parts[LOCK_W],parts[ICON_H]);
         TextView pct=text("",STATUS_TEXT);
-        pct.setPadding(0,0,parts.get(PCT_PAD),0);
+        pct.setPadding(0,0,parts[PCT_PAD],0);
         row.addView(pct,-2,-2);
-        ImageView cell=icon("saver",parts.get(CELL));
-        row.addView(cell,parts.get(CELL),parts.get(CELL));
+        ImageView cell=icon("saver",parts[CELL]);
+        row.addView(cell,parts[CELL],parts[CELL]);
         refresh.add(() -> {
             int carrierVisibility = snapshot.getInt(CARRIER);
             if (carrierVisibility>=0) {
@@ -496,15 +490,15 @@ final class ControlPanel {
     private View network() {
         FrameLayout box=new FrameLayout(h);
         box.setBackground(glass(28));
-        for(int j=0;j<RADIOS.length;j++){
-            int r=RADIO+j*RADIO_WORDS;
-            int i=parts.get(r), d=parts.get(r+3);
-            ImageView v=radio(i,d,parts.get(r+4),parts.get(r+6),null);
-            if(parts.get(r+5)!=0) {
+        for(int at=RADIO;at<STATUS_PAD;){
+            int i=parts[at++], x=parts[at++], y=parts[at++], d=parts[at++];
+            int padding=parts[at++], interactive=parts[at++];
+            ImageView v=radio(i,d,padding,parts[at++],null);
+            if(interactive!=0) {
                 v.setOnClickListener(t -> run(RADIOS[i]));
                 v.setOnLongClickListener(t -> { pager.go(2); return true; });
             } else v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            put(box,v,parts.get(r+1),parts.get(r+2),d,d);
+            put(box,v,x,y,d,d);
         }
         box.setContentDescription("Connectivity");
         box.setOnClickListener(v -> pager.go(2));
@@ -513,7 +507,7 @@ final class ControlPanel {
     }
     private void connections(FrameLayout page) {
         LinearLayout list=h.column();
-        int d=parts.get(RADIO_SIDE), m=parts.get(ROW_PAD);
+        int d=parts[RADIO_SIDE], m=parts[ROW_PAD];
         for(int i=0;i<6;i++){
             int k=i;
             LinearLayout row=new LinearLayout(h);
@@ -524,30 +518,30 @@ final class ControlPanel {
             state.setTextColor(0xb3ffffff);
             lines.addView(text(LABELS[i],CONNECTION_TEXT),-2,-2);
             lines.addView(state,-2,-2);
-            lines.setPadding(parts.get(LINE_PAD),0,0,0);
-            row.addView(radio(i,d,m,parts.get(DETAIL_COLOR+i),state),d,d);
+            lines.setPadding(parts[LINE_PAD],0,0,0);
+            row.addView(radio(i,d,m,parts[DETAIL_COLOR+i],state),d,d);
             row.addView(lines,-2,-2);
             row.setBackground(glass(100));
             row.setOnClickListener(v -> run(RADIOS[k]));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-            if(i>0) lp.topMargin=parts.get(ROW_GAP);
+            if(i>0) lp.topMargin=parts[ROW_GAP];
             list.addView(row,lp);
         }
         if (landscape) {
             ScrollView scroll=new ScrollView(h);
             scroll.setVerticalScrollBarEnabled(false);
             scroll.addView(list,-1,-2);
-            page.addView(scroll,new FrameLayout.LayoutParams(parts.get(LIST_WIDTH),-1,Gravity.CENTER));
-        } else page.addView(list,new FrameLayout.LayoutParams(parts.get(LIST_WIDTH),-2,Gravity.CENTER));
+            page.addView(scroll,new FrameLayout.LayoutParams(parts[LIST_WIDTH],-1,Gravity.CENTER));
+        } else page.addView(list,new FrameLayout.LayoutParams(parts[LIST_WIDTH],-2,Gravity.CENTER));
     }
+    private static final String[] MEDIA_KEYS={"previous","play","next"};
+    private static final int[] KEY_CODES={KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_NEXT};
     private LinearLayout keys(boolean large) {
         LinearLayout keys=new LinearLayout(h);
         keys.setGravity(Gravity.CENTER);
-        String[] ids={"previous","play","next"};
-        int[] codes={KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_NEXT};
         for(int i=0;i<3;i++){
-            int code=codes[i];
-            ImageView v=icon(ids[i],parts.get(large?KEY_LARGE:KEY_SMALL));
+            int code=KEY_CODES[i];
+            ImageView v=icon(MEDIA_KEYS[i],parts[large?KEY_LARGE:KEY_SMALL]);
             bind(v,i==0?"Previous":i==1?"Play":"Next",h.rounded(0,100),() -> key(code));
             if(!large) v.setOnLongClickListener(t -> { pager.go(1); return true; });
             if(i==1) musicRefresh.add(() -> {
@@ -579,12 +573,12 @@ final class ControlPanel {
         return box;
     }
     private void musicPage(FrameLayout page) {
-        int d=parts.get(COVER);
+        int d=parts[COVER];
         LinearLayout card=h.column();
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        pad(card,parts.get(CARD_PAD));
+        pad(card,parts[CARD_PAD]);
         card.setBackground(glass(28));
-        ImageView art=icon("music",parts.get(ART_SIZE));
+        ImageView art=icon("music",parts[ART_SIZE]);
         art.setBackground(h.rounded(0x66000000,28));
         glyph(art).ink(0x80ffffff);
         card.addView(art,d,d);
@@ -592,10 +586,10 @@ final class ControlPanel {
         TextView app=text(launcher,ARTIST_TEXT);
         app.setEllipsize(android.text.TextUtils.TruncateAt.END);
         app.setTextColor(0xb3ffffff);
-        card.addView(app,-2,parts.get(ARTIST_H));
+        card.addView(app,-2,parts[ARTIST_H]);
         TextView track=text("",TRACK_TEXT);
         track.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        card.addView(track,-2,parts.get(LOCK_W));
+        card.addView(track,-2,parts[LOCK_W]);
         View progress=new View(h);
         progress.setBackground(h.rounded(0x60ffffff,6));
         ClipDrawable fill=new ClipDrawable(h.rounded(Color.WHITE,6),Gravity.LEFT,ClipDrawable.HORIZONTAL);
@@ -625,12 +619,12 @@ final class ControlPanel {
                 showText(remaining,left>=0 ? "-"+android.text.format.DateUtils.formatElapsedTime(left)
                     : left==-1 ? "-0:00" : "");
         };
-        card.addView(keys(true),-1,parts.get(KEYS_H));
+        card.addView(keys(true),-1,parts[KEYS_H]);
         LinearLayout volume=new LinearLayout(h);
         volume.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView low=icon("volume",parts.get(ICON_H)), high=icon("volume",parts.get(ICON_H));
+        ImageView low=icon("volume",parts[ICON_H]), high=icon("volume",parts[ICON_H]);
         glyph(low).setLevel(10); glyph(high).setLevel(100);
-        volume.addView(low,parts.get(ICON_H),parts.get(ICON_H));
+        volume.addView(low,parts[ICON_H],parts[ICON_H]);
         musicVolume=new SeekBar(h);
         musicVolume.setMax(100);
         musicVolume.setContentDescription("Media volume");
@@ -642,17 +636,17 @@ final class ControlPanel {
             public void onProgressChanged(SeekBar bar,int n,boolean user){ if(user) volume(n); }
         });
         volume.addView(musicVolume,new LinearLayout.LayoutParams(0,-1,1));
-        volume.addView(high,parts.get(ICON_H),parts.get(ICON_H));
-        card.addView(volume,-1,parts.get(VOLUME_H));
+        volume.addView(high,parts[ICON_H],parts[ICON_H]);
+        card.addView(volume,-1,parts[VOLUME_H]);
         TextView device=text("Bluetooth",LABEL_TEXT);
         bind(device,"Bluetooth",h.rounded(0x1affffff,100),() -> run("bluetooth"));
-        card.addView(device,parts.get(THIRD),parts.get(VOLUME_H));
+        card.addView(device,parts[THIRD],parts[VOLUME_H]);
         if (landscape) {
             ScrollView scroll=new ScrollView(h);
             scroll.setVerticalScrollBarEnabled(false);
             scroll.addView(card,-1,-2);
-            page.addView(scroll,new FrameLayout.LayoutParams(parts.get(CARD_WIDTH),-1,Gravity.CENTER));
-        } else page.addView(card,new FrameLayout.LayoutParams(parts.get(CARD_WIDTH),-2,Gravity.CENTER));
+            page.addView(scroll,new FrameLayout.LayoutParams(parts[CARD_WIDTH],-1,Gravity.CENTER));
+        } else page.addView(card,new FrameLayout.LayoutParams(parts[CARD_WIDTH],-2,Gravity.CENTER));
     }
 
     // Load control_presets once, after native initialization. SeekBar progress
@@ -691,6 +685,8 @@ final class ControlPanel {
             this.sound=sound;
             gauge=expanded==null ? NORMAL : EXPANDED;
             mark=new ControlGlyphs(h,sound?"volume":"brightness");
+            int at=gauge;
+            mark.setBounds(parts[at++],parts[at++],parts[at++],parts[at]);
             mark.ink(Presets.values[sound ? Presets.AUDIO_INK : Presets.LIGHT_INK]);
             setMax(100);
             setContentDescription(sound?"Media volume":"Brightness");
@@ -724,8 +720,7 @@ final class ControlPanel {
         }
         @Override protected synchronized void onDraw(Canvas c) {
             int n=getProgress(), w=getWidth(), ht=getHeight();
-            c.drawRect(0,parts.get(gauge+4+n),w,ht,fill);
-            mark.setBounds(parts.get(gauge),parts.get(gauge+1),parts.get(gauge+2),parts.get(gauge+3));
+            c.drawRect(0,parts[gauge+4+n],w,ht,fill);
             mark.setLevel(n);
             mark.draw(c);
         }
@@ -758,7 +753,7 @@ final class ControlPanel {
         expanded=shade;
         shade.setBackgroundColor(0x77000000);
         shade.setOnClickListener(v -> collapse());
-        shade.addView(new Meter(sound),new FrameLayout.LayoutParams(parts.get(METER_W),parts.get(METER_H),Gravity.CENTER));
+        shade.addView(new Meter(sound),new FrameLayout.LayoutParams(parts[METER_W],parts[METER_H],Gravity.CENTER));
         TextView title=text(sound?"Sound":"Brightness",SETTINGS_TEXT);
         bind(title,sound?"Sound settings":"Display settings",glass(100),() -> run(sound?"sound":"brightness"));
         part(shade,title,SETTINGS);
@@ -803,7 +798,7 @@ final class ControlPanel {
                 ImageView tag=icon(icons[i],h.dp(13));
                 tag.setContentDescription(names[i]);
                 tag.setOnClickListener(v -> go(index));
-                rail.addView(tag,h.dp(13)+parts.get(ICON_H),h.dp(13)+2*gap);
+                rail.addView(tag,h.dp(13)+parts[ICON_H],h.dp(13)+2*gap);
             }
             selectPage(rail,pages,state==null ? 0 : selected());
         }

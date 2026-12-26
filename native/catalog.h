@@ -33,6 +33,9 @@ enum { CAT_GROUP, CAT_OFFSET, CAT_LENGTH, CAT_STRIDE };
 int catalog_sections(int32_t *data, size_t words, int n, const struct catalog_text *names, int m,
                      const struct catalog_text *target, int mode, bool hidden, int suggestions);
 
+// Compact a successful catalog_sections result in place. Return its word count.
+int catalog_compact(int32_t *data, int plan);
+
 struct catalog_order {
     int32_t *saved;              // desk.h slot stream
     struct catalog_text *names;  // titles by original slot, borrowed from JSON

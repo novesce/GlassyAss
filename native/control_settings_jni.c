@@ -4,13 +4,12 @@
 #include <string.h>
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlSettings_options(
-        JNIEnv *env, jclass, jintArray out, jfloat density, jint width) {
-    if (!out || (*env)->GetArrayLength(env, out) < 17) return;
-    struct control_options metrics = control_options(density, width);
-    jint words[17];
-    static_assert(sizeof words == sizeof metrics);
-    memcpy(words, &metrics, sizeof words);
-    (*env)->SetIntArrayRegion(env, out, 0, 17, words);
+        JNIEnv *env, jclass, jintArray out, jfloat density, jint width, jboolean dark, jint ink) {
+    struct control_style style = control_style(density,width,dark,ink);
+    jint words[24];
+    static_assert(sizeof words == sizeof style);
+    memcpy(words, &style, sizeof words);
+    (*env)->SetIntArrayRegion(env, out, 0, 24, words);
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlSettings_setupStep(
@@ -35,9 +34,10 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlSettings_switchFrame(
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlSettings_switchFrames(
-        JNIEnv *env, jclass, jobject rows, jint count, jfloat density, jboolean dark) {
-    if (!rows || count <= 0 ||
-        (*env)->GetDirectBufferCapacity(env,rows) < (jlong)count*(jlong)sizeof(struct control_slide)) return;
-    void *data = (*env)->GetDirectBufferAddress(env,rows);
-    if (data) control_slides(data,count,density,dark);
+        JNIEnv *env, jclass, jintArray rows, jint count, jfloat density, jboolean dark) {
+    if (!rows || count <= 0 || count > (*env)->GetArrayLength(env,rows)/CONTROL_SLIDE_WORDS) return;
+    jint *data = (*env)->GetPrimitiveArrayCritical(env,rows,nullptr);
+    if (!data) return;
+    control_switch_rows(data,count,density,dark);
+    (*env)->ReleasePrimitiveArrayCritical(env,rows,data,0);
 }

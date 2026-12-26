@@ -2,6 +2,7 @@
 #include "gnu23.h"
 #include "power.h"
 #include "icon_cache.h"
+#include "ported.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -15,7 +16,6 @@
 
 #define TEMP_FILE ICON_CACHE_FILE ".tmp"
 #define MAGIC UINT64_C(0x474149434f4e0001)
-#define SLOTS (2 * ICON_CACHE_ENTRIES)
 
 // Native-endian, disposable format. Fixed-size packed RGBA planes follow the
 // header and directory. No serialized pointers, file offsets or app names.
@@ -38,15 +38,16 @@ struct icon_cache {
     const uint8_t *file;
     uint8_t *changes;
     unsigned staged, limit;
-    uint16_t plane[ICON_CACHE_ENTRIES]; // dense staging index + 1, zero for mapped originals
-    uint16_t table[SLOTS]; // index + 1, zero ends a probe
-    struct record entries[ICON_CACHE_ENTRIES];
+    unsigned mask;
+    uint16_t *plane; // dense staging index + 1, zero for mapped originals
+    uint16_t *table; // index + 1, zero ends a probe
     struct icon_provider provider;
-    union {
+    union source {
         const uint8_t *pixels;
         void *image;
-    } data[ICON_CACHE_ENTRIES];
-    bool used[ICON_CACHE_ENTRIES];
+    } *data;
+    bool *used;
+    struct record *entries;
 };
 
 // Non-cryptographic integrity check. Four independent streams keep large
@@ -87,9 +88,9 @@ uint64_t icon_cache_hash(const void *data, size_t size, uint64_t seed) {
 }
 
 static unsigned probe(const struct icon_cache *c, uint64_t activity) {
-    unsigned slot = mix(activity) & (SLOTS - 1);
+    unsigned slot = mix(activity) & c->mask;
     while (c->table[slot] && c->entries[c->table[slot] - 1].key.activity != activity)
-        slot = (slot + 1) & (SLOTS - 1);
+        slot = (slot + 1) & c->mask;
     return slot;
 }
 
@@ -154,7 +155,15 @@ struct icon_cache *icon_cache_open_bounded(const char *directory, unsigned edge,
     int dir = open(directory, O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0)
         return nullptr;
-    struct icon_cache *c = calloc(1, sizeof *c);
+    // The 40 MiB file limit usually binds well before 4096 entries.
+    // Allocate the parallel arrays together in descending alignment order.
+    size_t bytes = (size_t)edge * edge * 4;
+    unsigned capacity = gnu_min((unsigned)((ICON_CACHE_LIMIT - sizeof(struct header)) /
+                                           (sizeof(struct record) + bytes)), ICON_CACHE_ENTRIES);
+    unsigned slots = 1;
+    while (slots < 2 * capacity) slots *= 2;
+    size_t per = sizeof(struct record) + sizeof(union source) + sizeof(uint16_t) + sizeof(bool);
+    struct icon_cache *c = calloc(1, sizeof *c + per * capacity + slots * sizeof(uint16_t));
     if (!c) {
         close(dir);
         return nullptr;
@@ -162,9 +171,14 @@ struct icon_cache *icon_cache_open_bounded(const char *directory, unsigned edge,
     c->dir = dir;
     c->edge = edge;
     c->context = context;
-    c->bytes = (size_t)edge * edge * 4;
-    c->capacity = gnu_min((unsigned)((ICON_CACHE_LIMIT - sizeof(struct header)) / (sizeof(struct record) + c->bytes)),
-                          (unsigned)ICON_CACHE_ENTRIES);
+    c->bytes = bytes;
+    c->capacity = capacity;
+    c->mask = slots - 1;
+    c->entries = (void *)(c + 1);
+    c->data = (void *)(c->entries + capacity);
+    c->plane = (void *)(c->data + capacity);
+    c->table = c->plane + capacity;
+    c->used = (void *)(c->table + slots);
     size_t planes = staging_bytes / c->bytes;
     c->limit = planes < c->capacity ? (unsigned)planes : c->capacity;
     int fd = openat(dir, ICON_CACHE_FILE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
@@ -172,7 +186,7 @@ struct icon_cache *icon_cache_open_bounded(const char *directory, unsigned edge,
         if (!load(c, fd) && c->file) {
             munmap((void *)c->file, c->mapped);
             c->file = nullptr;
-            memset(c->table, 0, sizeof c->table);
+            memset(c->table, 0, slots * sizeof *c->table);
         }
         close(fd);
     }
@@ -231,7 +245,7 @@ bool icon_cache_get(struct icon_cache *c, struct icon_key key, void *rgba, size_
 static void remove_slot(struct icon_cache *c, uint64_t activity) {
     unsigned slot = probe(c, activity);
     c->table[slot] = 0;
-    while (c->table[slot = (slot + 1) & (SLOTS - 1)]) {
+    while (c->table[slot = (slot + 1) & c->mask]) {
         unsigned pos = c->table[slot];
         c->table[slot] = 0;
         c->table[probe(c, c->entries[pos - 1].key.activity)] = pos;
@@ -434,4 +448,28 @@ bool icon_cache_close(struct icon_cache *c) {
     bool ok = !c || !c->staged || save(c);
     icon_cache_discard(c);
     return ok;
+}
+
+int icon_cache_select(int32_t *out, int count, int offset, int eligible, int plan) {
+    for (int i = 0; port_icon_more_entries(i, count); ++i)
+        out[i] = port_icon_eligible(eligible, i) ? port_icon_pending_tile(offset, i) : -1;
+    int n = 0;
+    for (int bits = port_icon_reuse_bits(plan) & eligible; port_icon_more_reuse(bits); bits &= port_icon_next_reuse(bits)) {
+        int i = __builtin_ctz((unsigned)bits);
+        out[ICON_BATCH + 1 + 2 * n] = i;
+        out[ICON_BATCH + 2 + 2 * n++] = port_icon_clear_reused(i);
+    }
+    out[ICON_BATCH] = n;
+    return eligible & plan;
+}
+
+int icon_cache_hits(int32_t *out, int requested, int hits, int capacity) {
+    int used = 0;
+    for (int bits = hits; port_icon_more_hits(bits); bits &= port_icon_next_hit(bits))
+        out[++used] = __builtin_ctz((unsigned)bits);
+    out[0] = used;
+    // A short read exhausts the batch. A full one consumes all intervening
+    // misses up to and including the highest successful row.
+    if (port_icon_no_hits(hits) || port_icon_short_read(used, capacity)) return 0;
+    return requested & ~((1 << (out[used] + 1)) - 1);
 }

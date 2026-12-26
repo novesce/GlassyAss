@@ -37,3 +37,6 @@ int preview_look(struct preview_scene *out, struct preview_sample sample,
 // Two sets of seven View properties. The first callback must also restore
 // inactive properties (including explicit top-left pivots) after a replay.
 unsigned preview_changes(const float *before, const float *after);
+
+// Low nibble first, one-based indices into the unchanged transform buffer.
+uint64_t preview_updates(unsigned changes);

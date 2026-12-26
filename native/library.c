@@ -57,15 +57,31 @@ void library_metrics(struct library_screen s, int32_t out[LIB_METRICS]) {
     // the last quadrant for previews, always starting with app index 3.
     static_assert(LIB_MINI_START == 2);
     for (int i = 0; i < LIB_QUADS; ++i) {
-        int32_t *q = out + LIB_QUADRANTS + i * LIB_QUAD_WORDS;
+        int q = port_shelf_quadrant_start(i);
         bool end = port_library_on_right(i), bottom = port_library_lower_row(i);
-        q[LIB_GLYPH_CORNER] = (end ? 0 : 1) + (bottom ? 0 : 2);
-        q[LIB_PAD_START] = end;
-        q[LIB_PAD_TOP] = bottom ? pad : 0;
-        q[LIB_PAD_BOTTOM] = bottom ? 0 : pad;
-        q[LIB_MINI_X] = out[port_library_mini_column(i)];
-        q[LIB_MINI_Y] = out[port_library_mini_row(i)];
-        q[LIB_MINI_ITEM] = port_library_mini_index(i, 3);
+        out[port_shelf_corner_slot(q)] = (end ? 0 : 1) + (bottom ? 0 : 2);
+        out[port_shelf_pad_start_slot(q)] = end;
+        out[port_shelf_pad_top_slot(q)] = bottom ? pad : 0;
+        out[port_shelf_pad_bottom_slot(q)] = bottom ? 0 : pad;
+        out[port_shelf_mini_x_slot(q)] = out[port_library_mini_column(i)];
+        out[port_shelf_mini_y_slot(q)] = out[port_library_mini_row(i)];
+        out[port_shelf_mini_item_slot(q)] = port_library_mini_index(i, 3);
+    }
+}
+
+void library_profile(struct library_screen s, bool legacy, bool night, int32_t out[LIB_PROFILE]) {
+    library_metrics(s, out);
+    out[LIB_SCROLL_BOTTOM] = port_shelf_scroll_padding(legacy, out[LIB_BOTTOM]);
+    out[LIB_CANCEL_MAX] = port_shelf_cancel_cap(s.span);
+    out[LIB_FIELD_COLOR] = port_shelf_search_color(night);
+    out[LIB_CARD_COLOR] = port_shelf_card_fill(night);
+    for (int query = 0; query <= 1; ++query) {
+        int *state = out + (query ? LIB_QUERY : LIB_BROWSE);
+        state[0] = port_shelf_clear_visibility(query);
+        state[1] = out[port_shelf_field_padding_slot(query)];
+        state[2] = port_shelf_index_visibility(query);
+        state[3] = port_shelf_grid_accessibility(query);
+        state[4] = port_shelf_results_accessibility(query);
     }
 }
 
@@ -73,20 +89,22 @@ int library_groups(int32_t *groups, int count, int columns) {
     static_assert(LIB_RECTS == 6);
     columns = gnu_max(1, columns);
     int remaining = 0, words = 0;
-    for (int i = 0; i < count; ++i, groups += LIB_GROUP_WORDS) {
-        int n = gnu_max(0, groups[0]);
-        groups[LIB_ROW_START] = !remaining;
+    if (count > INT32_MAX / LIB_GROUP_WORDS) return -1;
+    for (int i = 0; port_shelf_more_groups(i, count); ++i) {
+        int at = port_shelf_group_offset(i);
+        int n = gnu_max(0, groups[at]);
+        groups[port_shelf_row_start_slot(at)] = !remaining;
         if (!remaining) remaining = columns;
         --remaining;
         // A fourth app still launches directly. Only larger groups spend
         // the fourth quadrant on a preview of apps 4 through 7.
         int direct = n <= 4 ? n : 3, minis = n <= 4 ? 0 : gnu_min(4, n - 3);
-        groups[LIB_DIRECT] = direct;
-        groups[LIB_MINIS] = minis;
+        groups[port_shelf_direct_slot(at)] = direct;
+        groups[port_shelf_minis_slot(at)] = minis;
         int cells = port_library_group_count(direct, minis);
-        groups[LIB_CELLS] = cells;
-        for (int j = 0; j < cells; ++j) {
-            groups[LIB_OFFSETS + j] = words;
+        groups[port_shelf_group_cells_slot(at)] = cells;
+        for (int j = 0; port_shelf_more_cells(j, cells); ++j) {
+            groups[port_shelf_cell_offset_slot(at, j)] = words;
             int size = port_library_group_items(j, direct, minis);
             if (__builtin_add_overflow(words, port_library_rect_words(size), &words)) return -1;
         }
@@ -97,10 +115,10 @@ int library_groups(int32_t *groups, int count, int columns) {
 int library_rail(float *rail, int count, int pitch, int ascent, int gutter) {
     int widest = 0;
     for (int i = 0; i < count; ++i) {
-        float measured = rail[LIB_BASELINES + i];
+        float measured = rail[port_shelf_label_width_slot(i)];
         if (measured > 0)
             widest = gnu_max(widest, measured >= 0x1p31f ? INT32_MAX : (int)measured);
-        rail[LIB_BASELINES + i] = port_library_index_baseline(i, pitch, ascent);
+        rail[port_shelf_label_baseline_slot(i)] = port_library_index_baseline(i, pitch, ascent);
     }
     rail[LIB_RAIL_LTR] = port_library_index_right_center(widest);
     rail[LIB_RAIL_RTL] = port_library_index_left_center(gutter, widest);
@@ -121,26 +139,37 @@ void library_clear(float *out, int width, int height, int size, int inset, bool 
     out[LIB_Y1] = port_library_button_bottom(y, d);
 }
 
-void library_icons(int32_t *data, int words, int first) {
-    while (first >= 0 && words >= LIB_RECTS && first <= words - LIB_RECTS) {
-        int32_t *cell = data + first;
-        int next = cell[LIB_NEXT], count = cell[LIB_COUNT];
-        if (next < LIB_END || count < 1 || count > 4 || words - first - LIB_RECTS < 4 * count)
-            return;
-        bool clipped = false;
-        for (int i = 0; i < count; ++i) {
-            int32_t *r = cell + LIB_RECTS + 4 * i;
-            clipped |= r[0] < 0 || r[1] < 0 || r[2] > cell[LIB_WIDTH] || r[3] > cell[LIB_HEIGHT];
-            // Java adds view coordinates as ints before converting to float.
-            r[0] += (uint32_t)cell[LIB_LEFT];
-            r[1] += (uint32_t)cell[LIB_CELL_TOP];
-            r[2] += (uint32_t)cell[LIB_LEFT];
-            r[3] += (uint32_t)cell[LIB_CELL_TOP];
+static void resolve_icons(int32_t *data, int words, int first, bool bounds) {
+    while (port_shelf_has_dirty_cell(first) && words >= LIB_RECTS && first <= words - LIB_RECTS) {
+        int next = data[first], n = data[port_offset_1(first)];
+        int at = port_shelf_rect_start(first);
+        if (next < LIB_END || n < 1 || n > 4 || words - at < 4 * n) return;
+        int l = data[port_offset_2(first)], t = data[port_offset_3(first)];
+        int w = data[port_offset_4(first)], h = data[port_offset_5(first)];
+        if (bounds) {
+            w = port_shelf_cell_width(w, l);
+            h = port_shelf_cell_height(h, t);
         }
-        // A partial miniature needs Android's clip for the entire cell.
-        cell[LIB_NEXT] = clipped ? LIB_CLIPPED : LIB_READY;
+        bool clipped = false;
+        for (int i = 0; port_shelf_more_tiles(i, n); ++i, at += 4) {
+            int y = port_offset_1(at), right = port_offset_2(at), bottom = port_offset_3(at);
+            clipped |= data[at] < 0 || data[y] < 0 || data[right] > w || data[bottom] > h;
+            data[at] += (uint32_t)l;
+            data[y] += (uint32_t)t;
+            data[right] += (uint32_t)l;
+            data[bottom] += (uint32_t)t;
+        }
+        data[first] = clipped ? LIB_CLIPPED : LIB_READY;
         first = next;
     }
+}
+
+void library_icons(int32_t *data, int words, int first) {
+    resolve_icons(data, words, first, false);
+}
+
+void library_bounds(int32_t *data, int words, int first) {
+    resolve_icons(data, words, first, true);
 }
 
 struct library_category library_category(float density, int columns, int root, int cell_width,
@@ -163,10 +192,9 @@ void library_category_plan(int32_t *plan, struct library_category c, int count) 
     plan[3] = c.edge;
     plan[4] = c.y;
     plan[5] = c.rows;
-    int32_t *starts = plan + LIB_CATEGORY_HEADER;
     for (int row = 1; row < c.rows; ++row)
-        starts[row - 1] = port_library_row_index(row, c.columns);
-    starts[c.rows - 1] = count;
+        plan[port_shelf_category_first(row)] = port_library_row_index(row, c.columns);
+    plan[port_shelf_category_end(c.rows - 1)] = count;
 }
 
 void library_captions(float *widths, int columns, int width, float density) {
@@ -193,7 +221,7 @@ int library_capacity(const int32_t *positions, int count, int side, int height) 
     if (height <= 0 || side <= 0) return gnu_min(count, CARD_BATCH);
     int first = 0, max = 0;
     for (int i = 0; i < count; ++i) {
-        int64_t top = positions[2 * i + 1];
+        int64_t top = positions[port_shelf_origin_y(i)];
         while (top - positions[2 * first + 1] >= (int64_t)height + side) ++first;
         max = gnu_max(max, i - first + 1);
         if (max == CARD_BATCH) break;
@@ -205,7 +233,7 @@ void library_columns(struct library_viewport *v, const int32_t *positions, int c
     *v = (struct library_viewport){.min_dx = INT64_MIN, .max_dx = INT64_MAX,
                                    .side = side, .min_top = 1};
     for (int i = 0; i < count; ++i) {
-        int left = positions[i * 2];
+        int left = positions[port_shelf_origin_x(i)];
         v->min_dx = gnu_max(v->min_dx, 1LL - side - left);
         v->max_dx = gnu_min(v->max_dx, -1LL - left);
         if (v->columns < 0) continue;
@@ -228,7 +256,7 @@ int library_storage(struct library_viewport *v, const int32_t *positions, int co
     int needed = library_capacity(positions, count, side, height);
     int32_t *out = v->storage;
     if (!legacy && count > 0 && count <= 128) {
-        int slots = count * LIB_QUADS;
+        int slots = port_shelf_icon_slot_start(count);
         out[LIB_SLOTS] = slots;
         out[LIB_BOX_BYTES] = port_library_coverage_words(slots);
         out[LIB_MASK_BYTES] = count * sizeof(struct card_cover);

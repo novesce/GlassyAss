@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <jni.h>
 #include "material.h"
+#include "ported.h"
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compile(
         JNIEnv *env,[[maybe_unused]] jclass cls,jintArray settings,jint area,jfloat density,
@@ -8,7 +9,7 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compile(
     if(!settings || !colors || !dims || (unsigned)area>=LK_AREAS ||
        (*env)->GetArrayLength(env,settings)!=LK_COUNT ||
        (*env)->GetArrayLength(env,colors)!=MAT_COUNT ||
-       (*env)->GetArrayLength(env,dims)!=MAT_FLOATS+MAT_GEOMETRY) return;
+       (*env)->GetArrayLength(env,dims)<MAT_FLOATS) return;
     // Read just the two possible records, never the complete theme per tile.
     int32_t p[LK_STRIDE];
     (*env)->GetIntArrayRegion(env,settings,LK_OFFSET+area*LK_STRIDE,LK_STRIDE,p);
@@ -22,29 +23,55 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compile(
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_layoutGradient(
         JNIEnv *env, jclass, jfloatArray dim, jint mode, jfloat w, jfloat h,
         jfloat x, jfloat y, jfloat step) {
-    if (!dim || (*env)->GetArrayLength(env, dim) != MAT_FLOATS + MAT_GEOMETRY) return;
+    int n = mode == LK_CLAY && step != 0 ? MAT_GEOMETRY : MAT_BEVEL_WIDTH;
+    if (!dim || (*env)->GetArrayLength(env, dim) < MAT_FLOATS + n) return;
     jfloat geometry[MAT_GEOMETRY] = {};
     material_geometry(geometry, mode, w, h, x, y, step);
-    (*env)->SetFloatArrayRegion(env, dim, MAT_FLOATS, MAT_GEOMETRY, geometry);
+    (*env)->SetFloatArrayRegion(env, dim, MAT_FLOATS, n, geometry);
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compileSamples(
-        JNIEnv *env, jclass, jintArray input, jint area, jfloat density, jint sky,
-        jintArray colors, jfloatArray dims) {
-    if (!input || !colors || !dims || (unsigned)area >= LK_AREAS) return;
-    int length = (*env)->GetArrayLength(env, colors);
-    if (length % MAT_SAMPLE_WORDS) return;
-    int n = length / MAT_SAMPLE_WORDS;
-    if (n != MAT_GALLERY && n != MAT_FINISHES && n != MAT_SAMPLES) return;
-    int words = n == MAT_GALLERY ? MAT_GALLERY * MAT_PREFIX : LK_COUNT;
-    if ((*env)->GetArrayLength(env, input) != words ||
-        (*env)->GetArrayLength(env, dims) != n * MAT_FLOATS) return;
-    jint src[MAT_GALLERY * MAT_PREFIX], plans[MAT_SAMPLES * MAT_SAMPLE_WORDS] = {};
-    jfloat geometry[MAT_SAMPLES * MAT_FLOATS] = {};
-    (*env)->GetIntArrayRegion(env, input, 0, words, src);
-    material_samples(src, area, n, density, sky, plans, geometry);
-    (*env)->SetIntArrayRegion(env, colors, 0, n * MAT_SAMPLE_WORDS, plans);
-    (*env)->SetFloatArrayRegion(env, dims, 0, n * MAT_FLOATS, geometry);
+        JNIEnv *env, jclass, jintArray input, jint area, jboolean textures, jobjectArray styles,
+        jobjectArray saved, jfloat density, jint sky, jobjectArray colors, jobjectArray dims) {
+    int n = input ? MAT_FINISHES + port_coating_texture_count(textures) : MAT_GALLERY;
+    if (!colors || !dims || (unsigned)area >= LK_AREAS ||
+        (*env)->GetArrayLength(env,colors) < n || (*env)->GetArrayLength(env,dims) < n) return;
+    // All three sizes are bounded by the fixed gallery and finish tables.
+    jint src[input ? LK_COUNT : MAT_GALLERY * MAT_PREFIX];
+    if (input) {
+        if ((*env)->GetArrayLength(env,input) != LK_COUNT) return;
+        (*env)->GetIntArrayRegion(env,input,0,LK_COUNT,src);
+    } else {
+        if (!styles || !saved || (*env)->GetArrayLength(env,styles) != LK_PRESETS ||
+            (*env)->GetArrayLength(env,saved) != MAT_GALLERY - LK_PRESETS) return;
+        for (int i=0; i<n; ++i) {
+            bool preset = port_coating_is_preset(i,LK_PRESETS);
+            jintArray row = (*env)->GetObjectArrayElement(env,preset ? styles : saved,
+                                                          preset ? i : port_coating_saved_index(i,LK_PRESETS));
+            jint *dst = src + port_coating_gallery_offset(i,MAT_PREFIX);
+            if (!row) { dst[LK_SIZE]=0; continue; }
+            if ((*env)->GetArrayLength(env,row) < MAT_PREFIX) return;
+            (*env)->GetIntArrayRegion(env,row,0,MAT_PREFIX,dst);
+            (*env)->DeleteLocalRef(env,row);
+        }
+    }
+    jint plans[port_coating_page_words(n)];
+    jfloat geometry[port_coating_page_floats(n)];
+    material_samples(src,area,n,density,sky,plans,geometry);
+    for (int i=0; i<n; ++i) {
+        if (!input && !src[port_coating_gallery_offset(i,MAT_PREFIX)+LK_SIZE]) continue;
+        const jint *plan = plans + port_coating_plan_offset(i);
+        jintArray row = (*env)->NewIntArray(env,MAT_SAMPLE_WORDS);
+        if (!row) return;
+        jfloatArray dim = (*env)->NewFloatArray(env,material_dimensions(plan));
+        if (!dim) return;
+        (*env)->SetIntArrayRegion(env,row,0,MAT_SAMPLE_WORDS,plan);
+        (*env)->SetFloatArrayRegion(env,dim,0,MAT_FLOATS,geometry + port_coating_dim_offset(i));
+        (*env)->SetObjectArrayElement(env,colors,i,row);
+        (*env)->SetObjectArrayElement(env,dims,i,dim);
+        (*env)->DeleteLocalRef(env,row);
+        (*env)->DeleteLocalRef(env,dim);
+    }
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Surface_planColors(

@@ -44,3 +44,10 @@ bool icon_cache_defer(struct icon_cache *cache, struct icon_key key, void *image
 // Closes even on error. An unchanged scan succeeds without writing.
 bool icon_cache_close(struct icon_cache *cache);
 void icon_cache_discard(struct icon_cache *cache);
+
+// Reuse the five metadata words per row after hashing. Keep each eligible
+// row's absolute tile index (or -1) across all reads of the same batch.
+// The suffix contains a count, then reuse (row, clear mask) pairs or hit rows.
+enum { ICON_BATCH = 12, ICON_SELECTION = 1 + 3 * ICON_BATCH };
+int icon_cache_select(int32_t *out, int count, int offset, int eligible, int plan);
+int icon_cache_hits(int32_t *out, int requested, int hits, int capacity);

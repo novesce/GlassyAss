@@ -52,6 +52,12 @@ struct find_display {
 };
 int find_changes(struct find_display *previous, const int *ids, int count);
 
+// The title precedes the visible cells, matching the Android child positions.
+enum { FIND_MORE, FIND_COUNT, FIND_TOGGLE, FIND_TITLE, FIND_CELLS, FIND_WORDS = FIND_CELLS + FIND_RESULTS };
+enum { FIND_ARRIVE = 1, FIND_FIRST = 2, FIND_DIVIDER = 4 };
+void find_rows(int *out, struct find_display *previous, const int *ids,
+               int first, int total, bool expanded);
+
 struct find_arrival {
     float alpha, translation;
     int delay_ms;

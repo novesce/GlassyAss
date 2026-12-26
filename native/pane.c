@@ -4,6 +4,21 @@
 #include "ported.h"
 #include <math.h>
 
+struct pane_style pane_style(uint32_t color, uint32_t wallpaper, float radius, float depth,
+                             bool rim, bool source, bool folder, bool nav, int scrim,
+                             bool cell, int x, int y, int size) {
+    uint32_t fill = !rim || source || port_pane_shallow(depth) || port_pane_deep(depth) || (color >> 24) >= 190
+        ? color : wallpaper;
+    bool light = (fill >> 24) >= 160 && (fill >> 16 & 255) > 195 && (fill >> 8 & 255) > 195;
+    int flags = port_pane_folder_bit(folder) | port_pane_navigation_bit(nav) | (cell ? PANE_CELL : 0) |
+        (source ? PANE_SOURCE : 0) | (rim ? PANE_RIM : 0) |
+        (port_pane_observe_scroll(scrim,folder) ? 0 : PANE_FIXED) | (port_pane_panel(scrim) ? PANE_PANEL : 0) |
+        (port_pane_has_scrim(scrim) && rim ? PANE_SHADED : 0) | (port_pane_frost(depth) ? PANE_FROST : 0) |
+        (light ? PANE_LIGHT : 0);
+    return (struct pane_style){flags,fill,cell ? port_pane_cell_radius(size) : radius,
+                               cell ? port_pane_cell_right(x,size) : 0,cell ? port_pane_cell_bottom(y,size) : 0};
+}
+
 // Android Math.round(float) resolves the half after the multiplication
 // has been rounded to float. All extents are nonnegative.
 static int px(float f) { return (int)((double)f + .5); }
