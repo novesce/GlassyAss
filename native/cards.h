@@ -36,9 +36,9 @@ void cards_translate(float *restrict dst, const float *restrict tile, const stru
                      struct card_draw b);
 void cards_faces(int16_t *restrict dst, const struct card_mesh *m, struct card_draw b);
 
-// One bit per mesh quad, in unscrolled card coordinates. A set bit
-// certifies that the entire quad lies behind opaque foreground pixels.
-struct card_cover { uint16_t row[CARD_GRID]; };
+// One bit per mesh triangle, in unscrolled card coordinates. A set bit
+// certifies that the entire triangle lies behind opaque foreground pixels.
+struct card_cover { uint32_t row[CARD_GRID]; };
 bool cards_cover(struct card_cover *out, const struct card_mesh *mesh, const int32_t box[4],
                  const uint32_t *pixels, int width, int height, int stride);
 int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *mesh,

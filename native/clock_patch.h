@@ -45,11 +45,16 @@ static inline struct hand_patch hand_union(const uint8_t *const pixels[HAND_COUN
 static inline bool hand_restore(uint8_t *dst, unsigned stride, unsigned w, unsigned h,
                                 const uint8_t *packed, size_t length, unsigned index) {
     struct hand_patch p;
-    if (!dst || !packed || length < sizeof p || index >= HAND_COUNT) return false;
+    if (!dst || !packed || length < sizeof p || index > HAND_COUNT) return false;
     memcpy(&p, packed, sizeof p);
     const size_t size = hand_bytes(p, w, h);
     if (!size || length != sizeof p + HAND_COUNT * size || stride < w * 4) return false;
     dst += (size_t)p.top * stride + p.left * 4;
+    if (index == HAND_COUNT) {
+        for (unsigned y = 0; y < p.height; ++y)
+            memset(dst + (size_t)y * stride, 0, p.width * 4);
+        return true;
+    }
     const uint8_t *src = packed + sizeof p + index * size;
     for (unsigned y = 0; y < p.height; ++y)
         memcpy(dst + (size_t)y * stride, src + y * p.width * 4, p.width * 4);

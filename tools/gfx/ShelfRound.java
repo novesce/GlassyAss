@@ -63,7 +63,7 @@ public final class ShelfRound {
         int[] style = {2,72,65,50,16,28,3,2,22,0,9,4,4,45,50,0,63,0,0};
         IntBuffer positions = ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder()).asIntBuffer();
         IntBuffer boxes = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).asIntBuffer();
-        ByteBuffer masks = ByteBuffer.allocateDirect(24);
+        ByteBuffer masks = ByteBuffer.allocateDirect(48);
         float[] vertices = new float[338], coords = new float[338];
         short[] full = new short[864], reduced = new short[864], fused = new short[864];
         ByteBuffer view = ByteBuffer.allocateDirect((int)glass("frameBytes").invoke(null))
@@ -85,15 +85,21 @@ public final class ShelfRound {
                 0x6dfafafa, 45, mode == 7);
             if ((int)(plan >> 32) != 0x6dfafafa || (int)plan != (mode == 7 ? 511 : 200))
                 throw new AssertionError("card material");
-            for (int alpha : new int[]{0, 127, 254, 255}) {
+            for (int alpha : new int[]{0, 127, 254, 255, -1}) {
                 images[0].eraseColor(0xff008866);
-                for (int y = 45; y < 84; ++y)
-                    for (int x = 50; x < 73; ++x) images[0].setPixel(x, y, alpha << 24);
+                if (alpha < 0) {
+                    // Only one half of an interior quad contains this hole.
+                    images[0].setPixel(83, 111, 0);
+                } else {
+                    for (int y = 45; y < 84; ++y)
+                        for (int x = 50; x < 73; ++x) images[0].setPixel(x, y, alpha << 24);
+                }
                 if (!LibraryGlass.coverage(mesh, images, boxes, masks)) throw new AssertionError("uncovered");
                 for (int top : new int[]{0, -15, -43}) {
                     long packed = (long)glass("batch").invoke(null, mesh, positions, 0, 0, top,
                         320, 320, vertices, coords, full);
                     int n = (int)(packed >>> 16) & 65535, used = LibraryGlass.exposed(mesh, masks, reduced);
+                    if (alpha < 0 && (used % 6 != 3)) throw new AssertionError("half quad");
                     if (mesh.get(0) != 1 || mesh.get(1) != 0) throw new AssertionError("coverage slots");
                     if (used < 0 || used >= n || LibraryGlass.exposed(mesh, masks, new short[1]) != -1)
                         throw new AssertionError("indices " + n + " / " + used);
@@ -110,18 +116,20 @@ public final class ShelfRound {
                         throw new AssertionError("restore after rebinding");
                     for (int i = 0; i < n; ++i)
                         if (fused[i] != full[i]) throw new AssertionError("restored topology");
-                    for (Bitmap target : new Bitmap[]{a, b}) {
-                        target.eraseColor(0xff413257);
-                        Canvas c = new Canvas(target);
-                        c.translate(0, top);
-                        c.drawVertices(Canvas.VertexMode.TRIANGLES, (int)packed & 65535, vertices, 0,
-                            coords, 0, null, 0, target == a ? full : reduced, 0, target == a ? n : used, fill);
-                        c.drawBitmap(images[0], null, dst, art);
+                    for (float shift : new float[]{0, -12.75f, -.5f, -.125f, .125f, .5f, 11.875f}) {
+                        for (Bitmap target : new Bitmap[]{a, b}) {
+                            target.eraseColor(0xff413257);
+                            Canvas c = new Canvas(target);
+                            c.translate(0, top + shift);
+                            c.drawVertices(Canvas.VertexMode.TRIANGLES, (int)packed & 65535, vertices, 0,
+                                coords, 0, null, 0, target == a ? full : reduced, 0, target == a ? n : used, fill);
+                            c.drawBitmap(images[0], null, dst, art);
+                        }
+                        if (!a.sameAs(b)) throw new AssertionError("visible glass changed at " + shift);
+                        ++trials;
                     }
-                    if (!a.sameAs(b)) throw new AssertionError("visible glass changed");
                     if (alpha == 255 && top == 0)
                         timing(a, fill, vertices, coords, (int)packed & 65535, full, n, reduced, used);
-                    ++trials;
                 }
             }
         }
@@ -130,7 +138,7 @@ public final class ShelfRound {
         Bitmap[] many = new Bitmap[32];
         ByteBuffer scratch = ByteBuffer.allocateDirect(16 * many.length).order(ByteOrder.nativeOrder());
         IntBuffer input = scratch.asIntBuffer();
-        scratch.limit(24 * many.length / 4);
+        scratch.limit(48 * many.length / 4);
         ByteBuffer packedMasks = scratch.slice(), separate = ByteBuffer.allocateDirect(scratch.limit());
         for (int round = 0; round < 8; round++) {
             input.clear();

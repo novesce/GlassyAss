@@ -1,5 +1,29 @@
 # GNU23 migration and Home appearance
 
+## Software rendering since bed0b10
+
+The prior six-run emulator comparison showed a 0.11 MiB increase in
+App Library proportional set size after scrolling. Android's shared system
+charge rose by 857 KiB while private memory fell by 720 KiB. Saved memory
+maps show higher shares of ART and framework pages, with no corresponding
+private increase in those mappings. Compare private memory and heap
+allocation alongside PSS when reproducing this test.
+
+- On the direct software path, compatible 512-pixel calendar widgets store
+  exact pixel runs and reuse the clock hand bitmap. Each change of owner
+  clears just the used regions. Dense calendars, other sizes and recorded
+  drawing retain dedicated images. The storage cap is 256 KiB.
+- App Library tests both triangles of each cell against icon alpha and
+  keeps the mask during vertical rebound. Both triangles are kept wherever
+  filtering or a moving icon could expose the glass. The extended mask
+  fits inside the existing rectangle buffer. This reduces work submitted
+  to software Canvas without changing glass generation or resolution.
+- Host checks compared 450 complete glass images against bed0b10. The
+  Android shelf test compares 210 frames per run, including fractional
+  translation and partial transparency. The clock test checks calendar
+  resampling and hand rotation on the shared bitmap. These tests check
+  rendering, independent of Android buffer and scheduling delays.
+
 ## Rendering and memory since c9eef47
 
 The four performance passes cover Home rendering, App Library, software

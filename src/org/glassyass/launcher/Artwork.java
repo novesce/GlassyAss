@@ -20,7 +20,46 @@ final class Artwork {
     private static final String[] CLOCK = {"clock_bg.png", "hour.png", "minute.png", "second.png"};
     private static native byte[] packHands(Bitmap hour, Bitmap minute, Bitmap second);
     private static native boolean restoreHand(Bitmap target, byte[] packed, int index);
-    private byte[] hands;
+    static native byte[] packMonth(Bitmap bitmap);
+    static native boolean monthLayer(Bitmap bitmap, byte[] month, boolean clear);
+    private byte[] hands, paintedMonth;
+    private int handWidth, handHeight;
+
+    // Only an immediate software canvas can share the clock's transparent
+    // work plane. Keep incompatible color spaces and all recording paths separate.
+    boolean shareMonth(Bitmap month) {
+        return hands != null && month.getWidth() == 512 && face[1].getWidth() >= 512
+            && face[1].getHeight() >= 512 && face[1].getRowBytes() == face[1].getWidth() * 4
+            && face[1].getColorSpace() != null && face[1].getColorSpace().isSrgb()
+            && Objects.equals(month.getColorSpace(), face[1].getColorSpace());
+    }
+
+    Bitmap calendar(byte[] month) {
+        if (hands == null) return null;
+        if (paintedMonth == month) return face[1];
+        clearMonth();
+        // Skia uses different filtering for a subset of a wider bitmap.
+        // Reinterpret the same storage with the original month dimensions.
+        if (!restoreHand(face[1], hands, 3)) return null;
+        handWidth = face[1].getWidth();
+        handHeight = face[1].getHeight();
+        face[1].reconfigure(512, 512, Bitmap.Config.ARGB_8888);
+        paintedMonth = month;
+        if (!monthLayer(face[1], month, false)) {
+            clearMonth();
+            return null;
+        }
+        return face[1];
+    }
+
+    void clearMonth() {
+        if (paintedMonth == null) return;
+        boolean clean = monthLayer(face[1], paintedMonth, true);
+        face[1].reconfigure(handWidth, handHeight, Bitmap.Config.ARGB_8888);
+        if (!clean) face[1].eraseColor(Color.TRANSPARENT);
+        paintedMonth = null;
+    }
+
     Artwork(Home c) {
         this(c, true);
     }
@@ -79,6 +118,7 @@ final class Artwork {
     // recording canvas needs independent images for deferred playback.
     Bitmap clockLayer(int layer, Canvas canvas) {
         if (layer == 0 || hands == null) return face[layer];
+        clearMonth();
         if (!canvas.isHardwareAccelerated() && restoreHand(face[1], hands, layer - 1)) return face[1];
         for (int i = 1; i <= 3; ++i) {
             Bitmap b = i == 1 ? face[1] : Bitmap.createBitmap(face[1].getWidth(), face[1].getHeight(),

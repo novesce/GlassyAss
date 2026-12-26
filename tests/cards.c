@@ -170,11 +170,30 @@ static void coverage(void) {
     assert(m.verify[0] == 0);
     assert(!memcmp(full, clipped, sizeof full));
 
+    // A hole well below the shared diagonal exposes only the second
+    // triangle. A hole touching the edge must restore both halves.
+    memset(data, 0xff, sizeof data);
+    data[90 * 140 + 66] = 0xfeffffff;
+    memset(cover, 0, sizeof cover);
+    assert(cards_cover(&cover[1], &m, tile, data, 128, 128, 140));
+    assert(((cover[1].row[4] >> 8) & 3u) == 1);
+    memset(cover, 0, sizeof cover);
+    data[76 * 140 + 76] = 0;
+    assert(cards_cover(&cover[1], &m, tile, data, 128, 128, 140));
+    assert(((cover[1].row[4] >> 8) & 3u) == 0);
+    memset(cover, 0, sizeof cover);
+    cover[1].row[4] = 1 << 8;
+    n = cards_exposed(clipped, batch.indices, &m, cover, 3);
+    int half = (4 * CARD_GRID + 4) * 6;
+    assert(n == batch.indices - 3);
+    assert(!memcmp(full, clipped, half * sizeof *full));
+    assert(!memcmp(full + half + 3, clipped + half, (n - half) * sizeof *full));
+
     // The first band is hidden by the viewport. Only the second icon can
     // affect this frame. Reusing the old list would miss the new binding.
     memset(cover, 0, sizeof cover);
-    cover[1].row[0] = 1;
-    cover[2].row[CARD_GRID - 1] = 1;
+    cover[1].row[0] = 3;
+    cover[2].row[CARD_GRID - 1] = 3;
     batch = cards_visible(&m, positions, 3, 0, 0, -80, 530, 256);
     assert(m.part[0].first > 0);
     cards_faces(full, &m, (struct card_draw){.count = batch.count});

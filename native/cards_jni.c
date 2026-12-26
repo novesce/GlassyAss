@@ -160,7 +160,7 @@ JNIEXPORT jboolean JNICALL API(coverage)(JNIEnv *env, jclass, jobject buffer,
     struct card_cover *covers = (*env)->GetDirectBufferAddress(env, masks);
     if (!rect || !covers) return false;
     // Java can supply two views of one allocation. Each card consumes 64
-    // bytes of rectangles before we publish its 24-byte mask. Use memcpy
+    // bytes of rectangles before we publish its 48-byte mask. Use memcpy
     // for the output so the overlapping int32_t input is never type-punned.
     static_assert(sizeof(struct card_cover) <= 16 * sizeof(int32_t));
     bool any = false;

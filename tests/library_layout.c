@@ -99,7 +99,7 @@ static void storage(void) {
             assert(v.storage[LIB_INDICES] == (legacy ? 0 : CARD_INDICES) * needed);
             assert(!library_storage(&v, p, n, 70, 280, legacy, needed));
             assert(v.storage[LIB_SLOTS] == slots && v.storage[LIB_BOX_BYTES] == 16 * slots);
-            assert(v.storage[LIB_MASK_BYTES] == slots / 4 * 12 * 2);
+            assert(v.storage[LIB_MASK_BYTES] == slots / 4 * 12 * 4);
         }
 }
 

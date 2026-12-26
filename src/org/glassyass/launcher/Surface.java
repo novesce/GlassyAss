@@ -439,21 +439,31 @@ final class Surface extends View {
         syncTime();
     }
     private Bitmap monthImage;
+    private byte[] monthRuns;
+    private boolean separateMonth;
     private Canvas monthCanvas;
     void prepareMonth() {
         // Power profile changes can arrive while the slot is hidden or hosted.
-        if (monthImage != null) allocateMonth();
+        if (monthImage != null || monthRuns != null) allocateMonth();
     }
     private void allocateMonth() {
         int size = host.fast() || (host.lite() && host.powerBudget.tiny) ? 256 : 512;
+        if (monthRuns != null && size == 512) return;
         if (monthImage != null && monthImage.getWidth() == size) return;
+        discardMonth();
         monthImage = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         monthCanvas = new Canvas(monthImage);
         monthCanvas.scale(size / 512f, size / 512f);
         calendarStamp = -1;
     }
+    private void discardMonth() {
+        if (monthRuns != null) host.art.clearMonth();
+        monthImage = null;
+        monthCanvas = null;
+        monthRuns = null;
+    }
     private void ensureMonth() {
-        if (monthImage != null) return;
+        if (monthImage != null || monthRuns != null) return;
         allocateMonth();
         syncTime();
     }
@@ -476,6 +486,7 @@ final class Surface extends View {
         invalidate();
     }
     private void buildMonth(Calendar c) {
+        int stamp = calendarStamp;
         int today = c.get(Calendar.DAY_OF_MONTH), monthDays = c.getActualMaximum(Calendar.DAY_OF_MONTH);
         todayText = dates[today + 6];
         Locale loc = Locale.getDefault();
@@ -505,6 +516,11 @@ final class Surface extends View {
         center(weekType, weekday, dialData[0], weekdayOrigin);
         center(dateType, todayText, dialData[1], dateOrigin);
         // Live calendar icons still need the date and centered type above.
+        if (monthRuns != null) {
+            discardMonth();
+            allocateMonth();
+            calendarStamp = stamp;
+        }
         if (monthImage == null) return;
         monthImage.eraseColor(Color.TRANSPARENT);
         int accent = host.look.color(Look.MONTH);
@@ -540,6 +556,31 @@ final class Surface extends View {
             monthType.getTextBounds(text, 0, text.length(), glyphBounds);
             monthCanvas.drawText(text, x - glyphBounds.exactCenterX(), y - glyphBounds.exactCenterY(), monthType);
         }
+        if (!separateMonth && host.art.shareMonth(monthImage)) {
+            monthRuns = Artwork.packMonth(monthImage);
+            if (monthRuns != null) {
+                monthCanvas.setBitmap(null);
+                monthCanvas = null;
+                monthImage.recycle();
+                monthImage = null;
+            }
+        }
+    }
+
+    private void drawMonth(Canvas c) {
+        if (monthRuns != null) {
+            Bitmap shared = c.isHardwareAccelerated() ? null : host.art.calendar(monthRuns);
+            if (shared != null) {
+                c.drawBitmap(shared, null, target, paint);
+                return;
+            }
+            // A hardware display list retains the pixels beyond this call.
+            separateMonth = true;
+            discardMonth();
+            ensureMonth();
+            paint.setColor(Color.WHITE);
+        }
+        c.drawBitmap(monthImage, null, target, paint);
     }
     @Override
     public WindowInsets onApplyWindowInsets(WindowInsets in) {
@@ -636,10 +677,7 @@ final class Surface extends View {
         // Only the resolved built-in right slot uses this 256/512px plane.
         // Previously submitted bitmaps may still belong to a display list.
         if (profile[36] > 0 && !host.slots.active(1)) ensureMonth();
-        else {
-            monthCanvas = null;
-            monthImage = null;
-        }
+        else discardMonth();
         iconSize = profile[15];
         cellWidth = profile[18];
         cellHeight = profile[27];
@@ -1427,10 +1465,10 @@ final class Surface extends View {
         if (mode != 0) clock(c, row, mode);
         else {
             // A hosted view can detach between presentation and folder replay.
-            if (monthImage == null) ensureMonth();
+            ensureMonth();
             paint.setColor(Color.WHITE);
             target.set(plan.get(), plan.get(), plan.get(), plan.get());
-            c.drawBitmap(monthImage, null, target, paint);
+            drawMonth(c);
         }
     }
     // Home, the dock, folders, search and the app library share the same icon.

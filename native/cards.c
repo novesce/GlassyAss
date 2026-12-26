@@ -191,14 +191,31 @@ bool cards_cover(struct card_cover *out, const struct card_mesh *m, const int32_
             int x0 = (int)(l * sx) - 1, x1 = (int)(r * sx) + 1;
             int y0 = (int)(t * sy) - 1, y1 = (int)(d * sy) + 1;
             if (x0 < 0 || y0 < 0 || x1 >= width || y1 >= height) continue;
-            uint32_t mask = UINT32_MAX;
-            for (int j = y0; j <= y1; ++j) {
+            // The two triangles share the TL -> BR diagonal. Test the
+            // complete box first. For partly transparent icons only discard
+            // a half if every nonopaque texel is outside its expanded edge.
+            unsigned hidden = 3;
+            float dx = (b[2] - a[0]) * sx, dy = (b[3] - a[1]) * sy;
+            float ax = (a[0] - box[0]) * sx, ay = (a[1] - box[1]) * sy;
+            float guard = fabsf(dx) * (2.f * sy + 2) + fabsf(dy) * (2.f * sx + 2);
+            bool diagonal = dx > 0 && dy > 0 &&
+                dx * (a[3] - a[1]) * sy < dy * (a[2] - a[0]) * sx &&
+                dx * (b[1] - a[1]) * sy > dy * (b[0] - a[0]) * sx;
+            for (int j = y0; hidden && j <= y1; ++j) {
                 const uint32_t *row = pixels + j * stride;
+                uint32_t mask = UINT32_MAX;
                 for (int i = x0; i <= x1; ++i) mask &= row[i];
-                if (mask >> 24 != 255) break;
+                if (mask >> 24 == 255) continue;
+                if (!diagonal) { hidden = 0; break; }
+                for (int i = x0; hidden && i <= x1; ++i) {
+                    if (row[i] >> 24 == 255) continue;
+                    float cross = dx * (j + .5f - ay) - dy * (i + .5f - ax);
+                    if (cross <= guard) hidden &= ~1u;
+                    if (cross >= -guard) hidden &= ~2u;
+                }
             }
-            if (mask >> 24 == 255) {
-                out->row[y] |= (uint16_t)(1u << x);
+            if (hidden) {
+                out->row[y] |= hidden << (x * 2);
                 any = true;
             }
         }
@@ -212,7 +229,7 @@ int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *m,
                   const struct card_cover *covers, int count) {
     if (!dst || !m || !covers || m->valid < 1 || m->valid > CARD_BATCH) return -1;
     static_assert(CARD_BATCH == 16, "LibraryGlass verification buffer");
-    static_assert(CARD_GRID < 32);
+    static_assert(2 * CARD_GRID < 32);
     // Only bindings actually hiding triangles can invalidate this batch.
     // A partial edge row often has no covered triangles at all.
     int n = 0, checks = 0;
@@ -223,7 +240,7 @@ int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *m,
         if (slot < 0 || slot >= count || p.first + p.bands > CARD_GRID ||
             p.line + p.bands >= CARD_BATCH * CARD_ROW) return -1;
         for (int j = 0; j < p.bands; ++j) {
-            constexpr unsigned all = (1u << CARD_GRID) - 1;
+            constexpr unsigned all = (1u << (CARD_GRID * 2)) - 1;
             unsigned bits = (~covers[slot].row[p.first + j]) & all;
             int offset = (p.line + j) * CARD_ROW;
             // Whole uncovered bands are the common case near both rims.
@@ -236,11 +253,16 @@ int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *m,
                 continue;
             }
             while (bits) {
-                if (capacity - n < 6) return -1;
-                int x = __builtin_ctz(bits);
-                for (int k = 0; k < 6; ++k)
-                    dst[n++] = m->triangles[6 * x + k] + offset;
-                bits &= bits - 1;
+                // Copy contiguous runs in submission order. There are two
+                // bits per cell, so either diagonal half can survive alone.
+                unsigned first = __builtin_ctz(bits);
+                unsigned run = __builtin_ctz(~(bits >> first));
+                int words = (int)run * 3;
+                if (capacity - n < words) return -1;
+                for (int k = 0; k < words; ++k)
+                    dst[n + k] = m->triangles[3 * first + k] + offset;
+                n += words;
+                bits &= ~(((1u << run) - 1) << first);
             }
         }
         if (n - start < p.bands * 6 * CARD_GRID) {

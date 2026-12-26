@@ -387,8 +387,11 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         boolean flat = legacy || (Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated());
         // The native plan includes the interval of integer stack tops
         // with identical geometry. Inside it only the shader origin moves.
+        // Edge rebound translates this entire layout, including the icons.
+        // Their coverage is in card coordinates and includes a filter guard.
+        // Keep the same mask during vertical translation, even at subpixels.
         boolean eligible = covered && !flat && !canvas.isHardwareAccelerated() &&
-            scale == 1 && subpixelX == 0 && shiftY == 0 && shelf.steady() && home.surface.iconFilter == null;
+            scale == 1 && subpixelX == 0 && shelf.steady() && home.surface.iconFilter == null;
         long result;
         float ty;
         if (top >= minTop && top <= maxTop && left == batchLeft && flat == batchFlat) {
