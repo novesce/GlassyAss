@@ -99,6 +99,11 @@ struct folder_snap {
 // A negative duration requests the cancel animation, including edge recovery.
 struct folder_snap folder_snap(const struct folder_grid *grid, int page, int shown, int duration);
 
+struct swipe;
+struct folder_snap folder_release(const struct swipe *s, int width, int pages,
+        int current, int shown, bool cancel, bool tracked, float x, int speed,
+        float density, bool tablet);
+
 enum { FOLDER_MINIS = 9 };
 struct folder_tile {
     int column_left, row_top, left, top, width, height;
@@ -294,5 +299,14 @@ enum { FA_UI_PANEL = 7, FA_UI_TARGET = 11, FA_UI_TILES = 15,
 int folder_playback(const float *motion, int words, bool reset, float out[FA_UI_WORDS]);
 enum { FC_PASS, FC_START_TIMER, FC_STOP_TIMER, FC_TAKE, FC_EAT, FC_DELETE };
 int folder_touch_plan(struct folder_cell c, int action, float x, float y);
+
+// A flat page binds only populated slots. All three resident pages use the
+// same fixed coordinates, including odd remainders from LinearLayout.
+enum { FF_SLOT = 6, FF_WORDS = FL_GRID + FF_SLOT * FA_CELLS,
+       FF_TRANSFORMS = FA_UI_TILES + 4 * FOLDER_MINIS };
+int folder_flat_grid(const struct folder_layout *layout, int32_t out[FF_WORDS]);
+int folder_flat_motion(const struct folder_grid *grid, struct folder_panel panel,
+                       const int32_t *offsets, int count, int side, bool open,
+                       float out[FF_TRANSFORMS]);
 
 #endif

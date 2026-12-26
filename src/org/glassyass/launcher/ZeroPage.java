@@ -3,8 +3,6 @@ package org.glassyass.launcher;
 
 import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -38,7 +36,7 @@ final class ZeroPage {
     private static final int SHOW = 0, BEGIN = 1, PICK = 2, BACK = 3, RESET = 4,
         TWO = 5, FOUR = 6, CLOCK = 7;
     private static native boolean step(ByteBuffer layout, int event, boolean reduced, boolean night, boolean clock);
-    private static native int tiles(ByteBuffer layout, int ranked, byte[] clockApps, int flags);
+    private static native int tiles(ByteBuffer layout, int ranked, boolean foundClock, int available, int flags);
     private static final int WIDTH = 12, FLAGS = 16, DURATION = 20, BAR = 24, CLOCK_MAX = 28,
         FILL = 32, SHADE = 36;
     // Unused tail of the two-column span (see feed_render_plan).
@@ -46,7 +44,6 @@ final class ZeroPage {
         TILE_HEIGHT = 136, POSITIONS = 140, END = 141, APPS_EVENT = 142, CLOCK_EVENT = 143,
         WRAP = 144, EMPTY = 145, CLOCK_ACTION = 146, SEARCH = 147;
     private static final int CONTROLS = 1, DISMISSIBLE = 2, APPS = 4, TIME = 16, OFFER_CLOCK = 32;
-    private byte[] clocks;
     private boolean has(int flag) {
         return (layout.getInt(FLAGS) & flag) != 0;
     }
@@ -211,16 +208,8 @@ final class ZeroPage {
         empty.setGravity(Gravity.CENTER);
         empty.setVisibility(View.GONE);
         sheet.addView(empty, -1, h.dp(60));
-        WidgetSlots.PickerFilter labels = new WidgetSlots.PickerFilter(choices.getChildCount());
-        for (int i = 0; i < choices.getChildCount(); ++i)
-            labels.add(Home.fold(((TextView) choices.getChildAt(i)).getText().toString()));
-        filter.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            public void afterTextChanged(Editable s) {}
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-                empty.setVisibility(labels.apply(choices, 0, s));
-            }
-        });
+        new WidgetSlots.PickerFilter(choices.getChildCount(),
+            i -> ((TextView) choices.getChildAt(i)).getText().toString()).watch(filter, choices, empty, null);
         if (viewport != null)
             viewport.scrollTo(0, 0);
     }
@@ -247,17 +236,20 @@ final class ZeroPage {
         stack.addView(line, -1, -2);
         java.util.List<Home.Item> ranked = has(APPS) && h.prefs.getBoolean("suggest", true)
             ? h.catalog.available(true) : java.util.Collections.emptyList();
+        boolean foundClock = false;
+        int available = -1;
         if (has(TIME)) {
-            if (clocks == null || clocks.length != h.apps.size()) clocks = new byte[h.apps.size()];
-            for (int i = 0; i < clocks.length; i++) {
+            for (int i = 0; i < h.apps.size(); ++i) {
                 Home.Item app = h.apps.get(i);
-                clocks[i] = (byte) (!"ic_clock_adaptive".equals(app.style) ? 0
-                    : h.visible(app) && !h.hidden.contains(app.key) ? 2 : 1);
+                if (!"ic_clock_adaptive".equals(app.style)) continue;
+                foundClock = true;
+                if (h.visible(app) && !h.hidden.contains(app.key)) {
+                    available = i;
+                    break;
+                }
             }
-        } else {
-            clocks = null;
         }
-        int target = tiles(layout, ranked.size(), clocks, effects);
+        int target = tiles(layout, ranked.size(), foundClock, available, effects);
         if (has(APPS))
             line.addView(widget(suggestions(ranked), false), layout.getInt(WIDTH), height);
         if (has(TIME)) {

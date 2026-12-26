@@ -48,7 +48,6 @@ public final class Home extends Activity {
     static native boolean lens(
         Bitmap base, Bitmap glass, int pad, float radius, float depth, float density, int[] tuning,
         float backdropBlur);
-    static native boolean sceneHint(String dir, int[] key, int[] dimensions);
     static native boolean sceneCache(String dir, int[] key, Bitmap bg, Bitmap glass, boolean store);
     // A negative value signals failure. Otherwise the result is the
     // number of initial rows that can be shared with the wallpaper.
@@ -83,7 +82,7 @@ public final class Home extends Activity {
             this.name = original = name;
             int offset = row * Artwork.Roles.FIELDS;
             style = roles == null ? "" : roles.style(row);
-            flags = roles == null ? 0 : roles.fields[offset + FLAGS];
+            flags = roles == null ? 0 : roles.fields[offset + FLAGS] & 63;
             preload = (flags & PRELOAD) != 0;
             miniDefault = (flags & INCLUDED) != 0;
             placement = roles == null ? 0 : roles.placement[row];
@@ -318,7 +317,11 @@ public final class Home extends Activity {
     };
     // home_controls indexes integral dp directly, then title faces and tracking.
     private static final int TITLE_FACES = 76, LAST_SIZE = 35, TRACKING = 112;
-    private static native int[] controlsPlan(float density);
+    private static final String[] SWITCHES = {"movingWallpaper", "widgets", "blur", "recents",
+        "suggest", "icons", "labels", "reduced"};
+    private static final int EFFECTS = 114, WALLPAPER = 1, WIDGETS = 2, RESTORE_MASK = 4, REBAKE = 8,
+        HISTORY = 16, USAGE = 32, ICONS = 64, LABELS = 128, MOTION = 256;
+    private static native int[] controlsPlan(float density, String[] keys);
     private int[] controls;
     int dp(float v) {
         return Math.round(v * density);
@@ -391,7 +394,7 @@ public final class Home extends Activity {
     public void onCreate(Bundle state) {
         super.onCreate(state);
         density = getResources().getDisplayMetrics().density;
-        controls = controlsPlan(density);
+        controls = controlsPlan(density, SWITCHES);
         prefs = getSharedPreferences("home", MODE_PRIVATE);
         migrateBundledIcons();
         look = Look.read(prefs.getString("look", null));
@@ -635,7 +638,7 @@ public final class Home extends Activity {
     static native String[] roleNames(boolean shortcuts);
     static native int classify(String[] names, String[] handlers, boolean themed,
         int[] fields, long[] placement);
-    private static native int[] roleLayout(long[] placement, boolean[] games, int columns, int dock);
+    private static native int[] roleLayout(long[] placement, int columns, int dock);
 
     private void shortcut(IconCache cache, ArrayList<Item> list, Artwork.Roles roles,
         int cursor, int row, int edge, boolean usePack, Map<String, ?> settings) {
@@ -712,16 +715,9 @@ public final class Home extends Activity {
             resolved(new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org"))),
             resolved(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")))};
     }
-    // Only these two primitives survive the PackageManager pass. Keeping
-    // entire PackageInfo graphs here pins all their ApplicationInfo data
-    // through label resolution, sorting and the last deferred icon decode.
-    private static final class InstallTimes {
-        final long lastUpdateTime, firstInstallTime;
-        InstallTimes(PackageInfo pkg) {
-            lastUpdateTime = pkg.lastUpdateTime;
-            firstInstallTime = pkg.firstInstallTime;
-        }
-    }
+    // The role batch indexes package revisions by first occurrence. Keep
+    // duplicate rows in the label signature, but publish only the first.
+    private static final int DUPLICATE = 64, UNCACHED = 128, PACKAGE_SHIFT = 8;
     private static native int iconEdge(long heap, float density, int apps, boolean fast, boolean tiny);
     void scan() {
         int version = ++revision;
@@ -750,74 +746,74 @@ public final class Home extends Activity {
     }
     private void collect(int version, boolean usePack, long scanning, PackageManager pm, List<ResolveInfo> visible,
         Artwork.Roles roles, int edge, IconCache cache) {
-        ArrayList<Item> result = new ArrayList<>();
-        LinkedHashMap<String, Pending> pending = new LinkedHashMap<>();
-        Map<String, InstallTimes> packages = new HashMap<>();
-        Set<ComponentName> found = new HashSet<>();
+        int n = visible.size();
+        ArrayList<Item> result = new ArrayList<>(roles.placement.length);
+        IconFeed feed = new IconFeed(version, n);
         Map<String, ?> settings = prefs.getAll();
-        IconCache.Miss miss = (item, activity, style, stamp) ->
-            pending.put(item.key, new Pending(item, activity, style, stamp));
         // Resolve the package revision once. A cold start can otherwise map
         // resources from every installed APK just to read the same names.
         File directory = getCacheDir();
         long context = directory == null ? 0 : cache.labelContext();
-        String[] labels = new String[visible.size()];
-        BitSet uncached = new BitSet();
+        String[] labels = new String[n];
+        long[] times = new long[2 * n];
+        BitSet resolved = new BitSet(n);
         int eligible = 0;
-        int row = -1;
-        for (ResolveInfo ri : visible) {
-            ++row;
+        for (int row = 0; row < n; ++row) {
             if (version != revision || Thread.currentThread().isInterrupted()) return;
-            ActivityInfo info = ri.activityInfo;
-            if (info == null || !info.exported || info.packageName.equals(getPackageName())) {
+            int flags = row * Artwork.Roles.FIELDS + Item.FLAGS;
+            int owner = (roles.fields[flags] >>> PACKAGE_SHIFT) - 1;
+            if (owner < 0) {
                 labels[row] = "";
                 continue;
             }
-            InstallTimes pkg = packages.computeIfAbsent(info.packageName, name -> {
+            ResolveInfo ri = visible.get(row);
+            ActivityInfo info = ri.activityInfo;
+            if (!resolved.get(owner)) {
                 try {
-                    PackageInfo infoForPackage = pm.getPackageInfo(name, 0);
-                    return infoForPackage == null ? null : new InstallTimes(infoForPackage);
-                } catch (PackageManager.NameNotFoundException | SecurityException ignored) {
-                    return null;
-                }
-            });
+                    PackageInfo pkg = pm.getPackageInfo(info.packageName, 0);
+                    if (pkg != null) {
+                        times[2 * owner] = pkg.lastUpdateTime;
+                        times[2 * owner + 1] = pkg.firstInstallTime;
+                        resolved.set(owner);
+                    }
+                } catch (PackageManager.NameNotFoundException | SecurityException ignored) {}
+            }
+            long stamp = times[2 * owner];
             // Dynamic/external labels and unknown revisions always go to
             // PackageManager. The cache uses the icon resource configuration
             // plus the complete ordered set of resolvable activities.
-            if (pkg == null || pkg.lastUpdateTime <= 0 || ri.nonLocalizedLabel != null
+            if (stamp <= 0 || ri.nonLocalizedLabel != null
                     || info.nonLocalizedLabel != null || info.applicationInfo.nonLocalizedLabel != null
                     || (ri.resolvePackageName != null && !ri.resolvePackageName.equals(info.packageName))) {
                 labels[row] = "";
-                uncached.set(row);
+                roles.fields[flags] |= UNCACHED;
             } else if (context != 0) {
                 ++eligible;
                 labels[row] = info.packageName + "/" + info.name + "/" + info.applicationInfo.uid
-                    + "/" + pkg.lastUpdateTime + "/" + pkg.firstInstallTime + "/" + ri.labelRes
+                    + "/" + stamp + "/" + times[2 * owner + 1] + "/" + ri.labelRes
                     + "/" + info.labelRes + "/" + info.applicationInfo.labelRes + "/" + ri.resolvePackageName;
             }
         }
         long snapshot = eligible == 0 ? 0 : readLabels(directory.getPath(), context, labels);
         if (traceLoad) loaded((snapshot < 0 ? "label-hit " : "label-miss ") + eligible, scanning);
-        row = -1;
-        for (ResolveInfo ri : visible) {
-            ++row;
+        for (int row = 0; row < n; ++row) {
             if (version != revision || Thread.currentThread().isInterrupted()) return;
+            int flags = roles.fields[row * Artwork.Roles.FIELDS + Item.FLAGS];
+            int owner = (flags >>> PACKAGE_SHIFT) - 1;
+            if (owner < 0 || (flags & DUPLICATE) != 0) {
+                labels[row] = "-";
+                continue;
+            }
+            ResolveInfo ri = visible.get(row);
             ActivityInfo info = ri.activityInfo;
-            if (info == null || !info.exported || info.packageName.equals(getPackageName())) {
-                labels[row] = "-";
-                continue;
-            }
             ComponentName key = new ComponentName(info.packageName, info.name);
-            if (!found.add(key)) {
-                labels[row] = "-";
-                continue;
-            }
+            boolean uncached = (flags & UNCACHED) != 0;
             String label;
-            if (snapshot < 0 && !uncached.get(row)) label = labels[row];
+            if (snapshot < 0 && !uncached) label = labels[row];
             else {
                 try {
                     label = ri.loadLabel(pm).toString().trim();
-                    labels[row] = uncached.get(row) ? "-" : label;
+                    labels[row] = uncached ? "-" : label;
                 } catch (RuntimeException ignored) {
                     if (snapshot > 0) snapshot = 0;
                     label = info.packageName;
@@ -828,20 +824,18 @@ public final class Home extends Activity {
                 label = "Photos";
             Item entry = new Item(key, label, null, null, roles, row);
             type = Artwork.chosenIcon(settings, entry.key, type, usePack);
-            InstallTimes pkg = packages.get(info.packageName);
-            long stamp = pkg == null ? 0 : pkg.lastUpdateTime;
             entry.live = usePack && !type.isEmpty() && type.equals(entry.style);
-            entry.installed = pkg == null ? 0 : pkg.firstInstallTime;
+            entry.installed = times[2 * owner + 1];
             entry.category = info.applicationInfo.category;
             entry.game = entry.category == ApplicationInfo.CATEGORY_GAME;
-            cache.queue(entry, ri, type, stamp, miss);
+            cache.queue(entry, ri, type, times[2 * owner], feed);
             result.add(entry);
         }
-        cache.finishReads(miss);
+        cache.finishReads(feed);
         if (snapshot > 0 && version == revision)
             writeLabels(directory.getPath(), snapshot, labels);
-        int hits = result.size() - pending.size();
-        row = visible.size();
+        int hits = result.size() - feed.size;
+        int row = n;
         for (int cursor = 0; cursor < Artwork.Roles.shortcuts.length; cursor += 3)
             shortcut(cache, result, roles, cursor, row++, edge, usePack, settings);
         for (Item item : result) {
@@ -852,20 +846,22 @@ public final class Home extends Activity {
             }
         }
         if (traceLoad)
-            loaded("metadata hits=" + hits + " misses=" + pending.size(), scanning);
+            loaded("metadata hits=" + hits + " misses=" + feed.size, scanning);
         ArrayList<Item> discovered = new ArrayList<>(result);
         Catalog.sort(this, result);
         HomeOrder order = new HomeOrder(result);
         order.read(result, prefs.getString("order", "[]"));
         // A hot launch doesn't render any new icons. On a cold launch,
         // finish only the dock and first page before publishing the inventory.
-        if (!pending.isEmpty()) {
+        if (feed.size != 0) {
             int front = order.preload(result);
             for (int i = 0; i < front; i++) {
                 if (version != revision || Thread.currentThread().isInterrupted())
                     return;
-                Pending job = pending.remove(result.get(order.appAt(i)).key);
-                if (job != null) {
+                int index = result.get(order.appAt(i)).slot - 1;
+                if (index >= 0 && feed.jobs[index] != null) {
+                    Pending job = feed.jobs[index];
+                    feed.jobs[index] = null;
                     job.item.image = decode(job, pm, edge, cache);
                     if (!powerBudget.direct) job.item.image.prepareToDraw();
                 }
@@ -880,17 +876,20 @@ public final class Home extends Activity {
             ui.post(publish);
         android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
         // Offscreen bitmaps arrive without rebuilding the model or resetting a swipe.
-        if (pending.isEmpty()) return;
-        Pending[] rest = pending.values().toArray(new Pending[pending.size()]);
-        pending.clear();
-        IconFeed feed = new IconFeed(version, rest);
+        int remaining = 0;
+        for (int i = 0; i < feed.size; ++i) {
+            Pending job = feed.jobs[i];
+            if (job != null) feed.jobs[remaining++] = job;
+        }
+        if (remaining == 0) return;
+        Arrays.fill(feed.jobs, remaining, feed.size, null);
         boolean batch = PowerBudget.batchWorker(true);
         try {
-            for (int i = 0; i < rest.length;) {
-                int end = i + Math.min(12, rest.length - i);
+            for (int i = 0; i < remaining;) {
+                int end = i + Math.min(12, remaining - i);
                 do {
                     if (version != revision || Thread.currentThread().isInterrupted()) return;
-                    Pending job = rest[i++];
+                    Pending job = feed.jobs[i++];
                     job.decoded = decode(job, pm, edge, cache);
                 } while (i < end);
                 feed.publish(end);
@@ -903,18 +902,24 @@ public final class Home extends Activity {
 
     // One producer, one UI consumer. A burst of cache hits must not queue
     // multiple invalidations and page rebuilds ahead of touch input.
-    private final class IconFeed implements Runnable {
-        // Publishing ready transfers ownership of that prefix to the UI.
-        // The worker never reads those jobs again.
-        final Pending[] jobs;
-        final int version;
+    private final class IconFeed implements Runnable, IconCache.Miss {
+        Pending[] jobs;
+        final int version, capacity;
+        int size;
         final java.util.concurrent.atomic.AtomicBoolean posted = new java.util.concurrent.atomic.AtomicBoolean();
         volatile int ready;
         int applied;
-        IconFeed(int version, Pending[] jobs) {
+        IconFeed(int version, int capacity) {
             this.version = version;
-            this.jobs = jobs;
+            this.capacity = capacity;
         }
+        @Override public void enqueue(Item item, ResolveInfo info, String style, long stamp) {
+            if (jobs == null) jobs = new Pending[capacity];
+            jobs[size] = new Pending(item, info, style, stamp);
+            // Before bind there is no slot owner. Save replaces this index.
+            item.slot = ++size;
+        }
+        // Publishing ready transfers ownership of that prefix to the UI.
         void publish(int count) {
             ready = count;
             if (posted.compareAndSet(false, true))
@@ -1028,26 +1033,22 @@ public final class Home extends Activity {
     }
     void defaults(ArrayList<Item> rest) {
         long[] placement = new long[rest.size()];
-        boolean[] games = new boolean[rest.size()];
-        for (int i = 0; i < rest.size(); i++) {
+        // The priority byte has one spare bit for game membership.
+        for (int i = 0; i < placement.length; ++i) {
             Item app = rest.get(i);
-            placement[i] = app.placement;
-            games[i] = app.game;
+            placement[i] = app.placement | (app.game ? 1L << 39 : 0);
         }
-        // Two member counts, their indices, then the final page order.
-        int[] plan = roleLayout(placement, games, surface.gridColumns, dockCapacity());
-        int cursor = 2;
-        for (int group = 0; group < 2; ++group) {
-            int count = plan[group];
-            if (count == 0) continue;
-            // The scratch list is private to defaults. Reuse the first
-            // member's slot for the folder after collecting its children.
-            int first = plan[cursor];
-            ArrayList<Item> members = new ArrayList<>(count);
-            for (int i = 0; i < count; ++i) members.add(rest.get(plan[cursor++]));
-            rest.set(first, new Item(null, group == 0 ? "Google" : "Games", null, members));
+        int[] plan = roleLayout(placement, surface.gridColumns, dockCapacity());
+        for (int i = 2; i < plan.length;) {
+            int index = plan[i++];
+            if (index >= 0) items.add(rest.get(index));
+            else {
+                int count = plan[~index];
+                ArrayList<Item> members = new ArrayList<>(count);
+                while (count-- > 0) members.add(rest.get(plan[i++]));
+                items.add(new Item(null, index == -1 ? "Google" : "Games", null, members));
+            }
         }
-        while (cursor < plan.length) items.add(rest.get(plan[cursor++]));
     }
     void restoreLayout() {
         new AlertDialog.Builder(owner())
@@ -1942,44 +1943,36 @@ public final class Home extends Activity {
         s.setMinHeight(controls[52]);
         s.setTextSize(15);
         s.setChecked(state);
+        int slot = 0;
+        while (slot < SWITCHES.length && !SWITCHES[slot].equals(key)) ++slot;
+        int actions = slot == SWITCHES.length ? 0 : controls[EFFECTS + slot];
         s.setOnCheckedChangeListener((view, value) -> {
+            int effect = value ? actions >>> 16 : actions & 0xffff;
             prefs.edit().putBoolean(key, value).apply();
-            if (key.equals("movingWallpaper")) {
+            if ((effect & WALLPAPER) != 0) {
                 movingWallpaper = value;
                 surface.invalidate();
                 return;
             }
-            if (key.equals("widgets")) {
-                widgets = value;
-                if (value && prefs.getInt("widgetMask", 3) == 0)
-                    prefs.edit().remove("widgetMask").apply();
-                surface.layoutScene(true);
-                settings();
-                return;
-            }
-            if (key.equals("blur")) {
-                surface.layoutScene(true);
-                return;
-            }
-            if (key.equals("recents") && !value)
-                prefs.edit().remove("history").apply();
-            if (key.equals("suggest") && !value) {
+            if ((effect & WIDGETS) != 0) widgets = value;
+            if ((effect & RESTORE_MASK) != 0 && prefs.getInt("widgetMask", 3) == 0)
+                prefs.edit().remove("widgetMask").apply();
+            if ((effect & HISTORY) != 0) prefs.edit().remove("history").apply();
+            if ((effect & USAGE) != 0) {
                 SharedPreferences.Editor ed = prefs.edit();
                 for (String pref : prefs.getAll().keySet())
-                    if (pref.startsWith("opened.") || pref.startsWith("usage."))
-                        ed.remove(pref);
+                    if (pref.startsWith("opened.") || pref.startsWith("usage.")) ed.remove(pref);
                 ed.apply();
             }
-            if (key.equals("icons")) {
+            if ((effect & ICONS) != 0) {
                 themed = art.local && value;
                 if (value && !art.local) fetchIcons();
                 else scan();
             }
-            if (key.equals("labels"))
-                labels = value;
-            if (key.equals("reduced"))
-                refreshMotion();
-            surface.layoutScene(key.equals("widgets") || key.equals("labels"));
+            if ((effect & LABELS) != 0) labels = value;
+            if ((effect & MOTION) != 0) refreshMotion();
+            surface.layoutScene((effect & REBAKE) != 0);
+            if ((effect & WIDGETS) != 0) settings();
         });
         box.addView(s);
     }

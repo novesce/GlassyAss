@@ -49,7 +49,7 @@ struct control_style {
 struct control_style control_style(float density, int width, bool dark, int ink);
 
 // Two complete row recipes, common metrics, then mark inks and gradient pairs.
-enum { CONTROL_STYLE_WORDS = 41 };
+enum { CONTROL_MARKS = 41, CONTROL_TICK = CONTROL_MARKS+10, CONTROL_STYLE_WORDS = CONTROL_TICK+9 };
 void control_style_words(int32_t out[CONTROL_STYLE_WORDS], float density, int width, bool dark, int ink);
 
 enum { CONTROL_SLIDE_WORDS = 7 }; // dirty word and six in-place words

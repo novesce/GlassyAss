@@ -15,6 +15,18 @@ enum { GALLERY_BLOCK=512, GALLERY_NEEDS_ROOT=-2 };
 int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
                    const uint16_t *query, int length, int base, bool folded, int *matches);
 
+// Mixed blocks keep only ROOT-folded replacements. Pairs are (field, source
+// start) before folding and (field, exclusive replacement end) afterwards.
+struct gallery_roots {
+    const uint16_t *text;
+    int units, count;
+    const int *pairs;
+};
+int gallery_root_fields(const uint16_t *text,int units,const int *ends,int rows,int *pairs);
+int gallery_search_roots(const uint16_t *text,int units,const int *ends,int rows,
+                         const uint16_t *query,int length,int base,bool folded,int *matches,
+                         const struct gallery_roots *roots);
+
 // Append a block directly to the result. The cursor tracks the next absolute
 // row, number of matches, and whether this block needs Android's ROOT fold.
 enum { SEARCH_BASE, SEARCH_USED, SEARCH_FOLD, SEARCH_FIELDS };

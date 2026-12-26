@@ -44,7 +44,11 @@ int main(void) {
         struct dial_row clock = f.draw[5];
         float *tick = minute + 5 * (n % 60);
         int result = n & 64 ? -N : N;
+        struct dial_buffer integrated;
+        memcpy(&integrated, &f, sizeof f);
         assert(surface_batch(&f, result, view, tick) == N);
+        assert(surface_present(&integrated, result, view, n % 60, 11 * 60 + 57) == result);
+        assert(!memcmp(&integrated, &f, sizeof f));
         assert(m[1] == (result < 0 ? 0 : 48) && m[2] == (result < 0 ? 231 : 0));
         assert(m[3] && m[4] == -1 && !m[5]);
         float sky[] = {-.0591f * 1080, -(.09375f * 2200 * .5f),
@@ -88,6 +92,11 @@ int main(void) {
     }
     assert(!surface_batch(&f, 0, view, minute) && m[0] == -1 && m[1] == -1 && m[4] == -1);
     assert(surface_batch(&f, INT32_MIN, view, minute) == -1);
+    assert(surface_present(&f, 0, view, 0, 0) == 0 && m[0] == -1 && m[1] == -1);
+    assert(surface_present(&f, 1, view, -1, 0) == INT32_MIN);
+    assert(surface_present(&f, -1, view, 60, 0) == INT32_MIN);
+    assert(surface_present(&f, 0, view, 0, 720) == INT32_MIN);
+    assert(surface_present(&f, MAX_COMMANDS, view, 0, 0) == INT32_MIN);
     int32_t profile[SURFACE_PROFILE] = {[14]=27, [15]=122, [18]=201};
     for (int i = 0; i <= 14; ++i) {
         profile[32] = i; profile[36] = 14 - i;

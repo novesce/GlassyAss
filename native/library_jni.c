@@ -10,39 +10,42 @@
 #define SHELF(f) Java_org_glassyass_launcher_LibraryShelf_##f
 #define GLASS(f) Java_org_glassyass_launcher_LibraryGlass_##f
 
-JNIEXPORT void JNICALL SHELF(metrics)(JNIEnv *env, jclass, jintArray out, jfloat density,
-        jint width, jint top, jint bottom, jint left, jint right, jint cell_width,
-        jint cell_height, jint icon, jint side, jint span, jint mini, jboolean legacy, jboolean night) {
-    jint plan[LIB_PROFILE];
-    library_profile((struct library_screen){density, width, top, bottom, left, right,
-        cell_width, cell_height, icon, side, span, mini}, legacy, night, plan);
-    // Older callers request only the original 19-word prefix.
-    int count = (*env)->GetArrayLength(env, out);
-    (*env)->SetIntArrayRegion(env, out, 0, count < LIB_PROFILE ? count : LIB_PROFILE, plan);
-}
-
-JNIEXPORT jintArray JNICALL SHELF(groupPlan)(JNIEnv *env, jclass, jintArray groups,
-        jint columns, jintArray layout) {
+static jintArray group_plan(JNIEnv *env, jintArray groups, jint columns, const jint *profile) {
     int length = (*env)->GetArrayLength(env, groups);
-    int count = length / LIB_GROUP_WORDS;
-    if (port_shelf_group_words(count) != length) return nullptr;
+    int count = length / LIB_PAIR;
+    if (length % LIB_PAIR) return nullptr;
     if (!count) return (*env)->NewIntArray(env, 0);
-    jint profile[LIB_METRICS];
-    (*env)->GetIntArrayRegion(env, layout, 0, LIB_METRICS, profile);
-    if ((*env)->ExceptionCheck(env)) return nullptr;
     jint *data = (*env)->GetIntArrayElements(env, groups, nullptr);
     if (!data) return nullptr;
-    int words = library_groups(data, count, columns);
+    int words = library_overview(data, count, columns, nullptr, nullptr);
     jintArray out = port_shelf_bad_cell_capacity(words) ? nullptr : (*env)->NewIntArray(env, words);
     if (out) {
         jint *icons = (*env)->GetPrimitiveArrayCritical(env, out, nullptr);
         if (icons) {
-            library_cells(icons, data, count, profile);
+            library_overview(data, count, columns, icons, profile);
             (*env)->ReleasePrimitiveArrayCritical(env, out, icons, 0);
         } else out = nullptr;
     }
     (*env)->ReleaseIntArrayElements(env, groups, data, 0);
     return out;
+}
+
+JNIEXPORT jintArray JNICALL SHELF(metrics)(JNIEnv *env, jclass, jintArray out,
+        jintArray groups, jint columns, jfloat density, jint width, jint top, jint bottom,
+        jint left, jint right, jint cell_width, jint cell_height, jint icon, jint side,
+        jint span, jint mini, jboolean legacy, jboolean night) {
+    jint plan[LIB_PROFILE];
+    library_profile((struct library_screen){density, width, top, bottom, left, right,
+        cell_width, cell_height, icon, side, span, mini}, legacy, night, plan);
+    int count = (*env)->GetArrayLength(env, out);
+    jintArray result = out;
+    if (groups) {
+        result = group_plan(env, groups, columns, plan);
+        if (!result) return nullptr;
+        library_header(plan, density);
+    }
+    (*env)->SetIntArrayRegion(env, out, 0, count < LIB_PROFILE ? count : LIB_PROFILE, plan);
+    return result;
 }
 
 JNIEXPORT jint JNICALL SHELF(railLabels)(JNIEnv *env, jclass, jfloatArray labels,
@@ -105,7 +108,7 @@ JNIEXPORT jint JNICALL SHELF(layerChanges)(JNIEnv *env, jclass, jintArray out, j
                                          (struct shelf_rows){first, end});
     jint plan[LIB_BAND_WORDS];
     int budget = library_layers(plan, &u);
-    (*env)->SetIntArrayRegion(env, out, 0, plan[4], plan);
+    (*env)->SetIntArrayRegion(env, out, LIB_BAND, plan[4], plan);
     return budget;
 }
 
@@ -132,43 +135,6 @@ JNIEXPORT jlong JNICALL SHELF(railAction)(JNIEnv *, jclass, jint action, jfloat 
         jfloat origin, jfloat step, jint count, jint last, jint ascent, jint pitch) {
     int hit = sections_touch(action, y - origin, step, count, last, ascent, pitch);
     return library_rail_action(hit, last);
-}
-
-// The edge is the prefix of edge_state. The contact and spring clock
-// remain private to shelf_jni.c.
-static struct shelf_edge *edge_prefix(JNIEnv *env, jobject buffer) {
-    if ((*env)->GetDirectBufferCapacity(env, buffer) < (jlong)sizeof(struct shelf_edge))
-        return nullptr;
-    return (*env)->GetDirectBufferAddress(env, buffer);
-}
-
-JNIEXPORT jint JNICALL SHELF(beginEdge)(JNIEnv *env, jclass, jobject buffer,
-        jfloat x, jfloat y, jboolean closing, jboolean category, jboolean panel,
-        jboolean listing, jboolean body, jboolean results, jboolean rail,
-        jint bar_bottom, jfloat left, jfloat top, jfloat right, jfloat bottom) {
-    struct shelf_edge *edge = edge_prefix(env, buffer);
-    return edge ? shelf_begin(edge, (struct shelf_hit){closing, category, panel, listing,
-        body, results, rail, bar_bottom, left, top, right, bottom}, x, y) : SO_NONE;
-}
-
-// Reuse the existing native release path, including its monotonic timestamp.
-jint SHELF(edgeTouch)(JNIEnv *, jclass, jobject, jfloatArray, jint, jint, jfloat, jfloat,
-                      jboolean, jboolean, jint, jint, jfloat);
-
-JNIEXPORT jint JNICALL SHELF(edgePlan)(JNIEnv *env, jclass cls, jobject buffer, jfloatArray out,
-        jint action, jfloat x, jfloat y, jboolean can_scroll, jboolean reduced, jint slop,
-        jint distance, jfloat opacity, jboolean tracking, jfloat anchor) {
-    if (action != SHELF_MOVE)
-        return shelf_decide(SHELF(edgeTouch)(env, cls, buffer, out, action, SHELF_NONE,
-            x, y, can_scroll, reduced, slop, distance, opacity));
-    struct shelf_edge *edge = edge_prefix(env, buffer);
-    if (!edge) return SD_PASS;
-    float plan[SHELF_PULL_WORDS];
-    int op = shelf_drag(edge, (struct shelf_input){.action = action, .x = x, .y = y,
-        .can_scroll = can_scroll, .slop = slop, .pull_distance = distance}, tracking, anchor, plan);
-    if (op >= SD_DRAG)
-        (*env)->SetFloatArrayRegion(env, out, 0, op & SD_PREVIEW ? SHELF_PULL_WORDS : 1, plan);
-    return op;
 }
 
 JNIEXPORT jint JNICALL GLASS(frameBytes)(JNIEnv *, jclass) {

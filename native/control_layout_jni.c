@@ -25,7 +25,8 @@ JNIEXPORT jint JNICALL API(sample)(JNIEnv *env, jclass, jobject buffer, jint act
                   offsetof(struct control_panel, name) == 72 &&
                   offsetof(struct control_panel, bars) == 88 &&
                   offsetof(struct control_panel, radios) == 124 &&
-                  sizeof(struct control_panel) == 176, "ControlPanel snapshot");
+                  offsetof(struct control_panel, button_ink) == 172 &&
+                  sizeof(struct control_panel) == 192, "ControlPanel snapshot");
     if (!buffer) return 0;
     jlong bytes = (*env)->GetDirectBufferCapacity(env, buffer);
     if (bytes != sizeof(struct control_sample) && bytes != sizeof(struct control_panel)) return 0;
@@ -131,4 +132,10 @@ JNIEXPORT jbyteArray JNICALL Java_org_glassyass_launcher_ControlGlyphs_vectors(
         (*env)->SetFloatArrayRegion(env,table,0,CV_TABLE,art.table);
     }
     return out;
+}
+
+JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_ControlGlyphs_directory(JNIEnv *env, jclass) {
+    jchar entries[CC_DIRECTORY];
+    int n=control_directory(entries);
+    return n ? (*env)->NewString(env,entries,n) : nullptr;
 }

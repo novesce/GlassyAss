@@ -65,3 +65,10 @@ struct prefs_card {
     float icons[PREFS_DOCK * 5];
 };
 struct prefs_card prefs_card(bool style, bool first);
+
+// A grid edit binds the natural row choices before applying a stored row
+// limit. The current offset changes positions only, never the natural shape.
+enum { PREFS_OPEN_GRID, PREFS_COLUMN, PREFS_ADJUST };
+enum { PREFS_TABS = 5 + PREFS_COLUMNS + PREFS_ROWS };
+bool prefs_grid_tabs(int32_t *tabs, int shape, int rows, int action);
+int prefs_grid_result(int shape, int initial);

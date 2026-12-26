@@ -105,25 +105,53 @@ int surface_dial(bool icon, float out[DIAL_PLAN_FLOATS]) {
     return used;
 }
 
-int surface_month(int offset, int days, float header, int width, int height,
-                  const float date[DIAL_DATE], int32_t ink, int32_t weekend, int32_t today,
-                  struct surface_month *out) {
+// With a separate ARGB plane, emit the full radius and color per cell.
+// Canvas instead uses Look keys and a single radius for the whole month.
+static int month_plan(int offset, int days, float header, int width, int height,
+                      const float *date, int32_t ink, int32_t weekend, int32_t today,
+                      float *cells, int32_t *colors) {
     float centers[MONTH_FLOATS];
-    if (!date || !out || !month_layout(offset, days, header, width, height, centers)) return 0;
+    if (!date || !cells || !month_layout(offset, days, header, width, height, centers)) return 0;
     int count = 7 + days;
+    bool bold = true; // The month title and weekday headings use the same face.
+    if (!colors) cells[CALENDAR_RADIUS] = centers[MONTH_FLOATS - 1];
     for (int cell = 0; port_canvas_cell_more(cell, count); ++cell) {
         int at = port_canvas_cell_offset(cell);
         int day = port_canvas_day_number(cell);
         bool heading = port_canvas_heading(cell);
         int index = heading ? port_weekday_x(cell) : port_date_position(day);
         int role = heading ? 0 : (int)date[port_date_label(day)];
-        out->cells[at] = centers[index];
-        out->cells[port_offset_1(at)] = centers[heading ? port_weekday_y(cell) : port_date_y(index)];
-        out->cells[port_offset_2(at)] = port_is_today(role) ? centers[MONTH_FLOATS - 1] : 0;
-        out->colors[cell] = heading ? port_weekday_color(cell, weekend, ink)
+        cells[at] = centers[index];
+        cells[port_offset_1(at)] = centers[heading ? port_weekday_y(cell) : port_date_y(index)];
+        float radius = port_is_today(role) ? centers[MONTH_FLOATS - 1] : 0;
+        int32_t key = heading ? port_weekday_color(cell, weekend, ink)
             : port_is_today(role) ? today : port_date_ink(role, weekend, ink);
+        if (colors) {
+            colors[cell] = key;
+            cells[port_offset_2(at)] = radius;
+        } else {
+            if (port_draw_month_highlight(radius)) bold = true;
+            else if (bold && port_draw_month_day(cell)) {
+                key = -key; // Restore the weighted regular face once per run.
+                bold = false;
+            }
+            cells[port_offset_2(at)] = key;
+        }
     }
     return count;
+}
+
+int surface_month(int offset, int days, float header, int width, int height,
+                  const float date[DIAL_DATE], int32_t ink, int32_t weekend, int32_t today,
+                  struct surface_month *out) {
+    return out ? month_plan(offset, days, header, width, height, date, ink, weekend, today,
+                            out->cells, out->colors) : 0;
+}
+
+int surface_calendar(int offset, int days, float header, int width, int height,
+                     const float date[DIAL_DATE], float data[CALENDAR_WORDS]) {
+    return month_plan(offset, days, header, width, height, date, LK_DAY, LK_WEEKEND, LK_TODAY,
+                      data, nullptr);
 }
 
 bool surface_icon(struct icon_fit box, int edge, float out[ICON_CROP_WORDS]) {
@@ -265,6 +293,30 @@ static void app_batch(float *p, const struct command *c, int op, float *meta, co
     }
 }
 
+// render() emits at most two adjacent grids, so page parity identifies
+// the node. Store the page pair plus a static (0) or live (1..60) stamp.
+// Very large page numbers always record and invalidate the previous tag.
+static void retained_page(float *p, const float *meta, unsigned page, int second) {
+    unsigned slot = page & 1, pair = page >> 1;
+    uint16_t tag;
+    memcpy(&tag, (const unsigned char *)(meta + CANVAS_PAGES) + slot * sizeof tag, sizeof tag);
+    bool fits = pair <= (UINT16_MAX >> 6);
+    unsigned fixed = fits ? pair << 6 : UINT16_MAX;
+    unsigned live = fits ? fixed + 1 + second : UINT16_MAX;
+    p[PAGE_NODE] = slot;
+    p[PAGE_HIT] = !fits ? -1 : tag == fixed ? 0 : tag == live ? 1 : -1;
+    p[PAGE_STATIC_TAG] = fixed;
+    p[PAGE_CLOCK_TAG] = live;
+}
+
+int surface_present(struct dial_buffer *f, int result, struct surface_view view, int second, int time) {
+    if ((unsigned)second >= 60 || (unsigned)time >= 12 * 60) return INT32_MIN;
+    float tick[DIAL_ANGLES];
+    dial_tick(time, second, tick);
+    int count = surface_batch(f, result, view, tick);
+    return port_main_invalid_commands(count) ? INT32_MIN : result;
+}
+
 int surface_batch(struct dial_buffer *f, int result, struct surface_view v, const float angles[DIAL_ANGLES]) {
     int count = port_surface_frame_count(result);
     if (!f || !angles || count < 0 || count >= MAX_COMMANDS) return -1;
@@ -298,6 +350,7 @@ int surface_batch(struct dial_buffer *f, int result, struct surface_view v, cons
             if (run < 0 || run > count - start) return -1;
             q[0] = c->slot; q[1] = c->alpha; q[2] = port_surface_retained_row(start);
             q[3] = port_surface_retained_row(start + run);
+            retained_page(p, meta, (unsigned)gp_cast(c->slot), gp_cast(angles[4]) / 6);
             i += run;
         } else if (port_surface_frame_app(kind)) {
             app_batch(p, c, op, meta, m);

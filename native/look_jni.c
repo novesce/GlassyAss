@@ -48,14 +48,13 @@ static bool decode(JNIEnv *env,jstring input,int32_t *v) {
     if(!input) return false;
     jsize length=(*env)->GetStringLength(env,input);
     if(length>LK_LIMIT || length<3+2*LK_COUNT) return JNI_FALSE;
-    jchar chars[LK_LIMIT];
     char ascii[LK_LIMIT];
-    (*env)->GetStringRegion(env,input,0,length,chars);
-    for(int i=0;i<length;i++) {
-        if(chars[i]>127) return JNI_FALSE;
-        ascii[i]=(char)chars[i];
-    }
-    return look_decode(v,ascii,length);
+    const jchar *chars=(*env)->GetStringCritical(env,input,NULL);
+    if(!chars) return false;
+    int i=0;
+    for(;i<length && chars[i]<=127;i++) ascii[i]=(char)chars[i];
+    (*env)->ReleaseStringCritical(env,input,chars);
+    return i==length && look_decode(v,ascii,length);
 }
 JNIEXPORT jboolean JNICALL LOOK(decode)(JNIEnv *env,UNUSED,jintArray a,jstring input) {
     LookValues v;
@@ -122,37 +121,85 @@ JNIEXPORT jint JNICALL LOOK(history)(JNIEnv *env,UNUSED,jintArray a,jintArray sl
     return cursor;
 }
 
-// A single crossing includes the edit, history mark, preview routing, dirty
-// state and control visibility. Java keeps the draft available to the renderer.
-JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_applyDraft(JNIEnv *env,UNUSED,
+// Allocate only on first use or when a larger record no longer fits.
+// A 128-word ring fits all forty single-field edits, including the tags.
+static jintArray record(JNIEnv *env, jintArray slots, int cursor, struct look_span span, const jint *old) {
+    int words = slots ? (*env)->GetArrayLength(env,slots) : 0;
+    if (words) {
+        jint *log = (*env)->GetPrimitiveArrayCritical(env,slots,NULL);
+        if (!log) return NULL;
+        bool stored = look_log_mark(log,words,cursor,span,old);
+        (*env)->ReleasePrimitiveArrayCritical(env,slots,log,0);
+        if (stored) return slots;
+    }
+    if (words >= LK_LOG_MAX) return NULL;
+    int capacity = words ? words * 2 : 128;
+    while (capacity < words + span.count + 4) capacity *= 2;
+    if (capacity > LK_LOG_MAX) capacity = LK_LOG_MAX;
+    jintArray grown = (*env)->NewIntArray(env,capacity);
+    if (!grown) return NULL;
+    jint *log = (*env)->GetPrimitiveArrayCritical(env,grown,NULL);
+    if (!log) return NULL;
+    if (words) {
+        jint *prev = (*env)->GetPrimitiveArrayCritical(env,slots,NULL);
+        if (!prev) {
+            (*env)->ReleasePrimitiveArrayCritical(env,grown,log,JNI_ABORT);
+            return NULL;
+        }
+        look_log_grow(log,prev,words);
+        (*env)->ReleasePrimitiveArrayCritical(env,slots,prev,JNI_ABORT);
+    }
+    bool stored = look_log_mark(log,capacity,cursor,span,old);
+    (*env)->ReleasePrimitiveArrayCritical(env,grown,log,0);
+    return stored ? grown : NULL;
+}
+
+// A single crossing includes the edit, undo storage, preview routing,
+// dirty state and control visibility. A drag never touches the ring again.
+JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_Customize_applyDraft(JNIEnv *env,UNUSED,
         jintArray draft,jintArray base,jintArray slots,jintArray session,jint page,jint area,jint slot,
         jint op,jint key,jint value,jboolean continuing,jboolean remember,jintArray replacement) {
     enum { WORDS=6+LK_RECENT };
     static_assert(sizeof(struct look_editor)==WORDS*sizeof(jint));
     if(!valid(env,draft) || !valid(env,base) || !session || (*env)->GetArrayLength(env,session)!=WORDS ||
-       (unsigned)area>=LK_AREAS || (unsigned)slot>1 || (port_custom_changes_draft(op) && !slots)) return;
+       (unsigned)area>=LK_AREAS || (unsigned)slot>1) return slots;
     jint data[WORDS];
     struct look_editor editor;
     (*env)->GetIntArrayRegion(env,session,0,WORDS,data);
     __builtin_memcpy(&editor,data,sizeof editor);
     struct look_action action={page,area,slot,op,key,value,remember};
-    LookValues live,before,source;
+    LookValues live,scratch;
     (*env)->GetIntArrayRegion(env,draft,0,LK_COUNT,live);
-    (*env)->GetIntArrayRegion(env,base,0,LK_COUNT,before);
     if(op==LK_UNDO || op==LK_REDO) {
-        editor.cursor=swap_slot(env,slots,editor.cursor,port_look_history_direction(op==LK_REDO),live);
+        struct look_step step=look_history(editor.cursor,port_look_history_direction(op==LK_REDO));
+        if(step.index>=0 && slots) {
+            int words=(*env)->GetArrayLength(env,slots);
+            jint *log=(*env)->GetPrimitiveArrayCritical(env,slots,NULL);
+            if(!log) return slots;
+            bool ok=look_log_swap(log,words,op==LK_REDO,live);
+            (*env)->ReleasePrimitiveArrayCritical(env,slots,log,0);
+            if(!ok) return slots;
+            editor.cursor=step.cursor;
+        }
     } else if(port_custom_changes_draft(op)) {
         if(op==LK_REPLACE) {
-            if(!valid(env,replacement)) return;
-            (*env)->GetIntArrayRegion(env,replacement,0,LK_COUNT,source);
+            if(!valid(env,replacement)) return slots;
+            (*env)->GetIntArrayRegion(env,replacement,0,LK_COUNT,scratch);
         }
-        LookValues old;
-        if(!continuing) __builtin_memcpy(old,live,sizeof old);
-        if(!look_apply(&editor,live,action,op==LK_REPLACE ? source : NULL)) return;
-        if(!continuing) editor.cursor=swap_slot(env,slots,editor.cursor,0,old);
+        struct look_span span=look_span(live,action,continuing);
+        if(!look_apply(&editor,live,action,op==LK_REPLACE ? scratch : NULL)) return slots;
+        if(span.count) {
+            (*env)->GetIntArrayRegion(env,draft,span.first,span.count,scratch);
+            jintArray next=record(env,slots,editor.cursor,span,scratch);
+            if(!next) return slots;
+            slots=next;
+            editor.cursor=look_history(editor.cursor,0).cursor;
+        }
     }
-    look_plan(&editor,live,before,action);
+    (*env)->GetIntArrayRegion(env,base,0,LK_COUNT,scratch);
+    look_plan(&editor,live,scratch,action);
     if(port_custom_changes_draft(op)) (*env)->SetIntArrayRegion(env,draft,0,LK_COUNT,live);
     __builtin_memcpy(data,&editor,sizeof editor);
     (*env)->SetIntArrayRegion(env,session,0,WORDS,data);
+    return slots;
 }

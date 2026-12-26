@@ -32,7 +32,7 @@ final class ControlSettings {
     private static native void options(int[] out, float density, int screenWidth, boolean dark, int ink);
     private static final int PLAIN=0, ICON=7, START=1, SYMBOL=14, NEXT=15, TRACK_W=16, TRACK_H=17,
         LINE=18, CHECK_SIZE=19, ACCENT=20, RIPPLE=21, STROKE=22, HINT=23, NOTE=24,
-        ARROWS=25, TILES=27, STYLE_WORDS=41;
+        TILES=27, MARKS=41, TICK=51, RADIUS=59, STYLE_WORDS=60;
     private final int[] metrics;
     private Switches switches;
     private static final int MUTED = 0xff8b8b8b;
@@ -700,13 +700,15 @@ final class ControlSettings {
             @Override public void draw(Canvas c, Paint p) {
                 p.setColor(blue);
                 p.setStrokeCap(Paint.Cap.ROUND);
-                p.setStrokeWidth(dp(2));
-                c.drawLine(dp(3), dp(10), dp(8), dp(15), p);
-                c.drawLine(dp(8), dp(15), dp(18), dp(5), p);
+                int i=TICK+1;
+                p.setStrokeWidth(metrics[i++]);
+                int x=metrics[i++], y=metrics[i++], jointX=metrics[i++], jointY=metrics[i++];
+                c.drawLine(x,y,jointX,jointY,p);
+                c.drawLine(jointX,jointY,metrics[i++],metrics[i],p);
             }
         });
-        mark.setIntrinsicWidth(dp(20));
-        mark.setIntrinsicHeight(dp(20));
+        mark.setIntrinsicWidth(metrics[TICK]);
+        mark.setIntrinsicHeight(metrics[TICK]);
         return mark;
     }
 
@@ -714,59 +716,38 @@ final class ControlSettings {
         BACK, NEXT, CHECK, BACKGROUND, POSITION, EDITOR, RECORD, LANGUAGE, START, VIBRATE
     }
 
-    // Original line drawings in a 30-unit square.
+    private static final String[] LOCAL_MARKS={"local_ic_bg_control_center","local_ic_postion_control_center",
+        "local_ic_icon_custom","local_ic_rec","local_ic_lang","local_ic_auto_start","local_ic_vibra"};
+
     private final class Mark extends View {
-        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        final Icon icon;
-        private int program, color;
+        private final int index;
+        private int program;
         Mark(Icon icon) {
             super(h);
-            this.icon = icon;
-            if (h.themed) {
-                String name;
-                switch (icon) {
-                case BACKGROUND: name = "ic_bg_control_center"; break;
-                case POSITION: name = "ic_postion_control_center"; break;
-                case EDITOR: name = "ic_icon_custom"; break;
-                case RECORD: name = "ic_rec"; break;
-                case LANGUAGE: name = "ic_lang"; break;
-                case START: name = "ic_auto_start"; break;
-                case VIBRATE: name = "ic_vibra"; break;
-                default: name = null;
-                }
-                if (name != null) {
-                    int res = getResources().getIdentifier("local_"+name,"drawable",h.getPackageName());
-                    if (res != 0) {
+            index=icon.ordinal();
+            int tile=index-Icon.BACKGROUND.ordinal();
+            if (tile>=0) {
+                if (h.themed) {
+                    int res=getResources().getIdentifier(LOCAL_MARKS[tile],"drawable",h.getPackageName());
+                    if (res!=0) {
                         setBackgroundResource(res);
                         setWillNotDraw(true);
                         return;
                     }
                 }
+                int at=TILES+2*tile;
+                GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{metrics[at],metrics[at+1]});
+                bg.setCornerRadius(metrics[RADIUS]);
+                setBackground(bg);
             }
-            p.setStrokeCap(Paint.Cap.ROUND);
-            p.setStrokeJoin(Paint.Join.ROUND);
-            program = ControlGlyphs.markProgram(icon.ordinal());
-            int index = icon.ordinal();
-            color = index < 2 ? metrics[ARROWS+index] : icon == Icon.CHECK ? blue : Color.WHITE;
-            if (index < Icon.BACKGROUND.ordinal()) return;
-            int at = TILES + 2 * (index - Icon.BACKGROUND.ordinal());
-            GradientDrawable tile = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{metrics[at], metrics[at+1]});
-            tile.setCornerRadius(dp(7));
-            setBackground(tile);
+            program=ControlGlyphs.markProgram(index);
         }
-
         @Override protected void onDraw(Canvas c) {
-            c.scale(getWidth()/30f, getHeight()/30f);
-            p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(1.9f);
-            p.setColor(color); // EDITOR ends with the accent fill.
-            if (icon == Icon.BACK || icon == Icon.NEXT) {
-                boolean back = icon == Icon.BACK;
-                if (back != (getLayoutDirection() == LAYOUT_DIRECTION_RTL))
-                    c.scale(-1, 1, 15, 15);
-            }
-            ControlGlyphs.drawMark(c, p, program);
+            c.scale(getWidth()/30f,getHeight()/30f);
+            if (index<2 && (index==0)!=(getLayoutDirection()==LAYOUT_DIRECTION_RTL))
+                c.scale(-1,1,15,15);
+            ControlGlyphs.drawMark(c,metrics[MARKS+index],program);
         }
     }
 

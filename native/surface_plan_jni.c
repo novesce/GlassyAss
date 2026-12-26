@@ -16,20 +16,14 @@ static struct dial_buffer *canvas(JNIEnv *env, jobject frame, int second, jint t
     return base;
 }
 
-JNIEXPORT jint JNICALL API(canvasBatch)(JNIEnv *env, jclass, jobject frame, jint result,
-        jint width, jint height, jfloat d, jint shade, jboolean editing, jint second, jint time) {
-    float tick[DIAL_ANGLES];
-    struct dial_buffer *f = canvas(env, frame, second, time, tick);
-    struct surface_view view = {width, height, shade, d, editing};
-    return surface_batch(f, result, view, tick);
-}
-
 JNIEXPORT jint JNICALL API(replayPlan)(JNIEnv *env, jclass, jobject frame, jint count,
-        jint width, jint height, jint bw, jint bh, jfloat left, jfloat extra, jboolean glass,
+        jint width, jint height, jint bw, jint bh, jboolean glass,
         jint items, jint hosted, jint second, jint time) {
     float tick[DIAL_ANGLES];
     struct dial_buffer *f = canvas(env, frame, second, time, tick);
-    struct surface_backdrop view = {width, height, bw, bh, left, extra, glass, items, hosted};
+    if (!f) return 0;
+    const float *meta = f->draw[MAX_COMMANDS - 1].words;
+    struct surface_backdrop view = {width, height, bw, bh, meta[17], meta[18], glass, items, hosted};
     return surface_folder(f, count, view, tick);
 }
 
@@ -43,19 +37,12 @@ JNIEXPORT jfloatArray JNICALL API(dialPlan)(JNIEnv *env, jclass, jboolean icon) 
 }
 
 JNIEXPORT jint JNICALL API(monthPlan)(JNIEnv *env, jclass, jint offset, jint days, jfloat header,
-        jint width, jint height, jfloatArray date, jint ink, jint weekend, jint today,
-        jfloatArray cells, jintArray colors) {
-    if (!date || !cells || !colors || (*env)->GetArrayLength(env, date) < DIAL_DATE ||
-        (*env)->GetArrayLength(env, cells) < MONTH_CELLS * MONTH_STRIDE ||
-        (*env)->GetArrayLength(env, colors) < MONTH_CELLS) return 0;
-    jfloat roles[DIAL_DATE];
-    (*env)->GetFloatArrayRegion(env, date, 0, DIAL_DATE, roles);
-    struct surface_month month;
-    int n = surface_month(offset, days, header, width, height, roles, ink, weekend, today, &month);
-    if (n) {
-        (*env)->SetFloatArrayRegion(env, cells, 0, n * MONTH_STRIDE, month.cells);
-        (*env)->SetIntArrayRegion(env, colors, 0, n, month.colors);
-    }
+        jint width, jint height, jfloatArray data) {
+    if (!data || (*env)->GetArrayLength(env, data) < CALENDAR_WORDS) return 0;
+    jfloat date[DIAL_DATE], plan[CALENDAR_WORDS] = {};
+    (*env)->GetFloatArrayRegion(env, data, 0, DIAL_DATE, date);
+    int n = surface_calendar(offset, days, header, width, height, date, plan);
+    if (n) (*env)->SetFloatArrayRegion(env, data, 0, CALENDAR_WORDS, plan);
     return n;
 }
 

@@ -2,7 +2,7 @@
 #include <jni.h>
 #include <time.h>
 #include "shelf.h"
-#include "power.h"
+#include "ported.h"
 
 #define API(f) Java_org_glassyass_launcher_LibraryShelf_##f
 
@@ -41,14 +41,6 @@ JNIEXPORT jboolean JNICALL API(clockOverlap)(JNIEnv *, jclass, jlong tick_ms, jl
     return shelf_clock_overlap(tick_ms, down_ms, monotonic_ms());
 }
 
-JNIEXPORT jint JNICALL API(follow)(JNIEnv *, jclass, jint dx, jint previous, jint dy, jint slop) {
-    return shelf_follow(dx, previous, dy, slop);
-}
-
-JNIEXPORT jint JNICALL API(takeover)(JNIEnv *, jclass, jint down, jint y, jint slop, jint height) {
-    return shelf_takeover(down, y, slop, height);
-}
-
 JNIEXPORT jint JNICALL API(edgeBytes)(JNIEnv *, jclass) {
     return sizeof(struct edge_state);
 }
@@ -58,30 +50,32 @@ JNIEXPORT void JNICALL API(resetPull)(JNIEnv *env, jclass, jobject buffer) {
     if (s) shelf_reset(&s->edge);
 }
 
-JNIEXPORT jint JNICALL API(edgeTouch)(JNIEnv *env, jclass, jobject buffer, jfloatArray out,
-        jint action, jint target, jfloat x, jfloat y, jboolean can_scroll, jboolean reduced,
-        jint slop, jint pull_distance, jfloat opacity) {
+JNIEXPORT jint JNICALL API(beginEdge)(JNIEnv *env, jclass, jobject buffer,
+        jfloat x, jfloat y, jboolean closing, jboolean category, jboolean panel,
+        jboolean listing, jboolean body, jboolean results, jboolean rail,
+        jint bar_bottom, jfloat left, jfloat top, jfloat right, jfloat height, jfloat origin) {
     struct edge_state *s = state(env, buffer);
-    if (!s) return SHELF_PASS;
-    struct shelf_effect r = shelf_touch(&s->edge, (struct shelf_input){
-        action, target, x, y, can_scroll, reduced, slop, pull_distance, opacity});
-    if (r.actions > 0) {
-        if (r.actions & SHELF_SPRING) s->released = monotonic_ns();
-        if (r.actions & (SHELF_TRANSLATE | SHELF_PREVIEW)) {
-            jfloat effect[] = {r.shift, r.preview};
-            (*env)->SetFloatArrayRegion(env, out, 0, 2, effect);
-        }
-    }
-    return r.actions;
+    return s ? shelf_begin_region(&s->edge, (struct shelf_hit){closing, category, panel,
+        listing, body, results, rail, bar_bottom, left, top, right, height}, x, y, origin) : SO_NONE;
 }
 
-JNIEXPORT jint JNICALL API(handoff)(JNIEnv *env, jclass, jobject buffer, jfloatArray out,
-        jfloat anchor, jfloat y) {
+JNIEXPORT jlong JNICALL API(edgePlan)(JNIEnv *env, jclass, jobject buffer, jfloatArray out,
+        jint action, jfloat x, jfloat y, jboolean can_scroll, jboolean reduced, jint slop,
+        jint distance, jfloat opacity, jboolean tracking, jfloat anchor, jint scroll) {
     struct edge_state *s = state(env, buffer);
-    if (!s) return SHELF_PASS;
-    struct shelf_effect r = shelf_handoff(&s->edge, anchor, y);
-    if (r.actions > 0) (*env)->SetFloatArrayRegion(env, out, 0, 1, &r.shift);
-    return r.actions;
+    if (!s) return 0;
+    float effect[SHELF_PULL_WORDS];
+    jlong result = shelf_dispatch(&s->edge, &s->contact, (struct shelf_input){
+        action, SHELF_NONE, x, y, can_scroll, reduced, slop, distance, opacity},
+        tracking, anchor, scroll, effect);
+    int plan = result >> 40;
+    if (plan >= SD_DRAG) {
+        int op = port_listing_edge_operation(plan);
+        if (port_listing_start_rebound(op)) s->released = monotonic_ns();
+        if (port_listing_update_preview(plan) || op < SD_SPRING)
+            (*env)->SetFloatArrayRegion(env, out, 0, port_listing_update_preview(plan) ? SHELF_PULL_WORDS : 1, effect);
+    }
+    return result;
 }
 
 JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass, jobject buffer, jboolean attached) {
@@ -90,52 +84,6 @@ JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass, jobject buffer, jbool
     int64_t now = monotonic_ns();
     if (s->released < 0 || now < s->released) attached = false;
     return shelf_rebound(&s->edge, attached ? now - s->released : 0, attached);
-}
-
-JNIEXPORT jlong JNICALL API(canvasBand)(JNIEnv *, jclass, jint count, jint pitch,
-                                        jint capacity, jint top, jint height, jint previous) {
-    int first = canvas_first(count, pitch, capacity, top, top + height, previous);
-    return ((jlong)first << 32) | canvas_margin(pitch, capacity, height);
-}
-
-JNIEXPORT void JNICALL API(canvasRows)(JNIEnv *env, jclass, jintArray out, jint count,
-        jint pitch, jint limit, jint scroll, jint padding, jint height, jint first, jint end) {
-    struct shelf_update u = shelf_update(count, pitch, limit, scroll, padding, height,
-                                         (struct shelf_rows){first, end});
-    jint range[] = {u.band.rows.first, u.band.rows.end, u.band.min_scroll, u.band.max_scroll,
-        u.drop[0].first, u.drop[0].end, u.drop[1].first, u.drop[1].end,
-        u.add[0].first, u.add[0].end, u.add[1].first, u.add[1].end};
-    (*env)->SetIntArrayRegion(env, out, 0, sizeof range / sizeof *range, range);
-}
-
-JNIEXPORT jlong JNICALL API(slideRows)(JNIEnv *, jclass, jint count, jint pitch, jint layers,
-        jint scroll, jint padding, jfloat shift, jint covered, jint height, jboolean visible) {
-    struct shelf_rows range = shelf_slide(count, pitch, layers, scroll, padding, shift,
-                                           covered, height, visible);
-    return ((jlong)range.first << 32) | range.end;
-}
-
-JNIEXPORT jlong JNICALL API(layerRows)(JNIEnv *, jclass, jint rows, jint pitch,
-                                       jint budget, jint top, jint bottom) {
-    struct shelf_rows range = shelf_layers(rows, pitch, budget, top, bottom);
-    return ((jlong)range.first << 32) | range.end;
-}
-
-JNIEXPORT jint JNICALL API(searchFrame)(JNIEnv *env, jclass, jfloatArray out, jboolean listing,
-        jfloat progress, jfloat mode, jfloat body, jint initial, jint span, jint cancel,
-        jint hint, jint inset, jboolean rtl) {
-    struct shelf_search r = shelf_search_frame(listing, progress, mode, body, initial, span,
-                                               cancel, hint, inset, rtl);
-    jfloat frame[] = {r.mode, r.body, r.hint_x};
-    (*env)->SetFloatArrayRegion(env, out, 0, 3, frame);
-    return r.width;
-}
-
-JNIEXPORT jint JNICALL API(targetAt)(JNIEnv *, jclass, jfloat x, jfloat y, jboolean closing,
-        jboolean category, jboolean panel, jboolean listing, jboolean body, jboolean results,
-        jboolean rail, jint bar_bottom, jfloat left, jfloat top, jfloat right, jfloat bottom) {
-    return shelf_target_at((struct shelf_hit){closing, category, panel, listing, body,
-        results, rail, bar_bottom, left, top, right, bottom}, x, y);
 }
 
 JNIEXPORT jlong JNICALL API(contactStep)(JNIEnv *env, jclass, jobject buffer, jint event,

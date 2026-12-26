@@ -11,9 +11,9 @@ static bool valid(struct catalog_text text) {
     return text.length >= 0 && (!text.length || text.data);
 }
 
-static int measure(const struct catalog_text *filters, int n, bool metrics, int *units, int *limit) {
+static int measure(const struct catalog_text *filters, int n, bool metrics, bool stream, int *units, int *limit) {
     if (n < 0) return -1;
-    int64_t bytes = SEARCH_HEADER + (metrics ? 36LL : 9LL) * n;
+    int64_t bytes = search_bytes(n, 0, 0, metrics, stream);
     if (bytes > INT32_MAX) return -1;
     *units = *limit = 0;
     if (filters) {
@@ -23,27 +23,27 @@ static int measure(const struct catalog_text *filters, int n, bool metrics, int 
             *units += length;
             *limit = gnu_max(*limit, length);
         }
-        bytes += 6LL * *limit;
+        bytes = search_bytes(n, *units, *limit, metrics, stream);
     }
     return bytes <= INT32_MAX ? (int)bytes : -1;
 }
 
 int catalog_search_size(const struct catalog_text *filters, int n, bool metrics) {
     int units, limit;
-    return measure(filters, n, metrics, &units, &limit);
+    return measure(filters, n, metrics, false, &units, &limit);
 }
 
-bool catalog_search_pack(void *buffer, size_t bytes, const struct catalog_text *filters,
-                         int n, bool metrics) {
+static bool pack(void *buffer, size_t bytes, const struct catalog_text *filters,
+                 int n, bool metrics, bool stream) {
     int units, limit;
     if (!buffer || ((uintptr_t)buffer & 7) || bytes > INT32_MAX ||
-        measure(filters, n, metrics, &units, &limit) != (int)bytes) return false;
-    int32_t header[] = {SEARCH_FORMAT, (int)bytes, n, units, limit, metrics};
+        measure(filters, n, metrics, stream, &units, &limit) != (int)bytes) return false;
+    int32_t header[] = {stream ? SEARCH_STREAM : SEARCH_FORMAT, (int)bytes, n, units, limit, metrics};
     static_assert(sizeof header == SEARCH_HEADER);
     memcpy(buffer, header, sizeof header);
     uint8_t *base = (uint8_t *)buffer + SEARCH_HEADER;
     int32_t *ends = (int32_t *)(base + 4 * n);
-    uint16_t *labels = (uint16_t *)(base + (metrics ? 36 : 8) * n + 6 * limit);
+    uint16_t *labels = (uint16_t *)((uint8_t *)buffer + bytes - 2 * units - (metrics ? 0 : n));
     int end = 0;
     for (int i = 0; i < n; ++i) {
         if (filters && filters[i].length) {
@@ -53,6 +53,17 @@ bool catalog_search_pack(void *buffer, size_t bytes, const struct catalog_text *
         ends[i] = end;
     }
     return true;
+}
+
+bool catalog_search_pack(void *buffer, size_t bytes, const struct catalog_text *filters,
+                         int n, bool metrics) {
+    return pack(buffer, bytes, filters, n, metrics, false);
+}
+
+int catalog_stream(void *buffer, size_t bytes, const struct catalog_text *filters, int n, bool metrics) {
+    int units, limit;
+    if (!buffer) return measure(filters, n, metrics, true, &units, &limit);
+    return pack(buffer, bytes, filters, n, metrics, true) ? (int)bytes : -1;
 }
 
 // Open addressing with row+1 as the occupied marker. Hashes never substitute
@@ -98,12 +109,7 @@ static void representatives(struct table *table, const struct catalog_text *keys
     }
 }
 
-bool catalog_inventory(int32_t *rows, size_t words, const struct catalog_text *columns, int n) {
-    if (n < 0 || words > INT32_MAX || words != (uint64_t)n * SEC_APP_WORDS) return false;
-    if (!n) return true;
-    if (!rows || !columns) return false;
-    for (int i = 0; i < port_inventory_column_count(n); ++i)
-        if (!valid(columns[i])) return false;
+static bool discovery(struct table *out, const struct catalog_text *columns, int32_t *rows, int n) {
     struct table table = {.keys = columns};
     if (!create(&table, n)) return false;
     for (int i = 0; i < n; ++i)
@@ -116,6 +122,51 @@ bool catalog_inventory(int32_t *rows, size_t words, const struct catalog_text *c
         }
         rows[i * SEC_APP_WORDS + SEC_SCAN] = index;
     }
+    *out = table;
+    return true;
+}
+
+// ComponentName.flattenToString uses the full class name after the
+// package separator. Once discovery is resolved, reuse those descriptors
+// as borrowed scope slices, without copying package strings.
+bool catalog_components(int32_t *rows, size_t words, struct catalog_text *columns, int n,
+                        struct catalog_text launcher) {
+    if (n < 0 || words > INT32_MAX || words != (uint64_t)n * SEC_APP_WORDS ||
+        !valid(launcher) || (n && (!rows || !columns))) return false;
+    if (!n) return true;
+    for (int i = 0; i < 3 * n; ++i)
+        if (!valid(columns[i])) return false;
+    struct table table;
+    if (!discovery(&table, columns, rows, n)) return false;
+    for (int i = 0; i < n; ++i) {
+        struct catalog_text key = columns[i];
+        int p = 0;
+        while (p < key.length && key.data[p] != '/') ++p;
+        if (p == key.length) {
+            free(table.slots);
+            return false;
+        }
+        struct catalog_text pkg = {key.data, p}, type = {key.data + p + 1, key.length - p - 1};
+        bool own = equal(pkg, launcher);
+        columns[n + i] = own ? key : pkg;
+        rows[i * SEC_APP_WORDS] = port_inventory_own_flag(own)
+            | (equal(type, (struct catalog_text){u"Library", 7}) ? SECTION_LIBRARY : 0)
+            | (equal(type, (struct catalog_text){u"GamePicks", 9}) ? SECTION_PICKS : 0);
+    }
+    representatives(&table, columns + n, n, rows + SEC_SCOPE, SEC_APP_WORDS);
+    representatives(&table, columns + 2 * n, n, rows + SEC_BUCKET, SEC_APP_WORDS);
+    free(table.slots);
+    return sections_prepare(rows, words);
+}
+
+bool catalog_inventory(int32_t *rows, size_t words, const struct catalog_text *columns, int n) {
+    if (n < 0 || words > INT32_MAX || words != (uint64_t)n * SEC_APP_WORDS) return false;
+    if (!n) return true;
+    if (!rows || !columns) return false;
+    for (int i = 0; i < port_inventory_column_count(n); ++i)
+        if (!valid(columns[i])) return false;
+    struct table table;
+    if (!discovery(&table, columns, rows, n)) return false;
     representatives(&table, columns + port_inventory_scope_cell(n, 0), n, rows + SEC_SCOPE, SEC_APP_WORDS);
     representatives(&table, columns + port_inventory_heading_cell(n, 0), n, rows + SEC_BUCKET, SEC_APP_WORDS);
     free(table.slots);
@@ -155,19 +206,13 @@ int catalog_labels(int32_t *rows, size_t words, const struct catalog_text *names
     return match;
 }
 
-int catalog_sections(int32_t *data, size_t words, int n, const struct catalog_text *names, int m,
-                     const struct catalog_text *target, int mode, bool hidden, int suggestions) {
-    if (!data || n < 0 || m < 3 || words > INT32_MAX) return -1;
-    // Check in wide arithmetic before using the Java int offsets. The
-    // grouping kernel still receives exactly its original workspace size.
-    int64_t plan = (SEC_APP_WORDS + 3LL) * n + (SEC_LABEL_WORDS + 1LL) * m
-                 + SEC_COUNTS + SEC_NEWEST + SEC_EXTRA;
-    int64_t capacity = CAT_HEADER + (int64_t)CAT_STRIDE * ((int64_t)m + SEC_EXTRA);
-    if (plan + gnu_max(capacity, n) != (int64_t)words) return -1;
-    int start = port_catalog_app(n);
+static int present(int32_t *data, size_t words, const int32_t *apps, int n, int start,
+                   const struct catalog_text *names, int m, const struct catalog_text *target,
+                   int mode, bool hidden, int suggestions) {
+    int plan = start + 3 * n + (SEC_LABEL_WORDS + 1) * m + SEC_COUNTS + SEC_NEWEST + SEC_EXTRA;
     int selected = catalog_labels(data + start, words - start, names, m, target);
-    if (selected < -1 || !sections_build(data, plan + n, n, m, mode, selected, hidden, suggestions))
-        return -1;
+    if (selected < -1 || !sections_group(apps, data + start, plan + n - start, n, m,
+                                       mode, selected, hidden, suggestions)) return -1;
 
     int counts = port_catalog_counts(start, m);
     int order = port_catalog_order(counts);
@@ -204,11 +249,42 @@ int catalog_sections(int32_t *data, size_t words, int n, const struct catalog_te
     return (int)plan;
 }
 
-// The sheet only needs the visible rows. Gather their members into the
-// discarded apps/labels prefix before releasing the grouping workspace.
-// Even with three special groups and n recent entries, the output is at
-// most 14 + 3*m + 4*n words, before the first source (4 + 5*m + 8*n)
-// for m >= 3, n >= 1. With zero apps all source lists are empty.
+static int workspace(int start, int n, int m) {
+    if (n < 0 || m < 3 || n > INT32_MAX / SEC_APP_WORDS) return -1;
+    int64_t plan = start + 3LL * n + (SEC_LABEL_WORDS + 1LL) * m + SEC_COUNTS + SEC_NEWEST + SEC_EXTRA;
+    int64_t capacity = CAT_HEADER + (int64_t)CAT_STRIDE * ((int64_t)m + SEC_EXTRA);
+    int64_t size = plan + gnu_max(capacity, n);
+    return size <= INT32_MAX ? (int)size : -1;
+}
+
+int catalog_sections(int32_t *data, size_t words, int n, const struct catalog_text *names, int m,
+                     const struct catalog_text *target, int mode, bool hidden, int suggestions) {
+    if (!data || n < 0 || n > INT32_MAX / SEC_APP_WORDS || words > INT32_MAX) return -1;
+    int start = port_catalog_app(n);
+    if (workspace(start, n, m) != (int)words) return -1;
+    return present(data, words, data, n, start, names, m, target, mode, hidden, suggestions);
+}
+
+// Keep the descriptor table, n members and up to eight recents before
+// the first source (start + 5*m + 4). Headings and offers follow the
+// members in both layouts, so they can safely slide toward the front.
+enum { SHEET_PAD = CAT_HEADER + CAT_STRIDE * SEC_EXTRA + SEC_NEWEST - SEC_COUNTS };
+
+int catalog_sheet_size(int n, int m) {
+    if (n < 0 || n > INT32_MAX / SEC_APP_WORDS) return -1;
+    return workspace(n + SHEET_PAD, n, m);
+}
+
+int catalog_sheet(int32_t *work, size_t words, const int32_t *apps, int n,
+                  const struct catalog_text *names, int m, const struct catalog_text *target,
+                  int mode, bool hidden, int suggestions) {
+    if (!work || words > INT32_MAX || catalog_sheet_size(n, m) != (int)words) return -1;
+    int start = n + SHEET_PAD;
+    for (int j = m; j-- > 0;) work[start + SEC_LABEL_WORDS * j] = work[j];
+    int plan = present(work, words, apps, n, start, names, m, target, mode, hidden, suggestions);
+    return catalog_compact(work, plan);
+}
+
 int catalog_compact(int32_t *data, int plan) {
     if (port_catalog_invalid_plan(plan)) return -1;
     int groups = data[port_catalog_sheet_groups(plan)], end = port_catalog_sheet_row(0, groups);

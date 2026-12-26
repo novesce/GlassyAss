@@ -359,6 +359,19 @@ int weather_cities(const int64_t *ids, int count, int64_t selected, int remove_a
     return n;
 }
 
+int weather_city_edits(int64_t *ids,int count,int64_t selected,int remove_at) {
+    int order[WEATHER_CITIES], evict;
+    int n=weather_cities(ids,count,selected,remove_at,order,&evict);
+    if (n<0) return -2;
+    int next=remove_at<0;
+    for (int i=0;i<count;++i) {
+        bool keep=next<n && order[next]==i;
+        ids[i]=!keep;
+        next+=keep;
+    }
+    return evict;
+}
+
 // Android RGBA bitmap, little endian. sRGB stops sampled from Apple's sunny forecast.
 static float clamp(float v) { return fminf(1, fmaxf(0, v)); }
 static uint32_t rgb(int r, int g, int b) { return 0xff000000u | (unsigned)b<<16 | (unsigned)g<<8 | (unsigned)r; }

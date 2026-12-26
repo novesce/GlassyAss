@@ -3,6 +3,7 @@
 #include "gnu23.h"
 #include "ported.h"
 #include "power.h"
+#include "textures.h"
 #include <math.h>
 #include <string.h>
 
@@ -116,6 +117,13 @@ void material_canvas(int32_t p[static MAT_COUNT]) {
         p[slot] = mask;
     }
     if (!pattern) p[MAT_PATTERN] = 0;
+    else if (type != LK_IMAGE) p[MAT_PHOTO] = texture_period(type);
+    if (port_glasscfg_line_overlay(p[MAT_OPS])) {
+        // Metal has its own color sequence. The second color is already
+        // baked into its gradient, so the line cache key is color independent.
+        if (p[MAT_MODE] == LK_METAL) p[MAT_END] = 0;
+        else p[MAT_FLAGS] |= (p[MAT_MODE] - LK_STRIPE + 1) << MAT_LINE_SLOT;
+    }
 }
 
 int material_dimensions(const int32_t plan[static MAT_COUNT]) {
@@ -155,7 +163,10 @@ void material_samples(const int32_t *src, unsigned area, int count, float densit
     if (area >= LK_AREAS || (count != MAT_GALLERY && count != MAT_FINISHES && count != MAT_SAMPLES))
         return;
     Material m = {};
+    // Finish and texture edits own only the resolved surface. Keep the
+    // source header in place and reuse one All record for every variant.
     LookValues draft;
+    const int32_t *surface = count == MAT_GALLERY ? nullptr : look_surface(src,area);
     for (int i = 0; i < count; ++i) {
         const int32_t *v = src;
         if (count == MAT_GALLERY) {
@@ -164,23 +175,36 @@ void material_samples(const int32_t *src, unsigned area, int count, float densit
             if (!v[LK_SIZE]) continue;
             area = i < LK_PRESETS ? LK_ALL : LK_DOCK;
         } else if (i <= MAT_FINISHES) {
-            memcpy(draft, src, sizeof draft);
-            if (i < MAT_FINISHES) look_edit(draft, LK_FINISH, area, 0, i);
-            else look_edit(draft, LK_TEXTURE_SAMPLE, area, 0, 0);
-            v = draft;
+            memcpy(draft + LK_OFFSET, surface, LK_STRIDE * sizeof *surface);
+            if (i < MAT_FINISHES) look_edit(draft, LK_FINISH, LK_ALL, 0, i);
+            else look_edit(draft, LK_TEXTURE_SAMPLE, LK_ALL, 0, 0);
         }
         // The first texture establishes the shared grain, strength, gradients
         // and layer sequences. Subsequent chips only change the tile number.
         if (count == MAT_SAMPLES && i > MAT_FINISHES) {
             if (m.color[MAT_MODE] != LK_ORIGINAL && m.color[MAT_MODE] != LK_BARE)
                 m.color[MAT_PATTERN] = i - MAT_FINISHES;
-        } else if (!material_compile(look_surface(v, area), density, &m)) {
+        } else if (!material_compile(surface ? draft + LK_OFFSET : look_surface(v, area), density, &m)) {
             m = (Material){};
         }
         memcpy(colors + port_coating_plan_offset(i), m.color, sizeof m.color);
         memcpy(dims + port_coating_dim_offset(i), m.dim, sizeof m.dim);
         colors[port_coating_wash_index(i)] = ((v[LK_SKY] ?: sky) & 0xffffff) | ((uint32_t)v[LK_WASH] * 255 / 100 << 24);
     }
+}
+
+// ColorMatrix.setSaturation(0), optionally post-concatenated with the
+// user's channel scales. The alpha row is unchanged.
+void material_filter(float out[static 20], int mode, uint32_t tint) {
+    for (int i = 0; i < 3; ++i) {
+        float k = mode == 2 ? ((tint >> (16 - i * 8)) & 255) / 255.f : 1;
+        out[5*i] = .213f*k;
+        out[5*i+1] = .715f*k;
+        out[5*i+2] = .072f*k;
+        out[5*i+3] = out[5*i+4] = 0;
+    }
+    out[15] = out[16] = out[17] = out[19] = 0;
+    out[18] = 1;
 }
 
 // The lens already contains the image. Apply a thin wash over it, keeping

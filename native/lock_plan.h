@@ -43,7 +43,7 @@ void lock_switches(double out[2][LOCK_FRAME + 3]);
 // Per-dialog display decisions. The Java caller supplies the actual names.
 enum { LOCK_SUMMARY = LOCK_CORNERS, LOCK_STATUS, LOCK_FILTER_ON, LOCK_FILTER_OFF,
        LOCK_FILTER_ON_FILL, LOCK_FILTER_OFF_FILL, LOCK_EMPTY, LOCK_CHANGE, LOCK_SCALE = LOCK_CHANGE + 2,
-       LOCK_SCALE_COUNT = 6, LOCK_LAYOUT_SIZE = LOCK_SCALE + LOCK_SCALE_COUNT };
+       LOCK_SCALE_COUNT = 6, LOCK_TOTAL = LOCK_SCALE + LOCK_SCALE_COUNT, LOCK_PRESELECTED, LOCK_LAYOUT_SIZE };
 void lock_panel(int32_t layout[LOCK_LAYOUT_SIZE], float corners[4][8], float density,
                 bool dark, int32_t card, int32_t ink, int32_t line);
 void lock_summary(int32_t *layout, int n, bool locked, int32_t line);
@@ -52,3 +52,13 @@ enum { LOCK_VERB, LOCK_COUNT, LOCK_ENABLED, LOCK_ALPHA, LOCK_SKIP, LOCK_QUOTED,
 enum { LOCK_APP, LOCK_APPS, LOCK_ONE, LOCK_TWO, LOCK_THREE };
 enum { LOCK_COUNT_PLURAL=-2, LOCK_COUNT_SINGLE=-1, LOCK_SINGLE_NAME=0 };
 void lock_selection(int32_t *out, int n, bool locked, bool picker, bool all);
+
+// The input column is indexed by app. On return it is indexed by visible
+// row, holding lock_rows' five-bit style and one draft check bit.
+enum { LOCK_REQUIRED = 1, LOCK_EXCLUDED = 2, LOCK_CHECKED = 32, LOCK_PRIORITY_STEP = 4 };
+struct lock_group { int shown, protected_count, selected; };
+int8_t lock_priority(const char *package);
+struct lock_group lock_group_rows(int8_t *state, int32_t *order, int count, bool picker, bool locked);
+
+// Freeze the exact adapter order before opening a bulk confirmation.
+bool lock_targets(int32_t *out, int n, const int32_t *order, const int8_t *state, int shown, bool all);

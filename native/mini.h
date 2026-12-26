@@ -69,6 +69,9 @@ bool weather_update(const double *source, bool fahrenheit, int64_t fetched, int6
 int weather_cities(const int64_t *ids, int count, int64_t selected, int remove_at,
                    int *order, int *evict);
 
+// Replace each id by its deletion flag and return the evicted cache index.
+int weather_city_edits(int64_t *ids,int count,int64_t selected,int remove_at);
+
 // owner: 0 free, 1 this task, 2 another task. parked: 0 none, 1 dismissed,
 // 2 showing. Controls entry: -1 ordinary task, 0 disabled, 1 setup, 2 panel.
 enum mini_action {

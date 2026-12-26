@@ -42,6 +42,11 @@ int library_groups(int32_t *groups, int count, int columns);
 // a quadrant, then a direct glyph or a run of (x, y, app) previews.
 void library_cells(int32_t *icons, int32_t *groups, int count, const int32_t *profile);
 
+// Compact Java input/output. Each pair starts with a member count, then
+// becomes (row break, first cell). Expanded offsets live on the C stack.
+enum { LIB_PAIR = 2 };
+int library_overview(int32_t *pairs, int count, int columns, int32_t *icons, const int32_t *profile);
+
 // Overwrite measured label widths with unscaled baselines, after two
 // horizontal origins. Return the intrinsic width including the gutter.
 enum { LIB_RAIL_LTR, LIB_RAIL_RTL, LIB_BASELINES };
@@ -76,6 +81,13 @@ int library_category_top(int screen, int inset, int available, int height);
 struct shelf_update;
 enum { LIB_BAND_HEADER = 5, LIB_BAND_WORDS = LIB_BAND_HEADER + 4 * 3 };
 int library_layers(int32_t *out, const struct shelf_update *update);
+// Once the construction stream is emitted the four quadrant descriptions
+// are dead. Their slots hold the layer runs and up to seven rim offsets.
+enum { LIB_BAND = LIB_QUADRANTS, LIB_RIMS = LIB_BAND + LIB_BAND_WORDS };
+enum { LIB_LENS_X = LIB_MINI_START, LIB_LENS_Y = LIB_MINI_END,
+       LIB_LENS_RIGHT = LIB_RIMS + 7, LIB_LENS_WIDTH, LIB_LENS_HEIGHT, LIB_LENS_GAP };
+static_assert(LIB_LENS_GAP + 1 == LIB_METRICS);
+void library_header(int32_t *profile, float density);
 
 struct shelf_search;
 enum { LIB_SEARCH_WORDS = 5 };

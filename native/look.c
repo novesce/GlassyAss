@@ -305,3 +305,76 @@ bool look_apply(struct look_editor *e,int32_t *v,struct look_action a,const int3
     if(a.remember) remember(e,a.value);
     return true;
 }
+
+struct look_span look_span(const int32_t *v, struct look_action a, bool continuing) {
+    if ((unsigned)a.area >= LK_AREAS || !port_style_marks_history(continuing, a.op)) return (struct look_span){};
+    switch (a.op) {
+    case LK_GLOBAL: return (struct look_span){a.key, 1};
+    case LK_MATCH: return (struct look_span){LK_DOT, LK_HAND - LK_DOT + 1};
+    case LK_RESET_COLORS: return (struct look_span){LK_WASH, LK_SHADE - LK_WASH + 1};
+    case LK_LINK_ALL: return (struct look_span){LK_OFFSET + LK_STRIDE, (LK_AREAS - 1) * LK_STRIDE};
+    case LK_SET: case LK_DEFAULT_FIELD: case LK_LINK: case LK_FINISH:
+    case LK_TEXTURE: case LK_TEXTURE_SAMPLE: case LK_PICTURE: {
+        if ((unsigned)a.key >= LK_STRIDE) return (struct look_span){};
+        int start = port_look_record_start(a.area);
+        // The first edit of a linked area materializes the entire record.
+        if ((a.op == LK_SET || a.op == LK_DEFAULT_FIELD) && v[start] >= 0)
+            return (struct look_span){start + a.key, 1};
+        return (struct look_span){start, LK_STRIDE};
+    }
+    default: return (struct look_span){0, LK_COUNT};
+    }
+}
+
+// Identical tags at both ends allow constant-time traversal in either
+// direction. Redo swaps values in place. Branching overwrites the redo tail.
+static bool valid_log(const int32_t *log, int words) {
+    return words >= 5 && words <= LK_LOG_MAX && (unsigned)log[0] < (unsigned)(words - 2)
+        && (unsigned)log[1] <= (unsigned)(words - 2);
+}
+
+bool look_log_mark(int32_t *log, int words, int cursor, struct look_span span, const int32_t *old) {
+    if (!valid_log(log, words) || span.first < 0 || span.count <= 0 ||
+        span.count > LK_COUNT || span.first > LK_COUNT - span.count) return false;
+    int cap = words - 2, head = log[0], used = log[1];
+    int32_t *data = log + 2;
+    if ((cursor & 255) == LK_STEPS) {
+        unsigned drop = ((unsigned)data[head] >> 8) + 2;
+        if (drop > (unsigned)used) return false;
+        used -= drop;
+        head = (head + drop) % cap;
+    }
+    if (used + span.count + 2 > cap) return false;
+    int pos = head + used, tag = span.first | (span.count << 8);
+    data[pos++ % cap] = tag;
+    for (int i = 0; i < span.count; ++i) data[pos++ % cap] = old[i];
+    data[pos % cap] = tag;
+    log[0] = head;
+    log[1] = used + span.count + 2;
+    return true;
+}
+
+bool look_log_swap(int32_t *log, int words, bool redo, int32_t *live) {
+    if (!valid_log(log, words)) return false;
+    int cap = words - 2, end = log[0] + log[1] + cap;
+    int32_t *data = log + 2;
+    unsigned tag = data[(end - !redo) % cap];
+    int start = tag & 255, count = tag >> 8;
+    if (!count || start + count > LK_COUNT || count + 2 > (redo ? cap - log[1] : log[1])) return false;
+    int pos = redo ? end + 1 : end - count - 1;
+    for (int i = 0; i < count; ++i) {
+        int index = (pos + i) % cap;
+        int32_t value = data[index];
+        data[index] = live[start + i];
+        live[start + i] = value;
+    }
+    log[1] += redo ? count + 2 : -count - 2;
+    return true;
+}
+
+void look_log_grow(int32_t *out, const int32_t *log, int words) {
+    if (!valid_log(log, words)) return;
+    out[0] = 0;
+    out[1] = log[1];
+    for (int i = 0; i < log[1]; ++i) out[2+i] = log[2 + (log[0]+i) % (words-2)];
+}

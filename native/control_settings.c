@@ -118,8 +118,16 @@ void control_style_words(int32_t out[CONTROL_STYLE_WORDS], float density, int wi
         {0xffef7364,0xffeb4d3d}, {0xff5e99f5,0xff3377f6}, {0xff007aff,0xff007aff},
         {0xff41dd43,0xff24a126}
     };
-    static_assert(27 + sizeof tiles/sizeof *out == CONTROL_STYLE_WORDS);
+    static_assert(27 + sizeof tiles/sizeof *out == CONTROL_MARKS);
     memcpy(out+at,tiles,sizeof tiles);
+    // Each mark gets its final ink. Only the two directional marks can
+    // mirror. The first three marks have no private icon or tile gradient.
+    for (int index=0; index<10; ++index)
+        out[CONTROL_MARKS+index]=port_cc_directional_mark(index) ? out[port_cc_arrow_ink_index(index)] :
+                                 index==2 ? style.accent : -1;
+    static constexpr int tick[]={20,2,3,10,8,15,18,5,7};
+    static_assert(CONTROL_TICK+gnu_countof(tick)==CONTROL_STYLE_WORDS);
+    for (size_t i=0; i<gnu_countof(tick); ++i) out[CONTROL_TICK+i]=ga_dp(tick[i],density);
 }
 
 void control_switch_rows(int32_t *rows, int count, float density, bool dark) {

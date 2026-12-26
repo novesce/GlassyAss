@@ -25,6 +25,10 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
     private static native byte[] markPlan(float[] palette, byte[][] bindings);
     private static native void rowPlan(byte[] plan, int count, int split, boolean picker,
                                        int[] layout, int protectedCount, boolean locked, int line);
+    private static native int groupPlan(byte[] sections, int[] order, String[] packages, boolean locked,
+                                        int[] layout, int line);
+    private static native int[] commandPlan(int[] plan, int[] order, byte[] sections, int shown, int n,
+                                            boolean locked, boolean picker, boolean all);
     private static native void selectionPlan(int[] plan, int count, boolean locked, boolean picker, boolean all);
     private static native void overlayPlan(int[] plan, float density, boolean rtl, int width, int height);
     // lock_plan.h. Integer dp values, theme pairs and current list summary.
@@ -34,11 +38,12 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             TAB_FILL=141, SUMMARY=143, STATUS=144, FILTER_ON=145, FILTER_OFF=146,
             ON_FILL=147, OFF_FILL=148, EMPTY=149, CHANGE_ON=150, CHANGE_OFF=151;
     private static final int MENU_SCALE=152, TAB_SCALE=153, SEARCH_SCALE=154, CLEAR_SCALE=155,
-            LOCK_SCALE=156, PICK_SCALE=157;
+            LOCK_SCALE=156, PICK_SCALE=157, TOTAL=158, PRESELECTED=159;
+    private static final byte REQUIRED=1, EXCLUDED=2, CHECKED=32;
     private static final int HEADER=0, TITLE=1, GAP=2, PROFILE=3, DIVIDER=4, BOLD=5;
     private static final byte[][] BINDINGS = new byte[6][32];
     // Selection presentation shares the overlay scratch space until prompt measurement.
-    private static final int VERB=0, COUNT=1, ENABLED=2, ALPHA=3, SKIP=4, QUOTED=5,
+    private static final int VERB=0, COUNT=1, ENABLED=2, ALPHA=3, QUOTED=5,
             KEEP=7, FEEDBACK_ONE=8, FORMAT=9;
     private static final int APP=0, APPS=1, ONE=2, TWO=3, THREE=4;
     private static final String[] HEADERS = {"Other Apps", "Recommended"};
@@ -55,15 +60,15 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
     private final boolean dark;
     private final int bg, card, ink, secondary, line;
     private static final int MUTED = 0xff8b8b8b;
-    private final ArrayList<Home.Item> apps = new ArrayList<>(), shown = new ArrayList<>();
-    private final HashSet<String> selected = new HashSet<>();
-    private final ControlCatalog labels;
+    private final ArrayList<Home.Item> apps = new ArrayList<>();
+    private final int[] order;
+    private ControlCatalog labels;
     private final FrameLayout root;
     private final LinearLayout body;
     private Page page;
     private boolean locked = true;
     private String category;
-    private int split;
+    private int shown, selected;
     private ListView list;
     private TextView action, count;
     private TextView feedback;
@@ -97,7 +102,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             }
             page = !h.prefs.contains("guard") && !apps.isEmpty() ? Page.PICK : Page.HOME;
         }
-        labels = verified ? new ControlCatalog(apps.size(), i -> fold(apps.get(i).name)) : null;
+        order = new int[apps.size()];
         sections = new byte[apps.size()];
         layout = layoutPlan(h.density, dark, card, ink, line, corners);
     }
@@ -257,9 +262,6 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         rows = new Rows();
         page = next;
         body.removeAllViews();
-        selected.clear();
-        shown.clear();
-        split = 0;
         count = action = null;
         if (page == Page.SETUP || page == Page.SETTINGS) {
             settings();
@@ -267,33 +269,28 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         }
         LinearLayout head = h.column();
         if (page == Page.SEARCH) {
+            if (labels == null)
+                labels = new ControlCatalog(apps.size(), i -> fold(apps.get(i).name));
+            filterSearch("");
             search();
-            shown.addAll(apps);
-        } else if (page == Page.PICK) {
-            picker(head);
         } else {
-            title("App Lock");
-            int n = 0;
-            for (Home.Item app : apps) {
-                boolean required = guard.requires(app);
-                if (required) n++;
-                if (required == locked && (category == null || category.equals(h.catalog.category(app))))
-                    shown.add(app);
+            group();
+            if (page == Page.PICK)
+                picker(head);
+            else {
+                title("App Lock");
+                summary(head, layout[TOTAL]);
             }
-            rowPlan(sections, shown.size(), split, false, layout, n, locked, line);
-            summary(head, n);
             if (page == Page.SELECT) {
                 count = text("", 14, MUTED, false);
                 count.setPadding(dp(12), 0, 0, dp(8));
                 head.addView(count);
-            } else {
+            } else if (page == Page.HOME) {
                 filters(head);
-                if (shown.isEmpty())
+                if (shown == 0)
                     empty(head);
             }
         }
-        if (page == Page.SEARCH || page == Page.PICK)
-            rowPlan(sections, shown.size(), split, page == Page.PICK, null, 0, false, 0);
         list = new ListView(h);
         list.setDivider(null);
         list.setSelector(new ColorDrawable(0));
@@ -305,7 +302,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         if (head.getChildCount() > 0)
             list.addHeaderView(head, null, false);
         list.setAdapter(rows);
-        if (preserveScroll && !shown.isEmpty())
+        if (preserveScroll && shown != 0)
             list.setSelectionFromTop(Math.min(first, list.getCount() - 1), offset);
         if (page == Page.HOME)
             navigation(list);
@@ -373,7 +370,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         bar.addView(tool("Search", 44, v -> display(Page.SEARCH)));
         bar.addView(new Space(h), dp(8), 1);
         View more = tool("More", 44, this::menu);
-        more.setEnabled(!shown.isEmpty());
+        more.setEnabled(shown != 0);
         more.setAlpha(more.isEnabled() ? 1 : .4f);
         bar.addView(more);
         head.addView(bar);
@@ -411,48 +408,29 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         center(head, "Choose Apps to Lock", 20, ink, 32);
         center(head, SCOPE, 14, MUTED, 8);
         gap(head, 32);
-        // Priority among available launchable packages only. No usage or package query.
-        String[] priority = {"com.facebook.katana",
-                             "com.facebook.orca",
-                             "com.instagram.android",
-                             "org.telegram.messenger",
-                             "com.whatsapp",
-                             "com.zing.zalo",
-                             "com.zhiliaoapp.musically",
-                             "com.ss.android.ugc.trill",
-                             "com.google.android.apps.photos",
-                             "com.google.android.apps.messaging",
-                             "com.snapchat.android",
-                             "com.viber.voip",
-                             "jp.naver.line.android",
-                             "com.twitter.android",
-                             "com.discord",
-                             "com.google.android.gm"};
-        for (String id : priority) {
-            for (Home.Item item : apps)
-                if (id.equals(pkg(item)) && !guard.requires(item)) {
-                    shown.add(item);
-                    if (shown.size() <= 3)
-                        selected.add(id);
-                }
-            if (shown.size() == 4)
-                break;
-        }
-        split = shown.size();
-        for (Home.Item item : apps)
-            if (!guard.requires(item) && !shown.contains(item))
-                shown.add(item);
     }
+
+    // Supply only platform facts. Native grouping reuses the input bytes for
+    // row style and draft selection, with indices into the verified app list.
+    private void group() {
+        String[] packages = page == Page.PICK ? new String[apps.size()] : null;
+        for (int i = 0; i < apps.size(); ++i) {
+            Home.Item app = apps.get(i);
+            boolean required = guard.requires(app);
+            sections[i] = required ? REQUIRED : 0;
+            if (packages != null)
+                packages[i] = pkg(app);
+            else if (category != null && required == locked && !category.equals(h.catalog.category(app)))
+                sections[i] |= EXCLUDED;
+        }
+        shown = groupPlan(sections, order, packages, locked, layout, line);
+        selected = layout[PRESELECTED];
+    }
+
     private void actions() {
         LinearLayout footer = h.column();
         footer.setPadding(dp(16), dp(8), dp(16), dp(page == Page.SELECT ? 24 : 16));
-        action = button("", true, () -> {
-            ArrayList<Home.Item> targets = new ArrayList<>();
-            for (Home.Item app : shown)
-                if (selected.contains(pkg(app)))
-                    targets.add(app);
-            confirm(targets, page == Page.PICK || !locked, false);
-        });
+        action = button("", true, () -> confirmGroup(false));
         footer.addView(action);
         gap(footer, 8);
         footer.addView(button(page == Page.PICK ? "Not Now" : "Cancel", false, () -> display(Page.HOME)));
@@ -460,7 +438,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         updateAction();
     }
     private void updateAction() {
-        int n = selected.size();
+        int n = selected;
         if (count != null)
             count.setText("Selected (" + n + ")");
         selectionPlan(overlay, n, locked, page == Page.PICK, false);
@@ -468,6 +446,12 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         action.setText(verb + (overlay[COUNT] == 0 ? " Apps" : " " + n + (overlay[COUNT] == 1 ? " App" : " Apps")));
         action.setEnabled(overlay[ENABLED] != 0);
         action.setAlpha(Float.intBitsToFloat(overlay[ALPHA]));
+    }
+
+    private void filterSearch(String query) {
+        labels.filter(query);
+        shown = labels.size();
+        rowPlan(sections, shown, 0, false, null, 0, false, 0);
     }
 
     private void search() {
@@ -511,13 +495,8 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
                 if (page != Page.SEARCH)
                     return;
                 clear.setVisibility(s.length() == 0 ? View.GONE : View.VISIBLE);
-                String query = fold(s.toString().trim());
-                shown.clear();
-                labels.filter(query);
-                for (int i = 0; i < labels.size(); ++i)
-                    shown.add(apps.get(labels.get(i)));
-                none.setVisibility(shown.isEmpty() ? View.VISIBLE : View.GONE);
-                rowPlan(sections, shown.size(), 0, false, null, 0, false, 0);
+                filterSearch(fold(s.toString().trim()));
+                none.setVisibility(shown == 0 ? View.VISIBLE : View.GONE);
                 rows.notifyDataSetChanged();
                 list.setSelection(0);
             }
@@ -532,17 +511,20 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
 
     private final class Rows extends BaseAdapter {
         public int getCount() {
-            return shown.size();
+            return shown;
+        }
+        private int appIndex(int i) {
+            return page == Page.SEARCH ? labels.get(i) : order[i];
         }
         public Home.Item getItem(int i) {
-            return shown.get(i);
+            return apps.get(appIndex(i));
         }
         public long getItemId(int i) {
             return i;
         }
         public View getView(int i, View recycled, ViewGroup parent) {
             Row view = recycled == null ? new Row() : (Row)recycled;
-            view.bind(getItem(i), i);
+            view.bind(appIndex(i), i);
             return view;
         }
     }
@@ -604,8 +586,9 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             rest.setMarginStart(dp(16));
             bar.addView(detail, rest);
         }
-        void bind(Home.Item app, int index) {
-            int key = sections[index];
+        void bind(int id, int index) {
+            Home.Item app = apps.get(id);
+            int key = sections[index] & (CHECKED - 1);
             header.setVisibility(BINDINGS[HEADER][key]);
             header.setText(HEADERS[BINDINGS[TITLE][key]]);
             header.setPadding(dp(12), dp(BINDINGS[GAP][key]), 0, dp(8));
@@ -615,16 +598,18 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             icon.invalidate();
             label.setText(app.name);
             boolean draft = page == Page.PICK || page == Page.SELECT;
-            boolean on = draft ? selected.contains(pkg(app)) : guard.requires(app);
+            boolean on = draft ? (sections[index] & CHECKED) != 0 : guard.requires(app);
             indicate(app, on, false);
             tap(target, target == bar ? shape : null, () -> {
                 if (draft) {
-                    if (!selected.remove(pkg(app)))
-                        selected.add(pkg(app));
-                    indicate(app, selected.contains(pkg(app)), true);
+                    sections[index] ^= CHECKED;
+                    boolean next = (sections[index] & CHECKED) != 0;
+                    selected += next ? 1 : -1;
+                    indicate(app, next, true);
                     updateAction();
                 } else {
-                    confirm(Collections.singletonList(app), !guard.requires(app), false);
+                    selectionPlan(overlay, 1, locked, false, false);
+                    confirm(new int[]{id}, !guard.requires(app), false);
                 }
             });
         }
@@ -649,13 +634,13 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
     }
 
     private void menu(View anchor) {
-        if (shown.isEmpty())
+        if (shown == 0)
             return;
         LinearLayout box = h.column();
         box.setPadding(dp(8), dp(8), dp(8), dp(8));
         menuItem(box, "Select", "Select App", secondary, () -> display(Page.SELECT, true));
         menuItem(box, locked ? "Unlock" : "Secure", locked ? "Unlock All Apps" : "Lock All Apps", BLUE,
-            () -> confirm(new ArrayList<>(shown), !locked, true));
+            () -> confirmGroup(true));
         menuItem(box, "Categories", "Categories", secondary, this::categories);
 
         // An in-window popover, end-aligned 52 dp below the top of More.
@@ -723,21 +708,25 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
                 display(Page.HOME);
             });
     }
-    private void confirm(List<Home.Item> items, boolean lock, boolean all) {
-        int n = items.size();
-        selectionPlan(overlay, n, locked, page == Page.PICK, all);
-        if (overlay[SKIP] != 0) return;
+    private void confirmGroup(boolean all) {
+        int[] targets = commandPlan(overlay, order, sections, shown, all ? shown : selected,
+                                    locked, page == Page.PICK, all);
+        if (targets != null)
+            confirm(targets, overlay[VERB] != 0, all);
+    }
+    private void confirm(int[] items, boolean lock, boolean all) {
+        int n = items.length;
         boolean keepScroll = overlay[KEEP] != 0, single = overlay[FEEDBACK_ONE] != 0;
         String verb = lock ? "Lock" : "Unlock";
-        String who = overlay[QUOTED] != 0 ? "“" + items.get(0).name + "”" : n + " Apps";
+        String who = overlay[QUOTED] != 0 ? "“" + apps.get(items[0]).name + "”" : n + " Apps";
         String title = verb + " " + (all && category == null ? "All Apps" : who) + "?";
         String subject;
         switch (overlay[FORMAT]) {
         case APP: subject = n + " app"; break;
         case APPS: subject = n + " apps"; break;
-        case ONE: subject = items.get(0).name; break;
-        case TWO: subject = items.get(0).name + " and " + items.get(1).name; break;
-        case THREE: subject = items.get(0).name + ", " + items.get(1).name + " and " + items.get(2).name; break;
+        case ONE: subject = apps.get(items[0]).name; break;
+        case TWO: subject = apps.get(items[0]).name + " and " + apps.get(items[1]).name; break;
+        case THREE: subject = apps.get(items[0]).name + ", " + apps.get(items[1]).name + " and " + apps.get(items[2]).name; break;
         default: throw new AssertionError();
         }
         LinearLayout box =
@@ -748,7 +737,8 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
                 dismiss();
                 return;
             }
-            for (Home.Item item : items) {
+            for (int id : items) {
+                Home.Item item = apps.get(id);
                 if (!h.visible(item))
                     continue;
                 if (lock)
@@ -761,7 +751,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             if (page == Page.SEARCH) {
                 // Search keeps both lock states. Update only the attached result, since a
                 // full rebind would cancel its spring. Offscreen rows read Guard on bind.
-                String changed = pkg(items.get(0));
+                String changed = pkg(apps.get(items[0]));
                 for (int i = 0; i < list.getChildCount(); i++) {
                     View child = list.getChildAt(i);
                     if (!(child instanceof Row))

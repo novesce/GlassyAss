@@ -23,66 +23,50 @@ final class SettingsPreview extends FrameLayout {
     private int length;
     private static native int grid(int[] layout, float density, float[] rects);
     private static native void projectGrid(float[] rects, int length, int width, int height);
-    private static native boolean gridChoices(int[] out, int shape, int rows, boolean changedColumn, int offset);
-    private static native boolean shrinks(int initial, int next);
+    private static native int editGrid(int[] profile, float density, float[] rects, int w, int height,
+        int[] tabs, int action, int rows, int initial);
 
-    // Only column changes need new row choices. Keep edits local until
-    // Done is confirmed.
     final class Grid {
-        private static final int COLUMNS = 5, ROWS = COLUMNS + 4;
-        private final int[] tabs = new int[ROWS + 10];
+        private static final int OPEN = 0, COLUMN = 1, ADJUST = 2;
+        // Stored rows, columns, first/last/selected row, four column choices, row values.
+        final int[] tabs = new int[19];
         int cols = h.columns;
         int rows = h.prefs.getInt("gridRows", 0);
         int offset = h.prefs.getInt("gridOffset", 0);
-        private final int initial = populate(false);
+        private final int initial;
 
-        int columnCount() { return ROWS - COLUMNS; }
-        int column(int index) { return tabs[COLUMNS + index]; }
-        int effectiveColumns() { return tabs[1]; }
-        int firstRow() { return tabs[2]; }
-        int lastRow() { return tabs[3]; }
-        int currentRow() { return tabs[4]; }
-        int rowValue(int row) { return tabs[ROWS + row - firstRow()]; }
-        int adjust() { return layoutGrid(cols, rows, offset); }
-        boolean needsConfirmation() { return shrinks(initial, adjust()); }
-
-        void selectColumn(int count) {
-            cols = count;
-            populate(true);
-        }
-        private int populate(boolean changed) {
-            int natural = layoutGrid(cols, 0, 0);
-            boolean useNatural = gridChoices(tabs, natural, rows, changed, offset);
-            rows = tabs[0];
-            return useNatural ? natural : adjust();
-        }
-    }
-
-    int layoutGrid(int cols, int rows, int offset) {
-        int[] screen = h.surface.screenProfile;
-        if (screen == null) return 0;
-        if (profile == null) {
+        Grid() {
             tiles = new float[GRID_WORDS];
             previewBounds = new android.graphics.Rect();
-            profile = new int[screen.length];
+            profile = new int[h.surface.screenProfile.length];
             GradientDrawable backdrop = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{0xff282e4b, 0xff161927});
             backdrop.setCornerRadius(h.dp(16));
             setBackground(backdrop);
             paint.setColor(0xf2ffffff);
+            initial = update(OPEN) >>> 16;
         }
-        System.arraycopy(screen, 0, profile, 0, screen.length);
-        WidgetEditor.requests(h.prefs, null, profile);
-        profile[6] = cols;
-        profile[28] = rows;
-        profile[29] = offset;
-        View page = getChildAt(0);
-        int shape = grid(profile, h.density, tiles);
-        length = shape & 0xffff;
-        if (page.getWidth() > 0 && page.getHeight() > 0)
-            projectGrid(tiles, length, page.getWidth(), page.getHeight());
-        page.invalidate();
-        return shape >>> 16;
+        void adjust() { update(ADJUST); }
+        boolean needsConfirmation() { return update(ADJUST) < 0; }
+        void selectColumn(int count) {
+            cols = count;
+            update(COLUMN);
+        }
+        private int update(int action) {
+            int[] screen = h.surface.screenProfile;
+            if (screen == null) return initial == 0 ? 0 : Integer.MIN_VALUE;
+            System.arraycopy(screen, 0, profile, 0, 14);
+            WidgetEditor.requests(h.prefs, null, profile);
+            profile[6] = cols;
+            profile[29] = offset;
+            View page = getChildAt(0);
+            int result = editGrid(profile, h.density, tiles, page.getWidth(), page.getHeight(),
+                tabs, action, rows, initial);
+            if (action != ADJUST) rows = tabs[0];
+            length = result & 0xffff;
+            page.invalidate();
+            return result;
+        }
     }
     private boolean card, style;
     private int cardWidth = -1, cardHeight;

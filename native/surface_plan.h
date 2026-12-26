@@ -39,6 +39,13 @@ int surface_month(int offset, int days, float header, int width, int height,
                   const float date[DIAL_DATE], int32_t ink, int32_t weekend, int32_t today,
                   struct surface_month *out);
 
+// Reuse the icon clock array during date changes. Input is dial_date,
+// output is {x, y, signed Look key} per cell followed by today's radius.
+enum { CALENDAR_RADIUS = MONTH_CELLS * MONTH_STRIDE, CALENDAR_WORDS = CALENDAR_RADIUS + 1 };
+static_assert((int)CALENDAR_WORDS <= (int)DIAL_ICON);
+int surface_calendar(int offset, int days, float header, int width, int height,
+                     const float date[DIAL_DATE], float data[CALENDAR_WORDS]);
+
 // Exclusive source bounds plus the centered destination. Source pixels are
 // exact in a float across the entire supported 1..4096 range.
 enum { ICON_CROP_WORDS = 8 };
@@ -46,7 +53,10 @@ bool surface_icon(struct icon_fit box, int edge, float out[ICON_CROP_WORDS]);
 
 // The last draw row overlays the focus path (19..28) with folder replay
 // after presentation. Binding the material sets the two persistent words.
-enum { CANVAS_FOCUS = 19, CANVAS_HEIGHT = 30, CANVAS_SPLIT = 31 };
+enum { CANVAS_FOCUS = 19, CANVAS_PAGES = 29, CANVAS_HEIGHT = 30, CANVAS_SPLIT = 31 };
+// Two adjacent pages at most. Android commits one native-order 16-bit
+// tag per display list after recording, independent of the replay links.
+enum { PAGE_NODE = 13, PAGE_HIT, PAGE_STATIC_TAG, PAGE_CLOCK_TAG };
 enum { CANVAS_ROTATE = GRID_RUN + 1, CANVAS_FLIP, CANVAS_SCALE };
 // Only pane opcodes use these two page-transform bits for texture selection.
 enum { CANVAS_WALL = DRAW_ROTATE, CANVAS_LOWER = DRAW_FLIP };
@@ -63,6 +73,8 @@ struct surface_view {
 };
 int surface_batch(struct dial_buffer *frame, int result, struct surface_view view,
                   const float angles[DIAL_ANGLES]);
+// Signed motion count for Android, or INT32_MIN on invalid input.
+int surface_present(struct dial_buffer *frame, int result, struct surface_view view, int second, int time);
 int surface_folder(struct dial_buffer *frame, int count, struct surface_backdrop view,
                    const float angles[DIAL_ANGLES]);
 

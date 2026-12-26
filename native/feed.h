@@ -20,6 +20,7 @@ unsigned feed_step(struct feed *, enum feed_event, bool reduced);
 enum { FEED_OTHER, FEED_BLOCKED, FEED_AVAILABLE };
 enum { FEED_ALARMS = -1, FEED_SEARCH = -2 };
 struct feed_tiles { int count, clock_target; };
+struct feed_tiles feed_targets(int ranked, int capacity, bool found_clock, int available);
 struct feed_tiles feed_tiles(int ranked, int capacity, const uint8_t *apps, int count);
 
 // Derived alongside each transition, including picker entry and reset.

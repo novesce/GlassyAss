@@ -55,16 +55,45 @@ JNIEXPORT void JNICALL GALLERY(layoutPlan)(JNIEnv *env, jclass, jfloat density, 
     (*env)->SetIntArrayRegion(env,out,0,n,plan);
 }
 
+JNIEXPORT jintArray JNICALL GALLERY(rootFields)(JNIEnv *env,jclass,jstring block,jintArray bounds) {
+    if (!block || !bounds) return nullptr;
+    int n=(*env)->GetArrayLength(env,bounds), units=(*env)->GetStringLength(env,block);
+    if (n%2 || n>2*GALLERY_BLOCK) return nullptr;
+    jint ends[2*GALLERY_BLOCK], pairs[4*GALLERY_BLOCK];
+    (*env)->GetIntArrayRegion(env,bounds,0,n,ends);
+    const jchar *text=(*env)->GetStringChars(env,block,nullptr);
+    if (!text) return nullptr;
+    int count=gallery_root_fields(text,units,ends,n/2,pairs);
+    (*env)->ReleaseStringChars(env,block,text);
+    if (count<0) return nullptr;
+    jintArray out=(*env)->NewIntArray(env,2*count);
+    if (out) (*env)->SetIntArrayRegion(env,out,0,2*count,pairs);
+    return out;
+}
+
 static int search_block(JNIEnv *env,jstring block,jintArray bounds,jstring needle,
-                        int base,bool folded,int n,int *ends) {
+                        int base,bool folded,int n,int *ends,jstring patch,jintArray offsets) {
     (*env)->GetIntArrayRegion(env,bounds,0,n,ends);
     int units=(*env)->GetStringLength(env,block), length=(*env)->GetStringLength(env,needle);
+    struct gallery_roots roots={};
+    if (patch) {
+        if (!offsets) return -1;
+        int size=(*env)->GetArrayLength(env,offsets);
+        if (size%2 || size>2*n) return -1;
+        roots.count=size/2;
+        roots.units=(*env)->GetStringLength(env,patch);
+    }
     const jchar *query=(*env)->GetStringChars(env,needle,nullptr);
     if (!query) return -1;
     const jchar *text=(*env)->GetStringChars(env,block,nullptr);
     int count=-1;
     if (text) {
-        count=gallery_search(text,units,ends,n/2,query,length,base,folded,ends);
+        if (patch) roots.text=(*env)->GetStringChars(env,patch,nullptr);
+        if (roots.text) roots.pairs=(*env)->GetIntArrayElements(env,offsets,nullptr);
+        if (!patch || roots.pairs)
+            count=gallery_search_roots(text,units,ends,n/2,query,length,base,folded,ends,patch?&roots:nullptr);
+        if (roots.pairs) (*env)->ReleaseIntArrayElements(env,offsets,(jint *)roots.pairs,JNI_ABORT);
+        if (roots.text) (*env)->ReleaseStringChars(env,patch,roots.text);
         (*env)->ReleaseStringChars(env,block,text);
     }
     (*env)->ReleaseStringChars(env,needle,query);
@@ -72,8 +101,9 @@ static int search_block(JNIEnv *env,jstring block,jintArray bounds,jstring needl
 }
 
 // Grow only when the new matches overflow the current Java result.
-JNIEXPORT jintArray JNICALL GALLERY(scanBlock)(JNIEnv *env,jclass,jstring block,jintArray bounds,
-        jstring needle,jint total,jboolean folded,jintArray matches,jintArray progress) {
+JNIEXPORT jintArray JNICALL GALLERY(scanFields)(JNIEnv *env,jclass,jstring block,jintArray bounds,
+        jstring needle,jint total,jboolean folded,jintArray matches,jintArray progress,
+        jstring patch,jintArray offsets) {
     if (!block || !bounds || !needle || !matches || !progress ||
         (*env)->GetArrayLength(env,progress)!=SEARCH_FIELDS) return nullptr;
     int n=(*env)->GetArrayLength(env,bounds), capacity=(*env)->GetArrayLength(env,matches);
@@ -81,7 +111,7 @@ JNIEXPORT jintArray JNICALL GALLERY(scanBlock)(JNIEnv *env,jclass,jstring block,
     jint cursor[SEARCH_FIELDS], ends[2*GALLERY_BLOCK];
     (*env)->GetIntArrayRegion(env,progress,0,SEARCH_FIELDS,cursor);
     int used=cursor[SEARCH_USED];
-    int count=search_block(env,block,bounds,needle,cursor[SEARCH_BASE],folded,n,ends);
+    int count=search_block(env,block,bounds,needle,cursor[SEARCH_BASE],folded,n,ends,patch,offsets);
     int size=gallery_append(total,n/2,count,capacity,cursor);
     if (size<0) return nullptr;
     if (size>capacity) {
@@ -106,13 +136,13 @@ JNIEXPORT jintArray JNICALL GALLERY(scanBlock)(JNIEnv *env,jclass,jstring block,
     return matches;
 }
 
-JNIEXPORT jint JNICALL GALLERY(searchBlock)(JNIEnv *env,jclass,jstring block,jintArray bounds,
-        jstring needle,jint base,jboolean folded,jintArray matches) {
+JNIEXPORT jint JNICALL GALLERY(searchFields)(JNIEnv *env,jclass,jstring block,jintArray bounds,
+        jstring needle,jint base,jboolean folded,jintArray matches,jstring patch,jintArray offsets) {
     if (!block || !bounds || !needle || !matches) return -1;
     int n=(*env)->GetArrayLength(env,bounds);
     if (n%2 || n>2*GALLERY_BLOCK || (*env)->GetArrayLength(env,matches)<n/2) return -1;
     jint ends[2*GALLERY_BLOCK];
-    int count=search_block(env,block,bounds,needle,base,folded,n,ends);
+    int count=search_block(env,block,bounds,needle,base,folded,n,ends,patch,offsets);
     if (count>0) (*env)->SetIntArrayRegion(env,matches,0,count,ends);
     return count;
 }

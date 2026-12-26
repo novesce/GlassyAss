@@ -58,12 +58,20 @@ static void include(int32_t *labels, int32_t *order, int *count, int index, bool
 
 bool sections_build(int32_t *data, size_t words, int n, int m, int mode, int target,
                     bool hidden, int suggestions) {
-    if (!data || n < 0 || m < 3 || target < -1 || target >= m ||
-        mode < SECTION_MANAGE || mode > SECTION_ASSIGN || suggestions < 0 ||
+    if (!data || n < 0 || m < 3 ||
         words > INT32_MAX || words != (SEC_APP_WORDS + 4ULL) * n + (SEC_LABEL_WORDS + 1ULL) * m
             + SEC_COUNTS + SEC_NEWEST + SEC_EXTRA) return false;
 
-    int32_t *labels = data + n * SEC_APP_WORDS;
+    int start = n * SEC_APP_WORDS;
+    return sections_group(data, data + start, words - start, n, m, mode, target, hidden, suggestions);
+}
+
+bool sections_group(const int32_t *data, int32_t *labels, size_t words, int n, int m,
+                    int mode, int target, bool hidden, int suggestions) {
+    if (!labels || (n && !data) || n < 0 || n > INT32_MAX / SEC_APP_WORDS || m < 3 ||
+        target < -1 || target >= m || mode < SECTION_MANAGE || mode > SECTION_ASSIGN || suggestions < 0 ||
+        words > INT32_MAX || words != 4ULL * n + (SEC_LABEL_WORDS + 1ULL) * m
+            + SEC_COUNTS + SEC_NEWEST + SEC_EXTRA) return false;
     int32_t *counts = labels + m * SEC_LABEL_WORDS;
     int32_t *recent = counts + SEC_COUNTS, *order = recent + SEC_NEWEST;
     int32_t *members = order + m + SEC_EXTRA, *headings = members + n;

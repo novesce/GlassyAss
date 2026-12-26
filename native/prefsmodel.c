@@ -205,3 +205,21 @@ struct prefs_card prefs_card(bool style, bool first) {
     }
     return card;
 }
+
+bool prefs_grid_tabs(int32_t *tabs, int shape, int rows, int action) {
+    struct prefs_grid g = prefs_grid(port_style_grid_shape(shape), rows, action == PREFS_COLUMN);
+    tabs[0] = g.stored_rows;
+    tabs[1] = g.effective_columns;
+    tabs[2] = g.first;
+    tabs[3] = g.last;
+    tabs[4] = g.current;
+    memcpy(tabs + 5, g.columns, sizeof g.columns);
+    memcpy(tabs + 5 + PREFS_COLUMNS, g.choices, (g.last - g.first + 1) * sizeof *tabs);
+    // grid_rows only applies a limit in this range.
+    return g.stored_rows >= 3 && g.stored_rows < g.last;
+}
+
+int prefs_grid_result(int shape, int initial) {
+    // The workspace has at most 14 columns, leaving the sign bit free.
+    return prefs_shrinks(initial, port_style_grid_shape(shape)) ? shape | INT32_MIN : shape;
+}

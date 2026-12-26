@@ -150,3 +150,11 @@ void home_options(const int *appearance, int palette, int *out);
 // count before clamping it to the size of the edited workspace.
 enum { HOME_INSERT, HOME_PINS, HOME_WRITE, HOME_SAVE_WORDS };
 void home_save(int count, int pins, bool preserve, int position, int members, int *out);
+
+// Compile both switch transitions once, alongside pixel metrics. Unknown
+// preference keys only refresh the layout, as in SettingsHub's generic rows.
+enum home_effect {
+    HOME_WALLPAPER = 1, HOME_WIDGETS = 2, HOME_RESTORE_MASK = 4, HOME_REBAKE = 8,
+    HOME_HISTORY = 16, HOME_USAGE = 32, HOME_ICONS = 64, HOME_LABELS = 128, HOME_MOTION = 256
+};
+int home_switch(const char *key, bool value);

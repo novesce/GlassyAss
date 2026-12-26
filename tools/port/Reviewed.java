@@ -1760,21 +1760,6 @@ final class Reviewed {
     // SettingsHub.java.appearance
     static boolean port_settings_light_selected(boolean dark) { return !dark; }
 
-    // SettingsPreview.java.column
-    static int port_settings_column_index(int index) {
-        final int COLUMNS = 5;
-        return COLUMNS + index;
-    }
-
-    // SettingsPreview.java.rowValue
-    static int port_settings_row_index(int row) {
-        final int ROWS = 9;
-        return ROWS + row;
-    }
-
-    // SettingsPreview.java.populate
-    static boolean port_settings_natural_grid(int rows, int offset) { return rows == 0 && offset == 0; }
-
     // SettingsPreview.java.measureCard
     static boolean port_settings_natural_card(int height) { return height < 0; }
 
@@ -2703,10 +2688,6 @@ final class Reviewed {
     static boolean port_cards_final_batch(int first) { return first == 0; }
 
     // LibraryShelf.java.<init>
-    static int port_shelf_group_words(int count) {
-        final int GROUP_WORDS = 8;
-        return GROUP_WORDS * count;
-    }
     static boolean port_shelf_bad_cell_capacity(int words) { return words < 0; }
     static boolean port_shelf_build_group(int i, int count) { return i < count; }
 
@@ -3581,4 +3562,83 @@ final class Reviewed {
 
     // Workspace.java.getItem
     static int port_legacy_adapter_row(int first, int i) { return first + i; }
+
+    // Coating.java.prepare
+    static boolean port_glasscfg_line_overlay(int layers) {
+        final int LINES_LAYER = 4;
+        return (layers & LINES_LAYER) != 0;
+    }
+
+    // ControlSettings.java.<init>
+    static boolean port_cc_directional_mark(int index) { return index < 2; }
+    static int port_cc_arrow_ink_index(int index) {
+        final int ARROWS = 25;
+        return ARROWS + index;
+    }
+
+    // Customize.java.transact
+    static boolean port_style_marks_history(boolean continuing, int op) {
+        final int PLAN = 14;
+        final int UNDO = 15;
+        final int REDO = 16;
+        return !continuing && op != PLAN && op != UNDO && op != REDO;
+    }
+
+    // Gallery.java.<init>
+    static int port_apps_name_field_count(int rows) { return rows * 2; }
+
+    // Gallery.java.name
+    static boolean port_apps_first_name_field(int at) { return at == 0; }
+    static int port_apps_previous_name_field(int at) { return at - 1; }
+    static int port_apps_previous_filename(int at) { return at - 2; }
+
+    // Home.java.toggle
+    static boolean port_desk_clear_recents(boolean value) { return !value; }
+    static boolean port_desk_clear_suggestions(boolean value) { return !value; }
+
+    // LibraryShelf.java.dispatchTouchEvent
+    static int port_listing_edge_operation(int plan) { return plan & 255; }
+    static boolean port_listing_start_rebound(int op) {
+        final int SPRING = 6;
+        return op >= SPRING;
+    }
+    static boolean port_listing_update_preview(int plan) {
+        final int PREVIEW = 256;
+        return plan >= PREVIEW;
+    }
+
+    // LockPanel.java.display
+    static boolean port_lockscreen_filter_matches(boolean required, boolean locked) {
+        return required == locked;
+    }
+
+    // SettingsPreview.java.layoutGrid
+    static int port_style_grid_words(int shape) { return shape & 65535; }
+    static int port_style_grid_shape(int shape) { return shape >>> 16; }
+
+    // SettingsPreview.java.onSizeChanged
+    static boolean port_style_grid_measured(int w, int height) { return w > 0 && height > 0; }
+
+    // Surface.java.monthCell
+    static boolean port_draw_month_highlight(float radius) { return radius > 0; }
+    static boolean port_draw_month_day(int cell) { return cell >= 7; }
+
+    // Surface.java.onDraw
+    static boolean port_main_invalid_commands(int commandCount) { return commandCount < 0; }
+
+    // WidgetEditor.java.edit
+    static boolean port_tiles_toolbar_idle(int pointer) { return pointer < 0; }
+
+    // WidgetEditor.java.onTouchEvent
+    static boolean port_tiles_missed_slot(int slot) { return slot < 0; }
+    static boolean port_tiles_changed_selection(int selected, int slot) { return selected != slot; }
+    static boolean port_tiles_without_pointer(int pointer) { return pointer < 0; }
+    static boolean port_tiles_lost_pointer_index(int index) { return index < 0; }
+
+    // WidgetSlots.java.confirmRemoval
+    static int port_tiles_visibility_bit(int index) { return 1 << index; }
+    static int port_tiles_clear_visibility(int bit) { return ~bit; }
+
+    // WidgetSlots.java.replace
+    static int port_tiles_other_slot(int index) { return 1 - index; }
 }

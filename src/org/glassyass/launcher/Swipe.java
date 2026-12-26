@@ -13,8 +13,9 @@ final class Swipe {
                                             int width, int count, boolean rightOnly);
     private static native void endSwipe(ByteBuffer state, int[] result, int width, int count,
                                         float x, int speed, float density, boolean tablet, boolean up);
-    private static native void fling(ByteBuffer state, int[] result, int width, int count,
-                                     float x, float velocity, float density, boolean tablet);
+    private static native void finishPage(ByteBuffer state, int[] result, int width, int pages,
+        int current, int shown, boolean cancel, boolean tracked, float x, float velocity,
+        float density, boolean tablet);
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
     private final int[] pixels = new int[2]; // raw, displayed
     private final int slop, maximum;
@@ -61,16 +62,16 @@ final class Swipe {
         active = moveSwipe(state, pixels, event.getX(i), event.getY(i), width, count, rightOnly);
         return pixels[1];
     }
-    void finish(MotionEvent e, int width, int count, int[] result) {
-        int i = e.findPointerIndex(pointer);
-        boolean up = i >= 0 && tracker != null && active && e.getActionMasked() == MotionEvent.ACTION_UP;
-        if (up) {
+    void finish(MotionEvent e, int width, int pages, int current, int shown, int[] result) {
+        boolean cancel = e.getActionMasked() == MotionEvent.ACTION_CANCEL;
+        int i = cancel ? -1 : e.findPointerIndex(pointer);
+        boolean tracked = i >= 0 && tracker != null;
+        if (tracked) {
             tracker.addMovement(e);
             tracker.computeCurrentVelocity(1000, maximum);
-            fling(state, result, width, count, e.getX(i), tracker.getXVelocity(pointer), density, tablet);
-        } else {
-            endSwipe(state, result, width, count, 0, 0, density, tablet, false);
         }
+        finishPage(state, result, width, pages, current, shown, cancel, tracked,
+            tracked ? e.getX(i) : 0, tracked ? tracker.getXVelocity(pointer) : 0, density, tablet);
         close();
     }
     void close() {

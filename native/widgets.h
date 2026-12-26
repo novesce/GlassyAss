@@ -40,11 +40,16 @@ unsigned widget_save(unsigned mask, const uint32_t initial[2], const struct widg
 int widget_writes(unsigned changed, const uint32_t saved[2], int out[4]);
 
 struct widget_editor {
-    struct widget_request preview, before;
-    struct widget_cells start, target;
-    int selected, handle;
+    // First nine words go straight to the Surface profile. The rest stay
+    // with the dialog, in the same array. Resolved cells fit in four bytes.
+    struct widget_request preview;
+    int pointer, selected, handle;
     float down_x, down_y;
+    uint32_t before[2], start, target;
+    int priority;
 };
+enum widget_input { WI_SWAP = -2, WI_RESIZE, WI_DOWN, WI_UP, WI_MOVE, WI_CANCEL, WI_POINTER_UP = 6 };
+enum { WI_IDLE = -1, WI_LAYOUT = 2 };
 enum widget_change { WIDGET_CAPTURE, WIDGET_SWAP, WIDGET_RESIZE, WIDGET_DRAG, WIDGET_CANCEL, WIDGET_TRACK };
 bool widget_begin(struct widget_editor *, const struct widget_cells fitted[2], int slot,
                   uint32_t initial[2]);
@@ -70,6 +75,12 @@ struct widget_frame widget_bounds(struct widget_view, struct widget_cells);
 int widget_select(struct widget_editor *, const struct widget_cells fitted[2],
                   struct widget_view, float x, float y);
 
+// On down the argument is the pointer ID, on other touches its current
+// index, on toolbar actions the preset. Returns WI_IDLE or slot | WI_LAYOUT.
+int widget_input(struct widget_editor *, const struct widget_cells fitted[2],
+                 const struct grid *, struct widget_view, int action, int argument,
+                 int action_index, float x, float y);
+
 // One batch of folded UTF-16 picker labels, with exclusive end offsets.
 int widget_filter(const uint16_t *labels, int units, const int *ends, int count,
                   const uint16_t *query, int length, uint8_t *visible);
@@ -87,6 +98,12 @@ enum widget_replace {
     WIDGET_WRITE_MASK = 1, WIDGET_CLEAR_CELLS = 2, WIDGET_DELETE_PHOTO = 4, WIDGET_RELEASE_ID = 8
 };
 unsigned widget_replace(int slot, int old_id, int new_id, int other_id, unsigned mask, unsigned next);
+
+// IDs followed by photo generations. High bits of the result carry the
+// new visibility mask, low four bits are the preference and cleanup actions.
+enum widget_visibility { WV_REMOVE = -1, WV_KEEP, WV_SHOW };
+unsigned widget_commit(int32_t slots[4], int index, int current, unsigned mask,
+                       enum widget_visibility visibility);
 
 // Host inventory is consumed once on start. Leave only orphan IDs for deletion.
 enum { WIDGET_BUILTIN = -1, WIDGET_PHOTO = -2 };

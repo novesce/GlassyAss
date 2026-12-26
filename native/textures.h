@@ -5,7 +5,17 @@
 #include "ported.h"
 
 // Periodic shading, encoded as black/white alpha over the user's material.
-// A 16 KiB tile is shared across all cards. Never synthesize viewport pixels.
+// Keep the original 64-pixel coordinate system for both grain and noise.
+// Store only a complete square repeat. Noise and hashed chips need all 64.
+enum { TEXTURE_SIDE = 64 };
+static inline int texture_period(int pattern) {
+    switch (pattern) {
+    case 2: return 8;
+    case 7: case 9: case 10: return 16;
+    case 5: case 6: case 8: case 12: case 13: return 32;
+    default: return TEXTURE_SIDE;
+    }
+}
 static inline int grain_distance(int x) {
     int d = (int)((unsigned)x & 15u) - 8;
     return d < 0 ? -d : d;
@@ -38,16 +48,19 @@ static inline int thread_value(int pattern, int x, int y, unsigned noise) {
     default: return 0;
     }
 }
-static inline void texture_tile(int pattern, int32_t *restrict dst) {
-    constexpr unsigned side=64;
+static inline void texture_region(int pattern, unsigned side, int32_t *restrict dst) {
     for (unsigned y=0;y<side;y++) {
         for (unsigned x=0;x<side;x++) {
-            unsigned n=(y*side+x)*0x9e3779b9u;
+            unsigned n=(y*TEXTURE_SIDE+x)*0x9e3779b9u;
             n=(n^(n>>16))*0x85ebca6bu;
             int t=thread_value(pattern,(int)x,(int)y,n>>24);
             dst[y*side+x]=(int32_t)(t<0 ? (unsigned)-t<<24 : t ? ((unsigned)t<<24)|0xffffffu : 0);
         }
     }
+}
+
+static inline void texture_tile(int pattern, int32_t *restrict dst) {
+    texture_region(pattern, TEXTURE_SIDE, dst);
 }
 
 // Straight ARGB for Bitmap.createBitmap. The old metal strokes were

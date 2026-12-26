@@ -159,24 +159,31 @@ JNIEXPORT jboolean JNICALL API(coverage)(JNIEnv *env, jclass, jobject buffer,
     const int32_t *rect = (*env)->GetDirectBufferAddress(env, boxes);
     struct card_cover *covers = (*env)->GetDirectBufferAddress(env, masks);
     if (!rect || !covers) return false;
-    memset(covers, 0, n / 4 * sizeof *covers);
+    // Java can supply two views of one allocation. Each card consumes 64
+    // bytes of rectangles before we publish its 24-byte mask. Use memcpy
+    // for the output so the overlapping int32_t input is never type-punned.
+    static_assert(sizeof(struct card_cover) <= 16 * sizeof(int32_t));
     bool any = false;
-    for (int i = 0; i < n; ++i) {
-        jobject icon = (*env)->GetObjectArrayElement(env, icons, i);
-        if (!icon) {
+    for (int card = 0; card < n / 4; ++card) {
+        struct card_cover mask = {};
+        for (int i = 4 * card; i < 4 * card + 4; ++i) {
+            jobject icon = (*env)->GetObjectArrayElement(env, icons, i);
+            if (!icon) {
+                if ((*env)->ExceptionCheck(env)) return false;
+                continue;
+            }
+            AndroidBitmapInfo info;
+            void *data;
+            if (!AndroidBitmap_getInfo(env, icon, &info) && info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+                !(info.stride & 3) && !AndroidBitmap_lockPixels(env, icon, &data)) {
+                any |= cards_cover(&mask, m, rect + 4 * i, data,
+                                   info.width, info.height, info.stride / 4);
+                AndroidBitmap_unlockPixels(env, icon);
+            }
+            (*env)->DeleteLocalRef(env, icon);
             if ((*env)->ExceptionCheck(env)) return false;
-            continue;
         }
-        AndroidBitmapInfo info;
-        void *data;
-        if (!AndroidBitmap_getInfo(env, icon, &info) && info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
-            !(info.stride & 3) && !AndroidBitmap_lockPixels(env, icon, &data)) {
-            any |= cards_cover(&covers[i / 4], m, rect + 4 * i, data,
-                               info.width, info.height, info.stride / 4);
-            AndroidBitmap_unlockPixels(env, icon);
-        }
-        (*env)->DeleteLocalRef(env, icon);
-        if ((*env)->ExceptionCheck(env)) return false;
+        memcpy(covers + card, &mask, sizeof mask);
     }
     return any;
 }

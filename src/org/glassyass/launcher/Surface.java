@@ -63,18 +63,16 @@ final class Surface extends View {
         LABEL_X = 7, DATA = 9;
     private final ByteBuffer planBytes = window(frame, SCENE_BYTES, FRAME_BYTES);
     private final FloatBuffer plan = planBytes.asFloatBuffer();
-    private static native int framePlan(long ptr, long frameNs, ByteBuffer scene, ByteBuffer rows, int width,
+    private static native int framePlan(long ptr, long frameNs, ByteBuffer frame, int width,
         int height, int glassWidth, int glassHeight, float density, float baseline, float folderUnit,
         float searchWidth, float searchBaseline, int roundness, int seed, long elapsed, boolean retained,
-        boolean launcher);
+        boolean launcher, int shade, boolean editing, int second, int minute);
     // Direct-buffer contract with dialplan.h. Android supplies the live
     // references. The GNU23 plan chooses the operations and their order.
     private static final int KIND = 15, BADGE = 16, FOCUS = 32, HOSTED = 64, TITLE = 128,
         TICK = 256, LENS = 4096, CLIP = 16384, FLAT = 32768, TINT = 65536,
         FIND = 131072, MOVE = 8388608, FOLDER_GLASS = LENS;
     private static final int META = 191 * STRIDE;
-    private static native int canvasBatch(ByteBuffer frame, int result, int width, int height,
-        float density, int shade, boolean editing, int second, int minute);
     private int argb(int word) { return planBytes.getInt(word * Float.BYTES); }
     private int styleBits;
     private int canvasInputs() {
@@ -144,11 +142,15 @@ final class Surface extends View {
         int palette, int wallpaperType, int wallpaperWidth, int wallpaperHeight);
     private static native void photoCover(int width, int height, int sw, int sh, float[] layout);
     private static native void datePlan(float week, float day, float month, int offset, int today, float[] out);
+    private static final int CALENDAR_RADIUS = (7 + 31) * 3;
+    private static native int monthPlan(int offset, int days, float header, int width, int height, float[] data);
     private static native int minutePlan(int hour, int minute, float[] out);
     // The round clock uses stepped hands. The bitmap face sweeps both,
     // while the adaptive icon sweeps only the minute hand.
     private int minute;
-    private final float[] angles = new float[1 + 60 + 60];
+    // Date changes consume the calendar commands synchronously before
+    // minutePlan replaces them with the adaptive icon's hand angles.
+    private final float[] dialData = new float[1 + 60 + 60];
     final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     final Paint dialType = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     final float[] digitLeft = new float[13], digitBaseline = new float[13];
@@ -224,51 +226,47 @@ final class Surface extends View {
     // Record static page contents once in page-local coordinates. RenderNode
     // stores drawing operations, not another screen-sized RGBA layer.
     private final class Pages {
-        final RenderNode[] nodes = new RenderNode[3];
-        final int[] ids = {-1, -1, -1};
-        final boolean[] clocks = new boolean[3];
-        final int[] lastSecond = new int[3];
-        boolean draw(Canvas c, int page, float offset, int start, int end) {
-            int k = page % nodes.length;
+        final RenderNode[] nodes = new RenderNode[2];
+        boolean draw(Canvas c, int at) {
+            int k = (int) plan.get(at + 4);
             RenderNode node = nodes[k];
             if (node == null) {
                 nodes[k] = node = new RenderNode("Home page");
                 node.setPosition(0, 0, getWidth(), getHeight());
                 node.setClipToBounds(false);
             }
-            if (ids[k] != page || !node.hasDisplayList() || (clocks[k] && lastSecond[k] != second)) {
-                ids[k] = page;
-                clocks[k] = false;
-                lastSecond[k] = second;
+            int hit = (int) plan.get(at + 5);
+            boolean clock = hit > 0;
+            if (hit < 0 || !node.hasDisplayList()) {
+                clock = false;
                 Canvas record = node.beginRecording();
                 try {
-                    for (int row = start; row < end; row += STRIDE)
-                        clocks[k] |= (drawApp(record, row, (int) plan.get(row), true) & TICK) != 0;
+                    int end = (int) plan.get(at + 3);
+                    for (int row = (int) plan.get(at + 2); row < end; row += STRIDE)
+                        clock |= (drawApp(record, row, (int) plan.get(row), true) & TICK) != 0;
                 } finally {
                     node.endRecording();
                 }
+                planBytes.putShort((META + 29) * Float.BYTES + k * Short.BYTES,
+                    (short) plan.get(at + (clock ? 7 : 6)));
             }
             c.save();
-            c.translate(offset, 0);
+            c.translate(plan.get(at + 1), 0);
             c.drawRenderNode(node);
             c.restore();
-            return clocks[k];
+            return clock;
         }
         void clear() {
             for (RenderNode node : nodes)
-                if (node != null)
-                    node.discardDisplayList();
+                if (node != null) node.discardDisplayList();
         }
     }
     void releasePages() {
-        if (retained != null) {
-            retained.clear();
-            retained = null;
-        }
+        if (retained != null) retained.clear();
+        retained = null;
     }
-    final String[] days = new String[32], week = new String[7];
-    String month, weekday;
-    int offset, monthDays, today;
+    private final String[] dates = new String[7 + 31];
+    private String weekday, todayText;
     private int second;
     Bitmap wallpaper, glass, softened, controlBlur;
     LibraryGlass.Texture libraryBackdrop;
@@ -285,35 +283,27 @@ final class Surface extends View {
             ready.run();
     }
 
-    // Used once on cold start, before any pixels are exposed to the UI.
-    // Personal wallpapers and app content never enter this disk cache.
-    private int[] sceneKey(int palette, int[] profile, int[] style, long apk) {
-        if (apk == 0)
-            return null;
-        // Widget cells are live views, outside the cached background and dock.
-        int[] key = Arrays.copyOf(profile, 30 + style.length + 7);
-        System.arraycopy(style, 0, key, 30, style.length);
-        int at = 30 + style.length;
-        key[at++] = 2; // Keep complete padded pane crops in the glass texture.
-        key[at++] = palette;
-        key[at++] = Float.floatToIntBits(d);
-        key[at++] = host.art.local ? 1 : 0;
-        key[at++] = (int) apk;
-        key[at++] = (int) (apk >>> 32);
-        key[at] = Build.FINGERPRINT.hashCode();
-        return key;
+    // A speculative probe supplies no profile and receives the cached style.
+    // A measured probe always gets a write key, with zero dimensions on miss.
+    private static final int CACHE_WIDTH = 56, CACHE_HEIGHT = 57, CACHE_TAIL = 58;
+    private static native int[] sceneHint(String dir, int[] profile, int[] style,
+        int palette, int density, boolean local, long apk, int fingerprint);
+    private static native boolean sceneMatches(int[] hint, int[] profile, int[] style,
+        int palette, int density, boolean local, int fingerprint);
+    private int[] probeScene(String dir, int[] profile, int[] style, int palette) {
+        long apk = new File(host.getApplicationInfo().sourceDir).lastModified();
+        return sceneHint(dir, profile, style, palette, Float.floatToIntBits(d), host.art.local,
+            apk, Build.FINGERPRINT.hashCode());
     }
 
     // Start reading while Android constructs the window. The hint is never
     // displayed until the actual window, insets and full material key match.
     private static final class WarmScene {
         final int[] key;
-        final long apk;
         final Bitmap bg, fg, rim;
         boolean published;
-        WarmScene(int[] key, long apk, Bitmap bg, Bitmap fg, Bitmap rim) {
+        WarmScene(int[] key, Bitmap bg, Bitmap fg, Bitmap rim) {
             this.key = key;
-            this.apk = apk;
             this.bg = bg;
             this.fg = fg;
             this.rim = rim;
@@ -342,13 +332,11 @@ final class Surface extends View {
     private void preload(int palette, boolean rims) {
         try {
             String path = new File(host.getCacheDir(), "scene").getPath();
-            int[] key = new int[30 + 19 + 7], size = new int[3];
-            if (!Home.sceneHint(path, key, size)) return;
-            long apk = new File(host.getApplicationInfo().sourceDir).lastModified();
-            int[] style = Arrays.copyOfRange(key, 30, 49);
-            if (!Arrays.equals(key, sceneKey(palette, Arrays.copyOf(key, 30), style, apk))) return;
-            Bitmap bg = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
-            Bitmap fg = Bitmap.createBitmap(size[0], size[2], Bitmap.Config.ARGB_8888);
+            int[] style = new int[19];
+            int[] key = probeScene(path, null, style, palette);
+            if (key == null) return;
+            Bitmap bg = Bitmap.createBitmap(key[CACHE_WIDTH], key[CACHE_HEIGHT], Bitmap.Config.ARGB_8888);
+            Bitmap fg = Bitmap.createBitmap(key[CACHE_WIDTH], key[CACHE_TAIL], Bitmap.Config.ARGB_8888);
             if (!Home.sceneCache(path, key, bg, fg, false)) {
                 bg.recycle();
                 fg.recycle();
@@ -356,7 +344,7 @@ final class Surface extends View {
             }
             bg.setHasAlpha(false);
             Bitmap rim = renderRim(rims ? Math.min(512, key[15]) : 0, style);
-            warmScene = new WarmScene(key, apk, bg, fg, rim);
+            warmScene = new WarmScene(key, bg, fg, rim);
             host.loaded("scene-preloaded", host.launchNs);
         } catch (OutOfMemoryError ignored) {
             // Speculation is optional. Normal loading handles reduced memory.
@@ -365,7 +353,8 @@ final class Surface extends View {
     private boolean matches(WarmScene s, int w, int h, int palette, int[] profile, int[] style, int rim) {
         return s != null && s.bg.getWidth() == w && s.bg.getHeight() == h
             && (s.rim == null ? 0 : s.rim.getWidth()) == rim
-            && Arrays.equals(s.key, sceneKey(palette, profile, style, s.apk));
+            && sceneMatches(s.key, profile, style, palette, Float.floatToIntBits(d), host.art.local,
+                Build.FINGERPRINT.hashCode());
     }
     int pointer = -1;
     private static native int contact(long ptr, int type, float x, float y, long ms,
@@ -431,9 +420,10 @@ final class Surface extends View {
         dateType.setColor(0xff111114);
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeCap(Paint.Cap.ROUND);
-        for (int i = 1; i <= 31; i++) days[i] = Integer.toString(i);
+        for (int i = 1; i <= 31; i++) dates[i + 6] = Integer.toString(i);
         for (int i = 1; i <= 12; i++) {
-            dialType.getTextBounds(days[i], 0, days[i].length(), glyphBounds);
+            String digit = dates[i + 6];
+            dialType.getTextBounds(digit, 0, digit.length(), glyphBounds);
             digitLeft[i] = -glyphBounds.exactCenterX();
             digitBaseline[i] = -glyphBounds.exactCenterY();
         }
@@ -458,25 +448,28 @@ final class Surface extends View {
             timeText = android.text.format.DateFormat.getTimeFormat(host).format(c.getTime());
             digitalWidth = 0;
         }
-        minute = minutePlan(c.get(Calendar.HOUR), c.get(Calendar.MINUTE), angles);
+        int hour = c.get(Calendar.HOUR), minutes = c.get(Calendar.MINUTE);
         int stamp = c.get(Calendar.YEAR) * 400 + c.get(Calendar.DAY_OF_YEAR);
-        if (stamp == calendarStamp) {
-            invalidate();
-            return;
+        if (stamp != calendarStamp) {
+            calendarStamp = stamp;
+            releasePages();
+            buildMonth(c);
         }
-        calendarStamp = stamp;
-        releasePages();
-        today = c.get(Calendar.DAY_OF_MONTH);
-        monthDays = c.getActualMaximum(Calendar.DAY_OF_MONTH);
+        minute = minutePlan(hour, minutes, dialData);
+        invalidate();
+    }
+    private void buildMonth(Calendar c) {
+        int today = c.get(Calendar.DAY_OF_MONTH), monthDays = c.getActualMaximum(Calendar.DAY_OF_MONTH);
+        todayText = dates[today + 6];
         Locale loc = Locale.getDefault();
-        month = c.getDisplayName(Calendar.MONTH, Calendar.LONG, loc).toUpperCase(loc);
+        String month = c.getDisplayName(Calendar.MONTH, Calendar.LONG, loc).toUpperCase(loc);
         c.setFirstDayOfWeek(Calendar.MONDAY);
         weekday = c.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.SHORT, loc).toUpperCase(loc);
         c.set(Calendar.DAY_OF_MONTH, 1);
-        offset = (c.get(Calendar.DAY_OF_WEEK) + 7 - c.getFirstDayOfWeek()) % 7;
+        int offset = (c.get(Calendar.DAY_OF_WEEK) + 7 - c.getFirstDayOfWeek()) % 7;
         c.add(Calendar.DATE, -offset);
         for (int i = 0; i < 7; i++) {
-            week[i] = c.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.NARROW_FORMAT, loc);
+            dates[i] = c.getDisplayName(Calendar.DAY_OF_WEEK, Calendar.NARROW_FORMAT, loc);
             c.add(Calendar.DATE, 1);
         }
         // Normalize live icon type to a 256px em box. Center the ink, including
@@ -490,12 +483,44 @@ final class Surface extends View {
         monthType.setStyle(Paint.Style.FILL);
         monthType.setTextSize(36);
         monthType.setLetterSpacing(0);
-        datePlan(weekType.measureText(weekday), dateType.measureText(days[today]),
-            monthType.measureText(month), offset, today, monthCells);
-        center(weekType, weekday, monthCells[0], weekdayOrigin);
-        center(dateType, days[today], monthCells[1], dateOrigin);
-        buildMonth();
-        invalidate();
+        datePlan(weekType.measureText(weekday), dateType.measureText(todayText),
+            monthType.measureText(month), offset, today, dialData);
+        center(weekType, weekday, dialData[0], weekdayOrigin);
+        center(dateType, todayText, dialData[1], dateOrigin);
+        monthImage.eraseColor(Color.TRANSPARENT);
+        int accent = host.look.color(Look.MONTH);
+        monthType.setTextSize(dialData[2]);
+        monthType.getTextBounds(month, 0, month.length(), glyphBounds);
+        float header = 57 - glyphBounds.top;
+        monthType.setColor(accent);
+        monthCanvas.drawText(month, 55 - glyphBounds.left, header, monthType);
+        monthType.setLetterSpacing(0);
+        monthType.setTextSize(32);
+        monthType.getTextBounds("M", 0, 1, glyphBounds);
+        int count = monthPlan(offset, monthDays, header, glyphBounds.width(), glyphBounds.height(), dialData);
+        monthType.setTextSize(31);
+        paint.setColor(accent);
+        for (int cell = 0, at = 0; cell < count; cell++) {
+            if (cell == 7) {
+                monthType.setTextSize(34);
+                monthType.setLetterSpacing(-.014f);
+            }
+            float x = dialData[at++], y = dialData[at++];
+            int key = (int) dialData[at++];
+            if (key < 0) {
+                monthType.setTypeface(medium);
+                opticalWeight(monthType, .021f);
+                key = -key;
+            } else if (key == Look.TODAY) {
+                monthCanvas.drawCircle(x, y, dialData[CALENDAR_RADIUS], paint);
+                monthType.setTypeface(host.art.bold);
+                monthType.setStyle(Paint.Style.FILL);
+            }
+            String text = dates[cell];
+            monthType.setColor(host.look.color(key));
+            monthType.getTextBounds(text, 0, text.length(), glyphBounds);
+            monthCanvas.drawText(text, x - glyphBounds.exactCenterX(), y - glyphBounds.exactCenterY(), monthType);
+        }
     }
     @Override
     public WindowInsets onApplyWindowInsets(WindowInsets in) {
@@ -708,21 +733,15 @@ final class Surface extends View {
                 // Keep the directory locks for icons and glass independent.
                 File base = cold && !preloaded ? host.getCacheDir() : null;
                 File dir = base != null ? new File(base, "scene") : null;
-                int[] key = dir != null && (dir.isDirectory() || dir.mkdir())
-                    ? sceneKey(palette, opticalProfile, style,
-                        new File(host.getApplicationInfo().sourceDir).lastModified()) : null;
+                String cachePath = dir != null && (dir.isDirectory() || dir.mkdir()) ? dir.getPath() : null;
+                int[] key = cachePath == null ? null : probeScene(cachePath, opticalProfile, style, palette);
                 Bitmap plane = preloaded ? warm.fg : null;
-                if (key != null) {
-                    // Size a cache hit before allocating the optical plane.
-                    // A concurrent rename or damaged tail falls back to a full bake.
-                    int[] found = new int[key.length], size = new int[3];
-                    if (Home.sceneHint(dir.getPath(), found, size) && Arrays.equals(found, key)
-                            && size[0] == width && size[1] == height) {
-                        plane = Bitmap.createBitmap(width, size[2], Bitmap.Config.ARGB_8888);
-                        if (!Home.sceneCache(dir.getPath(), key, bg, plane, false)) {
-                            plane.recycle();
-                            plane = null;
-                        }
+                if (key != null && key[CACHE_WIDTH] == width && key[CACHE_HEIGHT] == height) {
+                    plane = Bitmap.createBitmap(width, key[CACHE_TAIL], Bitmap.Config.ARGB_8888);
+                    // Revalidate the actual planes in case another worker replaced the file.
+                    if (!Home.sceneCache(cachePath, key, bg, plane, false)) {
+                        plane.recycle();
+                        plane = null;
                     }
                 }
                 boolean cached = plane != null;
@@ -782,7 +801,7 @@ final class Surface extends View {
                 final Bitmap readyGlassPlane = ok ? compactGlass(fg, shared) : null;
                 if (!ok && fg != null && !cached) fg.recycle();
                 if (id == generation && ok && !cached && key != null && (palette < Artwork.STARTER || theme < 0))
-                    Home.sceneCache(dir.getPath(), key, bg, readyGlassPlane, true);
+                    Home.sceneCache(cachePath, key, bg, readyGlassPlane, true);
                 if (ok && !host.powerBudget.direct) readyGlassPlane.prepareToDraw();
                 // Let the first Home frame use the final dock and wallpaper
                 // as soon as both are immutable. The blur for hidden panels
@@ -1205,7 +1224,7 @@ final class Surface extends View {
             c.save();
             c.translate(cx + marks[at++] * scale, cy + marks[at++] * scale);
             c.scale(digitScale, digitScale);
-            c.drawText(days[number], digitLeft[number], digitBaseline[number], dialType);
+            c.drawText(dates[number + 6], digitLeft[number], digitBaseline[number], dialType);
             c.restore();
         }
     }
@@ -1226,65 +1245,19 @@ final class Surface extends View {
         c.translate(cx, cy);
         c.scale(w, w);
         line.setColor(0xff141415);
-        hand(c, angles[0], .244f);
-        hand(c, angles[1 + tick], .344f);
+        hand(c, dialData[0], .244f);
+        hand(c, dialData[1 + tick], .344f);
         paint.setColor(0xff141415);
         c.drawCircle(0, 0, .0275f, paint);
         if (!host.lite()) {
             line.setColor(0xffff9200);
             line.setStrokeWidth(.011f);
-            c.rotate(angles[61 + tick]);
+            c.rotate(dialData[61 + tick]);
             c.drawLine(0, .066f, 0, -.388f, line);
             paint.setColor(0xffff9200);
             c.drawCircle(0, 0, .0165f, paint);
         }
         c.restore();
-    }
-    // The calendar template is cached until the date changes. Use the center of
-    // the ink so "1" and "31" sit on the same column axis inside today's disc.
-    private static final int MONTH_CELLS = 7 + 31, MONTH_STRIDE = 3;
-    // Date metrics and roles are consumed before monthPlan writes the cells.
-    private final float[] monthCells = new float[MONTH_CELLS * MONTH_STRIDE];
-    private final int[] monthColors = new int[MONTH_CELLS];
-    private static native int monthPlan(int offset, int days, float header, int width, int height,
-        float[] date, int ink, int weekend, int todayInk, float[] cells, int[] colors);
-    private void monthCell(String text, int cell) {
-        int at = cell * MONTH_STRIDE;
-        float x = monthCells[at++], y = monthCells[at++], radius = monthCells[at];
-        if (radius > 0) {
-            monthCanvas.drawCircle(x, y, radius, paint);
-            monthType.setTypeface(host.art.bold);
-            monthType.setStyle(Paint.Style.FILL);
-        } else if (cell >= 7) {
-            monthType.setTypeface(medium);
-            opticalWeight(monthType, .021f);
-        }
-        monthType.setColor(monthColors[cell]);
-        monthType.getTextBounds(text, 0, text.length(), glyphBounds);
-        monthCanvas.drawText(text, x - glyphBounds.exactCenterX(), y - glyphBounds.exactCenterY(), monthType);
-    }
-    private void buildMonth() {
-        monthImage.eraseColor(Color.TRANSPARENT);
-        final int accent = host.look.color(Look.MONTH), weekend = host.look.color(Look.WEEKEND);
-        final int ink = host.look.color(Look.DAY);
-        monthType.setTextSize(monthCells[2]);
-        monthType.getTextBounds(month, 0, month.length(), glyphBounds);
-        float header = 57 - glyphBounds.top;
-        monthType.setColor(accent);
-        monthCanvas.drawText(month, 55 - glyphBounds.left, header, monthType);
-        monthType.setLetterSpacing(0);
-        monthType.setTextSize(32);
-        monthType.getTextBounds("M", 0, 1, glyphBounds);
-        int count = monthPlan(offset, monthDays, header, glyphBounds.width(), glyphBounds.height(),
-            monthCells, ink, weekend, host.look.color(Look.TODAY), monthCells, monthColors);
-        if (count == 0) return;
-        monthType.setTextSize(31);
-        int cell = 0;
-        for (String heading : week) monthCell(heading, cell++);
-        monthType.setTextSize(34);
-        monthType.setLetterSpacing(-.014f);
-        paint.setColor(accent);
-        for (int day = 1; cell < count; day++) monthCell(days[day], cell++);
     }
     // A fractional outline adds a little ink at small sizes without closing
     // the counters as a full bold face would. Keep source fonts unmodified.
@@ -1371,7 +1344,7 @@ final class Surface extends View {
     }
 
     private static native int replayPlan(ByteBuffer frame, int count, int width, int height,
-        int backdropWidth, int backdropHeight, float skyLeft, float skyExtra, boolean glass,
+        int backdropWidth, int backdropHeight, boolean glass,
         int items, int hosted, int second, int minute);
 
     // Reuse the last frame, including its plate and clock geometry. Replay
@@ -1380,8 +1353,7 @@ final class Surface extends View {
         if (wallpaper == null || host.panels.overlayVisible()) return null;
         int hosted = (host.slots.active(0) ? 1 : 0) | (host.slots.active(1) ? 2 : 0);
         if (replayPlan(frame, commandCount, getWidth(), getHeight(), backdropWidth, backdropHeight,
-                plan.get(META + 17), plan.get(META + 18), glass != null, host.items.size(), hosted,
-                second, minute) == 0) return null;
+                glass != null, host.items.size(), hosted, second, minute) == 0) return null;
         Bitmap image = Bitmap.createBitmap(backdropWidth, backdropHeight, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(image);
         plan.position(META + 20);
@@ -1448,7 +1420,7 @@ final class Surface extends View {
             c.translate(x, y);
             c.scale(w / 256, w / 256);
             c.drawText(weekday, 128 + weekdayOrigin.x, 58 + weekdayOrigin.y, weekType);
-            c.drawText(days[today], 130 + dateOrigin.x, 151 + dateOrigin.y, dateType);
+            c.drawText(todayText, 130 + dateOrigin.x, 151 + dateOrigin.y, dateType);
             c.restore();
         } else if (it.image != null) {
             if (opacity != OPAQUE) iconPaint.setAlpha(opacity & 255);
@@ -1510,19 +1482,17 @@ final class Surface extends View {
         second = currentSecond();
         boolean clockVisible = false;
         host.slots.begin();
-        if (Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated() && retained == null)
-            retained = new Pages();
         long editTime = host.panels.editElapsed();
-        boolean cachePages = retained != null && c.isHardwareAccelerated();
+        boolean cachePages = Build.VERSION.SDK_INT >= 29 && c.isHardwareAccelerated();
         // emit() reserves the final row of each stream for metadata.
         planBytes.putInt(191 * STRIDE * Float.BYTES, canvasInputs());
-        int result = framePlan(host.ptr, vsyncNs, frame, null, getWidth(), getHeight(),
+        int result = framePlan(host.ptr, vsyncNs, frame, getWidth(), getHeight(),
             glass == null ? 0 : glass.getWidth(), glass == null ? 0 : wallpaper.getHeight(),
             d, captionBaseline, folderScale, searchWidth, searchBaseline, material[3],
-            EditMotion.seed(), editTime, cachePages, material[0] == GlassOptions.LAUNCHER);
-        commandCount = canvasBatch(frame, result, getWidth(), getHeight(), d, shade,
-            editTime >= 0 && hasWindowFocus(), second, minute);
-        if (commandCount < 0) throw new IllegalStateException("Invalid Canvas batch");
+            EditMotion.seed(), editTime, cachePages, material[0] == GlassOptions.LAUNCHER,
+            shade, editTime >= 0 && hasWindowFocus(), second, minute);
+        if (result == Integer.MIN_VALUE) throw new IllegalStateException("Invalid Canvas batch");
+        commandCount = Math.abs(result);
         repeatUntilNs = result < 0 && vsyncNs > 0 ? vsyncNs + (long) plan.get(META + 2) * 1000L : 0;
         vsyncNs = 0;
         nextFrame((int) plan.get(META + 1));
@@ -1550,8 +1520,8 @@ final class Surface extends View {
                 continue;
             }
             if (kind == 10) {
-                plan.position(at);
-                clockVisible |= retained.draw(c, (int) plan.get(), plan.get(), (int) plan.get(), (int) plan.get());
+                if (retained == null) retained = new Pages();
+                clockVisible |= retained.draw(c, at);
                 continue;
             }
             boolean moving = (op & MOVE) != 0;

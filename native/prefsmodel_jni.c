@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ported.h"
 #include "prefsmodel.h"
+#include "setting_plan.h"
 #include "look.h"
 #include <jni.h>
 #include <string.h>
@@ -54,20 +55,31 @@ JNIEXPORT void JNICALL HUB(measurePage)(JNIEnv *env, jclass, jintArray out, jint
     write_ints(env, out, data, sizeof data / sizeof *data);
 }
 
-JNIEXPORT jboolean JNICALL PREVIEW(gridChoices)(JNIEnv *env, jclass, jintArray out, jint shape,
-        jint rows, jboolean changed, jint offset) {
-    struct prefs_grid g = prefs_grid(shape, rows, changed);
-    jint data[5 + PREFS_COLUMNS + PREFS_ROWS] = {
-        g.stored_rows, g.effective_columns, g.first, g.last, g.current
-    };
-    for (int index = 0; index < PREFS_COLUMNS; ++index) data[port_settings_column_index(index)] = g.columns[index];
-    for (int row = 0; row < PREFS_ROWS; ++row) data[port_settings_row_index(row)] = g.choices[row];
-    write_ints(env, out, data, sizeof data / sizeof *data);
-    return port_settings_natural_grid(g.stored_rows, offset);
-}
+// Reuse the exact workspace renderer from bridge.c. A column change resets
+// the limit, so only opening with a smaller saved row count needs two passes.
+JNIEXPORT jint JNICALL PREVIEW(grid)(JNIEnv *, jclass, jintArray, jfloat, jfloatArray);
 
-JNIEXPORT jboolean JNICALL PREVIEW(shrinks)(JNIEnv *, jclass, jint initial, jint next) {
-    return prefs_shrinks(initial, next);
+JNIEXPORT jint JNICALL PREVIEW(editGrid)(JNIEnv *env, jclass cls, jintArray profile, jfloat density,
+        jfloatArray rects, jint width, jint height, jintArray tabs, jint action, jint rows, jint initial) {
+    if (!profile || (*env)->GetArrayLength(env, profile) != 41 || !rects) return 0;
+    jint limit = action == PREFS_ADJUST ? rows : 0;
+    (*env)->SetIntArrayRegion(env, profile, 28, 1, &limit);
+    jint shape = PREVIEW(grid)(env, cls, profile, density, rects);
+    if (action != PREFS_ADJUST) {
+        jint data[PREFS_TABS];
+        bool limited = prefs_grid_tabs(data, shape, rows, action);
+        write_ints(env, tabs, data, 5 + PREFS_COLUMNS + data[3] - data[2] + 1);
+        (*env)->SetIntArrayRegion(env, profile, 28, 1, data);
+        if (limited) shape = PREVIEW(grid)(env, cls, profile, density, rects);
+    }
+    int words = port_style_grid_words(shape);
+    if (words && port_style_grid_measured(width, height)) {
+        jfloat *r = (*env)->GetPrimitiveArrayCritical(env, rects, NULL);
+        if (!r) return 0;
+        setting_project(r, words, width, height);
+        (*env)->ReleasePrimitiveArrayCritical(env, rects, r, 0);
+    }
+    return prefs_grid_result(shape, initial);
 }
 
 // GlassOptions owns both arrays. Refresh the render variants only on edits,

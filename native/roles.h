@@ -25,7 +25,7 @@ int role_dock(const char *pkg);
 
 // Copied as an opaque eight-byte value on each Item. Only C interprets it.
 // No pointers or references to the scan survive publication to the UI.
-struct role_placement {
+struct __attribute__((may_alias)) role_placement {
     uint8_t style, rank, dock, score, priority, handlers, mail_id;
     int8_t google;
 };
@@ -53,3 +53,17 @@ int roles_choose(struct role_info *apps, int count, bool themed);
 // item indices (negative folder IDs). Allocate count + 4 words.
 int roles_layout(const struct role_placement *apps, const uint8_t *games, int count,
                  int columns, int dock, int *out);
+
+// Use the role output buffer as a temporary package index. A zero tag
+// excludes the row. Otherwise the high bits identify the first package
+// occurrence (one based), even for repeated components in the label cache.
+enum { ROLE_DUPLICATE = 64, ROLE_PACKAGE_SHIFT = 8 };
+enum role_match { DIFFERENT_PACKAGE, ACTIVITY_ALIAS, SAME_COMPONENT, MATCH_FAILED };
+typedef enum role_match (*role_compare)(void *context, int row, int previous);
+typedef bool (*role_alias_hash)(void *context, int row, unsigned *hash);
+unsigned role_inventory(int *scratch, int count, int row, const char *package,
+                        role_compare compare, role_alias_hash alias_hash, void *context);
+// Android packs game membership into the spare high bit of priority.
+// In the UI stream each folder id is immediately followed by its members.
+enum { ROLE_GAME = 128 };
+int role_stream(const struct role_placement *apps, int count, int columns, int dock, int *out);

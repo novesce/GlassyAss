@@ -3,6 +3,14 @@
 #include "material.h"
 #include "ported.h"
 
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_iconMatrix(
+        JNIEnv *env, jclass, jfloatArray out, jint mode, jint tint) {
+    if (!out || (*env)->GetArrayLength(env,out) != 20) return;
+    float matrix[20];
+    material_filter(matrix,mode,tint);
+    (*env)->SetFloatArrayRegion(env,out,0,20,matrix);
+}
+
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compile(
         JNIEnv *env,[[maybe_unused]] jclass cls,jintArray settings,jint area,jfloat density,
         jintArray colors,jfloatArray dims) {
@@ -59,20 +67,28 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compileSamples(
     jint plans[port_coating_page_words(n)];
     jfloat geometry[port_coating_page_floats(n)];
     material_samples(src,area,n,density,sky,plans,geometry);
+    // Texture variants share immutable dimensions. A gradient owns its
+    // resize scratch, so those rows must stay independent.
+    jfloatArray shared = nullptr;
     for (int i=0; i<n; ++i) {
         if (!input && !src[port_coating_gallery_offset(i,MAT_PREFIX)+LK_SIZE]) continue;
         jint *plan = plans + port_coating_plan_offset(i);
         jintArray row = (*env)->NewIntArray(env,MAT_SAMPLE_WORDS);
         if (!row) return;
-        jfloatArray dim = (*env)->NewFloatArray(env,material_dimensions(plan));
-        if (!dim) return;
+        int size = material_dimensions(plan);
+        jfloatArray dim = shared;
+        if (!dim) {
+            dim = (*env)->NewFloatArray(env,size);
+            if (!dim) return;
+            (*env)->SetFloatArrayRegion(env,dim,0,MAT_FLOATS,geometry + port_coating_dim_offset(i));
+            if (n == MAT_SAMPLES && i == MAT_FINISHES && size == MAT_FLOATS) shared = dim;
+        }
         material_canvas(plan);
         (*env)->SetIntArrayRegion(env,row,0,MAT_SAMPLE_WORDS,plan);
-        (*env)->SetFloatArrayRegion(env,dim,0,MAT_FLOATS,geometry + port_coating_dim_offset(i));
         (*env)->SetObjectArrayElement(env,colors,i,row);
         (*env)->SetObjectArrayElement(env,dims,i,dim);
         (*env)->DeleteLocalRef(env,row);
-        (*env)->DeleteLocalRef(env,dim);
+        if (!shared) (*env)->DeleteLocalRef(env,dim);
     }
 }
 

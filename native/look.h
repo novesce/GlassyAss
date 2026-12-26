@@ -70,3 +70,12 @@ void look_plan(struct look_editor *e, const int32_t *draft, const int32_t *befor
 bool look_apply(struct look_editor *e, int32_t *draft, struct look_action a, const int32_t *replacement);
 struct prefs_theme;
 void look_theme(struct prefs_theme *theme, const int32_t *v);
+
+// Undo records store only the span owned by the edit. The two header
+// words locate the oldest record and the boundary between undo and redo.
+enum { LK_LOG_MAX = 2 + LK_STEPS * (LK_COUNT + 2) };
+struct look_span { int first, count; };
+struct look_span look_span(const int32_t *v, struct look_action a, bool continuing);
+bool look_log_mark(int32_t *log, int words, int cursor, struct look_span span, const int32_t *old);
+bool look_log_swap(int32_t *log, int words, bool redo, int32_t *live);
+void look_log_grow(int32_t *out, const int32_t *log, int words);

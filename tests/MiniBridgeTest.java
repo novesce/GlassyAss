@@ -62,6 +62,16 @@ final class MiniBridgeTest {
                 assert (block.folded==null)==prefix.equals("IMG");
             }
         }
+        Gallery.Names dense=new Gallery.Names(512);
+        StringBuilder names=new StringBuilder();
+        for (int i=0;i<512;i++) {
+            dense.ends[2*i]=names.append("ΟΣ").length();
+            dense.ends[2*i+1]=i==0?names.append("CAR").length():-1;
+        }
+        dense.text=names.toString();
+        assert dense.search("ος",0,hits)==512 && dense.offsets==dense.ends;
+        assert dense.search("car",0,hits)==512 && dense.search("σ",0,hits)==0;
+        assert dense.append("car",512,new int[0],new int[3]).length>=512;
         assert Gallery.searchBlock("İ",new int[]{1,1},"i\u0307",0,false,hits)==-2;
         assert Gallery.searchBlock("",new int[]{0,-1},"",0,false,hits)==-1;
         assert Gallery.searchBlock("",new int[]{0,0},"",0,false,new int[0])==-1;

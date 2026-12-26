@@ -161,6 +161,13 @@ void control_present(struct control_panel *p, int changed) {
     enum { OFF, ON, SETTINGS };
     const struct control_sample *s = &p->sample;
     int active = s->active, battery = s->battery;
+    // New ImageViews start unselected and white. On focus-only updates
+    // none of these bits is dirty, even when playback changes.
+    static constexpr int flags[CC_BUTTONS]={CC_LOCKED,CC_MUTED,CC_FLASH,CC_APPEARANCE,CC_SAVER};
+    static constexpr uint32_t inks[CC_BUTTONS]={0xffec6b69,0xff685cdc,0xff1878fe,0xff1878fe,0xff1878fe};
+    int buttons=p->initial ? active : changed;
+    for (int i=0; i<CC_BUTTONS; ++i)
+        p->button_ink[i]=!(buttons & flags[i]) ? 0 : active & flags[i] ? inks[i] : 0xffffffff;
     if (p->initial) {
         changed = -1;
         p->initial = 0;
@@ -740,4 +747,45 @@ int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet
         slots[port_offset_3(i)] = r.h;
     }
     return port_control_layout_bytes(port_control_slot_offset(total))/4;
+}
+
+// A binding packs the vector, optional Android artwork and optional live
+// button slot. Aliases can share a vector without inheriting the private
+// resource or system-state subscription of its canonical name.
+int control_directory(uint16_t out[CC_DIRECTORY]) {
+    static const struct { char name[16]; uint8_t vector, local, button; } names[] = {
+        {"plus",1,1,0}, {"favorites",2,2,0}, {"airplane",3,3,0},
+        {"page_network",4,4,0}, {"network",4,0,0}, {"data",4,5,0},
+        {"wifi",5,6,0}, {"bluetooth",6,7,0}, {"sync",7,8,0}, {"hotspot",8,9,0},
+        {"rotation",9,10,1}, {"rotate",9,0,0}, {"silent",10,11,2},
+        {"dnd",10,0,0}, {"focus",10,0,0}, {"previous",11,12,0}, {"next",12,13,0},
+        {"play",13,14,0}, {"pause",14,15,0}, {"page_music",15,16,0}, {"music",15,17,0},
+        {"brightness",16,0,0}, {"sound",41,0,0}, {"volume",41,0,0},
+        {"flash",17,18,3}, {"torch",17,0,0}, {"flashlight",17,0,0},
+        {"alarm",18,19,0}, {"clock",18,0,0}, {"timer",18,0,0},
+        {"calculator",19,20,0}, {"calc",19,0,0}, {"camera",20,21,0},
+        {"record",21,22,0}, {"screen_record",21,0,0}, {"screenrecord",21,0,0},
+        {"screenshot",22,0,0}, {"battery",23,23,5}, {"saver",23,0,0},
+        {"voice",24,24,0}, {"microphone",24,0,0}, {"recorder",24,0,0},
+        {"appearance",25,25,4}, {"dark",25,0,0}, {"dark_mode",25,0,0},
+        {"night",26,0,0}, {"night_shift",26,0,0}, {"nightlight",26,0,0},
+        {"note",27,0,0}, {"notes",27,0,0}, {"settings",28,26,0}, {"location",29,0,0}
+    };
+    static_assert(gnu_countof(names) < CC_BUCKETS);
+    memset(out,0,CC_BUCKETS*sizeof *out);
+    int at=CC_BUCKETS;
+    for (size_t i=0; i<gnu_countof(names); ++i) {
+        auto entry=&names[i];
+        int length=(int)strlen(entry->name);
+        if (at+2+length>CC_DIRECTORY) return 0;
+        uint32_t hash=0;
+        for (int j=0; j<length; ++j) hash=31*hash+entry->name[j];
+        int bucket=hash%CC_BUCKETS;
+        while (out[bucket]) bucket=(bucket+1)%CC_BUCKETS;
+        out[bucket]=at;
+        out[at++]=length;
+        out[at++]=entry->vector | entry->local<<6 | entry->button<<11;
+        for (int j=0; j<length; ++j) out[at++]=entry->name[j];
+    }
+    return at;
 }

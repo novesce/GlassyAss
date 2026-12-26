@@ -164,4 +164,12 @@ struct shelf_adjustment { int actions, value; };
 struct shelf_adjustment shelf_contact_step(struct shelf_contact *contact,
     enum shelf_contact_event event, int x, int y, int scroll, int slop, int height, bool follow);
 
+// Terminal events also settle ScrollView's provisional contact. The high
+// word holds the signed decision above one byte of contact flags. The low
+// word retains the full rollback pixel position.
+int64_t shelf_dispatch(struct shelf_edge *edge, struct shelf_contact *contact,
+    struct shelf_input in, bool tracking, float anchor, int scroll, float out[SHELF_PULL_WORDS]);
+enum shelf_owner shelf_begin_region(struct shelf_edge *edge, struct shelf_hit hit,
+    float x, float y, float origin);
+
 #endif

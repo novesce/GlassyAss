@@ -212,6 +212,18 @@ JNIEXPORT jboolean JNICALL MINI(weatherUnits)(JNIEnv *env, jclass, jdoubleArray 
     return labels && report(env,source,f,fetched,now,result,labels,nullptr);
 }
 
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Weather_cityEdits(
+        JNIEnv *env,jclass,jlongArray saved,jlong selected,jint remove_at) {
+    if (!saved) return -2;
+    int n=(*env)->GetArrayLength(env,saved);
+    if (n>WEATHER_CITIES) return -2;
+    jlong ids[WEATHER_CITIES];
+    if (n) (*env)->GetLongArrayRegion(env,saved,0,n,ids);
+    int evict=weather_city_edits(ids,n,selected,remove_at);
+    if (n && evict!=-2) (*env)->SetLongArrayRegion(env,saved,0,n,ids);
+    return evict;
+}
+
 JNIEXPORT jintArray JNICALL MINI(cityOrder)(JNIEnv *env, jclass, jlongArray saved, jlong selected, jint remove_at) {
     if (!saved) return nullptr;
     int count = (*env)->GetArrayLength(env,saved);

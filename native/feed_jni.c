@@ -57,16 +57,13 @@ JNIEXPORT jboolean JNICALL PAGE(step)(JNIEnv *env, jclass, jobject layout, jint 
     return feed_dispatch(&p->render, ops, p->plan.flags);
 }
 
-JNIEXPORT jint JNICALL PAGE(tiles)(JNIEnv *env, jclass, jobject layout, jint ranked, jbyteArray apps, jint flags) {
+JNIEXPORT jint JNICALL PAGE(tiles)(JNIEnv *env, jclass, jobject layout, jint ranked,
+                                       jboolean found, jint available, jint flags) {
     struct page *p = page(env, layout);
     if (!p) return FEED_SEARCH;
-    int n = apps ? (*env)->GetArrayLength(env, apps) : 0;
-    jbyte *data = n ? (*env)->GetByteArrayElements(env, apps, nullptr) : nullptr;
-    if (n && !data) return FEED_SEARCH;
     bool wide = p->plan.flags & FEED_WIDE;
     const struct zero_span *span = wide ? &p->four : &p->two;
-    struct feed_tiles t = feed_tiles(ranked, span->count, (const uint8_t *)data, n);
-    if (data) (*env)->ReleaseByteArrayElements(env, apps, data, JNI_ABORT);
+    struct feed_tiles t = feed_targets(ranked, span->count, found, available);
     p->width = span->width;
     feed_render_plan(&p->render, p, port_feed_span_offset(wide ? 37 : 16, 0), t, flags);
     return t.clock_target;

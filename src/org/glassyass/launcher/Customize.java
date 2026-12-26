@@ -22,7 +22,7 @@ final class Customize {
     private final Look look;
     // One native transaction per edit. Keep the arrays local to this sheet.
     private static final int GLOBAL=11, REPLACE=13, PLAN=14, UNDO=15, REDO=16;
-    private static final int CURSOR=0, FOCUS=1, TARGET=2, FLAGS=3, OVERRIDES=4, COUNT_RECENT=5, RECENT=6;
+    private static final int FOCUS=1, TARGET=2, FLAGS=3, OVERRIDES=4, COUNT_RECENT=5, RECENT=6;
     private static final int DIRTY=1, REFLOW=2, LINKED=4, PALETTE=8,
         EDGES=32, RADIUS=64, TILE_SIZE=128, HAS_TEXTURE=256, CLOCK_FACE=512,
         WIDGET_NAMES=2048, LABEL_HINT=4096, ICON_NAMES=16384,
@@ -38,7 +38,7 @@ final class Customize {
     private String[] swatchLabels;
     private static native int planControls(int[] out,int[] draft,int area,int flags,int overrides,
         int page,int slot,boolean active,int[] defaults,String[] labels,int columns);
-    private static native void applyDraft(int[] draft,int[] before,int[] slots,int[] session,
+    private static native int[] applyDraft(int[] draft,int[] before,int[] slots,int[] session,
         int page,int area,int slot,int op,int key,int value,boolean continuing,boolean remember,int[] replacement);
     private final TextView[] headings=new TextView[tabs.length];
     private TextView back,forward,apply;
@@ -190,14 +190,7 @@ final class Customize {
             .setNegativeButton("Stay here",null).show();
     }
     private void transact(int op,int key,int value,boolean continuing,boolean remember,Look source) {
-        // The high word is the next ring slot. Only a new mark can
-        // reach an unallocated slot. Drag continuations never grow it.
-        if (!continuing && op!=PLAN && op!=UNDO && op!=REDO) {
-            if (slots==null) slots=new int[4*look.v.length];
-            else if ((session[CURSOR]>>>16)*look.v.length>=slots.length)
-                slots=Arrays.copyOf(slots,Math.min(HISTORY_WORDS,slots.length*2));
-        }
-        applyDraft(look.v,before.v,slots,session,page,area,slot,op,key,value,continuing,remember,
+        slots=applyDraft(look.v,before.v,slots,session,page,area,slot,op,key,value,continuing,remember,
             source==null?null:source.v);
     }
     private void restore(boolean redo) { edit(redo?REDO:UNDO,0,0); }

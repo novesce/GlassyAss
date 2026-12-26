@@ -283,30 +283,16 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_frameOffset(JNIEnv *e
     return base ? dial_padding(base) : -1;
 }
 
-JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
-        JNIEnv *env, jclass cl, jlong ptr, jlong frame_ns, jobject buf, jobject rows,
+// Keep the signed motion result until Canvas lowering has consumed it.
+// Even before the catalog is ready, lower an empty scene to reset timing,
+// haptics and the command chain left by the previous frame.
+static int home_scene(jlong ptr, jlong frame_ns, struct dial_buffer *batch,
         jint w, jint h, jint gw, jint gh, jfloat density, jfloat baseline, jfloat unit,
         jfloat search_width, jfloat search_baseline, jint roundness, jint seed, jlong elapsed,
         jboolean retained, jboolean launcher) {
-    TRACE_SCOPE("Home frame");
-    if (!ptr || !buf || STATE->pages == 0) return 0;
-    struct command *frames;
-    struct dial_row *draw;
-    if (!rows) {
-        if ((*env)->GetDirectBufferCapacity(env, buf) != sizeof(struct dial_buffer)) return 0;
-        void *address = (*env)->GetDirectBufferAddress(env, buf);
-        if (!address || dial_padding(address)) return 0;
-        struct dial_buffer *batch = address;
-        frames = batch->scene;
-        draw = batch->draw;
-    } else {
-        // Preserve the original two-buffer contract for existing callers.
-        if ((*env)->GetDirectBufferCapacity(env, rows) != (jlong)(MAX_COMMANDS * sizeof *draw))
-            return 0;
-        frames = commands(env, buf);
-        draw = (*env)->GetDirectBufferAddress(env, rows);
-        if (!frames || !draw) return 0;
-    }
+    if (!ptr || !STATE->pages) return 0;
+    struct command *frames = batch->scene;
+    struct dial_row *draw = batch->draw;
     int64_t now = frame_ns > 0 ? frame_ns : tick();
     int count = render(STATE, frames, now);
     // Carry locate animation with the scene. It starts once the target
@@ -327,7 +313,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
         }
     }
     // emit() reserves the last row. Receive one frame's live Android
-    // settings there, preserving both the JNI signature and row size.
+    // settings there, preserving the row size.
     uint32_t controls;
     memcpy(&controls, &draw[MAX_COMMANDS - 1], sizeof controls);
     controls |= (unsigned)STATE->g.dock_count << DOCK_SHIFT;
@@ -347,6 +333,22 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
     frames[MAX_COMMANDS - 1].alpha = STATE->haptic;
     STATE->haptic = false;
     return (STATE->locating || animating(STATE)) ? -count : count;
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
+        JNIEnv *env, jclass, jlong ptr, jlong frame_ns, jobject buf,
+        jint w, jint h, jint gw, jint gh, jfloat density, jfloat baseline, jfloat unit,
+        jfloat search_width, jfloat search_baseline, jint roundness, jint seed, jlong elapsed,
+        jboolean retained, jboolean launcher, jint shade, jboolean editing, jint second, jint time) {
+    TRACE_SCOPE("Home frame");
+    if (!buf || (*env)->GetDirectBufferCapacity(env, buf) != sizeof(struct dial_buffer))
+        return INT32_MIN;
+    void *base = (*env)->GetDirectBufferAddress(env, buf);
+    if (!base || dial_padding(base)) return INT32_MIN;
+    int result = home_scene(ptr, frame_ns, base, w, h, gw, gh, density, baseline, unit,
+                            search_width, search_baseline, roundness, seed, elapsed, retained, launcher);
+    struct surface_view view = {w, h, shade, density, editing};
+    return surface_present(base, result, view, second, time);
 }
 JNIEXPORT jint JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject glass, jfloat d,
                                      jintArray layout, jint palette, jintArray options) {

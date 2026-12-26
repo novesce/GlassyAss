@@ -57,15 +57,82 @@ static bool batch(JNIEnv *env, jobject buffer, LegacyCatalog *c, enum catalog_re
     return mode == PROJECTION ? legacy_storage(c, data, size) : legacy_catalog(c, data, size, mode == SORTED);
 }
 
-JNIEXPORT jlong JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyArrange(
+// A scan supplies alternating component keys and locale-folded labels.
+// Size just the key savings first. Long keys stay wide so neither pass
+// needs a variable-sized stack frame or a VM copy of an entire string.
+enum { LOCAL_KEY = 256 };
+static bool catalog_fields(JNIEnv *env, jobjectArray fields, unsigned n, unsigned *units,
+        unsigned *offsets, jchar *text) {
+    jchar key[LOCAL_KEY];
+    unsigned used = 0, saved = 0;
+    for (unsigned i = 0; i < 2 * n; i += text ? 1 : 2) {
+        jstring field = (*env)->GetObjectArrayElement(env, fields, i);
+        if (!field) return false;
+        unsigned length = (*env)->GetStringLength(env, field);
+        bool component = !(i & 1);
+        if (length > TEXT_OFFSET || (component && !length)) return false;
+        bool local = component && length <= LOCAL_KEY;
+        unsigned format = 0;
+        if (local) {
+            (*env)->GetStringRegion(env, field, 0, length, key);
+            if ((*env)->ExceptionCheck(env)) return false;
+            format = legacy_key_format(key, length);
+        }
+        unsigned reduction = format ? length / 2 : 0;
+        if (!text) {
+            if (reduction > *units - saved) return false;
+            saved += reduction;
+        } else {
+            unsigned words = length - reduction;
+            if (words > *units - used) return false;
+            if (local) legacy_pack_key(text + used, key, length, format);
+            else if (length) {
+                (*env)->GetStringRegion(env, field, 0, length, text + used);
+                if ((*env)->ExceptionCheck(env)) return false;
+            }
+            used += words;
+            offsets[i + 1] = used | format;
+        }
+        (*env)->DeleteLocalRef(env, field);
+    }
+    if (text) return used == *units;
+    *units -= saved;
+    return true;
+}
+
+JNIEXPORT jobject JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPack(
+        JNIEnv *env, jclass, jobjectArray fields, jint total) {
+    if (!fields || total < 0) return NULL;
+    unsigned length = (*env)->GetArrayLength(env, fields), n = length / 2;
+    if ((length & 1) || n > (INT32_MAX - 28) / 16) return NULL;
+    unsigned header = port_legacy_catalog_header(n), units = total;
+    if (units > (INT32_MAX - header) / 2 ||
+        !catalog_fields(env, fields, n, &units, NULL, NULL)) return NULL;
+    int bytes = port_legacy_catalog_bytes(header, units);
+    jclass type = (*env)->FindClass(env, "java/nio/ByteBuffer");
+    if (!type) return NULL;
+    jmethodID allocate = (*env)->GetStaticMethodID(env, type, "allocateDirect", "(I)Ljava/nio/ByteBuffer;");
+    if (!allocate) return NULL;
+    jobject buffer = (*env)->CallStaticObjectMethod(env, type, allocate, bytes);
+    if ((*env)->ExceptionCheck(env) || !buffer) return NULL;
+    unsigned *data = (*env)->GetDirectBufferAddress(env, buffer);
+    if (!data || ((uintptr_t)data & 3u)) return NULL;
+    data[0] = n;
+    data[1] = 0;
+    if (!catalog_fields(env, fields, n, &units, data + 1, (jchar *)data + header / 2)) return NULL;
+    LegacyCatalog c;
+    if (!legacy_catalog(&c, data, bytes, false)) return NULL;
+    legacy_sort(&c);
+    return buffer;
+}
+
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_arrange(
         JNIEnv *env, jclass cls, jobject buffer) {
     (void)cls;
     LegacyCatalog c;
     if (!batch(env, buffer, &c, UNSORTED)) return 0;
     legacy_sort(&c);
-    // Publish both byte offsets with the move plan. Zero means rejected.
-    int order = port_legacy_catalog_order(c.n);
-    return ((jlong)order << 32) | port_legacy_catalog_scratch(order, c.n);
+    return JNI_TRUE;
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_select(
@@ -76,7 +143,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_select(
     unsigned length = text ? (unsigned)(*env)->GetStringLength(env, text) : 0;
     const jchar *p = text ? (*env)->GetStringChars(env, text, NULL) : NULL;
     if (text && !p) return -1;
-    LegacyText input = {p, length};
+    LegacyText input = {p, length, false};
     unsigned count = dock ? legacy_dock(&c, input) : (unsigned)legacy_matches(&c, input, c.scratch, -1);
     if (text) (*env)->ReleaseStringChars(env, text, p);
     return dock && count > 4 ? -1 : (int)count;
@@ -101,7 +168,7 @@ static int legacy_search(JNIEnv *env, jobject buffer, jstring text, jintArray ro
         p = (*env)->GetStringChars(env, text, NULL);
         if (!p) return -1;
     }
-    LegacyText query = {p, length};
+    LegacyText query = {p, length, false};
     // Avoid copying a catalog-sized array in both directions on VMs
     // without pinning. Most prefixes narrow to a small handful of rows.
     jint local[128];
@@ -595,7 +662,7 @@ static jstring legacy_serialize(JNIEnv *env, const LegacyCatalog *c, const jint 
         if (i == skip) continue;
         LegacyText key = legacy_key(c, ids[i]);
         if (used) out[used++] = '\n';
-        for (unsigned j = 0; j < key.length; ++j) out[used++] = key.p[j];
+        for (unsigned j = 0; j < key.length; ++j) out[used++] = legacy_unit(key, j);
     }
     jstring result = (*env)->NewString(env, out, used);
     if (storage) (*env)->ReleaseCharArrayElements(env, storage, out, JNI_ABORT);
@@ -659,7 +726,7 @@ JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyTog
     for (int i = 0; i < count; ++i) {
         keys[i] = legacy_key(&c, ids[i]);
         for (unsigned j = 0; j < keys[i].length; ++j)
-            if (keys[i].p[j] == '\n') return NULL;
+            if (legacy_unit(keys[i], j) == '\n') return NULL;
     }
     jstring saved = legacy_serialize(env, &c, ids, count, -1, false);
     if (!saved) return NULL;
@@ -677,7 +744,7 @@ static jintArray resolve_dock(JNIEnv *env, jobject buffer, jstring saved, jintAr
     unsigned length = saved ? (unsigned)(*env)->GetStringLength(env, saved) : 0;
     const jchar *p = saved ? (*env)->GetStringChars(env, saved, NULL) : NULL;
     if (saved && !p) return NULL;
-    LegacyText input = {p, length};
+    LegacyText input = {p, length, false};
     unsigned count = slots ? legacy_dock(&c, input) : legacy_import_pins(&c, input, NULL);
     jintArray result = slots;
     if (count > 4) {

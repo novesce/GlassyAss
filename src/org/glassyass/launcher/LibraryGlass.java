@@ -105,8 +105,11 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         if (slots == 0) return;
         if (icons == null || icons.length != slots) {
             icons = new Bitmap[slots];
-            boxes = ByteBuffer.allocateDirect(frame.getInt(BOX_BYTES)).order(ByteOrder.nativeOrder()).asIntBuffer();
-            masks = ByteBuffer.allocateDirect(frame.getInt(MASK_BYTES));
+            // Each four-icon record becomes a smaller visibility mask in place.
+            ByteBuffer storage = ByteBuffer.allocateDirect(frame.getInt(BOX_BYTES)).order(ByteOrder.nativeOrder());
+            boxes = storage.asIntBuffer();
+            storage.limit(frame.getInt(MASK_BYTES));
+            masks = storage.slice();
         } else java.util.Arrays.fill(icons, null);
         for (int i = 0, start = 0; i < cardCount; ++i, start += 4)
             shelf.collectIcons(cards[i], icons, boxes, start);

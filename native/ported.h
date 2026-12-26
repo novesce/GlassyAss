@@ -1856,15 +1856,6 @@ GA_PORT_INLINE int32_t port_settings_schedule_minute(int32_t v_minutes) {
 GA_PORT_INLINE bool port_settings_light_selected(bool v_dark) {
     return (!(v_dark));
 }
-GA_PORT_INLINE int32_t port_settings_column_index(int32_t v_index) {
-    return ((int32_t)((uint32_t)(((int32_t)5)) + (uint32_t)(v_index)));
-}
-GA_PORT_INLINE int32_t port_settings_row_index(int32_t v_row) {
-    return ((int32_t)((uint32_t)(((int32_t)9)) + (uint32_t)(v_row)));
-}
-GA_PORT_INLINE bool port_settings_natural_grid(int32_t v_rows, int32_t v_offset) {
-    return ((v_rows == 0) && (v_offset == 0));
-}
 GA_PORT_INLINE bool port_settings_natural_card(int32_t v_height) {
     return (v_height < 0);
 }
@@ -2852,9 +2843,6 @@ GA_PORT_INLINE bool port_cards_nonempty(int32_t v_indices) {
 GA_PORT_INLINE bool port_cards_final_batch(int32_t v_first) {
     return (v_first == 0);
 }
-GA_PORT_INLINE int32_t port_shelf_group_words(int32_t v_count) {
-    return ((int32_t)((uint32_t)(((int32_t)8)) * (uint32_t)(v_count)));
-}
 GA_PORT_INLINE bool port_shelf_bad_cell_capacity(int32_t v_words) {
     return (v_words < 0);
 }
@@ -3541,4 +3529,88 @@ GA_PORT_INLINE int32_t port_feed_remove_event(bool v_isClock) {
 }
 GA_PORT_INLINE bool port_feed_search_suggestion(int32_t v_count) {
     return (v_count == 0);
+}
+GA_PORT_INLINE bool port_glasscfg_line_overlay(int32_t v_layers) {
+    return ((v_layers & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE bool port_cc_directional_mark(int32_t v_index) {
+    return (v_index < 2);
+}
+GA_PORT_INLINE int32_t port_cc_arrow_ink_index(int32_t v_index) {
+    return ((int32_t)((uint32_t)(((int32_t)25)) + (uint32_t)(v_index)));
+}
+GA_PORT_INLINE bool port_style_marks_history(bool v_continuing, int32_t v_op) {
+    return ((((!(v_continuing)) && (v_op != ((int32_t)14))) && (v_op != ((int32_t)15))) && (v_op != ((int32_t)16)));
+}
+GA_PORT_INLINE int32_t port_apps_name_field_count(int32_t v_rows) {
+    return ((int32_t)((uint32_t)(v_rows) * (uint32_t)(2)));
+}
+GA_PORT_INLINE bool port_apps_first_name_field(int32_t v_at) {
+    return (v_at == 0);
+}
+GA_PORT_INLINE int32_t port_apps_previous_name_field(int32_t v_at) {
+    return ((int32_t)((uint32_t)(v_at) - (uint32_t)(1)));
+}
+GA_PORT_INLINE int32_t port_apps_previous_filename(int32_t v_at) {
+    return ((int32_t)((uint32_t)(v_at) - (uint32_t)(2)));
+}
+GA_PORT_INLINE bool port_desk_clear_recents(bool v_value) {
+    return (!(v_value));
+}
+GA_PORT_INLINE bool port_desk_clear_suggestions(bool v_value) {
+    return (!(v_value));
+}
+GA_PORT_INLINE int32_t port_listing_edge_operation(int32_t v_plan) {
+    return (v_plan & 255);
+}
+GA_PORT_INLINE bool port_listing_start_rebound(int32_t v_op) {
+    return (v_op >= ((int32_t)6));
+}
+GA_PORT_INLINE bool port_listing_update_preview(int32_t v_plan) {
+    return (v_plan >= ((int32_t)256));
+}
+GA_PORT_INLINE bool port_lockscreen_filter_matches(bool v_required, bool v_locked) {
+    return (v_required == v_locked);
+}
+GA_PORT_INLINE int32_t port_style_grid_words(int32_t v_shape) {
+    return (v_shape & 65535);
+}
+GA_PORT_INLINE int32_t port_style_grid_shape(int32_t v_shape) {
+    return ((int32_t)((uint32_t)(v_shape) >> ((16) & 31)));
+}
+GA_PORT_INLINE bool port_style_grid_measured(int32_t v_w, int32_t v_height) {
+    return ((v_w > 0) && (v_height > 0));
+}
+GA_PORT_INLINE bool port_draw_month_highlight(float v_radius) {
+    return (v_radius > 0);
+}
+GA_PORT_INLINE bool port_draw_month_day(int32_t v_cell) {
+    return (v_cell >= 7);
+}
+GA_PORT_INLINE bool port_main_invalid_commands(int32_t v_commandCount) {
+    return (v_commandCount < 0);
+}
+GA_PORT_INLINE bool port_tiles_toolbar_idle(int32_t v_pointer) {
+    return (v_pointer < 0);
+}
+GA_PORT_INLINE bool port_tiles_missed_slot(int32_t v_slot) {
+    return (v_slot < 0);
+}
+GA_PORT_INLINE bool port_tiles_changed_selection(int32_t v_selected, int32_t v_slot) {
+    return (v_selected != v_slot);
+}
+GA_PORT_INLINE bool port_tiles_without_pointer(int32_t v_pointer) {
+    return (v_pointer < 0);
+}
+GA_PORT_INLINE bool port_tiles_lost_pointer_index(int32_t v_index) {
+    return (v_index < 0);
+}
+GA_PORT_INLINE int32_t port_tiles_visibility_bit(int32_t v_index) {
+    return ((int32_t)((uint32_t)(1) << ((v_index) & 31)));
+}
+GA_PORT_INLINE int32_t port_tiles_clear_visibility(int32_t v_bit) {
+    return (~(v_bit));
+}
+GA_PORT_INLINE int32_t port_tiles_other_slot(int32_t v_index) {
+    return ((int32_t)((uint32_t)(1) - (uint32_t)(v_index)));
 }

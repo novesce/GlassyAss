@@ -192,6 +192,7 @@ void lock_switches(double out[2][LOCK_FRAME + 3]) {
 void lock_panel(int32_t layout[LOCK_LAYOUT_SIZE], float corners[4][8], float density,
                 bool dark, int32_t card, int32_t ink, int32_t line) {
     theme(layout, density, dark, card, ink, line);
+    layout[LOCK_TOTAL] = layout[LOCK_PRESELECTED] = 0;
     lock_bindings(layout, nullptr, corners);
     // The summary reuses the corner slots once the profiles are ready.
     memset(layout + LOCK_SUMMARY, 0, (LOCK_SCALE - LOCK_SUMMARY) * sizeof *layout);
@@ -230,4 +231,63 @@ void lock_selection(int32_t *out, int n, bool locked, bool picker, bool all) {
                        : port_securityui_subject_name(last) ? LOCK_ONE : port_securityui_subject_three(last) ? LOCK_THREE : LOCK_TWO;
     out[LOCK_KEEP] = port_lock_confirm_keep(all);
     out[LOCK_FEEDBACK_ONE] = port_lock_feedback_single(n);
+}
+
+// The launcher has already kept only the first visible activity per package.
+static const char *const priorities[] = {
+    "com.facebook.katana", "com.facebook.orca", "com.instagram.android", "org.telegram.messenger",
+    "com.whatsapp", "com.zing.zalo", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill",
+    "com.google.android.apps.photos", "com.google.android.apps.messaging", "com.snapchat.android",
+    "com.viber.voip", "jp.naver.line.android", "com.twitter.android", "com.discord", "com.google.android.gm"
+};
+enum { PRIORITIES = sizeof priorities / sizeof *priorities };
+static_assert(PRIORITIES * LOCK_PRIORITY_STEP + 3 <= INT8_MAX);
+
+int8_t lock_priority(const char *package) {
+    for (int i = 0; i < PRIORITIES; ++i)
+        if (!strcmp(package, priorities[i])) return (i + 1) * LOCK_PRIORITY_STEP;
+    return 0;
+}
+
+struct lock_group lock_group_rows(int8_t *state, int32_t *order, int count, bool picker, bool locked) {
+    struct lock_group result = {};
+    int split = 0;
+    if (picker) {
+        // Move at most four recommendations to the front. Lower priorities
+        // stay interleaved with other apps in their original launcher order.
+        int ranked[PRIORITIES + 1] = {};
+        for (int i = 0; i < count; ++i) {
+            int rank = state[i] / LOCK_PRIORITY_STEP;
+            if (!(state[i] & LOCK_REQUIRED) && rank > 0 && rank <= PRIORITIES)
+                ranked[rank] = i + 1;
+        }
+        for (int r = 1; r <= PRIORITIES && split < 4; ++r) {
+            if (!ranked[r]) continue;
+            int i = ranked[r] - 1;
+            order[split++] = i;
+            state[i] |= LOCK_EXCLUDED;
+        }
+        result.selected = gp_min(split, 3);
+    }
+    result.shown = split;
+    for (int i = 0; i < count; ++i) {
+        bool required = state[i] & LOCK_REQUIRED;
+        result.protected_count += required;
+        if (!(state[i] & LOCK_EXCLUDED) && (picker ? !required : port_lockscreen_filter_matches(required, locked)))
+            order[result.shown++] = i;
+    }
+    lock_rows(state, result.shown, split, picker);
+    for (int i = 0; i < result.selected; ++i) state[i] |= LOCK_CHECKED;
+    return result;
+}
+
+bool lock_targets(int32_t *out, int n, const int32_t *order, const int8_t *state, int shown, bool all) {
+    if (n <= 0 || n > shown) return false;
+    int used = 0;
+    for (int i = 0; i < shown; ++i) {
+        if (!all && !(state[i] & LOCK_CHECKED)) continue;
+        if (used == n) return false;
+        out[used++] = order[i];
+    }
+    return used == n;
 }

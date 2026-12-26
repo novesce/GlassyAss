@@ -151,10 +151,45 @@ static void shared_planes(int dir) {
     free(data);
 }
 
+static void identity(void) {
+    struct scene_identity id = {5, 0x40280000, -817, true, UINT64_C(0x180000002)};
+    int32_t expected[SCENE_PROBE_WORDS] = {}, hint[SCENE_PROBE_WORDS];
+    static_assert(SCENE_KEY_WORDS == 56 && SCENE_ID == 49);
+    for (int i = 0; i < SCENE_ID; ++i) expected[i] = -10 * i;
+    assert(!scene_probe(path, hint, id, true));
+    assert(scene_probe(path, expected, id, false));
+    int32_t java[] = {2, 5, 0x40280000, 1, INT32_MIN + 2, 1, -817, 0, 0, 0};
+    assert(!memcmp(expected + SCENE_ID, java, sizeof java));
+    assert(scene_cache(path, expected, SCENE_KEY_WORDS, a, b, true));
+    assert(scene_probe(path, hint, id, true));
+    assert(!memcmp(hint, expected, SCENE_KEY_WORDS * sizeof *hint));
+    assert(hint[56] == 7 && hint[57] == 5 && hint[58] == 5);
+    assert(scene_probe(path, expected, id, false) && !memcmp(hint, expected, sizeof hint));
+    for (int i = 0; i < SCENE_ID; i++) {
+        expected[i]++;
+        assert(scene_probe(path, expected, id, false));
+        assert(!expected[56] && !expected[57] && !expected[58]);
+        expected[i]--;
+    }
+    for (int i = SCENE_ID; i < SCENE_KEY_WORDS; ++i) {
+        hint[i] ^= 1;
+        assert(!scene_identity_matches(hint, id));
+        hint[i] ^= 1;
+    }
+    ++id.apk;
+    assert(!scene_probe(path, hint, id, true));
+    id.apk = 0;
+    assert(!scene_probe(path, hint, id, false));
+    id.apk = 1;
+    id.palette = -1;
+    assert(!scene_probe(path, hint, id, false));
+}
+
 int main(void) {
     assert(mkdtemp(path));
     int dir = open(path, O_RDONLY | O_DIRECTORY);
     assert(dir >= 0);
+    identity();
     miss(key, 1, a, b);
     round_trip(true, 1);
     invalid();

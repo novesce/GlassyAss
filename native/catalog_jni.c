@@ -62,7 +62,7 @@ JNIEXPORT jobject JNICALL API(searchBatch)(JNIEnv *env, jclass, jobjectArray fil
     struct strings strings = {};
     jobject result = nullptr;
     if (filters && !collect(env, filters, n, &strings)) goto done;
-    int bytes = catalog_search_size(strings.values, n, metrics);
+    int bytes = catalog_stream(nullptr, 0, strings.values, n, metrics);
     if (bytes < 0) goto done;
     // Let the VM own the backing store, including on abandoned overlays.
     jclass type = (*env)->FindClass(env, "java/nio/ByteBuffer");
@@ -72,57 +72,66 @@ JNIEXPORT jobject JNICALL API(searchBatch)(JNIEnv *env, jclass, jobjectArray fil
     jobject batch = (*env)->CallStaticObjectMethod(env, type, allocate, bytes);
     if ((*env)->ExceptionCheck(env) || !batch || (*env)->GetDirectBufferCapacity(env, batch) != bytes)
         goto done;
-    if (catalog_search_pack((*env)->GetDirectBufferAddress(env, batch), bytes, strings.values, n, metrics))
-        result = batch;
+    void *data = (*env)->GetDirectBufferAddress(env, batch);
+    if (data && catalog_stream(data, bytes, strings.values, n, metrics) == bytes) result = batch;
 done:
     release(&strings);
     return result;
 }
 
-JNIEXPORT jboolean JNICALL API(identify)(JNIEnv *env, jclass, jintArray rows, jobjectArray columns) {
-    if (!rows || !columns) return JNI_FALSE;
+JNIEXPORT jboolean JNICALL API(identify)(JNIEnv *env, jclass, jintArray rows, jobjectArray columns, jstring launcher) {
+    if (!rows || !columns || !launcher) return JNI_FALSE;
     int words = (*env)->GetArrayLength(env, rows);
     int length = (*env)->GetArrayLength(env, columns);
-    if (length % 4) return JNI_FALSE;
+    if (length % 3) return JNI_FALSE;
     struct strings strings = {};
     bool ok = collect(env, columns, length, &strings);
     if (ok && words) {
-        jint *data = (*env)->GetIntArrayElements(env, rows, nullptr);
-        ok = data && catalog_snapshot(data, words, strings.values, length / 4);
+        struct catalog_text pkg = {.length = (*env)->GetStringLength(env, launcher)};
+        pkg.data = (*env)->GetStringChars(env, launcher, nullptr);
+        jint *data = pkg.data ? (*env)->GetIntArrayElements(env, rows, nullptr) : nullptr;
+        ok = data && catalog_components(data, words, strings.values, length / 3, pkg);
         if (data) (*env)->ReleaseIntArrayElements(env, rows, data, ok ? 0 : JNI_ABORT);
+        if (pkg.data) (*env)->ReleaseStringChars(env, launcher, pkg.data);
     } else ok = ok && !length;
     release(&strings);
     return ok;
 }
 
-JNIEXPORT jintArray JNICALL API(sectionPlan)(JNIEnv *env, jclass, jintArray rows, jint apps,
+JNIEXPORT jintArray JNICALL API(sectionPlan)(JNIEnv *env, jclass, jintArray rows, jintArray ids,
         jobjectArray names, jstring target, jint mode, jboolean hidden, jint suggestions) {
-    if (!rows || !names || apps < 0) return nullptr;
-    int words = (*env)->GetArrayLength(env, rows);
-    int m = (*env)->GetArrayLength(env, names);
-    if (!words || m < 3) return nullptr;
+    if (!rows || !ids || !names) return nullptr;
+    int length = (*env)->GetArrayLength(env, rows);
+    int n = length / SEC_APP_WORDS, m = (*env)->GetArrayLength(env, names);
+    int words = catalog_sheet_size(n, m);
+    if (length % SEC_APP_WORDS || words < 0 || (*env)->GetArrayLength(env, ids) != m ||
+        (size_t)words > SIZE_MAX / sizeof(jint)) return nullptr;
+    jint *work = malloc((size_t)words * sizeof *work);
+    if (!work) {
+        no_memory(env);
+        return nullptr;
+    }
     struct strings strings = {};
     jintArray result = nullptr;
-    if (!collect(env, names, m, &strings)) goto done;
+    (*env)->GetIntArrayRegion(env, ids, 0, m, work);
+    if ((*env)->ExceptionCheck(env) || !collect(env, names, m, &strings)) goto done;
     struct catalog_text name = {};
     if (target) {
         name.length = (*env)->GetStringLength(env, target);
         name.data = (*env)->GetStringChars(env, target, nullptr);
         if (!name.data) goto done;
     }
-    jint *data = (*env)->GetIntArrayElements(env, rows, nullptr);
-    if (data) {
-        int plan = catalog_sections(data, words, apps, strings.values, m, target ? &name : nullptr,
-                                mode, hidden, suggestions);
-        int size = catalog_compact(data, plan);
-        if (size > 0) {
-            result = (*env)->NewIntArray(env, size);
-            if (result) (*env)->SetIntArrayRegion(env, result, 0, size, data);
-        }
-        (*env)->ReleaseIntArrayElements(env, rows, data, JNI_ABORT);
-    }
+    jint *data = n ? (*env)->GetIntArrayElements(env, rows, nullptr) : nullptr;
+    int size = n && !data ? -1 : catalog_sheet(work, words, data, n, strings.values, m,
+        target ? &name : nullptr, mode, hidden, suggestions);
+    if (data) (*env)->ReleaseIntArrayElements(env, rows, data, JNI_ABORT);
     if (target) (*env)->ReleaseStringChars(env, target, name.data);
+    if (size > 0) {
+        result = (*env)->NewIntArray(env, size);
+        if (result) (*env)->SetIntArrayRegion(env, result, 0, size, work);
+    }
 done:
+    free(work);
     release(&strings);
     return result;
 }

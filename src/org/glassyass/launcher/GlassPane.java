@@ -13,9 +13,7 @@ final class GlassPane extends GradientDrawable
     private Coating finish;
     private final View owner, source;
     private final float radius, depth;
-    private final int[] position = new int[2], base = new int[2];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final Rect clip = new Rect();
     private final int fill;
     private Rect homeCell;
     private final LauncherRim rim;
@@ -171,6 +169,7 @@ final class GlassPane extends GradientDrawable
         if (source != null)
             sampledX = Integer.MIN_VALUE;
         else if (sampledX != Integer.MIN_VALUE) {
+            int[] position = h.glass.position, base = h.glass.base;
             // Fixed search bars share the tree observer with the scrolling list.
             owner.getLocationOnScreen(position);
             h.panels.getLocationOnScreen(base);
@@ -280,6 +279,8 @@ final class GlassPane extends GradientDrawable
             return;
         }
         View origin = source == null ? h.panels : source;
+        int[] position = h.glass.position, base = h.glass.base;
+        Rect clip = h.glass.clip;
         int x, y;
         // App Picks can also own an independent task. In that window the
         // header is not a child of PanelHost and uses screen coordinates.

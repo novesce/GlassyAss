@@ -248,18 +248,77 @@ static void transform(float *out, struct folder_transform t) {
     out[3] = t.sy;
 }
 
+static void motion_timing(bool open, float *out) {
+    out[0] = open;
+    out[1] = 30;
+    out[2] = 350;
+    out[3] = out[1] + out[2] + 300;
+    out[4] = 150;
+    out[5] = 400;
+}
+
 void folder_motion(const struct folder_animation *a, bool open, float out[FA_WORDS]) {
     out[FA_RADIUS] = a->radius;
-    out[FA_ALPHA] = open;
-    out[FA_DELAY] = 30;
-    out[FA_DURATION] = 350;
-    out[FA_POP_START] = out[FA_DELAY] + out[FA_DURATION] + 300;
-    out[FA_POP_STEP] = 150;
-    out[FA_POP_DURATION] = 400;
+    motion_timing(open, out + FA_ALPHA);
     transform(out + FA_EXPANDED, (struct folder_transform){0, 0, 1, 1});
     transform(out + FA_PANEL, a->panel);
     for (int i = 0; i < FOLDER_MINIS; ++i)
         transform(out + port_folder_tile_index(i), a->tiles[i]);
+}
+
+// Cell origins are grid-relative. Keep the icon's local offset separate
+// so the miniature projection retains its original float subtraction order.
+static void origins(int pad, const int sizes[4], int count, int out[4]) {
+    for (int i = 0; i < count; ++i) {
+        out[i] = pad;
+        pad += sizes[i];
+    }
+}
+
+int folder_flat_grid(const struct folder_layout *l, int32_t out[FF_WORDS]) {
+    const struct folder_grid *g = &l->grid;
+    int left[4], top[4];
+    origins(g->pad, l->widths, g->columns, left);
+    origins(0, l->heights, g->rows, top);
+    out[FL_GAP_WORDS] = gnu_min(g->pages, 3) * g->size * FG_PACKED;
+    out[FL_POSE_WORDS] = FD_PIVOTS + 2 * g->size;
+    int at = FL_GRID;
+    for (int i = 0; i < g->size; ++i) {
+        int col = i % g->columns, row = i / g->columns;
+        out[at++] = l->widths[col];
+        out[at++] = l->heights[row];
+        out[at++] = left[col];
+        out[at++] = top[row];
+        out[at++] = FD_POSES + port_folder_draw_pose_index(i);
+        out[at++] = FD_PIVOTS + 2 * i;
+    }
+    return at;
+}
+
+// All icons have fixed square LayoutParams. Only their offsets inside the
+// centered label stacks depend on Android text measurement. The expanded
+// transform is shared by the panel and every miniature.
+int folder_flat_motion(const struct folder_grid *g, struct folder_panel panel,
+                       const int32_t *offsets, int count, int side, bool open,
+                       float out[FF_TRANSFORMS]) {
+    static_assert((int)FF_TRANSFORMS <= FD_PIVOTS);
+    int widths[4], heights[4], left[4], top[4];
+    cell_sizes(g, widths, heights);
+    origins(g->pad, widths, g->columns, left);
+    origins(0, heights, g->rows, top);
+    struct folder_tile tiles[FOLDER_MINIS] = {};
+    int minis = gnu_clamp(count, 0, FOLDER_MINIS);
+    for (int i = 0; i < minis; ++i)
+        tiles[i] = (struct folder_tile){left[i % g->columns], top[i / g->columns],
+                                        offsets[2*i], offsets[2*i+1], side, side};
+    struct folder_animation a = folder_animation(panel, tiles);
+    out[0] = a.radius;
+    motion_timing(open, out + 1);
+    transform(out + FA_UI_PANEL, a.panel);
+    transform(out + FA_UI_TARGET, open ? (struct folder_transform){0, 0, 1, 1} : a.panel);
+    int n = FA_UI_TILES;
+    for (int i = 0; i < minis; ++i, n += 4) transform(out + n, a.tiles[i]);
+    return n;
 }
 
 int folder_motion_plan(struct folder_panel panel, const int32_t *measurements, int count,

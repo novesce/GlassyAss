@@ -188,3 +188,36 @@ bool scene_cache(const char *directory, const int32_t *key, size_t count,
     return store ? save(dir, h, bg.pixels, glass.pixels, bytes)
                  : load(dir, h, bg.pixels, glass.pixels, bytes);
 }
+
+static void stamp(int32_t *key, struct scene_identity id) {
+    int32_t suffix[] = {2, id.palette, id.density, id.local, (int32_t)id.apk,
+                        (int32_t)(id.apk >> 32), id.fingerprint};
+    static_assert(sizeof suffix == (SCENE_KEY_WORDS - SCENE_ID) * sizeof *key);
+    memcpy(key + SCENE_ID, suffix, sizeof suffix);
+}
+
+bool scene_identity_matches(const int32_t *key, struct scene_identity id) {
+    if (!id.apk) return false;
+    int32_t expected[SCENE_KEY_WORDS];
+    stamp(expected, id);
+    return !memcmp(expected + SCENE_ID, key + SCENE_ID, (SCENE_KEY_WORDS - SCENE_ID) * sizeof *key);
+}
+
+// Reject foreign hints before allocating either bitmap. After measurement
+// retain the expected key for a subsequent write even on a cache miss.
+bool scene_probe(const char *directory, int32_t probe[SCENE_PROBE_WORDS], struct scene_identity id,
+                 bool speculative) {
+    if (!id.apk || id.palette < 0) return false;
+    int32_t saved[SCENE_KEY_WORDS], dims[3];
+    bool hit = scene_hint(directory, saved, SCENE_KEY_WORDS, dims);
+    if (speculative) {
+        if (!hit || !scene_identity_matches(saved, id)) return false;
+        memcpy(probe, saved, sizeof saved);
+    } else {
+        stamp(probe, id);
+        hit = hit && !memcmp(saved, probe, sizeof saved);
+    }
+    if (hit) memcpy(probe + SCENE_KEY_WORDS, dims, sizeof dims);
+    else memset(probe + SCENE_KEY_WORDS, 0, sizeof dims);
+    return true;
+}

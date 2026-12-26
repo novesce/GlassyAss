@@ -26,16 +26,17 @@ final class WidgetSlots extends FrameLayout {
     private final AppWidgetManager manager;
     private final AppWidgetHost host;
     private final Slot[] children = new Slot[2];
-    private final int[] ids = {-1, -1};
+    // IDs, then generations for outstanding photo requests.
+    private final int[] slots = {-1, -1, 0, 0};
     private static final String[] BUILTIN = {"Clock", "Calendar"};
     private static final String[] SIDE = {"Left", "Right"};
     // Home uses 273 for the default-launcher role.
     private static final int BIND = 271, CONFIGURE = 272, RECONFIGURE = 274;
     private static final int PHOTO = 285;
-    private final int[] versions = new int[2];
+    private static final int REMOVE = -1, KEEP = 0, SHOW = 1;
     private static native void bindSize(long ptr, int slot, int mask, int[] dims);
     private static final int WRITE_MASK = 1, CLEAR_CELLS = 2, DELETE_PHOTO = 4, RELEASE_ID = 8;
-    private static native int replacement(int slot, int previous, int current, int other, int mask, int next);
+    private static native int replacement(int[] slots, int slot, int current, int mask, int visibility);
     private static native int matches(String labels, int[] ends, String query, byte[] visible);
     private static native int filterChanges(String labels, int[] index, int count, String query,
         boolean narrowing, int offset);
@@ -66,9 +67,9 @@ final class WidgetSlots extends FrameLayout {
         manager = AppWidgetManager.getInstance(h);
         host = new AppWidgetHost(h, 6145) {
             @Override public void onAppWidgetRemoved(int id) {
-                for (int i = 0; i < ids.length; i++)
-                    if (ids[i] == id)
-                        replace(i, null, mask());
+                for (int i = 0; i < children.length; i++)
+                    if (slots[i] == id)
+                        replace(i, null, KEEP);
             }
         };
         addView(h.surface, new LayoutParams(-1, -1));
@@ -80,8 +81,8 @@ final class WidgetSlots extends FrameLayout {
             if (name != null)
                 requested = ComponentName.unflattenFromString(name);
         }
-        for (int i = 0; i < ids.length; i++)
-            ids[i] = h.prefs.getInt("slot" + i, -1);
+        for (int i = 0; i < children.length; i++)
+            slots[i] = h.prefs.getInt("slot" + i, -1);
     }
     void save(Bundle b) {
         b.putInt("slot", picking);
@@ -94,13 +95,13 @@ final class WidgetSlots extends FrameLayout {
         int present = 3;
         try {
             int[] owned = host.getAppWidgetIds();
-            present = inventory(owned, ids[0], ids[1], allocated);
+            present = inventory(owned, slots[0], slots[1], allocated);
             if (owned != null)
                 for (int id : owned) release(id);
         } catch (RuntimeException ignored) {
             // Still try the saved IDs if the host inventory was unavailable.
         }
-        for (int i = 0; i < ids.length; i++) restore(i, present);
+        for (int i = 0; i < children.length; i++) restore(i, present);
         try {
             host.startListening();
         } catch (RuntimeException e) {
@@ -108,14 +109,14 @@ final class WidgetSlots extends FrameLayout {
         }
     }
     private void restore(int index, int present) {
-        int id = ids[index];
+        int id = slots[index];
         try {
             // In safe mode a temporarily absent provider is still ours.
             if (id > 0 && present != 3 && home.getPackageManager().isSafeMode()) present = 3;
             Slot child = children[index];
             switch (restoreAction(index, id, child != null, child != null && child.sizeFailed, present)) {
             case MISSING:
-                replace(index, null, mask());
+                replace(index, null, KEEP);
                 break;
             case RETRY:
                 // Retry after a service interruption, never every animation frame.
@@ -157,7 +158,7 @@ final class WidgetSlots extends FrameLayout {
             return;
         home.catalog.confirm("Remove “" + label(index) + "”?",
             "This widget will be removed from your Home Screen.", "Remove", () -> {
-                replace(index, null, mask() & ~bit);
+                replace(index, null, REMOVE);
                 home.edit(true);
             });
     }
@@ -228,18 +229,17 @@ final class WidgetSlots extends FrameLayout {
     }
     void change(int index) {
         LinearLayout box = home.column();
-        AppWidgetProviderInfo info = ids[index] > 0 && active(index)
+        AppWidgetProviderInfo info = slots[index] > 0 && active(index)
             ? children[index].provider.getAppWidgetInfo() : null;
-        int end = menu(index, mask(), ids[index], active(index), info != null && info.configure != null,
+        int end = menu(index, mask(), slots[index], active(index), info != null && info.configure != null,
             features(info), slotPlan);
         home.header(box, plannedTitle(index), null, null);
-        int bit = slotPlan[2];
         for (int at = 3; at < end; ++at) {
             switch (slotPlan[at]) {
             case 0: row(box, "Move or resize", () -> WidgetEditor.open(home, index)); break;
             case 1: row(box, "Show " + label(index), () -> {
                 home.close();
-                replace(index, children[index], mask() | bit);
+                replace(index, children[index], SHOW);
             }); break;
             case 2: row(box, "Customize widget", () -> new Customize(home).widget(index)); break;
             case 3: case 4:
@@ -249,14 +249,14 @@ final class WidgetSlots extends FrameLayout {
             case 6: row(box, "Configure " + label(index), () -> {
                 home.close();
                 try {
-                    host.startAppWidgetConfigureActivityForResult(home, ids[index], 0, RECONFIGURE, null);
+                    host.startAppWidgetConfigureActivityForResult(home, slots[index], 0, RECONFIGURE, null);
                 } catch (RuntimeException e) {
                     message("Cannot configure that widget");
                 }
             }); break;
             case 7: row(box, "Restore " + BUILTIN[index], () -> {
                 home.close();
-                replace(index, null, mask() | bit);
+                replace(index, null, SHOW);
             }); break;
             case 8: row(box, "Remove " + label(index), () -> confirmRemoval(index)); break;
             }
@@ -267,7 +267,7 @@ final class WidgetSlots extends FrameLayout {
         pick(-1);
     }
     String slotTitle(int index) {
-        menu(index, mask(), ids[index], active(index), false, 0, slotPlan);
+        menu(index, mask(), slots[index], active(index), false, 0, slotPlan);
         return plannedTitle(index);
     }
     private String plannedTitle(int index) {
@@ -277,7 +277,7 @@ final class WidgetSlots extends FrameLayout {
         return (moved ? "Slot " + slotPlan[1] : SIDE[index]) + "   ·   " + name;
     }
     private void choosePhoto(int index) {
-        versions[index]++;
+        slots[2 + index]++;
         PhotoWidget.pick(home, PHOTO + index);
     }
     private void chooseSlot(AppWidgetProviderInfo provider, String title) {
@@ -286,7 +286,7 @@ final class WidgetSlots extends FrameLayout {
         box.addView(home.title(provider == null
             ? "Choose a slot, then pick a photo. A private copy stays on Home until you replace or remove it."
             : "Place " + title + " in an empty slot or replace a widget.", 15));
-        for (int i = 0; i < ids.length; i++) {
+        for (int i = 0; i < children.length; i++) {
             int slot = i;
             row(box, slotTitle(i), () -> {
                 if (provider == null) choosePhoto(slot);
@@ -335,7 +335,7 @@ final class WidgetSlots extends FrameLayout {
         });
         if (index < 0) {
             LinearLayout slots = new LinearLayout(home);
-            for (int i = 0; i < ids.length; i++) {
+            for (int i = 0; i < children.length; i++) {
                 int slot = i;
                 String title = slotTitle(i);
                 TextView button = home.button(title, () -> change(slot));
@@ -362,9 +362,9 @@ final class WidgetSlots extends FrameLayout {
                     pairs[at + 1] = features(info);
                 }
                 int count = providers(pairs);
+                choices.ensureCapacity(count);
                 for (int i = 0; i < count; ++i) {
-                    AppWidgetProviderInfo info = installed.get(pairs[i]);
-                    choices.add(new Choice(info, providerTitle(info)));
+                    choices.add(new Choice(installed.get(pairs[i]), index));
                 }
                 Collator order = Collator.getInstance();
                 choices.sort((a, b) -> order.compare(a.title, b.title));
@@ -374,85 +374,90 @@ final class WidgetSlots extends FrameLayout {
                 });
             }
             // Fold once off the UI thread. Row listeners retain no duplicate search strings.
-            PickerFilter labels = new PickerFilter(choices.size() + 1);
-            labels.add("photos gallery choose a photo");
-            for (Choice choice : choices)
-                labels.add(Home.fold(choice.title + " " + choice.info.provider.getPackageName()));
+            PickerFilter labels = new PickerFilter(choices.size() + 1, i -> {
+                if (i == 0) return "photos gallery choose a photo";
+                Choice choice = choices.get(i - 1);
+                return choice.title + " " + choice.info.provider.getPackageName();
+            });
             home.ui.post(() -> {
                 if (!outer.isAttachedToWindow())
                     return;
-                for (Choice choice : choices)
-                    row(rows, choice.title, () -> {
-                        if (index < 0)
-                            chooseSlot(choice.info, choice.title);
-                        else
-                            request(index, choice.info);
-                    });
-                TextWatcher filter = new TextWatcher() {
-                    public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-                    public void afterTextChanged(Editable s) {}
-                    public void onTextChanged(CharSequence s, int start, int before, int count) {
-                        int visibility = labels.apply(rows, 1, s);
-                        status.setText("No matching widgets");
-                        status.setVisibility(visibility);
-                        scroll.scrollTo(0, 0);
-                    }
-                };
-                search.addTextChangedListener(filter);
-                filter.onTextChanged(search.getText(), 0, 0, 0);
+                for (Choice choice : choices) row(rows, choice.title, choice);
+                status.setText("No matching widgets");
+                labels.watch(search, rows, status, scroll);
             });
         });
     }
-    // Label ends, two masks per 32 rows, then the empty-state visibility
-    // and one word per change (child << 4 | visibility). All rows start visible.
-    static final class PickerFilter {
-        private StringBuilder text = new StringBuilder();
-        private final int[] index;
-        private int used;
-        private String labels, previous = "";
-        private int empty = GONE;
 
-        PickerFilter(int count) {
+    // Both pickers use the same folded index. Only the provider list has
+    // its status as a leading child and scrolls back to the top on input.
+    static final class PickerFilter implements TextWatcher {
+        private final String labels;
+        private final int[] index;
+        private final int size;
+        private String previous = "";
+        private LinearLayout rows;
+        private TextView status;
+        private ScrollView scroll;
+
+        PickerFilter(int count, java.util.function.IntFunction<String> label) {
+            size = count;
             index = new int[count + 2 * ((count + 31) / 32) + 1 + count];
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < count; ++i)
+                index[i] = text.append(Home.fold(label.apply(i))).length();
+            labels = text.toString();
         }
-        void add(String folded) {
-            text.append(folded);
-            index[used++] = text.length();
-        }
-        int apply(LinearLayout rows, int offset, CharSequence input) {
-            if (used == 0) return VISIBLE;
-            if (labels == null) {
-                labels = text.toString();
-                text = null;
+        void watch(EditText field, LinearLayout rows, TextView status, ScrollView scroll) {
+            this.rows = rows;
+            this.status = status;
+            this.scroll = scroll;
+            field.addTextChangedListener(this);
+            if (scroll != null) {
+                status.setVisibility(GONE);
+                onTextChanged(field.getText(), 0, 0, 0);
             }
+        }
+        public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+        public void afterTextChanged(Editable s) {}
+        public void onTextChanged(CharSequence input, int start, int before, int count) {
             String query = Home.fold(input.toString().trim());
-            if (query.equals(previous)) return empty;
-            int end = filterChanges(labels, index, used, query, query.startsWith(previous), offset);
-            if (end < 0) return empty;
+            if (!query.equals(previous)) apply(query);
+            if (scroll != null) scroll.scrollTo(0, 0);
+        }
+        private void apply(String query) {
+            int end = filterChanges(labels, index, size, query, query.startsWith(previous), scroll == null ? 0 : 1);
+            if (end < 0) return;
             previous = query;
-            int at = index.length - used - 1;
-            empty = index[at++];
+            int at = index.length - size - 1;
+            int empty = index[at++];
             for (; at < end; ++at) {
                 int change = index[at];
                 rows.getChildAt(change >>> 4).setVisibility(change & 15);
             }
-            return empty;
+            status.setVisibility(empty);
         }
     }
 
-    private static final class Choice {
+    private final class Choice implements Runnable {
         final AppWidgetProviderInfo info;
         final String title;
-        Choice(AppWidgetProviderInfo info, String title) {
+        final int index;
+        Choice(AppWidgetProviderInfo info, int index) {
             this.info = info;
-            this.title = title;
+            this.index = index;
+            title = providerTitle(info);
+        }
+        public void run() {
+            if (index < 0) chooseSlot(info, title);
+            else request(index, info);
         }
     }
     private void request(int index, AppWidgetProviderInfo provider) {
         home.close();
         if (allocated > 0)
             abandon();
-        versions[index]++;
+        slots[2 + index]++;
         picking = index;
         requested = provider.provider;
         pending = BIND;
@@ -466,9 +471,10 @@ final class WidgetSlots extends FrameLayout {
             Bundle options = new Bundle();
             options.putInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,
                 AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN);
-            int[] dims = new int[2];
-            bindSize(home.ptr, index, mask(), dims);
-            if (dims[0] > 0 && dims[1] > 0) sizeOptions(options, dims[0], dims[1]);
+            // bindSize leaves the output untouched for an unmeasured grid.
+            slotPlan[0] = 0;
+            bindSize(home.ptr, index, mask(), slotPlan);
+            if (slotPlan[0] > 0 && slotPlan[1] > 0) sizeOptions(options, slotPlan[0], slotPlan[1]);
             UserHandle profile = provider.getProfile();
             if (manager.bindAppWidgetIdIfAllowed(allocated, profile, requested, options))
                 result(BIND, Activity.RESULT_OK, null);
@@ -487,7 +493,7 @@ final class WidgetSlots extends FrameLayout {
         return info != null && Build.VERSION.SDK_INT >= 28 ? info.widgetFeatures : 0;
     }
     private void release(int id) {
-        if (id <= 0 || id == ids[0] || id == ids[1])
+        if (id <= 0 || id == slots[0] || id == slots[1])
             return;
         try {
             host.deleteAppWidgetId(id);
@@ -518,10 +524,10 @@ final class WidgetSlots extends FrameLayout {
                 message("No readable photo was selected");
                 return true;
             }
-            int version = ++versions[index];
-            PhotoWidget.prepare(home, index, value.getData(), () -> versions[index] == version, image -> {
+            int version = ++slots[2 + index];
+            PhotoWidget.prepare(home, index, value.getData(), () -> slots[2 + index] == version, image -> {
                 PhotoWidget photo = new PhotoWidget(home, index, image, () -> choosePhoto(index));
-                replace(index, new Slot(index, photo), mask() | (1 << index));
+                replace(index, new Slot(index, photo), SHOW);
                 home.surface.event(5, 0, 0, 0);
             });
             return true;
@@ -552,7 +558,7 @@ final class WidgetSlots extends FrameLayout {
             return true;
         }
         // Keep the previous view, ID and visibility until the new view exists.
-        replace(picking, slot, mask() | (1 << picking));
+        replace(picking, slot, SHOW);
         clearPending();
         home.surface.event(5, 0, 0, 0); // Show the first Home page.
         return true;
@@ -568,14 +574,14 @@ final class WidgetSlots extends FrameLayout {
         if (slot != null)
             addView(slot, new LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT));
     }
-    private void replace(int index, Slot slot, int nextMask) {
-        int previous = ids[index];
+    private void replace(int index, Slot slot, int visibility) {
+        int previous = slots[index];
         attach(index, slot);
-        versions[index]++;
-        ids[index] = slot == null ? -1 : slot.provider == null ? PhotoWidget.ID : slot.provider.getAppWidgetId();
-        SharedPreferences.Editor prefs = home.prefs.edit().putInt("slot" + index, ids[index]);
-        int actions = replacement(index, previous, ids[index], ids[1 - index], mask(), nextMask);
+        int current = slot == null ? -1 : slot.provider == null ? PhotoWidget.ID : slot.provider.getAppWidgetId();
+        int actions = replacement(slots, index, current, mask(), visibility);
+        SharedPreferences.Editor prefs = home.prefs.edit().putInt("slot" + index, current);
         if ((actions & WRITE_MASK) != 0) {
+            int nextMask = actions >>> 4;
             home.widgets = nextMask != 0;
             prefs.putInt("widgetMask", nextMask).putBoolean("widgets", home.widgets);
         }

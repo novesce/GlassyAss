@@ -58,16 +58,20 @@ unsigned feed_step(struct feed *s, enum feed_event event, bool reduced) {
     return effects;
 }
 
+// A catalog scan needs only its first launchable clock and whether a
+// blocked entry precludes falling back to the public alarms intent.
+struct feed_tiles feed_targets(int ranked, int capacity, bool found_clock, int available) {
+    return (struct feed_tiles){ga_max(0, ga_min(ranked, capacity)),
+        available >= 0 ? available : found_clock ? FEED_SEARCH : FEED_ALARMS};
+}
+
 struct feed_tiles feed_tiles(int ranked, int capacity, const uint8_t *apps, int count) {
-    struct feed_tiles out = {ga_max(0, ga_min(ranked, capacity)), FEED_ALARMS};
+    bool found = false;
     for (int i = 0; i < count; ++i) {
-        if (apps[i] == FEED_AVAILABLE) {
-            out.clock_target = i;
-            break;
-        }
-        if (apps[i] == FEED_BLOCKED) out.clock_target = FEED_SEARCH;
+        if (apps[i] == FEED_AVAILABLE) return feed_targets(ranked, capacity, true, i);
+        if (apps[i] == FEED_BLOCKED) found = true;
     }
-    return out;
+    return feed_targets(ranked, capacity, found, -1);
 }
 
 struct feed_plan feed_plan(struct feed s, enum feed_event event, unsigned effects, struct feed_metrics m) {

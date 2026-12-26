@@ -48,6 +48,24 @@ static bool bind_face(JNIEnv *env, const struct calculator *s, jobjectArray face
     return true;
 }
 
+// Use the same text validation and clear-key selection as a zero-key bind.
+// A valid Bundle snapshot stays in place, otherwise allocate a fresh state.
+JNIEXPORT jbyteArray JNICALL Java_org_glassyass_launcher_Calculator_restore(
+        JNIEnv *env,jclass,jbyteArray saved,jobjectArray face,jbooleanArray changed) {
+    if (!changed || (*env)->GetArrayLength(env,changed)!=BIND_FIELDS) return nullptr;
+    struct calculator s;
+    jboolean flags[BIND_FIELDS];
+    if (!read_bytes(env,saved,&s,sizeof s) || !mini_bind(mini_changes(nullptr,&s),flags)) {
+        if ((*env)->ExceptionCheck(env)) return nullptr;
+        calculator_reset(&s);
+        mini_bind(mini_changes(nullptr,&s),flags);
+        saved=bytes(env,&s,sizeof s);
+    }
+    if (!saved || !bind_face(env,&s,face,flags)) return nullptr;
+    (*env)->SetBooleanArrayRegion(env,changed,0,BIND_FIELDS,flags);
+    return saved;
+}
+
 // Update both TextViews from one key transition. Keep the Bundle frame separate
 // so a visible Unicode minus never leaks into saved state or clipboard output.
 static jstring readout(JNIEnv *env, const struct calculator *s, jobjectArray face) {
@@ -109,10 +127,14 @@ JNIEXPORT jint JNICALL MINI(bindKey)(JNIEnv *env, jclass, jbyteArray state,
 // instance state, or copy one selected snapshot on recall. Null state means copy.
 JNIEXPORT jstring JNICALL MINI(recall)(JNIEnv *env, jclass, jbyteArray history, jint index,
                                         jbyteArray state, jobjectArray face) {
+    if (!history || (*env)->GetArrayLength(env,history)!=sizeof(struct mini_history)) return nullptr;
     struct mini_history h;
-    if (!read_bytes(env,history,&h,sizeof h)) return nullptr;
+    size_t header=offsetof(struct mini_history,entries);
+    (*env)->GetByteArrayRegion(env,history,0,header,(jbyte *)&h);
     const struct calculator *s=mini_entry(&h,index);
     if (!s) return nullptr;
+    size_t offset=header+(s-h.entries)*sizeof *s;
+    (*env)->GetByteArrayRegion(env,history,offset,sizeof *s,(jbyte *)&h+offset);
     if (!state) {
         jchar visible[HISTORY_FRAME];
         return mini_display(s,visible)<0 ? nullptr : (*env)->NewStringUTF(env,s->display);

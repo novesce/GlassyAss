@@ -51,9 +51,17 @@ public final class Gallery extends Activity {
     private static native int findPhoto(long[] ids,int[] subset,int count,long id);
     static native String selectPhoto(int count,int widthDp,int current,int target,boolean widget,
                                      int[] strip,float[] style,float[] viewport);
-    static native int searchBlock(String text,int[] ends,String needle,int base,boolean folded,int[] matches);
-    static native int[] scanBlock(String text,int[] ends,String needle,int total,boolean folded,
-                                  int[] matches,int[] cursor);
+    private static native int[] rootFields(String text,int[] ends);
+    private static native int searchFields(String text,int[] ends,String needle,int base,boolean folded,
+                                           int[] matches,String patch,int[] offsets);
+    private static native int[] scanFields(String text,int[] ends,String needle,int total,boolean folded,
+                                           int[] matches,int[] cursor,String patch,int[] offsets);
+    static int searchBlock(String text,int[] ends,String needle,int base,boolean folded,int[] matches) {
+        return searchFields(text,ends,needle,base,folded,matches,null,null);
+    }
+    static int[] scanBlock(String text,int[] ends,String needle,int total,boolean folded,int[] matches,int[] cursor) {
+        return scanFields(text,ends,needle,total,folded,matches,cursor,null,null);
+    }
     private int mode, zoom, album;
     private int[] groups, subset;
     private String query="";
@@ -64,7 +72,8 @@ public final class Gallery extends Activity {
     private int photoCount, widgetSlot = -1;
 
     private int row(int position) { return subset == null ? position : subset[position]; }
-    private int first, ink, muted, panel;
+    private static final int ink=Color.WHITE, muted=0xffaeaeb2, panel=0xff1c1c1e;
+    private int first;
     private long reopen = -1;
     private boolean resumed;
 
@@ -78,16 +87,6 @@ public final class Gallery extends Activity {
     private Size tileSize;
     static native void layoutPlan(float density,int sdk,int[] layout);
     private int dp(int n) { return layout[n]; }
-
-    private TextView label(String text, int size, int color, boolean bold) {
-        TextView v = new TextView(this);
-        v.setTypeface(getResources().getFont(bold ? R.font.freesans_bold : R.font.freesans));
-        v.setTextSize(size);
-        v.setTextColor(color);
-        v.setGravity(Gravity.CENTER);
-        v.setText(text);
-        return v;
-    }
 
     private Button button(String text, int fill, Runnable action) {
         Button b = new Button(this);
@@ -139,9 +138,6 @@ public final class Gallery extends Activity {
         worker = new Handler(thread.getLooper());
         layoutPlan(getResources().getDisplayMetrics().density,SDK_INT,layout);
         tileSize=new Size(layout[TILE],layout[TILE]);
-        ink = Color.WHITE;
-        muted = 0xffaeaeb2;
-        panel = 0xff1c1c1e;
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         FrameLayout page = new FrameLayout(this);
         body = new FrameLayout(this);
@@ -153,13 +149,13 @@ public final class Gallery extends Activity {
         bar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[] {0xcb000000, 0x91000000, 0x00000000}));
         LinearLayout titles = Mini.column(this);
-        title = label("Library", 34, ink, true);
+        title = Mini.label(this,"Library", 34, ink, true);
         title.setGravity(Gravity.START);
         title.setMaxLines(1);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setAutoSizeTextTypeUniformWithConfiguration(18, 34, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         titles.addView(title, -1, -2);
-        subtitle = label("", 14, 0xffeeeeef, false);
+        subtitle = Mini.label(this,"", 14, 0xffeeeeef, false);
         subtitle.setGravity(Gravity.START);
         subtitle.setSingleLine(true);
         titles.addView(subtitle, -1, -2);
@@ -263,13 +259,12 @@ public final class Gallery extends Activity {
         body.removeAllViews();
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout box = Mini.column(this);
         box.setGravity(Gravity.CENTER);
         // Leave the first and last lines reachable under the floating bars.
         box.setPadding(dp(24), dp(84), dp(24), tabs.getVisibility()==VISIBLE ? dp(82) : dp(44));
-        box.addView(label(title, 26, ink, true));
-        TextView note = label(detail, 17, muted, false);
+        box.addView(Mini.label(Gallery.this,title, 26, ink, true));
+        TextView note = Mini.label(this,detail, 17, muted, false);
         note.setMaxWidth(layout[NOTE_WIDTH]);
         note.setLineSpacing(dp(3), 1);
         note.setPadding(0, dp(10), 0, dp(24));
@@ -446,8 +441,8 @@ public final class Gallery extends Activity {
         ? Media.getContentUri(MediaStore.VOLUME_EXTERNAL) : Media.EXTERNAL_CONTENT_URI;
 
     // Retain provider spelling in contiguous blocks. Android folds only blocks
-    // outside ASCII, once on the search worker. Fold fields separately because
-    // ROOT can expand characters and the final sigma depends on word context.
+    // with non-ASCII fields, caching just changed fields on the worker. ROOT
+    // can expand characters and the final sigma depends on word context.
     static final int BLOCK=512;
     static final class Names {
         final int[] ends;
@@ -471,19 +466,37 @@ public final class Gallery extends Activity {
                 if (count!=-2) return count;
                 fold();
             }
-            return searchBlock(folded,offsets,needle,base,true,matches);
+            if (offsets==ends) return searchBlock(folded,ends,needle,base,true,matches);
+            return searchFields(text,ends,needle,base,false,matches,folded,offsets);
         }
         private void fold() {
-            StringBuilder out=new StringBuilder(text.length());
-            offsets=ends;
-            int start=0;
-            for (int i=0;i<ends.length;i++) if (ends[i]>=0) {
-                out.append(text.substring(start,ends[i]).toLowerCase(java.util.Locale.ROOT));
-                if (out.length()!=ends[i] && offsets==ends) offsets=ends.clone();
-                if (offsets!=ends) offsets[i]=out.length();
-                start=ends[i];
+            int[] spans=rootFields(text,ends);
+            StringBuilder out=new StringBuilder();
+            int used=0;
+            boolean aligned=true;
+            for (int i=0;i<spans.length;i+=2) {
+                int field=spans[i];
+                String original=text.substring(spans[i+1],ends[field]);
+                String lower=original.toLowerCase(java.util.Locale.ROOT);
+                if (original.equals(lower)) continue;
+                aligned &= original.length()==lower.length();
+                spans[used++]=field;
+                spans[used++]=out.append(lower).length();
             }
-            folded=text.contentEquals(out)?text:out.toString();
+            // If the sparse index costs more than the omitted UTF-16 data,
+            // keep one contiguous block and reuse the provider's field ends.
+            if (aligned && used>0 && text.length()-out.length()<=2*used) {
+                if (out.length()!=text.length()) {
+                    out.setLength(0);
+                    int start=0;
+                    for (int end:ends) if (end>=0) {
+                        out.append(text.substring(start,end).toLowerCase(java.util.Locale.ROOT));
+                        start=end;
+                    }
+                }
+                offsets=ends;
+            } else offsets=used==spans.length?spans:java.util.Arrays.copyOf(spans,used);
+            folded=out.toString();
         }
         int[] append(String needle,int total,int[] matches,int[] cursor) {
             if (folded==null) {
@@ -491,7 +504,8 @@ public final class Gallery extends Activity {
                 if (matches==null || cursor[2]==0) return matches;
                 fold();
             }
-            return scanBlock(folded,offsets,needle,total,true,matches,cursor);
+            if (offsets==ends) return scanBlock(folded,ends,needle,total,true,matches,cursor);
+            return scanFields(text,ends,needle,total,false,matches,cursor,folded,offsets);
         }
     }
 
@@ -562,7 +576,7 @@ public final class Gallery extends Activity {
             return;
         }
         int count = found.ids.length;
-        subtitle.setText(count + (count == 1 ? " photo" : " photos") + (partial ? " · Selected only" : ""));
+        subtitle.setText(countText(count) + (partial ? " · Selected only" : ""));
         if (count == 0) {
             reopen = -1;
             if (partial) message("No photos selected", "Choose which photos Gallery can show.",
@@ -707,8 +721,8 @@ public final class Gallery extends Activity {
 
     private final class AlbumRow extends LinearLayout {
         final Cell cover=new Cell();
-        final TextView name=label("",19,Color.WHITE,true);
-        final TextView size=label("",15,muted,false);
+        final TextView name=Mini.label(Gallery.this,"",19,Color.WHITE,true);
+        final TextView size=Mini.label(Gallery.this,"",15,muted,false);
         AlbumRow() {
             super(Gallery.this);
             setGravity(Gravity.CENTER_VERTICAL);
@@ -725,7 +739,7 @@ public final class Gallery extends Activity {
                 labels.addView(v,-1,-2);
             }
             addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            addView(label("›",26,muted,false));
+            addView(Mini.label(Gallery.this,"›",26,muted,false));
         }
     }
 
@@ -752,7 +766,7 @@ public final class Gallery extends Activity {
             clear();
             photo = item;
             setContentDescription("Photo " + (position + 1));
-            long id=library.ids[item];
+            Long id=library.ids[item];
             Bitmap cached = thumbs.get(id);
             if (cached != null) setImageBitmap(cached);
             else pending = load(item, true, b -> {
@@ -838,9 +852,9 @@ public final class Gallery extends Activity {
     private final class Viewer extends View {
         final Dialog dialog = new Dialog(Gallery.this, android.R.style.Theme_Material_NoActionBar);
         final FrameLayout controls = new FrameLayout(Gallery.this);
-        final TextView date = label("", 15, Color.WHITE, true);
-        final TextView count = label("", 13, Color.WHITE, false);
-        final TextView status = label("", 16, Color.LTGRAY, false);
+        final TextView date = Mini.label(Gallery.this,"", 15, Color.WHITE, true);
+        final TextView count = Mini.label(Gallery.this,"", 13, Color.WHITE, false);
+        final TextView status = Mini.label(Gallery.this,"", 16, Color.LTGRAY, false);
         final int widthDp = getResources().getConfiguration().screenWidthDp;
         // gallery_view: count, start, arrows, changed mask, selected slot, positions.
         static final int BACK_TARGET=11, NEXT_TARGET=12, NAV=13, END=14, CHANGES=15;
@@ -874,10 +888,9 @@ public final class Gallery extends Activity {
             Mini.insets(dialog.getWindow(), controls, false);
             addControl(arrow(false, GLASS, widget ? "Back to Home" : "Back to Gallery",
                 dialog::dismiss), Gravity.TOP | Gravity.START);
-            zoom = button("2×", GLASS, () -> toggleZoom(getWidth() / 2f, getHeight() / 2f));
+            zoom = button("2×", GLASS, () -> magnify(TOGGLE,getWidth() / 2f,getHeight() / 2f,0));
             addControl(zoom, Gravity.TOP | Gravity.END);
-            LinearLayout heading = new LinearLayout(Gallery.this);
-            heading.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout heading = Mini.column(Gallery.this);
             heading.setBackground(rounded(GLASS, 28));
             heading.setPadding(dp(18), dp(6), dp(18), dp(6));
             heading.setMinimumHeight(dp(48));
@@ -935,7 +948,7 @@ public final class Gallery extends Activity {
                 @Override public boolean onDown(MotionEvent e) { return true; }
                 @Override public boolean onSingleTapConfirmed(MotionEvent e) { return performClick(); }
                 @Override public boolean onDoubleTap(MotionEvent e) {
-                    toggleZoom(e.getX(), e.getY());
+                    magnify(TOGGLE,e.getX(),e.getY(),0);
                     return true;
                 }
                 @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
@@ -1038,10 +1051,6 @@ public final class Gallery extends Activity {
             int result=Mini.photoGesture(viewport,action,x,y,value,getWidth(),getHeight(),index);
             if (result==-2) dirty=true;
             return result;
-        }
-
-        private void toggleZoom(float fx, float fy) {
-            magnify(TOGGLE,fx,fy,0);
         }
 
         private void magnify(int action,float fx,float fy,float scale) {

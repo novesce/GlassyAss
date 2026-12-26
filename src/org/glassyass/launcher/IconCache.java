@@ -11,7 +11,6 @@ import android.os.Build;
 import java.io.File;
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
-import java.util.Objects;
 
 // Owned by one scan on Home's icons executor. Cache app and built-in
 // shortcut artwork, before live overlays, badges or any user-visible labels are added.
@@ -63,17 +62,11 @@ final class IconCache implements AutoCloseable {
     private final long[] stamps = new long[BATCH];
     private int count, requested, window, available;
 
-    // Home decodes the front page first, then the other misses in scan order.
-    // Index the original keys by ResolveInfo identity so neither path needs
-    // another string pass. Only misses need this index.
-    private ResolveInfo[] pending;
-    private String[] pendingStyles;
-    private long[] pendingStamps;
-    private int[] pendingRows;
-    private int size;
-
+    // Home returns this opaque value unchanged, even when first-page
+    // jobs overtake earlier misses. Negative tickets identify a native
+    // tile row. Positive values are standalone package update times.
     interface Miss {
-        void enqueue(Home.Item entry, ResolveInfo info, String style, long stamp);
+        void enqueue(Home.Item entry, ResolveInfo info, String style, long ticket);
     }
 
     private static native boolean configure(String context, String[] shortcuts, int version,
@@ -106,7 +99,9 @@ final class IconCache implements AutoCloseable {
             // host APK update so replacing local artwork invalidates old pixels.
             String context = RENDER_VERSION + "/" + pkg.lastUpdateTime + "/" + pkg.versionCode
                 + "/" + Build.VERSION.SDK_INT + "/" + Build.VERSION.INCREMENTAL
-                + "/" + usePack + "/" + art.local + "/" + c.densityDpi + "/" + c.uiMode
+                + "/" + usePack + "/" + art.local
+                + "/" + (usePack && art.downloaded != null ? art.downloaded.lastModified() : 0)
+                + "/" + c.densityDpi + "/" + c.uiMode
                 + "/" + c.getLocales().toLanguageTags() + "/" + c.screenLayout + "/" + c.colorMode
                 + "/" + c.orientation + "/" + c.screenWidthDp + "/" + c.screenHeightDp
                 + "/" + c.smallestScreenWidthDp + "/" + c.mcc + "/" + c.mnc + "/" + c.fontScale;
@@ -213,9 +208,8 @@ final class IconCache implements AutoCloseable {
         // this order preserves the offscreen decode queue on partial hits.
         for (int i = 0, style = 2; i < count; i++, style += 3) {
             if (entries[i].image != null) continue;
-            if (current != null && fields[i] >= 0)
-                remember(activities[i], names[style], stamps[i], fields[i]);
-            miss.enqueue(entries[i], activities[i], names[style], stamps[i]);
+            long ticket = current != null && fields[i] >= 0 ? Long.MIN_VALUE | fields[i] : Math.max(0, stamps[i]);
+            miss.enqueue(entries[i], activities[i], names[style], ticket);
         }
         Arrays.fill(entries, 0, count, null);
         Arrays.fill(activities, 0, count, null);
@@ -281,63 +275,21 @@ final class IconCache implements AutoCloseable {
         return hit;
     }
 
-    private int slot(ResolveInfo ri) {
-        int mask = pending.length - 1;
-        int i = System.identityHashCode(ri) & mask;
-        while (pending[i] != null && pending[i] != ri)
-            i = (i + 1) & mask;
-        return i;
-    }
-
-    private void remember(ResolveInfo ri, String style, long stamp, int row) {
-        if (pending == null || size * 2 == pending.length) {
-            ResolveInfo[] old = pending;
-            String[] styles = pendingStyles;
-            long[] updates = pendingStamps;
-            int[] rows = pendingRows;
-            int capacity = old == null ? 32 : old.length * 2;
-            pending = new ResolveInfo[capacity];
-            pendingStyles = new String[capacity];
-            pendingStamps = new long[capacity];
-            pendingRows = new int[capacity];
-            if (old != null) {
-                for (int i = 0; i < old.length; i++) {
-                    if (old[i] == null)
-                        continue;
-                    int j = slot(old[i]);
-                    pending[j] = old[i];
-                    pendingStyles[j] = styles[i];
-                    pendingStamps[j] = updates[i];
-                    pendingRows[j] = rows[i];
-                }
-            }
-        }
-        int i = slot(ri);
-        if (pending[i] == null)
-            ++size;
-        pending[i] = ri;
-        pendingStyles[i] = style;
-        pendingStamps[i] = stamp;
-        pendingRows[i] = row;
-    }
-
-    void put(ResolveInfo ri, String style, long stamp, Bitmap icon) {
-        if (handle == 0 || ri == null || stamp <= 0 || icon == null || icon.isRecycled()
+    void put(ResolveInfo ri, String style, long ticket, Bitmap icon) {
+        if (handle == 0 || ri == null || ticket == 0 || icon == null || icon.isRecycled()
                 || icon.getConfig() != Bitmap.Config.ARGB_8888)
             return;
-        if (pending != null) {
-            int i = slot(ri);
-            if (pending[i] == ri && pendingStamps[i] == stamp && Objects.equals(style, pendingStyles[i])) {
-                int row = pendingRows[i];
-                if (transfer(handle, current.keys[2 * row], current.keys[2 * row + 1], false, icon, true))
-                    current.images[row] = new WeakReference<>(icon);
-                return;
-            }
+        if (ticket < 0) {
+            if ((ticket & Long.MAX_VALUE) >= offset) return;
+            int row = (int)ticket;
+            if (transfer(handle, current.keys[2 * row], current.keys[2 * row + 1], false, icon, true))
+                current.images[row] = new WeakReference<>(icon);
+            return;
         }
         // Standalone writes can borrow the next free row. Home normally
         // reaches this path only for ineligible (e.g. foreign-package) jobs.
         int i = count;
-        if (i < BATCH && collect(ri, style, stamp, i))
+        if (i < BATCH && collect(ri, style, ticket, i))
             storeApplication(handle, names, fields, stamps, keys, i, icon);
     }
 

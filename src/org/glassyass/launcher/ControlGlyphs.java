@@ -6,89 +6,72 @@ import android.graphics.drawable.Drawable;
 
 // Original 24-unit artwork. The level on the meters is a percentage.
 final class ControlGlyphs extends Drawable {
-    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private int symbol, program;
+    private int binding, program, color=Color.WHITE;
     private float extent;
-    private String id;
+    private ColorFilter filter;
     private final int size;
+    private Drawable artwork, alt;
     @Override public int getIntrinsicWidth() { return size; }
     @Override public int getIntrinsicHeight() { return size; }
 
-    private final Home home;
-    private Drawable artwork, alt;
-    private Drawable load(String name) {
-        int resource = home.getResources().getIdentifier("local_" + name, "drawable", home.getPackageName());
-        return resource == 0 ? null : home.getDrawable(resource).mutate();
+    private static native String directory();
+    private static final String names=directory();
+    private static int lookup(String name) {
+        int slot=name.hashCode() & 127;
+        for (int i; (i=names.charAt(slot))!=0; slot=(slot+1)&127) {
+            int n=names.charAt(i);
+            if (n==name.length() && names.regionMatches(i+2,name,0,n)) return names.charAt(i+1);
+        }
+        return 0;
+    }
+    int button() { return (binding>>>11)-1; }
+
+    private static final class Local {
+        static final String[] icons={null,"local_ic_add_control","local_ic_page_one","local_ic_airplan",
+            "local_ic_page_network","local_ic_data","local_ic_wifi_control_center","local_ic_bluetooth",
+            "local_ic_sync","local_ic_hotspot","local_ic_lock_rotate_off","local_ic_silent","local_ic_pre",
+            "local_ic_next_black","local_ic_play_control_center","local_ic_pause_control_center",
+            "local_ic_page_music","local_ic_music","local_ic_flash_control_center","local_ic_timer",
+            "local_ic_calculator","local_ic_camera_control","local_ic_screen_record_alls","local_ic_battery",
+            "local_ic_microphone","local_ic_dark_mode_off","local_ic_setting_control_center",
+            "local_ic_lock_rotate_out_off"};
+        static Drawable load(Home h,int index) {
+            int res=h.getResources().getIdentifier(icons[index],"drawable",h.getPackageName());
+            return res==0 ? null : h.getDrawable(res).mutate();
+        }
     }
 
-    // Resolve the private pack only when attaching a control. No resource
-    // lookup or bitmap conversion in draw() or a pointer/volume callback.
-    private Drawable resolve(String name) {
-        switch (name) {
-        case "favorites": return load("ic_page_one");
-        case "page_music": return load("ic_page_music");
-        case "page_network": return load("ic_page_network");
-        case "airplane": return load("ic_airplan");
-        case "bluetooth": return load("ic_bluetooth");
-        case "data": return load("ic_data");
-        case "wifi": return load("ic_wifi_control_center");
-        case "hotspot": return load("ic_hotspot");
-        case "sync": return load("ic_sync");
-        case "rotation": {
-            Drawable center = load("ic_lock_rotate_off"), ring = load("ic_lock_rotate_out_off");
-            return center == null || ring == null ? null :
-                new android.graphics.drawable.LayerDrawable(new Drawable[] {center,ring});
-        }
-        case "silent": return load("ic_silent");
-        case "flash": return load("ic_flash_control_center");
-        case "alarm": return load("ic_timer");
-        case "calculator": return load("ic_calculator");
-        case "camera": return load("ic_camera_control");
-        case "record": return load("ic_screen_record_alls");
-        case "voice": return load("ic_microphone");
-        case "appearance": return load("ic_dark_mode_off");
-        case "battery": return load("ic_battery");
-        case "settings": return load("ic_setting_control_center");
-        case "plus": return load("ic_add_control");
-        case "play": return load("ic_play_control_center");
-        case "pause": return load("ic_pause_control_center");
-        case "next": return load("ic_next_black");
-        case "previous": return load("ic_pre");
-        case "music": return load("ic_music");
-        default: return null;
-        }
-    }
     ControlGlyphs(Home h, String id) { this(h,id,-1); }
     ControlGlyphs(Home h, String id, int size) {
-        home = h;
-        if (h.themed) {
-            artwork = resolve(id);
-            if (id.equals("play") || id.equals("pause"))
-                alt = resolve(id.equals("play") ? "pause" : "play");
-            if (artwork != null) artwork.setTint(Color.WHITE);
-            if (alt != null) alt.setTint(Color.WHITE);
+        this.size=size;
+        binding=lookup(id);
+        int local=(binding>>>6)&31;
+        if (h.themed && local!=0) {
+            artwork=Local.load(h,local);
+            if (local==10) {
+                Drawable ring=Local.load(h,27);
+                artwork=artwork==null || ring==null ? null :
+                    new android.graphics.drawable.LayerDrawable(new Drawable[]{artwork,ring});
+            } else if (local==14 || local==15) alt=Local.load(h,local^1);
+            if (artwork!=null) artwork.setTint(Color.WHITE);
+            if (alt!=null) alt.setTint(Color.WHITE);
         }
-        this.size = size;
-        this.id = id;
-        if (artwork == null) select(id);
-        p.setColor(Color.WHITE);
-        p.setStrokeCap(Paint.Cap.ROUND);
-        p.setStrokeJoin(Paint.Join.ROUND);
+        if (artwork==null) selectLevel(getLevel());
     }
     void symbol(String name) {
-        if (!id.equals(name)) {
-            id = name;
-            Drawable saved = artwork;
-            artwork = alt;
-            alt = saved;
-            if (artwork == null) select(name);
-            invalidateSelf();
-        }
+        int next=lookup(name);
+        if (binding==next) return;
+        binding=next;
+        Drawable saved=artwork;
+        artwork=alt;
+        alt=saved;
+        if (artwork==null) selectLevel(getLevel());
+        invalidateSelf();
     }
     void ink(int color) {
-        if (p.getColor() != color) {
-            p.setColor(color);
-            if (artwork != null) artwork.setTint(color);
+        if (this.color!=color) {
+            this.color=color;
+            if (artwork!=null) artwork.setTint(color);
             invalidateSelf();
         }
     }
@@ -97,9 +80,9 @@ final class ControlGlyphs extends Drawable {
         invalidateSelf();
         return true;
     }
-    @Override public void setAlpha(int alpha) { p.setAlpha(alpha); invalidateSelf(); }
-    @Override public int getAlpha() { return p.getAlpha(); }
-    @Override public void setColorFilter(ColorFilter filter) { p.setColorFilter(filter); invalidateSelf(); }
+    @Override public void setAlpha(int alpha) { color=(color&0xffffff)|(alpha<<24); invalidateSelf(); }
+    @Override public int getAlpha() { return color>>>24; }
+    @Override public void setColorFilter(ColorFilter filter) { this.filter=filter; invalidateSelf(); }
     @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     // Play/pause can swap without another bounds change. Size both layers
     // here so the draw path only has to replay the selected artwork.
@@ -121,18 +104,19 @@ final class ControlGlyphs extends Drawable {
         c.translate(b.exactCenterX(), b.exactCenterY());
         c.scale(unit,unit);
         c.translate(-12,-12);
+        Paint p=Vectors.paint.get();
+        p.setColor(color);
+        if (filter!=null) p.setColorFilter(filter);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(2);
         Vectors.draw(c,p,program,12,extent);
+        if (filter!=null) p.setColorFilter(null);
         c.restore();
     }
 
     private static final int LIGHT=16, BATTERY=23, VOLUME=41;
-    private void select(String name) {
-        symbol = index(name);
-        selectLevel(getLevel());
-    }
     private void selectLevel(int n) {
+        int symbol=binding&63;
         float[] t = Vectors.table;
         if (symbol == VOLUME) {
             program = (int)t[Vectors.SOUND + Math.max(-1,Math.min(101,n))];
@@ -144,54 +128,29 @@ final class ControlGlyphs extends Drawable {
         }
     }
 
-    // Resolve the launcher's aliases only when binding or swapping artwork.
-    private static int index(String name) {
-        switch (name) {
-        case "plus": return 1;
-        case "favorites": return 2;
-        case "airplane": return 3;
-        case "page_network": case "network": case "data": return 4;
-        case "wifi": return 5;
-        case "bluetooth": return 6;
-        case "sync": return 7;
-        case "hotspot": return 8;
-        case "rotation": case "rotate": return 9;
-        case "silent": case "dnd": case "focus": return 10;
-        case "previous": return 11;
-        case "next": return 12;
-        case "play": return 13;
-        case "pause": return 14;
-        case "page_music": case "music": return 15;
-        case "brightness": return LIGHT;
-        case "sound": case "volume": return VOLUME;
-        case "flash": case "torch": case "flashlight": return 17;
-        case "alarm": case "clock": case "timer": return 18;
-        case "calculator": case "calc": return 19;
-        case "camera": return 20;
-        case "record": case "screen_record": case "screenrecord": return 21;
-        case "screenshot": return 22;
-        case "battery": case "saver": return BATTERY;
-        case "voice": case "microphone": case "recorder": return 24;
-        case "appearance": case "dark": case "dark_mode": return 25;
-        case "night": case "night_shift": case "nightlight": return 26;
-        case "note": case "notes": return 27;
-        case "settings": return 28;
-        case "location": return 29;
-        default: return 0;
-        }
-    }
-
     private static native byte[] vectors(float[] table);
     static int markProgram(int ordinal) { return (int)Vectors.table[Vectors.PROGRAMS+31+ordinal]; }
-    static void drawMark(Canvas c, Paint p, int program) { Vectors.draw(c,p,program,15,0); }
+    static void drawMark(Canvas c, int color, int program) {
+        Paint p=Vectors.paint.get();
+        p.setColor(color);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.9f);
+        Vectors.draw(c,p,program,15,0);
+    }
 
     // One lazy load for the whole process. Paths are built once and are
-    // read-only thereafter. Paint, tint and alpha still belong to the Drawable.
+    // read-only thereafter. Only the replay scratch paint is shared per thread.
     private static final class Vectors {
         static final int PROGRAMS=128, RAYS=PROGRAMS+47, CHARGE=RAYS+101, SOUND=CHARGE+102;
         static final float[] table=new float[SOUND+102];
         static final byte[] ops=vectors(table);
         static final Path[] paths=paths();
+        static final ThreadLocal<Paint> paint=ThreadLocal.withInitial(() -> {
+            Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            return p;
+        });
 
         private static Path[] paths() {
             byte[] a=ops;

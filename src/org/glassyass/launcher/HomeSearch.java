@@ -499,7 +499,7 @@ final class HomeSearch {
         // independently of the header's own vertical padding.
         suggestions.setPadding(px[INSET], px[INSET], px[INSET], px[GAP]);
         if (h.prefs.getBoolean("suggest", true))
-            index.find("", matches, indices);
+            index.find("", matches, indices, indices.length);
         if (!matches.isEmpty()) {
             suggestionPlan(rows, matches.size(), columns, pitch);
             boolean two = rows[0] > 1;
@@ -622,7 +622,7 @@ final class HomeSearch {
             firstIcon = null;
         } else {
             boolean previous = target != null;
-            index.find(q, matches, indices);
+            index.find(q, matches, indices, indices.length);
             target = matches.isEmpty() ? null : matches.get(0);
             revealFirst = target != null;
             start = results(previous, target == null ? 0 : input.getPaint().measureText(text));

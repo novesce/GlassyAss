@@ -31,6 +31,10 @@ enum { SEC_NEWEST = 8, SEC_EXTRA = 3 };
 bool sections_build(int32_t *data, size_t words, int n, int m, int mode, int target,
                     bool hidden, int suggestions);
 
+// Same layout from the label records onward, borrowing read-only scan rows.
+bool sections_group(const int32_t *apps, int32_t *labels, size_t words, int n, int m,
+                    int mode, int target, bool hidden, int suggestions);
+
 // Index rail. Negative results reject a DOWN, pass through a gap, or
 // clear the last haptic target on UP/CANCEL. Nonnegative results select.
 enum { SECTION_REJECT = -1, SECTION_KEEP = -2, SECTION_RESET = -3 };

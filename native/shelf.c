@@ -197,6 +197,16 @@ int shelf_begin(struct shelf_edge *edge, struct shelf_hit hit, float x, float y)
     return port_shelf_dispatch_child(r.actions) ? SO_NONE : SO_BLOCK;
 }
 
+// Panel coordinates include any residual spring shift and use extents.
+// Rail bounds use the absolute right edge and the occupied label height.
+enum shelf_owner shelf_begin_region(struct shelf_edge *edge, struct shelf_hit hit,
+        float x, float y, float origin) {
+    if (hit.panel) hit.right += hit.left;
+    else hit.top += origin;
+    hit.bottom += hit.top;
+    return shelf_begin(edge, hit, x, y);
+}
+
 int shelf_decide(int actions) {
     if (port_shelf_dispatch_child(actions)) return port_shelf_track_drag(actions) ? SD_TRACK : SD_PASS;
     int op;
@@ -213,8 +223,9 @@ int shelf_decide(int actions) {
 
 int shelf_drag(struct shelf_edge *edge, struct shelf_input in, bool tracking, float anchor,
                float out[SHELF_PULL_WORDS]) {
-    struct shelf_effect r = tracking ? shelf_handoff(edge, anchor, in.y) : shelf_touch(edge, in);
-    if (!port_shelf_dispatch_child(r.actions) && port_shelf_apply_pull(r.actions)) {
+    struct shelf_effect r = tracking && in.action == SHELF_MOVE
+        ? shelf_handoff(edge, anchor, in.y) : shelf_touch(edge, in);
+    if (r.actions > 0 && (r.actions & (SHELF_TRANSLATE | SHELF_PREVIEW))) {
         out[0] = r.shift;
         if (port_shelf_show_pull(r.actions)) {
             out[1] = r.preview;
@@ -267,4 +278,13 @@ struct shelf_adjustment shelf_contact_step(struct shelf_contact *c,
         }
     }
     return r;
+}
+
+int64_t shelf_dispatch(struct shelf_edge *edge, struct shelf_contact *contact,
+        struct shelf_input in, bool tracking, float anchor, int scroll, float out[SHELF_PULL_WORDS]) {
+    int decision = shelf_drag(edge, in, tracking, anchor, out);
+    struct shelf_adjustment finish = {};
+    if (in.action == SHELF_UP || in.action == SHELF_CANCEL)
+        finish = shelf_contact_step(contact, SC_FINISH, 0, 0, scroll, 0, 0, false);
+    return decision * (INT64_C(1) << 40) | ((int64_t)finish.actions << 32) | (uint32_t)finish.value;
 }

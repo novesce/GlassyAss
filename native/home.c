@@ -968,3 +968,15 @@ void home_save(int count, int pins, bool preserve, int position, int members, in
     out[HOME_PINS] = pins < size ? pins : size;
     out[HOME_WRITE] = port_mainui_store_order(preserve);
 }
+
+int home_switch(const char *key, bool value) {
+    if (!strcmp(key, "movingWallpaper")) return HOME_WALLPAPER;
+    if (!strcmp(key, "widgets")) return HOME_WIDGETS | HOME_REBAKE | (value ? HOME_RESTORE_MASK : 0);
+    if (!strcmp(key, "blur")) return HOME_REBAKE;
+    if (!strcmp(key, "recents")) return port_desk_clear_recents(value) ? HOME_HISTORY : 0;
+    if (!strcmp(key, "suggest")) return port_desk_clear_suggestions(value) ? HOME_USAGE : 0;
+    if (!strcmp(key, "icons")) return HOME_ICONS;
+    if (!strcmp(key, "labels")) return HOME_LABELS | HOME_REBAKE;
+    if (!strcmp(key, "reduced")) return HOME_MOTION;
+    return 0;
+}

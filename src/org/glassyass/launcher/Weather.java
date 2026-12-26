@@ -33,7 +33,7 @@ public final class Weather extends Activity {
     private final ExecutorService worker=Executors.newFixedThreadPool(2);
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Bitmap[] symbols=new Bitmap[10], skies=new Bitmap[10];
-    private final ArrayList<JSONObject> saved=new ArrayList<>();
+    private final ArrayList<JSONObject> saved=new ArrayList<>(Weather.CITIES_MAX);
     private SharedPreferences prefs;
     private FrameLayout root;
     private ImageView sky;
@@ -339,20 +339,18 @@ public final class Weather extends Activity {
         });
         ui.postDelayed(delayed,delay);
     }
+    // Retained entries keep their order. Remove by descending index, then prepend.
+    private static native int cityEdits(long[] ids,long selected,int removeAt);
     private void saveCities(JSONObject city,boolean remove) {
         int at=remove?saved.indexOf(city):-1;
         if (remove && at<0) return;
         long[] ids=new long[saved.size()];
         for (int i=0;i<ids.length;i++) ids[i]=saved.get(i).optLong("id");
-        // First index is the evicted cache entry. Remaining indices are the
-        // new order, with -1 standing for the freshly selected JSON object.
-        int[] order=Mini.cityOrder(ids,city.optLong("id"),at);
+        int evict=cityEdits(ids,city.optLong("id"),at);
         SharedPreferences.Editor edit=prefs.edit();
-        if (order[0]>=0) edit.remove(key(saved.get(order[0])));
-        ArrayList<JSONObject> next=new ArrayList<>(order.length-1);
-        for (int i=1;i<order.length;i++) next.add(order[i]<0?city:saved.get(order[i]));
-        saved.clear();
-        saved.addAll(next);
+        if (evict>=0) edit.remove(key(saved.get(evict)));
+        for (int i=ids.length-1;i>=0;i--) if (ids[i]!=0) saved.remove(i);
+        if (!remove) saved.add(0,city);
         edit.putString("cities",new JSONArray(saved).toString()).apply();
     }
     private void select(JSONObject city) {

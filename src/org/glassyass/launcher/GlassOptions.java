@@ -7,7 +7,9 @@ import android.widget.*;
 import java.util.Arrays;
 
 final class GlassOptions {
-    static final String[] names = {"Apple 26", "Liquid", "Glass", "Clear Ice", "Prism", "Cider"};
+    private static final String[] FIRST = {"Apple 26", "Liquid", "Glass"}, SECOND = {"Clear Ice", "Prism", "Cider"};
+    private static final String[] MODES = {"Auto", "Full", "Frost", "Aero", "Fast"};
+    private static final String[] STYLES = {"Regular", "Clear", "Frosted", "Vivid", "Crystal"};
     static final String[] labels = {"Style", "Intensity", "Diffusion", "Roundness", "Refraction",
         "Bevel depth", "Dispersion", "Specular", "Rim width", "Edge caustic", "Fresnel sheen", "Outer rim",
         "Glass shadow", "Surface fill", "Saturation", "Magnify", "Light angle", "Accent tint"};
@@ -55,6 +57,8 @@ final class GlassOptions {
     // Pane construction and shader publication run synchronously on the UI thread.
     final int[] paneStyle = new int[5];
     final Matrix shaderMatrix = new Matrix();
+    final int[] position = new int[2], base = new int[2];
+    final Rect clip = new Rect();
     static native void planRim(int[] out, int w, int h, float r, float d, boolean moving);
     private static native boolean planPane(int[] state, boolean blur, boolean folder, int[] out,
         int w, int height, float density, int flags, int color, int minTint,
@@ -116,6 +120,16 @@ final class GlassOptions {
     private static native void planPanel(int[] values, int[] state, boolean lite, boolean fine,
         boolean pro, int[] out);
 
+    private Switch toggle(int[] theme, String name, boolean checked, boolean rounded,
+                          CompoundButton.OnCheckedChangeListener change) {
+        Switch sw = new Switch(h);
+        sw.setTypeface(h.art.font);
+        sw.setText(name);
+        sw.setChecked(checked);
+        sw.setOnCheckedChangeListener(change);
+        if (rounded) sw.setBackground(h.rounded(0xff1c1c1e,18));
+        return SettingsHub.styleSwitch(h,sw,theme);
+    }
     void panel() {
         int[] panel = new int[TUNING_KEYS + 16];
         planPanel(values, state, h.lite(), fine, pro, panel);
@@ -130,11 +144,6 @@ final class GlassOptions {
         heading.addView(Mini.button(h,"×","Close themes", h::close));
         heading.setPadding(0,0,0,h.dp(14));
         outer.addView(heading);
-        int[] theme = new int[18];
-        SettingsHub.readMode(h,theme);
-        // The live wallpaper preview sits on an always-dark surface.
-        theme[0]=Color.WHITE;
-        theme[11]=0x44ffffff;
         preview = new View(h) {
             protected void onDraw(Canvas c) {
                 int y = h.surface.getHeight() - h.surface.bottom;
@@ -156,13 +165,12 @@ final class GlassOptions {
         section.setPadding(h.dp(3),h.dp(18),0,h.dp(10));
         box.addView(section);
 
-        String[] modes = {"Auto", "Full", "Frost", "Aero", "Fast"};
         PowerBudget budget = h.powerBudget;
-        h.group(box, "Rendering", modes, budget.choice, selected -> {
+        h.group(box, "Rendering", MODES, budget.choice, selected -> {
             budget.choose(h, selected);
             if (!budget.automaticLegacy()) panel();
         });
-        String auto = budget.choice == PowerBudget.AUTO ? "Auto chose " + modes[budget.mode] + ". " : "";
+        String auto = budget.choice == PowerBudget.AUTO ? "Auto chose " + MODES[budget.mode] + ". " : "";
         String explanation = h.fast() ? "Fast uses a small static wallpaper and opaque panels. Switch back to restore your wallpaper."
             : h.aero() ? "Frutiger Aero uses glossy highlights without blur or refraction."
             : h.frost() ? "Classic Frost uses a single soft wallpaper for the dock and panels."
@@ -183,45 +191,27 @@ final class GlassOptions {
             Mini.full(h,outer,0xff000000);
             return;
         }
+        int[] theme = new int[18];
+        SettingsHub.readMode(h,theme);
+        // The live wallpaper preview sits on an always-dark surface.
+        theme[0]=Color.WHITE;
+        theme[11]=0x44ffffff;
         LinearLayout options = h.column();
         options.setBackground(h.rounded(0xff1c1c1e,22));
         box.addView(options);
-        Switch sw = new Switch(h);
-        sw.setTypeface(h.art.font);
-        sw.setText("Liquid Glass");
-        sw.setTextColor(Home.INK);
-        sw.setMinHeight(h.dp(48));
-        sw.setChecked(enabled);
-        sw.setOnCheckedChangeListener((v, b) -> setEnabled(b, true));
-        options.addView(SettingsHub.styleSwitch(h,sw,theme));
+        options.addView(toggle(theme, "Liquid Glass", enabled, false, (v,b) -> setEnabled(b,true)));
         if (panel[SHOW_MODE] != 0) {
-            Switch mode = new Switch(h);
-            mode.setText("Launcher glass");
-            mode.setTypeface(h.art.font);
-            mode.setTextColor(Home.INK);
-            mode.setTextSize(16);
-            mode.setMinHeight(h.dp(48));
-            mode.setChecked(panel[LAUNCHER_INFO] != 0);
-            mode.setOnCheckedChangeListener((v, checked) -> {
+            options.addView(toggle(theme, "Launcher glass", panel[LAUNCHER_INFO] != 0, false, (v, checked) -> {
                 edit(MODE, 0, checked ? 1 : 0);
                 h.prefs.edit().putBoolean("launcherGlass", checked).apply();
                 h.surface.layoutScene(true);
                 panel();
-            });
-            options.addView(SettingsHub.styleSwitch(h,mode,theme));
-            Switch rims = new Switch(h);
-            rims.setText("App icon rims");
-            rims.setTypeface(h.art.font);
-            rims.setTextColor(Home.INK);
-            rims.setTextSize(16);
-            rims.setMinHeight(h.dp(48));
+            }));
             final String key = iconKey();
-            rims.setChecked(rimsSelected());
-            rims.setOnCheckedChangeListener((v, checked) -> {
+            options.addView(toggle(theme, "App icon rims", rimsSelected(), false, (v, checked) -> {
                 h.prefs.edit().putBoolean(key, checked).apply();
                 h.surface.layoutScene(true);
-            });
-            options.addView(SettingsHub.styleSwitch(h,rims,theme));
+            }));
         }
         if (panel[LAUNCHER_INFO] != 0) {
             TextView info = h.title("A thin, directional rim with wallpaper refraction. Turn this off to return to your previous style.", 14);
@@ -230,32 +220,24 @@ final class GlassOptions {
             info.setPadding(0, h.dp(6), 0, h.dp(12));
             box.addView(info);
         } else if (panel[SHOW_MODE] != 0) {
-            h.group(box, "Style", new String[] {"Regular", "Clear", "Frosted", "Vivid", "Crystal"},
+            h.group(box, "Style", STYLES,
                 panel[STYLE_INDEX], i -> {
                     edit(STYLE, 0, i);
                     save(true);
                 });
             slider(box, 1);
-            Switch small = new Switch(h);
-            small.setTypeface(h.art.font);
-            small.setText("Reduce glass on controls");
-            small.setTextColor(Home.INK);
-            small.setMinHeight(h.dp(46));
-            small.setChecked(panel[REDUCED] != 0);
-            small.setOnCheckedChangeListener((v, b) -> {
+            box.addView(toggle(theme, "Reduce glass on controls", panel[REDUCED] != 0, true, (v, b) -> {
                 edit(REDUCE, 0, b ? 1 : 0);
                 save(false);
-            });
-            small.setBackground(h.rounded(0xff1c1c1e,18));
-            box.addView(SettingsHub.styleSwitch(h,small,theme));
+            }));
             h.row(box, fine ? "Hide fine tuning" : "Fine tune", () -> {
                 fine = !fine;
                 panel();
             });
             if (panel[TUNING_COUNT] != 0) {
                 for (int i = 0; i < EXTRA; i++) slider(box, panel[TUNING_KEYS + i]);
-                h.group(box, "Recipes", Arrays.copyOfRange(names, 0, 3), panel[FIRST_ROW], this::recipe);
-                h.group(box, "", Arrays.copyOfRange(names, 3, 6), panel[SECOND_ROW], i -> recipe(i + 3));
+                h.group(box, "Recipes", FIRST, panel[FIRST_ROW], this::recipe);
+                h.group(box, "", SECOND, panel[SECOND_ROW], i -> recipe(i + 3));
                 h.row(box, pro ? "Hide full optics" : "Full optics", () -> {
                     pro = !pro;
                     panel();

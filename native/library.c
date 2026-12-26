@@ -89,6 +89,23 @@ void library_profile(struct library_screen s, bool legacy, bool night, int32_t o
     }
 }
 
+static int group_record(int32_t *group, int words) {
+    int n = gnu_max(0, group[0]);
+    // A fourth app still launches directly. Only larger groups spend
+    // the fourth quadrant on a preview of apps 4 through 7.
+    int direct = n <= 4 ? n : 3, minis = n <= 4 ? 0 : gnu_min(4, n - 3);
+    group[port_shelf_direct_slot(0)] = direct;
+    group[port_shelf_minis_slot(0)] = minis;
+    int cells = port_library_group_count(direct, minis);
+    group[port_shelf_group_cells_slot(0)] = cells;
+    for (int j = 0; port_shelf_more_cells(j, cells); ++j) {
+        group[port_shelf_cell_offset_slot(0, j)] = words;
+        int size = port_library_group_items(j, direct, minis);
+        if (__builtin_add_overflow(words, port_library_rect_words(size), &words)) return -1;
+    }
+    return words;
+}
+
 int library_groups(int32_t *groups, int count, int columns) {
     static_assert(LIB_RECTS == 6);
     columns = gnu_max(1, columns);
@@ -96,22 +113,11 @@ int library_groups(int32_t *groups, int count, int columns) {
     if (count > INT32_MAX / LIB_GROUP_WORDS) return -1;
     for (int i = 0; port_shelf_more_groups(i, count); ++i) {
         int at = port_shelf_group_offset(i);
-        int n = gnu_max(0, groups[at]);
+        words = group_record(groups + at, words);
+        if (words < 0) return -1;
         groups[port_shelf_row_start_slot(at)] = !remaining;
         if (!remaining) remaining = columns;
         --remaining;
-        // A fourth app still launches directly. Only larger groups spend
-        // the fourth quadrant on a preview of apps 4 through 7.
-        int direct = n <= 4 ? n : 3, minis = n <= 4 ? 0 : gnu_min(4, n - 3);
-        groups[port_shelf_direct_slot(at)] = direct;
-        groups[port_shelf_minis_slot(at)] = minis;
-        int cells = port_library_group_count(direct, minis);
-        groups[port_shelf_group_cells_slot(at)] = cells;
-        for (int j = 0; port_shelf_more_cells(j, cells); ++j) {
-            groups[port_shelf_cell_offset_slot(at, j)] = words;
-            int size = port_library_group_items(j, direct, minis);
-            if (__builtin_add_overflow(words, port_library_rect_words(size), &words)) return -1;
-        }
     }
     return words;
 }
@@ -144,6 +150,35 @@ void library_cells(int32_t *icons, int32_t *groups, int count, const int32_t *pr
             }
         }
     }
+}
+
+int library_overview(int32_t *pairs, int count, int columns, int32_t *icons, const int32_t *profile) {
+    int words = 0, remaining = 0;
+    columns = gnu_max(1, columns);
+    for (int i = 0; i < count; ++i, pairs += LIB_PAIR) {
+        int32_t group[LIB_GROUP_WORDS] = {pairs[0]};
+        words = group_record(group, words);
+        if (words < 0) return -1;
+        if (!icons) continue; // Size pass leaves the input intact.
+        library_cells(icons, group, 1, profile);
+        pairs[0] = !remaining;
+        pairs[1] = group[LIB_DIRECT];
+        if (!remaining) remaining = columns;
+        --remaining;
+    }
+    return words;
+}
+
+// All mini offsets now live in the icon stream. Reuse those slots for
+// the search vector and begin with an empty software layer range.
+void library_header(int32_t *p, float density) {
+    p[LIB_BAND] = p[LIB_BAND + 1] = 0;
+    p[LIB_LENS_X] = -ga_dp(2.5f, density);
+    p[LIB_LENS_Y] = -ga_dp(2, density);
+    p[LIB_LENS_RIGHT] = -ga_dp(2.25f, density);
+    p[LIB_LENS_WIDTH] = ga_dp(17, density);
+    p[LIB_LENS_HEIGHT] = ga_dp(18, density);
+    p[LIB_LENS_GAP] = ga_dp(9, density);
 }
 
 int library_rail(float *rail, int count, int pitch, int ascent, int gutter) {

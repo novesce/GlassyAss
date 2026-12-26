@@ -25,20 +25,60 @@ int gallery_match(const uint16_t *text, int units, int *ends, int rows,
 
 int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
                    const uint16_t *query, int length, int base, bool folded, int *matches) {
-    if (rows && !matches) return -1;
-    if (rows < 0 || rows > INT32_MAX/2 || units < 0 || length < 0 ||
-        base < 0 || base > INT32_MAX-rows || (!ends && rows) || (!text && units) || (!query && length)) return -1;
-    int last = 0, longest = 0;
-    for (int i = 0; i < port_gallery_name_fields(rows); i++) {
+    return gallery_search_roots(text,units,ends,rows,query,length,base,folded,matches,nullptr);
+}
+
+static int fields(const int *ends,int rows,int units) {
+    if (rows<0 || rows>INT32_MAX/2 || units<0 || (rows && !ends)) return -1;
+    int last=0, longest=0;
+    for (int i=0;i<port_gallery_name_fields(rows);i++) {
         if (i>=3 && (i&1) && ends[i]==-1) continue;
-        if (ends[i] < last || ends[i] > units) return -1;
-        longest = gnu_max(longest, ends[i] - last);
-        last = ends[i];
+        if (ends[i]<last || ends[i]>units) return -1;
+        longest=gnu_max(longest,ends[i]-last);
+        last=ends[i];
     }
-    if (last != units) return -1;
-    // Check before rejecting long queries: ROOT can expand a single character.
-    if (!folded && length)
+    return last==units ? longest : -1;
+}
+
+int gallery_root_fields(const uint16_t *text,int units,const int *ends,int rows,int *pairs) {
+    if (rows>GALLERY_BLOCK || !pairs || (!text && units) || fields(ends,rows,units)<0) return -1;
+    int count=0;
+    for (int at=0;at<port_apps_name_field_count(rows);at++) {
+        if (ends[at]<0) continue;
+        int start=port_apps_first_name_field(at) ? 0 : ends[port_apps_previous_name_field(at)];
+        if (start<0) start=ends[port_apps_previous_filename(at)];
+        for (int j=start;j<ends[at];j++) if (text[j]>127) {
+            pairs[2*count]=at;
+            pairs[2*count+1]=start;
+            ++count;
+            break;
+        }
+    }
+    return count;
+}
+
+int gallery_search_roots(const uint16_t *text,int units,const int *ends,int rows,
+                         const uint16_t *query,int length,int base,bool folded,int *matches,
+                         const struct gallery_roots *roots) {
+    int longest=fields(ends,rows,units);
+    if (longest<0 || (rows && !matches) || length<0 || base<0 || base>INT32_MAX-rows ||
+        (!text && units) || (!query && length)) return -1;
+    if (roots) {
+        if (roots->count<0 || roots->count>2*rows || (roots->count && !roots->pairs) ||
+            (roots->units && !roots->text)) return -1;
+        int last=-1, end=0;
+        for (int k=0;k<roots->count;k++) {
+            int field=roots->pairs[2*k], stop=roots->pairs[2*k+1];
+            if (field<=last || field>=2*rows || ends[field]<0 || stop<end || stop>roots->units) return -1;
+            longest=gnu_max(longest,stop-end);
+            last=field;
+            end=stop;
+        }
+        if (end!=roots->units) return -1;
+    } else if (!folded && length) {
+        // ROOT may expand a single character beyond the longest original field.
         for (int i=0;i<units;++i) if (text[i]>127) return GALLERY_NEEDS_ROOT;
+    }
     if (length > longest) return 0;
     if (!length) {
         for (int i = 0; i < rows; ++i) matches[i] = base+i;
@@ -55,13 +95,24 @@ int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
         if (query[k] == query[i]) k++;
         prefix[i] = k;
     }
-    int count=0, start=0;
-    bool folder=false;
-    for (int i=0; i<rows; ++i) {
-        int name=ends[port_gallery_filename_end(i)], end=ends[port_gallery_folder_end(i)];
-        if (end!=-1) folder=contains(text,name,end,query,length,prefix,folded);
-        if (folder || contains(text,start,name,query,length,prefix,folded)) matches[count++]=base+i;
-        start=end==-1 ? name : end;
+    int count=0, start=0, k=0, offset=0;
+    bool folder=false, name=false;
+    for (int i=0;i<rows;++i) {
+        for (int at=port_gallery_filename_end(i);at<=port_gallery_folder_end(i);++at) {
+            int stop=ends[at];
+            if (stop<0) continue; // Reuse the last folder match.
+            bool hit;
+            if (roots && k<roots->count && roots->pairs[2*k]==at) {
+                int end=roots->pairs[2*k+1];
+                hit=contains(roots->text,offset,end,query,length,prefix,true);
+                offset=end;
+                ++k;
+            } else hit=contains(text,start,stop,query,length,prefix,folded);
+            if (at&1) folder=hit;
+            else name=hit;
+            start=stop;
+        }
+        if (folder || name) matches[count++]=base+i;
     }
     if (prefix != local) free(prefix);
     return count;

@@ -24,3 +24,18 @@ bool scene_hint(const char *directory, int32_t *key, size_t count, int32_t size[
 // A failed load leaves both buffers untouched.
 bool scene_cache(const char *directory, const int32_t *key, size_t count,
                  struct scene_plane bg, struct scene_plane glass, bool store);
+
+// Keep the v2 on-disk key. The trailing dimensions are only for Android's
+// allocations and never participate in cache identity.
+enum { SCENE_PROFILE_WORDS = 30, SCENE_OPTICS_WORDS = 19,
+       SCENE_ID = SCENE_PROFILE_WORDS + SCENE_OPTICS_WORDS,
+       SCENE_KEY_WORDS = SCENE_ID + 7, SCENE_PROBE_WORDS = SCENE_KEY_WORDS + 3 };
+static_assert(SCENE_KEY_WORDS <= SCENE_CACHE_KEYS);
+struct scene_identity {
+    int32_t palette, density, fingerprint;
+    bool local;
+    uint64_t apk;
+};
+bool scene_identity_matches(const int32_t *key, struct scene_identity id);
+bool scene_probe(const char *directory, int32_t probe[SCENE_PROBE_WORDS], struct scene_identity id,
+                 bool speculative);

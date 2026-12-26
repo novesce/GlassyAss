@@ -28,7 +28,13 @@ int32_t search_rank(struct search_batch batch, const uint16_t *query, int32_t le
 // item count, label units, query capacity, metrics flag. Then order and ends,
 // optional opened/hits/uses, KMP table, query, labels, and (without metrics)
 // one byte per item for stable buckets. All text lengths count UTF-16 units.
-enum { SEARCH_FORMAT = 0x53495801, SEARCH_HEADER = 24 };
+// STREAM borrows the Java query, keeps no hit vector, and stores uses
+// directly after opened. The library still has one tier byte per row.
+enum { SEARCH_FORMAT = 0x53495801, SEARCH_STREAM = 0x53495802, SEARCH_HEADER = 24 };
+static inline int64_t search_bytes(int n, int units, int limit, bool metrics, bool stream) {
+    return SEARCH_HEADER + (metrics ? (stream ? 20LL : 36LL) : 9LL) * n
+        + (stream ? 4LL : 6LL) * limit + 2LL * units;
+}
 int32_t search_direct(void *buffer, size_t bytes, int32_t length, bool suggest, int64_t now);
 // Same layout and order, optionally reading the folded query directly from
 // the caller. A bounded overlay only needs the first maximum matches.

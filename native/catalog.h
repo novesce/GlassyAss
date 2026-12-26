@@ -16,6 +16,13 @@ int catalog_search_size(const struct catalog_text *filters, int count, bool metr
 bool catalog_search_pack(void *buffer, size_t bytes, const struct catalog_text *filters,
                          int count, bool metrics);
 
+// Measure with a null buffer, then pack a SEARCH_STREAM for JNI queries.
+int catalog_stream(void *buffer, size_t bytes, const struct catalog_text *filters, int count, bool metrics);
+
+// Three vectors: flattened keys, discovery keys (consumed), ICU headings.
+bool catalog_components(int32_t *rows, size_t words, struct catalog_text *columns, int count,
+                        struct catalog_text launcher);
+
 // Four consecutive vectors: sorted keys, discovered keys, preference scopes
 // and ICU headings. Fill only the identity columns of sections.h.
 bool catalog_inventory(int32_t *rows, size_t words, const struct catalog_text *columns, int count);
@@ -34,6 +41,13 @@ enum { CAT_GROUPS, CAT_HEADINGS, CAT_HEADINGS_END, CAT_OFFERS, CAT_OFFER_COUNT, 
 enum { CAT_GROUP, CAT_OFFSET, CAT_LENGTH, CAT_STRIDE };
 int catalog_sections(int32_t *data, size_t words, int n, const struct catalog_text *names, int m,
                      const struct catalog_text *target, int mode, bool hidden, int suggestions);
+
+// Sheet workspace excludes the immutable scan. Label IDs are dense in
+// its first m words on input. Returns the compacted length or -1.
+int catalog_sheet_size(int n, int m);
+int catalog_sheet(int32_t *work, size_t words, const int32_t *apps, int n,
+                  const struct catalog_text *names, int m, const struct catalog_text *target,
+                  int mode, bool hidden, int suggestions);
 
 // Compact a successful catalog_sections result in place. Return its word count.
 int catalog_compact(int32_t *data, int plan);

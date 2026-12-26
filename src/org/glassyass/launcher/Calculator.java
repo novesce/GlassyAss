@@ -19,6 +19,7 @@ import static android.view.ViewGroup.LayoutParams.*;
 public final class Calculator extends Activity {
     static { System.loadLibrary("glassyass"); }
     private static native byte[] newState();
+    private static native byte[] restore(byte[] saved,String[] face,boolean[] changed);
     private static native String press(byte[] state, char key);
     private final String[] face=new String[2];
     private byte[] state;
@@ -34,14 +35,10 @@ public final class Calculator extends Activity {
         super.onCreate(b);
         MiniTask.describe(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
-        state = b == null ? newState() : b.getByteArray("state");
-        if (Mini.bindKey(state,null,(char)0,face,changed)<0) {
-            state=newState();
-            Mini.bindKey(state,null,(char)0,face,changed);
-        }
+        state=restore(b==null?null:b.getByteArray("state"),face,changed);
         ArrayList<String> lines=b==null?null:b.getStringArrayList("lines");
-        byte[][] saved=new byte[lines==null?0:Math.min(HISTORY_LIMIT,lines.size())][];
-        for (int i=0;i<saved.length;i++) saved[i]=b.getByteArray("at"+i);
+        byte[][] saved=lines==null?null:new byte[Math.min(HISTORY_LIMIT,lines.size())][];
+        if (saved!=null) for (int i=0;i<saved.length;i++) saved[i]=b.getByteArray("at"+i);
         history=Mini.historyBuffer(saved);
         FrameLayout root = new FrameLayout(this);
         root.addView(new Keypad(),MATCH_PARENT,MATCH_PARENT);
@@ -103,7 +100,7 @@ public final class Calculator extends Activity {
         String[] lines=Mini.historyRows(history,null);
         if (lines.length>0)
             bar.addView(Mini.button(this,"Clear","Clear history",() -> {
-                history=Mini.historyBuffer(null); dialog.dismiss();
+                java.util.Arrays.fill(history,(byte)0); dialog.dismiss();
             }));
         bar.addView(Mini.button(this,"×","Close history",dialog::dismiss));
         page.addView(bar);

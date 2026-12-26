@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "routes.h"
+#include "folder.h"
 #include "gnu23.h"
 #include <jni.h>
 
@@ -30,12 +31,16 @@ JNIEXPORT void JNICALL EDIT(tilePose)(JNIEnv *env, jclass, jint slot, jint seed,
     (*env)->SetFloatArrayRegion(env, out, 0, gnu_countof(pose), pose);
 }
 
-JNIEXPORT void JNICALL SWIPE(endSwipe)(JNIEnv *, jclass, jobject, jintArray, jint, jint, jfloat,
-                                        jint, jfloat, jboolean, jboolean);
-
-JNIEXPORT void JNICALL SWIPE(fling)(JNIEnv *env, jclass cls, jobject state, jintArray result,
-        jint width, jint count, jfloat x, jfloat velocity, jfloat density, jboolean tablet) {
-    SWIPE(endSwipe)(env, cls, state, result, width, count, x, route_speed(velocity), density, tablet, true);
+JNIEXPORT void JNICALL SWIPE(finishPage)(JNIEnv *env, jclass, jobject buffer, jintArray result,
+        jint width, jint pages, jint current, jint shown, jboolean cancel, jboolean tracked,
+        jfloat x, jfloat velocity, jfloat density, jboolean tablet) {
+    if ((*env)->GetDirectBufferCapacity(env, buffer) != (jlong)sizeof(struct swipe)) return;
+    const struct swipe *s = (*env)->GetDirectBufferAddress(env, buffer);
+    if (!s) return;
+    struct folder_snap snap = folder_release(s, width, pages, current, shown, cancel, tracked,
+                                             x, route_speed(velocity), density, tablet);
+    jint values[] = {snap.pixel, snap.duration};
+    (*env)->SetIntArrayRegion(env, result, 0, 2, values);
 }
 
 JNIEXPORT void JNICALL FIND(metrics)(JNIEnv *env, jclass, jintArray out, jfloatArray detail,

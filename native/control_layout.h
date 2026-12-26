@@ -48,10 +48,12 @@ struct control_details {
 };
 struct control_details control_details(const struct control_grid *g, const struct control_parts *p);
 
+enum { CC_BUTTONS=5 };
 enum control_dirty {
     CC_LOCKED = 1 << 6, CC_MUTED = 1 << 7, CC_BATTERY = 1 << 8, CC_DELAY = 1 << 9,
     CC_PLAYING = 1 << 10, CC_PROGRESS = 1 << 11, CC_ELAPSED = 1 << 12,
-    CC_REMAINING = 1 << 13, CC_HIDE_CLOCK = 1 << 14
+    CC_REMAINING = 1 << 13, CC_HIDE_CLOCK = 1 << 14,
+    CC_FLASH = 1 << 15, CC_APPEARANCE = 1 << 16, CC_SAVER = 1 << 17
 };
 struct control_sample {
     int active, battery, timeout, volume, playing, progress;
@@ -73,6 +75,7 @@ struct control_panel {
     int battery_level, timeout, minutes;
     int radio_count;
     struct { int id, state; } radios[CC_RADIOS];
+    uint32_t button_ink[CC_BUTTONS]; // zero keeps the current binding
 };
 void control_present(struct control_panel *panel, int changed);
 
@@ -198,3 +201,8 @@ int control_art(struct control_art *art);
 // Fixed part offsets, then the extent and the live slot rectangles.
 enum { CC_EXTENT=329, CC_LAYOUT_WORDS=CC_EXTENT+1+4*(CC_SHORTCUT+12) };
 int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet, int count);
+
+// The glyph directory is shared by every panel, preview and picker. Each
+// occupied bucket points at a length, a binding word and the exact name.
+enum { CC_BUCKETS=128, CC_DIRECTORY=768 };
+int control_directory(uint16_t out[CC_DIRECTORY]);

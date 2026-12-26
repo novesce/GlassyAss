@@ -1,5 +1,38 @@
 # GNU23 migration and Home appearance
 
+## Home frames and compact state since 0fb7a83
+
+Home now builds the scene and prepares the Canvas commands in one GNU23
+call. Android still owns the display list, views and activity lifecycle.
+The catalog batches package grouping, role assignment and search results.
+Widget placement, folder motion, Control Center edits, appearance history
+and Mini App layout also use native plans. Legacy keeps its Java fallback
+on devices without a compatible native runtime.
+
+- The App Library reuses its card buffer for masks after reading the icon
+  records. Home keeps two page render nodes. Icon loading and startup
+  cache matching need fewer temporary arrays.
+- The 13 material tiles use 89,344 bytes of backing pixels, down from
+  212,992. This counts tile storage only. Actual process memory depends
+  on Android, the screen and the workload.
+- Across both builds, production Java fell from 24,069 to 23,813 lines.
+  C and headers grew from 26,452 to 27,553 lines, including 4,001 generated
+  lines. These counts exclude blank lines and comments. The scanner
+  found 343 native declarations, down from 355.
+
+The [migration harness](tools/port/README.md) added 28 reviewed bindings
+and retired four. GCC and CUDA matched Java on 21,217,280 results for
+the 1,295 reviewed helpers. The scanner found 1,467 candidate expressions,
+up from 1,386. The sets overlap, with 74 previous occurrences gone and
+155 new ones including indexing and guards. Candidate counts measure
+source patterns and do not predict execution time.
+
+Against 0fb7a83, 450 host glass planes and 12 Android lens hashes matched.
+The emulator checks also covered 24 glass frames, 24 opaque copies and
+48 texture handoffs. With a fixed clock and identical icon data, all eight
+sampled screens matched pixel for pixel inside the app area. Android's
+status and navigation bars were excluded.
+
 ## Native batches and software scrolling since 0dc4d29
 
 The [GNU23 harness](tools/port/README.md) generated 1,636 candidates from
@@ -7,7 +40,7 @@ the previous Java source. Of these, 522 have reviewed native bindings
 using 460 distinct helpers. This count includes repeated formulas and
 expressions that still occur in Java. After removing obsolete helpers,
 the regular and Legacy builds have 1,271 pinned functions, up from 835.
-The latest scan of 62 files finds 1,386 candidates, including 205 new
+That scan of 62 files finds 1,386 candidates, including 205 new
 occurrences. Android view callbacks, API calls and compatibility code
 still use Java. The scanner counts expressions, not CPU time.
 

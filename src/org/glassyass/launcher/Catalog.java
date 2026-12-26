@@ -380,11 +380,11 @@ final class Catalog {
     }
     // Match sections.h. Only immutable scan data is cached. Read visibility
     // and assignments afresh for every sheet, including after a hide or edit.
-    private static final int LIBRARY = 2, PICKS = 4, CONCEALED = 8;
-    private static final int APP = 8, LABEL = 5;
+    private static final int INTERNAL = 1, CONCEALED = 8;
+    private static final int APP = 8;
     private static final int AUTOMATIC = 1, SCOPE = 3, SELECTED = 7;
-    private static native boolean identify(int[] rows, String[] columns);
-    private static native int[] sectionPlan(int[] data, int apps, String[] names, String target,
+    private static native boolean identify(int[] rows, String[] columns, String launcher);
+    private static native int[] sectionPlan(int[] data, int[] ids, String[] names, String target,
         int mode, boolean hidden, int suggestions);
     private Inventory inventory;
 
@@ -398,29 +398,24 @@ final class Catalog {
         Inventory() {
             int n = keys.length;
             if (discovery.length != n) throw new IllegalStateException("Inconsistent scan");
-            String[] columns = new String[4 * n];
+            String[] columns = new String[3 * n];
             System.arraycopy(discovery, 0, columns, n, n);
-            // Stage five scalar fields at the end of the eight-word rows.
-            int scope = n + n, heading = scope + n, field = rows.length - 5 * n;
-            for (int i = 0; i < n; i++) {
+            for (int i = 0, at = 0; i < n; i++, at += APP) {
                 Item app = h.apps.get(i);
-                String type = app.component.getClassName();
-                boolean own = internal(app);
-                if (own) shortcuts.put(app.key, i);
                 columns[i] = app.key;
-                columns[scope++] = own ? app.key : app.component.getPackageName();
-                columns[heading++] = app.section == null ? "#" : app.section;
-                rows[field++] = own ? 1 : 0;
-                rows[field++] = ("Library".equals(type) ? LIBRARY : 0) | ("GamePicks".equals(type) ? PICKS : 0);
-                rows[field++] = app.category;
-                rows[field++] = (int)app.installed;
-                rows[field++] = (int)(app.installed >>> 32);
+                columns[2 * n + i] = app.section == null ? "#" : app.section;
+                rows[at + AUTOMATIC] = app.category;
+                rows[at + 5] = (int)app.installed;
+                rows[at + 6] = (int)(app.installed >>> 32);
             }
-            if (!identify(rows, columns)) throw new IllegalStateException("Invalid catalog keys");
-            // Activities sharing a preference scope also share its Java key.
-            for (int i = 0; i < n; i++) {
-                int first = rows[i * APP + SCOPE];
-                keys[i] = first == i ? "category." + columns[2 * n + i] : keys[first];
+            if (!identify(rows, columns, h.getPackageName()))
+                throw new IllegalStateException("Invalid catalog keys");
+            for (int i = 0, at = 0; i < n; i++, at += APP) {
+                int first = rows[at + SCOPE];
+                boolean own = (rows[at] & INTERNAL) != 0;
+                if (own) shortcuts.put(columns[i], i);
+                keys[i] = first == i ? "category." + (own ? columns[i] : h.apps.get(i).component.getPackageName())
+                    : keys[first];
             }
         }
     }
@@ -461,22 +456,18 @@ final class Catalog {
 
         Sections(int mode, String target, int suggestions) {
             Inventory scan = inventory();
-            int n = h.apps.size(), m = names.length;
-            int start = scan.rows.length;
-            // After the members, headings and offers, reuse the native
-            // grouping scratch for the plan, allowing three special cards.
-            long tail = Math.max(n, HEADER + STRIDE * (m + 3L));
-            int[] workspace = Arrays.copyOf(scan.rows, Math.toIntExact(start + 6L * m + 15 + 3L * n + tail));
+            int[] ids = new int[names.length];
             int j = 0;
-            for (int id : labels.keySet()) workspace[start + LABEL * j++] = id;
-            for (int i = 0; i < n; i++) {
-                int at = APP * i;
-                if (!h.visible(h.apps.get(i)))
-                    workspace[at] |= CONCEALED;
-                else
-                    workspace[at + SELECTED] = h.prefs.getInt(scan.keys[i], workspace[at + AUTOMATIC]);
+            for (int id : labels.keySet()) ids[j++] = id;
+            // UI thread only. Refresh both mutable columns on every visit.
+            int[] rows = scan.rows;
+            for (int i = 0, at = 0; i < scan.keys.length; i++, at += APP) {
+                if (h.visible(h.apps.get(i))) {
+                    rows[at] &= ~CONCEALED;
+                    rows[at + SELECTED] = h.prefs.getInt(scan.keys[i], rows[at + AUTOMATIC]);
+                } else rows[at] |= CONCEALED;
             }
-            data = sectionPlan(workspace, n, names, target, mode, !h.concealed.isEmpty(), suggestions);
+            data = sectionPlan(rows, ids, names, target, mode, !h.concealed.isEmpty(), suggestions);
             if (data == null)
                 throw new IllegalStateException("Invalid catalog sections");
         }
@@ -643,8 +634,7 @@ final class Catalog {
     // A search overlay lives until the next launch or catalog refresh. Snapshot
     // the visible, locale-ordered items and usage once, not on every keystroke.
     final class SearchIndex {
-        // Native-order layout in search.h. Put both int vectors first so
-        // timestamps and the 16-byte hits stay aligned even for odd counts.
+        // SEARCH_STREAM in search.h. Two int vectors precede the timestamps.
         private static final int HEADER = 24;
         private final ArrayList<Item> items;
         private final ByteBuffer batch;
@@ -668,7 +658,7 @@ final class Catalog {
             if (packed == null) throw new IllegalStateException("Invalid search index");
             batch = packed.order(ByteOrder.nativeOrder());
             longest = batch.getInt(16);
-            int opened = HEADER + 8 * n, uses = opened + (metrics ? 24 * n : 0);
+            int opened = HEADER + 8 * n, uses = opened + 8 * n;
             if (metrics)
                 for (int i = 0; i < n; ++i) {
                     String key = items.get(i).key;
@@ -678,17 +668,16 @@ final class Catalog {
         }
 
         void find(String folded, ArrayList<Item> results) {
-            find(folded, results, null);
+            find(folded, results, null, items.size());
         }
 
         // Home keeps only the rows it can show, including their stable scan
         // indices for arrival animations. Library callers need every hit.
-        void find(String folded, ArrayList<Item> results, int[] indices) {
+        void find(String folded, ArrayList<Item> results, int[] indices, int limit) {
             results.clear();
             if (items.isEmpty() || folded.length() > longest) return;
             boolean suggest = metrics && h.prefs.getBoolean("suggest", true);
             long now = suggest ? System.currentTimeMillis() : 0;
-            int limit = indices == null ? items.size() : indices.length;
             // Only extend the prefix if a matched app was hidden after opening.
             // Reuse the timestamp so already collected rows cannot reorder.
             int i = 0;
@@ -717,14 +706,18 @@ final class Catalog {
         }
         return list;
     }
+    // Library cards show four suggestions. The wide Zero Page has eight slots.
     ArrayList<Item> suggestions(ArrayList<Item> visible) {
-        ArrayList<Item> results = new ArrayList<>(visible.size());
-        if (!visible.isEmpty()) new SearchIndex(visible, true, false).find("", results);
+        return suggestions(visible, 4);
+    }
+    private ArrayList<Item> suggestions(ArrayList<Item> visible, int limit) {
+        ArrayList<Item> results = new ArrayList<>(limit);
+        if (!visible.isEmpty()) new SearchIndex(visible, true, false).find("", results, null, limit);
         return results;
     }
     ArrayList<Item> available(boolean suggest) {
         ArrayList<Item> visible = visibleApps();
-        return suggest && h.prefs.getBoolean("suggest", true) ? suggestions(visible) : visible;
+        return suggest && h.prefs.getBoolean("suggest", true) ? suggestions(visible, 8) : visible;
     }
     void searchOptions() {
         LinearLayout rows = page("Search settings", null, null);

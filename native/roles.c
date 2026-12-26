@@ -319,8 +319,8 @@ static int hint(struct role_placement a, int mail, int camera, bool is_mail) {
     return role * 100 + (handlers ? 0 : a.score);
 }
 
-int roles_layout(const struct role_placement *apps, const uint8_t *games, int count,
-                 int columns, int dock, int *out) {
+static int layout(const struct role_placement *apps, const uint8_t *games, int count,
+                  int columns, int dock, int *out, bool stream) {
     if (count < 0 || count > INT32_MAX - 4) return -1;
     out[0] = out[1] = 0;
     if (!count) return 2;
@@ -342,6 +342,8 @@ int roles_layout(const struct role_placement *apps, const uint8_t *games, int co
         struct role_placement a = apps[i];
         bool is_mail = mail >= 0 && (preferred ? (a.handlers & (1 << ROLE_EMAIL)) :
                                       fallback && a.mail_id == fallback);
+        bool game = stream ? (a.priority & ROLE_GAME) != 0 : games[i] != 0;
+        if (stream) a.priority &= ~ROLE_GAME;
         codes[i] = hint(a, mail, camera, is_mail);
         if (!is_mail && a.google >= 0 && (other_photos || a.style != PHOTOS)) {
             // A small fixed set of packages, stable across activity aliases.
@@ -351,7 +353,7 @@ int roles_layout(const struct role_placement *apps, const uint8_t *games, int co
                 --j;
             }
             google[j] = i;
-        } else if (games[i] && np < 4) {
+        } else if (game && np < 4) {
             picks[np++] = i;
         }
     }
@@ -379,7 +381,66 @@ int roles_layout(const struct role_placement *apps, const uint8_t *games, int co
         if (codes[i] >= 1000)
             codes[i] = 100 * workspace_slot(codes[i] / 100 - 10, columns, dock) + codes[i] % 100;
     workspace_order(codes, n, order);
-    for (int i = 0; i < n; ++i) google[ng + np + i] = indices[order[i]];
+    // The ranking codes are dead. Borrow their space for the two member
+    // runs so the UI can consume the result in one forward pass.
+    if (stream) memcpy(codes, google, (size_t)(ng + np) * sizeof *codes);
+    int at = stream ? 2 : 2 + ng + np;
+    for (int i = 0; i < n; ++i) {
+        int index = indices[order[i]];
+        out[at++] = index;
+        if (stream && index < 0) {
+            int offset = index == ROLE_GOOGLE_FOLDER ? 0 : ng;
+            int members = out[~index];
+            memcpy(out + at, codes + offset, (size_t)members * sizeof *out);
+            at += members;
+        }
+    }
     free(scratch);
-    return 2 + ng + np + n;
+    return at;
+}
+
+int roles_layout(const struct role_placement *apps, const uint8_t *games, int count,
+                 int columns, int dock, int *out) {
+    return layout(apps, games, count, columns, dock, out, false);
+}
+
+int role_stream(const struct role_placement *apps, int count, int columns, int dock, int *out) {
+    return layout(apps, nullptr, count, columns, dock, out, true);
+}
+
+unsigned role_inventory(int *scratch, int count, int row, const char *package,
+                        role_compare compare, role_alias_hash alias_hash, void *context) {
+    // Only the first activity owns a package. Additional activities use a
+    // separate index in the same four-word scratch budget. A row belongs to
+    // exactly one chain, so both use the same hash and next arrays.
+    unsigned hash = 0;
+    for (const unsigned char *p = (const unsigned char *)package; *p; ++p)
+        hash = hash * 31u + *p;
+    int *aliases = scratch + count, *next = aliases + count, *hashes = next + count;
+    int *head = scratch + hash % (unsigned)count;
+    int owner = row;
+    for (int i = *head - 1; i >= 0; i = next[i] - 1) {
+        if ((unsigned)hashes[i] != hash) continue;
+        enum role_match match = compare(context, row, i);
+        if (match == MATCH_FAILED) return 0;
+        if (match == DIFFERENT_PACKAGE) continue;
+        owner = i;
+        unsigned tag = (unsigned)(owner + 1) << ROLE_PACKAGE_SHIFT;
+        if (match == SAME_COMPONENT) return tag | ROLE_DUPLICATE;
+        // Only packages with aliases pay to hash a fully qualified class.
+        hash = (unsigned)owner;
+        if (!alias_hash(context, row, &hash)) return 0;
+        head = aliases + hash % (unsigned)count;
+        for (int j = *head - 1; j >= 0; j = next[j] - 1) {
+            if ((unsigned)hashes[j] != hash) continue;
+            match = compare(context, row, j);
+            if (match == MATCH_FAILED) return 0;
+            if (match == SAME_COMPONENT) return tag | ROLE_DUPLICATE;
+        }
+        break;
+    }
+    hashes[row] = (int)hash;
+    next[row] = *head;
+    *head = row + 1;
+    return (unsigned)(owner + 1) << ROLE_PACKAGE_SHIFT;
 }

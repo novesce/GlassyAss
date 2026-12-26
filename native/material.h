@@ -22,8 +22,10 @@ typedef struct { int32_t color[MAT_COUNT]; float dim[MAT_FLOATS]; } Material;
 bool material_compile(const int32_t *restrict p,float density,Material *restrict plan);
 
 // Lower the ordered commands to Canvas layer masks, in place, before publication.
-// MAT_FLAGS becomes the fill ramp's exclusive end and optional clay stops bit.
-enum { MAT_CLAY_STOPS = 256 };
+// MAT_PHOTO holds a local image id or the generated tile's repeat period.
+// MAT_FLAGS packs the ramp end, optional clay stops and line cache slot.
+enum { MAT_CLAY_STOPS = 256, MAT_LINE_SLOT = 9 };
+void material_filter(float out[static 20], int mode, uint32_t tint);
 void material_canvas(int32_t plan[static MAT_COUNT]);
 
 // Appended to a live gradient's dimensions on a size change. The corner

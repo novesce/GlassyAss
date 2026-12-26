@@ -1295,18 +1295,19 @@ final class SettingsHub {
         LinearLayout cols = gridTabs();
         stack.addView(cols, -1, dp(48));
 
+        int[] tabs = selected.tabs;
         Runnable populate = () -> {
             rows.removeAllViews();
-            for (int r = selected.firstRow(); r <= selected.lastRow(); ++r) {
-                int value = selected.rowValue(r);
-                gridTab(rows, selected.effectiveColumns() + " × " + r, selected.currentRow() == r, () -> {
+            for (int r = tabs[2], at = 9; r <= tabs[3]; ++r) {
+                int value = tabs[at++];
+                gridTab(rows, tabs[1] + " × " + r, tabs[4] == r, () -> {
                     selected.rows = value;
                     selected.adjust();
                 });
             }
         };
-        for (int i = 0; i < selected.columnCount(); ++i) {
-            int count = selected.column(i);
+        for (int i = 5; i < 9; ++i) {
+            int count = tabs[i];
             gridTab(cols, count == 0 ? "Auto" : String.valueOf(count), count == selected.cols, () -> {
                 selected.selectColumn(count);
                 populate.run();

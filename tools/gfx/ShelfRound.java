@@ -125,6 +125,24 @@ public final class ShelfRound {
                 }
             }
         }
+        // Reproduce the launcher's direct-buffer aliasing. Check empty cards
+        // between populated ones and repeat after rotating the occupied slots.
+        Bitmap[] many = new Bitmap[32];
+        ByteBuffer scratch = ByteBuffer.allocateDirect(16 * many.length).order(ByteOrder.nativeOrder());
+        IntBuffer input = scratch.asIntBuffer();
+        scratch.limit(24 * many.length / 4);
+        ByteBuffer packedMasks = scratch.slice(), separate = ByteBuffer.allocateDirect(scratch.limit());
+        for (int round = 0; round < 8; round++) {
+            input.clear();
+            for (int i = 0; i < many.length; i++) {
+                many[i] = (i + round) % 5 == 0 ? images[0] : null;
+                int x = 18 + 150 * (i & 1), y = 18 + 150 * ((i / 2) & 1);
+                input.put(x).put(y).put(x + 124).put(y + 124);
+            }
+            if (!LibraryGlass.coverage(mesh, many, input, separate)
+                    || !LibraryGlass.coverage(mesh, many, input, packedMasks)
+                    || !packedMasks.equals(separate)) throw new AssertionError("packed card masks");
+        }
         images[0].eraseColor(0xfe000000);
         if (LibraryGlass.coverage(mesh, images, boxes, masks)) throw new AssertionError("false opacity");
         System.out.println(trials + " byte-identical covered Android frames");

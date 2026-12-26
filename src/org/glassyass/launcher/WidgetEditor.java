@@ -8,47 +8,38 @@ import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.view.*;
 import android.widget.*;
-import java.nio.ByteBuffer;
 
 /** Edit cell requests. The same native plan drives the preview, hit map and saved workspace. */
 final class WidgetEditor extends View {
     private static final String[] KEYS = {"widgetCells0", "widgetCells1"};
     static { System.loadLibrary("glassyass"); }
-    // Keep the original grip/drag bindings. The editor now handles each
-    // sample with its collision priority and rollback in the same call.
-    private static final int CAPTURE = 0, SWAP = 1, RESIZE = 2, CANCEL = 4, TRACK = 5;
+    // Negative inputs are toolbar commands. Touch actions use Android's masked values.
+    private static final int SWAP = -2, RESIZE = -1, LAYOUT = 2, POINTER = 9;
     private static native void loadCells(int[] profile, int mask, int left, int right, int id0, int id1);
     private static native int saveCells(int[] profile, int mask, int[] initial, int[] saved);
-    private static native int editorBytes();
     private static native boolean editable(int slot, int rows, int mask);
-    private static native boolean beginEdit(ByteBuffer state, int[] profile, int slot,
-        int[] initial, int[] preview);
-    private static native boolean change(ByteBuffer state, int[] profile, int[] preview, long ptr,
-        int action, int preset, float dx, float dy);
-    private static native void toolbar(int[] profile, int mask, float density, int[] out);
-    private static native int geometry(ByteBuffer state, int[] profile, float density, int dx, int dy,
-        float[] bounds, float x, float y);
+    private static native int[] beginEdit(int[] profile, int slot, int[] initial);
+    private static native void toolbar(int[] compact, int[] profile, int mask, float density, int[] out);
+    private static native int input(int[] preview, int[] profile, long ptr, int action, int argument,
+        int actionIndex, float x, float y, float density, int dx, int dy, float[] bounds);
     private static native int grip(float x, float y, float width, float height, float reach);
     private static native int drag(long ptr, int start, int handle, float dx, float dy);
     private final Home home;
     private final Surface surface;
     private final Dialog dialog;
     private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final ByteBuffer state = ByteBuffer.allocateDirect(editorBytes());
     // Frame, center, stroke, corner radius and the two grip radii.
     private final float[] bounds = new float[10];
-    private final int[] origin = new int[2], offset = new int[2];
+    private final int[] location = new int[2];
     private final TextView hint;
     private final int buttonWidth, buttonHeight, buttonWeight, buttonMargin;
-    private final int[] preview = new int[9];
-    private final int[] initial = new int[2];
-    private int selected, pointer = -1;
+    private final int[] preview, initial = new int[4];
     private String hintLabel;
     private int hintWidth, hintHeight;
 
     static void requests(SharedPreferences prefs, int[] preview, int[] profile) {
         if (preview != null) {
-            System.arraycopy(preview, 0, profile, 30, preview.length);
+            System.arraycopy(preview, 0, profile, 30, 9);
             return;
         }
         loadCells(profile, profile[13], prefs.getInt(KEYS[0], 0), prefs.getInt(KEYS[1], 0),
@@ -69,11 +60,10 @@ final class WidgetEditor extends View {
         super(h);
         home = h;
         surface = h.surface;
-        selected = slot;
-        if (beginEdit(state, surface.screenProfile, slot, initial, preview)) {
+        preview = beginEdit(surface.screenProfile, slot, initial);
+        if (initial[slot] == 0) {
             surface.widgetPreview = preview;
             surface.layoutScene(false);
-            change(state, surface.screenProfile, preview, h.ptr, CAPTURE, 0, 0, 0);
         }
         dialog = new Dialog(h, android.R.style.Theme_Material_NoActionBar);
         h.popup = dialog;
@@ -95,7 +85,7 @@ final class WidgetEditor extends View {
         hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
         // Side, width, hint, swap, four preset triples, control dimensions and bar margins.
         int[] tools = new int[27];
-        toolbar(surface.screenProfile, h.slots.mask(), h.density, tools);
+        toolbar(surface.widgetPreview == preview ? preview : null, surface.screenProfile, h.slots.mask(), h.density, tools);
         controls.setPadding(tools[16], tools[17], tools[16], tools[17]);
         buttonHeight = tools[19];
         buttonMargin = tools[20];
@@ -108,7 +98,7 @@ final class WidgetEditor extends View {
         for (int at = 4; at < 16; at += 3) {
             int preset = (at - 4) / 3;
             TextView button = action(sizes, tools[at] + "×" + tools[at + 1],
-                () -> edit(RESIZE, preset));
+                () -> edit(RESIZE, preset, null, null));
             if (tools[at + 2] == 0) {
                 button.setEnabled(false);
                 button.setAlpha(.35f);
@@ -117,7 +107,7 @@ final class WidgetEditor extends View {
         LinearLayout actions = rail ? controls : new LinearLayout(h);
         if (!rail) controls.addView(actions);
         action(actions, "Cancel", dialog::dismiss);
-        if (tools[3] != 0) action(actions, "Swap", () -> edit(SWAP, 0));
+        if (tools[3] != 0) action(actions, "Swap", () -> edit(SWAP, 0, null, null));
         action(actions, "Done", this::commit).setTextColor(0xff89f5d9);
         int gravity = rail ? Gravity.CENTER_VERTICAL | (tools[0] < 0 ? Gravity.LEFT : Gravity.RIGHT)
                            : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
@@ -142,7 +132,7 @@ final class WidgetEditor extends View {
         });
         dialog.show();
         w.setLayout(-1, -1);
-        updateHint();
+        updateHint(slot);
     }
     private TextView action(LinearLayout bar, String label, Runnable click) {
         TextView button = home.button(label, click);
@@ -162,14 +152,14 @@ final class WidgetEditor extends View {
         dialog.dismiss();
     }
     static void save(SharedPreferences prefs, int mask, int[] initial, int[] p) {
-        int[] saved = new int[4];
+        int[] saved = initial.length >= 4 ? initial : new int[4];
         int end = saveCells(p, mask, initial, saved);
         if (end == 0) return;
         SharedPreferences.Editor edit = prefs.edit();
         for (int at = 0; at < end;) edit.putInt(KEYS[saved[at++]], saved[at++]);
         edit.apply();
     }
-    private void updateHint() {
+    private void updateHint(int selected) {
         if (surface.selectedWidget != selected) {
             surface.selectedWidget = selected;
             surface.invalidate();
@@ -187,23 +177,29 @@ final class WidgetEditor extends View {
         }
         invalidate();
     }
-    private void edit(int action, int preset) {
-        if (pointer < 0) apply(action, preset, 0, 0);
-    }
-    private void apply(int action, int preset, float dx, float dy) {
-        if (!change(state, surface.screenProfile, preview, home.ptr, action, preset, dx, dy)) return;
-        surface.widgetPreview = preview;
-        surface.layoutScene(false);
-        updateHint();
-    }
-    private int geometry(float[] out, float x, float y) {
-        surface.getLocationOnScreen(origin);
-        getLocationOnScreen(offset);
-        return geometry(state, surface.screenProfile, home.density, origin[0] - offset[0],
-            origin[1] - offset[1], out, x, y);
+    private void edit(int action, int argument, MotionEvent e, float[] outline) {
+        int dx = 0, dy = 0;
+        if (action == MotionEvent.ACTION_DOWN || outline != null) {
+            surface.getLocationOnScreen(location);
+            dx = location[0];
+            dy = location[1];
+            getLocationOnScreen(location);
+            dx -= location[0];
+            dy -= location[1];
+        }
+        int i = action == MotionEvent.ACTION_DOWN ? 0 : argument;
+        int result = input(preview, surface.screenProfile, home.ptr, action, argument,
+            e == null ? 0 : e.getActionIndex(), e == null || i < 0 ? 0 : e.getX(i),
+            e == null || i < 0 ? 0 : e.getY(i), home.density, dx, dy, outline);
+        if (result < 0) return;
+        if ((result & LAYOUT) != 0) {
+            surface.widgetPreview = preview;
+            surface.layoutScene(false);
+        }
+        updateHint(result & 1);
     }
     @Override protected void onDraw(Canvas c) {
-        geometry(bounds, 0, 0);
+        edit(0, 0, null, bounds);
         brush.setStyle(Paint.Style.STROKE);
         brush.setColor(0xff89f5d9);
         brush.setStrokeWidth(bounds[6]);
@@ -222,28 +218,9 @@ final class WidgetEditor extends View {
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            int slot = geometry(null, e.getX(), e.getY());
-            if (slot < 0) return true;
-            if (selected != slot) {
-                selected = slot;
-                updateHint();
-            }
-            pointer = e.getPointerId(0);
-            return true;
-        }
-        if (pointer < 0) return true;
-        int index = e.findPointerIndex(pointer);
-        if (action == MotionEvent.ACTION_CANCEL || index < 0) {
-            pointer = -1;
-            apply(CANCEL, 0, 0, 0);
-            return true;
-        }
-        boolean released = action == MotionEvent.ACTION_UP ||
-            (action == MotionEvent.ACTION_POINTER_UP && index == e.getActionIndex());
-        if (action == MotionEvent.ACTION_MOVE || released)
-            apply(TRACK, 0, e.getX(index), e.getY(index));
-        if (released) pointer = -1;
+        int argument = action == MotionEvent.ACTION_DOWN ? e.getPointerId(0)
+            : e.findPointerIndex(preview[POINTER]);
+        edit(action, argument, e, null);
         return true;
     }
 }

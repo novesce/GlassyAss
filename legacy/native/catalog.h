@@ -9,9 +9,29 @@
 // Dock updates only touch scratch, so both projections survive each other.
 //
 // Native endian u32: count, [keyStart, labelStart] * count, end,
-// order[count], scratch[5 + count]. The remaining u16s are Java UTF-16
-// code units. Offsets are relative to the first u16. Labels already use the
-// device locale's String.toLowerCase(). Keep even unpaired surrogates intact.
+// order[count], scratch[5 + count]. Offsets count 16-bit words. The two
+// spare bits in labelStart describe the preceding key: Latin-1 bytes,
+// optionally with one pad byte. Labels always retain scan-time UTF-16.
+enum { KEY_BYTES = 0x80000000u, KEY_PAD = 0x40000000u, TEXT_OFFSET = 0x3fffffffu };
+
+// No terminators: NUL and unpaired surrogates are data. Keep every
+// non-Latin-1 key wide, including keys with just one wide code unit.
+static unsigned legacy_key_format(const jchar *key, unsigned length) {
+    for (unsigned i = 0; i < length; ++i)
+        if (key[i] > 255) return 0;
+    return KEY_BYTES | ((length & 1) ? KEY_PAD : 0);
+}
+
+static void legacy_pack_key(jchar *out, const jchar *key, unsigned length, unsigned format) {
+    if (format & KEY_BYTES) {
+        unsigned char *bytes = (unsigned char *)out;
+        for (unsigned i = 0; i < length; ++i) bytes[i] = (unsigned char)key[i];
+        if (format & KEY_PAD) bytes[length] = 0;
+    } else {
+        for (unsigned i = 0; i < length; ++i) out[i] = key[i];
+    }
+}
+
 typedef struct {
     unsigned n;
     const unsigned *offsets;
@@ -43,8 +63,9 @@ static bool legacy_catalog(LegacyCatalog *c, unsigned *data, unsigned bytes, boo
     if (!legacy_storage(c, data, bytes)) return false;
     unsigned n = c->n;
     for (unsigned i = 0; i < n; ++i) {
-        if (c->offsets[2 * i] >= c->offsets[2 * i + 1] ||
-            c->offsets[2 * i + 1] > c->offsets[2 * i + 2] ||
+        unsigned word = c->offsets[2 * i + 1], label = word & TEXT_OFFSET;
+        if ((word & ~TEXT_OFFSET) == KEY_PAD || c->offsets[2 * i] >= label ||
+            label > c->offsets[2 * i + 2] ||
             (sorted && (legacy_original(c, i) >= n || (c->order[i] >> 16) >= n))) return false;
     }
     return true;
@@ -53,14 +74,24 @@ static bool legacy_catalog(LegacyCatalog *c, unsigned *data, unsigned bytes, boo
 typedef struct {
     const jchar *p;
     unsigned length;
+    bool narrow;
 } LegacyText;
 
-static LegacyText legacy_field(const LegacyCatalog *c, unsigned id, bool label) {
-    unsigned k = 2 * id + label;
-    return (LegacyText){c->text + c->offsets[k], c->offsets[k + 1] - c->offsets[k]};
+static jchar legacy_unit(LegacyText text, unsigned i) {
+    return text.narrow ? ((const unsigned char *)text.p)[i] : text.p[i];
 }
 
-static int legacy_compare(LegacyText a, LegacyText b) {
+static LegacyText legacy_field(const LegacyCatalog *c, unsigned id, bool label) {
+    const unsigned *row = c->offsets + 2 * id;
+    unsigned middle = row[1] & TEXT_OFFSET;
+    if (label) return (LegacyText){c->text + middle, row[2] - middle, false};
+    unsigned length = middle - row[0];
+    bool narrow = row[1] & KEY_BYTES;
+    if (narrow) length = 2 * length - !!(row[1] & KEY_PAD);
+    return (LegacyText){c->text + row[0], length, narrow};
+}
+
+static int legacy_compare_labels(LegacyText a, LegacyText b) {
     unsigned n = a.length < b.length ? a.length : b.length;
     for (unsigned i = 0; i < n; ++i)
         if (a.p[i] != b.p[i]) return (int)a.p[i] - (int)b.p[i];
@@ -74,7 +105,7 @@ static void legacy_sort(LegacyCatalog *c) {
     bool sorted = true;
     for (unsigned i = 0; i < n; ++i) {
         src[i] = i;
-        if (sorted && i && legacy_compare(legacy_field(c, i - 1, true),
+        if (sorted && i && legacy_compare_labels(legacy_field(c, i - 1, true),
                                           legacy_field(c, i, true)) > 0) sorted = false;
     }
     if (sorted) {
@@ -88,7 +119,7 @@ static void legacy_sort(LegacyCatalog *c) {
             unsigned left = start, right = mid;
             for (unsigned k = start; k < end; ++k) {
                 if (right == end || (left < mid &&
-                    legacy_compare(legacy_field(c, src[left], true),
+                    legacy_compare_labels(legacy_field(c, src[left], true),
                                    legacy_field(c, src[right], true)) <= 0))
                     dst[k] = src[left++];
                 else dst[k] = src[right++];
@@ -151,15 +182,15 @@ static int legacy_matches(const LegacyCatalog *c, LegacyText query, unsigned *ro
 static bool legacy_suffix(LegacyText package, const char *suffix, unsigned length) {
     if (package.length < length) return false;
     for (unsigned i = 0; i < length; ++i)
-        if (package.p[package.length - length + i] != (unsigned char)suffix[i]) return false;
+        if (legacy_unit(package, package.length - length + i) != (unsigned char)suffix[i]) return false;
     return true;
 }
 
 static unsigned legacy_role(LegacyText key) {
     unsigned n = 0;
-    while (n < key.length && key.p[n] != '/') ++n;
+    while (n < key.length && legacy_unit(key, n) != '/') ++n;
     if (n == key.length) return 4;
-    LegacyText package = {key.p, n};
+    LegacyText package = {key.p, n, key.narrow};
 #define ENDS(s) legacy_suffix(package, s, sizeof(s) - 1)
     if (ENDS(".dialer")) return 0;
     if (ENDS(".messaging") || ENDS(".mms")) return 1;
@@ -174,7 +205,10 @@ static LegacyText legacy_key(const LegacyCatalog *c, unsigned i) {
 }
 
 static bool legacy_key_equal(LegacyText a, LegacyText b) {
-    return a.length == b.length && !legacy_compare(a, b);
+    if (a.length != b.length) return false;
+    for (unsigned i = 0; i < a.length; ++i)
+        if (legacy_unit(a, i) != legacy_unit(b, i)) return false;
+    return true;
 }
 
 // Empty lines and missing components are ignored. Preserve all occurrences
@@ -183,7 +217,7 @@ static LegacyText legacy_saved_line(LegacyText saved, unsigned *cursor) {
     unsigned start = *cursor, end = start;
     while (end < saved.length && saved.p[end] != '\n') ++end;
     *cursor = end + 1;
-    return (LegacyText){saved.p + start, end - start};
+    return (LegacyText){saved.p + start, end - start, false};
 }
 
 // A newly pinned activity may be a later alias of the same component.

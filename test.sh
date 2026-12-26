@@ -100,3 +100,14 @@ check_plan scene_batch native/{surface_plan,dialplan,widgets}.c
 check_plan controls_batch native/{control_settings,control_edit,control_edge,lock_controls}.c
 check_plan samples_batch native/{preview,setting_plan,home,panels,indicator}.c
 check_plan taps_batch native/{shelf,sections,library,home,panels,indicator}.c
+check_plan tiles_v58 native/{widgets,feed}.c
+check_plan style_v58 native/{look,prefsmodel}.c
+check_plan apps_v58 native/{gallery,mini}.c
+check_plan draw_v58 native/{surface_plan,dialplan,widgets}.c
+check_plan desk_v58 native/{roles,workspace,home,indicator,panels}.c
+check_plan rank_v58 native/{catalog,sections,search}.c
+check_plan glasscfg_v58 native/{material,look}.c
+check_plan touch_v58 native/{folder,folder_swipe,home,indicator,panels}.c
+check_plan cc_v58 native/{control_layout,control_settings}.c
+check_plan lockscreen_v58 native/{lock_plan,indicator}.c
+check_plan listing_v58 native/{library,shelf,home,panels,indicator}.c

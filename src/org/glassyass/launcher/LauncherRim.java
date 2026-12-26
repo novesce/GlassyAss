@@ -18,9 +18,10 @@ final class LauncherRim {
         if (tile.getAllocationByteCount() <= cache.maxSize()) cache.put(key, tile);
     }
 
-    private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    // Shared by synchronous UI draws. No bitmap or shader is bound to this paint.
+    private static final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final boolean moving;
-    private final int[] plan = new int[4]; // columns, rows, scaled radius and density
+    private static final int[] plan = new int[4]; // columns, rows, scaled radius and density
     private Bitmap image;
     private float radius, density;
     private int color, width, height;

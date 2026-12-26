@@ -44,15 +44,16 @@ final class ControlPanel {
     private final ControlMusic.Player music;
     private final ArrayList<Runnable> musicRefresh = new ArrayList<>();
     private final TileArt art;
-    private final ArrayList<Runnable> refresh = new ArrayList<>();
+    private Runnable refreshStatus, refreshTimeout;
+    private final ImageView[] buttons = new ImageView[5];
     private final ArrayList<Meter> meters = new ArrayList<>();
     // Byte offsets in control_panel. The first 40 bytes are the control_sample.
-    private static final int LOCKED=64, MUTED=128;
+    private static final int LOCKED=64, MUTED=128, FLASH=32768, APPEARANCE=65536, SAVER=131072;
     private static final int RECEPTION=40, INITIAL=44, PENDING=48, PROGRESS=52, CLOCK=56,
         ELAPSED=60, REMAINING=64, PLAY=68, CARRIER=72, WIFI_STATE=76, LOCK_STATE=80,
         MUTE_STATE=84, SIGNAL=88, BATTERY_INK=104, BATTERY_LEVEL=108, DELAY=112,
-        MINUTES=116, RADIO_COUNT=120, RADIO_UPDATES=124;
-    private final ByteBuffer snapshot = ByteBuffer.allocateDirect(176).order(ByteOrder.nativeOrder());
+        MINUTES=116, RADIO_COUNT=120, RADIO_UPDATES=124, BUTTON_INK=172;
+    private final ByteBuffer snapshot = ByteBuffer.allocateDirect(192).order(ByteOrder.nativeOrder());
     private interface RadioUpdate { void apply(int state); }
     private static final String[] RADIO_STATES = {"Off", "On", "Settings"};
     private final RadioUpdate[] compact = new RadioUpdate[RADIOS.length];
@@ -186,8 +187,11 @@ final class ControlPanel {
         height = ht;
         if (pager != null) pager.stop();
         root.removeAllViews();
+        // Resizing replaces every slot. Leave older dimensions to the
+        // bounded, shared LauncherRim cache instead of pinning each size.
+        if (art!=null) art.shapes.clear();
         meters.clear();
-        refresh.clear();
+        java.util.Arrays.fill(buttons,null);
         musicRefresh.clear();
         expanded = null;
         musicVolume = null;
@@ -240,6 +244,9 @@ final class ControlPanel {
         for (int i=0;i<RADIOS.length;i++) if (ControlActions.active(h,RADIOS[i])) flags |= 1<<i;
         if (ControlActions.active(h,"rotation")) flags |= LOCKED;
         if (ControlActions.active(h,"silent")) flags |= MUTED;
+        if (buttons[2]!=null && ControlActions.active(h,"flash")) flags |= FLASH;
+        if (buttons[3]!=null && ControlActions.active(h,"appearance")) flags |= APPEARANCE;
+        if (buttons[4]!=null && ControlActions.active(h,"battery")) flags |= SAVER;
         music.checkAccess();
         BatteryManager manager = h.getSystemService(BatteryManager.class);
         battery = manager == null ? -1 : manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
@@ -253,7 +260,19 @@ final class ControlPanel {
             compact[id].apply(state);
             if (details[id]!=null) details[id].apply(state);
         }
-        for (int i=0;i<refresh.size();i++) refresh.get(i).run();
+        if (refreshStatus!=null) refreshStatus.run();
+        refreshTimeout.run();
+        int charge=snapshot.getInt(BATTERY_LEVEL);
+        if (charge>=0 && buttons[4]!=null) glyph(buttons[4]).setLevel(charge);
+        for (int i=0;i<buttons.length;i++) {
+            int ink=snapshot.getInt(BUTTON_INK+4*i);
+            if (ink==0) continue;
+            ImageView v=buttons[i];
+            boolean active=ink!=Color.WHITE;
+            v.setSelected(active);
+            glyph(v).ink(ink);
+            background(v,active ? h.rounded(0xc3ffffff,100) : glass(100));
+        }
         int level = snapshot.getInt(12);
         int light = -1;
         for (int i=0;i<meters.size();i++) {
@@ -321,9 +340,12 @@ final class ControlPanel {
     }
     private void bind(View v, String label, Drawable bg, Runnable click) {
         v.setContentDescription(label);
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40ffffff),bg,h.rounded(Color.WHITE,100)));
+        background(v,bg);
         v.setOnClickListener(b -> click.run());
         v.setFocusable(true);
+    }
+    private void background(View v, Drawable bg) {
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40ffffff),bg,h.rounded(Color.WHITE,100)));
     }
     private ImageView icon(String id, int size) {
         ImageView v = new ImageView(h);
@@ -349,24 +371,8 @@ final class ControlPanel {
         ImageView v = icon(id,small);
         pad(v,parts[BUTTON_PAD]);
         bind(v,name,glass(100),() -> run(id,v));
-        int field = id.equals("rotation") ? LOCK_STATE : id.equals("silent") ? MUTE_STATE : -1;
-        refresh.add(() -> {
-            boolean active;
-            if (field >= 0) {
-                int visibility = snapshot.getInt(field);
-                if (visibility < 0) return;
-                active = visibility == View.VISIBLE;
-            } else active = ControlActions.active(h,id);
-            if (id.equals("battery")) {
-                int level = snapshot.getInt(BATTERY_LEVEL);
-                if (level >= 0) glyph(v).setLevel(level);
-            }
-            if (v.isSelected() == active) return;
-            v.setSelected(active);
-            glyph(v).ink(!active ? Color.WHITE : id.equals("rotation") ? 0xffec6b69 :
-                id.equals("silent") ? 0xff685cdc : 0xff1878fe);
-            bind(v,name,active ? h.rounded(0xc3ffffff,100) : glass(100),() -> run(id,v));
-        });
+        int slot=glyph(v).button();
+        if (slot>=0) buttons[slot]=v;
         return v;
     }
     private View shortcut(String id) {
@@ -394,14 +400,14 @@ final class ControlPanel {
         label.setSingleLine(false); label.setMaxLines(2); label.setGravity(Gravity.CENTER_VERTICAL);
         part(tile,label,TIME_LABEL);
         bind(tile,"Screen Timeout",glass(100),() -> run("timeout"));
-        refresh.add(() -> {
+        refreshTimeout = () -> {
             int delay=snapshot.getInt(DELAY);
             if (delay<0) return;
             String s=delay+(snapshot.getInt(MINUTES)!=0 ? "m" : "s");
             if (!s.contentEquals(value.getText())) {
                 value.setText(s); tile.setContentDescription("Screen Timeout, "+s);
             }
-        });
+        };
         return tile;
     }
 
@@ -449,7 +455,7 @@ final class ControlPanel {
         row.addView(pct,-2,-2);
         ImageView cell=icon("saver",parts[CELL]);
         row.addView(cell,parts[CELL],parts[CELL]);
-        refresh.add(() -> {
+        refreshStatus = () -> {
             int carrierVisibility = snapshot.getInt(CARRIER);
             if (carrierVisibility>=0) {
                 bars.invalidate();
@@ -464,7 +470,7 @@ final class ControlPanel {
                 glyph(cell).setLevel(battery);
                 glyph(cell).ink(ink);
             }
-        });
+        };
         return row;
     }
     private void showStatus(View view, int field) {
@@ -884,26 +890,18 @@ final class ControlPanel {
         private static final int[] COLORS = {0x0affffff, 0xffffffff, 0x00ffffff, 0xffffffff, 0x00ffffff};
         private static final float[] STOPS = {.08f, .42f, .58f, .92f, 1f};
         private final LongSparseArray<Bitmap> shapes = new LongSparseArray<>();
-        private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint cut = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Matrix rotation = new Matrix();
-        private final Path mask = new Path();
-        private final Canvas canvas = new Canvas();
+        private final Paint bitmapPaint=new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final float density;
+        private Fallback fallback;
         private final int tint;
         private final String cacheKey;
 
         private final boolean launcher;
         TileArt(float density, boolean dark, boolean launcher) {
+            this.density = density;
             this.launcher = launcher;
             tint = dark ? 0x66555555 : 0x33efefef;
             cacheKey = "tile:" + density + ":" + tint + ":" + launcher + ":";
-            rim.setStyle(Paint.Style.STROKE);
-            rim.setStrokeWidth(density);
-            rim.setAlpha(128);
-            cut.setColor(0x80000000);
-            cut.setMaskFilter(new BlurMaskFilter(6 * density, BlurMaskFilter.Blur.NORMAL));
-            cut.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
         }
 
         private Bitmap shape(int width, int height, int radius) {
@@ -918,36 +916,63 @@ final class ControlPanel {
                 return result;
             }
             result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-            if (launcher && Home.rim(result, radius, rim.getStrokeWidth(), tint, true)) {
+            if (launcher && Home.rim(result, radius, density, tint, true)) {
                 shapes.put(key, result);
                 LauncherRim.keepTile(shared, result);
                 return result;
             }
-            canvas.setBitmap(result);
-            fill.setColor(0x80868686);
-            canvas.drawRoundRect(0, 0, width, height, radius, radius, fill);
-            fill.setColor(tint);
-            canvas.drawRoundRect(0, 0, width, height, radius, radius, fill);
-
-            float cx = width * .5f, cy = height * .5f, inset = rim.getStrokeWidth() * .5f;
-            SweepGradient sweep = new SweepGradient(cx, cy, COLORS, STOPS);
-            rotation.setRotate(90, cx, cy);
-            sweep.setLocalMatrix(rotation);
-            rim.setShader(sweep);
-            canvas.drawRoundRect(inset, inset, width - inset, height - inset, radius, radius, rim);
-
-            mask.rewind();
-            mask.addRoundRect(0, 0, width, height, radius, radius, Path.Direction.CW);
-            canvas.drawPath(mask, cut);
-            canvas.setBitmap(null);
+            if (fallback==null) fallback=new Fallback();
+            fallback.draw(result,width,height,radius);
             shapes.put(key, result);
             if (!launcher) LauncherRim.keepTile(shared, result);
             return result;
         }
 
+        // Cache hits and successful native rims never need a software canvas.
+        private final class Fallback {
+            private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint cut = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Matrix rotation = new Matrix();
+            private final Path mask = new Path();
+            private final Canvas canvas = new Canvas();
+
+            Fallback() {
+                rim.setStyle(Paint.Style.STROKE);
+                rim.setStrokeWidth(density);
+                rim.setAlpha(128);
+                cut.setColor(0x80000000);
+                cut.setMaskFilter(new BlurMaskFilter(6 * density, BlurMaskFilter.Blur.NORMAL));
+                cut.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_OUT));
+            }
+            void draw(Bitmap result,int width,int height,int radius) {
+                canvas.setBitmap(result);
+                fill.setColor(0x80868686);
+                canvas.drawRoundRect(0, 0, width, height, radius, radius, fill);
+                fill.setColor(tint);
+                canvas.drawRoundRect(0, 0, width, height, radius, radius, fill);
+
+                float cx = width * .5f, cy = height * .5f, inset = rim.getStrokeWidth() * .5f;
+                SweepGradient sweep = new SweepGradient(cx, cy, COLORS, STOPS);
+                rotation.setRotate(90, cx, cy);
+                sweep.setLocalMatrix(rotation);
+                rim.setShader(sweep);
+                canvas.drawRoundRect(inset, inset, width - inset, height - inset, radius, radius, rim);
+
+                mask.rewind();
+                mask.addRoundRect(0, 0, width, height, radius, radius, Path.Direction.CW);
+                canvas.drawPath(mask, cut);
+                canvas.setBitmap(null);
+            }
+        }
+
         Drawable tile(int radius) {
             return new Drawable() {
-                private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+                private Paint paint=bitmapPaint;
+                private Paint writable() {
+                    if (paint==bitmapPaint) paint=new Paint(bitmapPaint);
+                    return paint;
+                }
                 private Bitmap bitmap;
 
                 @Override
@@ -965,7 +990,7 @@ final class ControlPanel {
                 }
                 @Override
                 public void setAlpha(int alpha) {
-                    paint.setAlpha(alpha);
+                    if (alpha!=paint.getAlpha()) writable().setAlpha(alpha);
                     invalidateSelf();
                 }
                 @Override
@@ -974,7 +999,7 @@ final class ControlPanel {
                 }
                 @Override
                 public void setColorFilter(ColorFilter filter) {
-                    paint.setColorFilter(filter);
+                    if (filter!=paint.getColorFilter()) writable().setColorFilter(filter);
                     invalidateSelf();
                 }
                 @Override

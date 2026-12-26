@@ -44,8 +44,8 @@ public class Workspace {
     static native int legacyPage(int[] measured, int[] plan, int offset, int count, int state,
             int shadow, ByteBuffer catalog, String query, int[] rows, int previous);
     static native int legacyStyle(int action, int choice, boolean names);
-    private static native long legacyArrange(ByteBuffer buffer);
-    static boolean arrange(ByteBuffer buffer) { return legacyArrange(buffer) != 0; }
+    private static native ByteBuffer legacyPack(String[] fields, int units);
+    static native boolean arrange(ByteBuffer buffer);
     static native int select(ByteBuffer buffer, String text, boolean dock);
     static native int legacySearch(ByteBuffer buffer, String text, int[] rows, int previous);
     static native int legacyLibrary(ByteBuffer buffer, String text, int[] rows, int previous, int[] plan);
@@ -474,39 +474,34 @@ public class Workspace {
     // belongs to this scan only. Indices reference the filtered app list,
     // never hidden packages or untrusted components from saved preferences.
     static final class Batch {
-        final ByteBuffer data;
-        private CharBuffer strings;
-        private int order, scratch;
+        ByteBuffer data;
+        private String[] fields;
+        private final int units, order, scratch;
+        private int used;
 
         Batch(int count, int units) {
-            int header = 28 + 16 * count;
-            data = ByteBuffer.allocateDirect(header + 2 * units).order(ByteOrder.nativeOrder());
-            ((Buffer)data).position(header);
-            strings = data.asCharBuffer();
-            ((Buffer)data).rewind();
-            data.putInt(count);
+            fields = new String[2 * count];
+            this.units = units;
+            order = 8 + 8 * count;
+            scratch = order + 4 * count;
         }
         void append(String key, String label) {
-            data.putInt(strings.position());
-            strings.put(key);
-            data.putInt(strings.position());
-            strings.put(label);
+            fields[used++] = key;
+            fields[used++] = label;
         }
         boolean finish() {
-            data.putInt(strings.position());
-            strings = null;
-            ((Buffer)data).rewind();
-            long layout = legacyArrange(data);
-            order = (int)(layout >>> 32);
-            scratch = (int)layout;
-            return layout != 0;
+            data = legacyPack(fields, units);
+            fields = null;
+            if (data == null) return false;
+            data.order(ByteOrder.nativeOrder());
+            return true;
         }
         // Keep the exact scan-time locale folding even on a failed select.
         String label(int sorted) {
             int offset = 8 + 8 * original(sorted);
             CharBuffer text = data.asCharBuffer();
             int start = text.capacity() - data.getInt(order - 4);
-            ((Buffer)text).position(start + data.getInt(offset));
+            ((Buffer)text).position(start + (data.getInt(offset) & 0x3fffffff));
             ((Buffer)text).limit(start + data.getInt(offset + 4));
             return text.toString();
         }
@@ -613,8 +608,8 @@ public class Workspace {
     private Rows<App> indexedSearch;
     private ArrayList<App> filtered;
     private String lastQuery;
-    private final ArrayList<App> dockApps = new ArrayList<App>(4);
-    private final ArrayList<String> pins = new ArrayList<String>();
+    private ArrayList<App> dockApps;
+    private ArrayList<String> pins;
     private final LinkedHashMap<App, Bitmap> icons = new LinkedHashMap<App, Bitmap>(32, .75f, true);
 
     private GradientDrawable glass(int radius, int top, int bottom) {
@@ -684,17 +679,12 @@ public class Workspace {
         });
         grid.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             public boolean onItemLongClick(AdapterView<?> parent, View view, int index, long id) {
-                int target = cachedId(index);
-                if (target < 0) {
-                    int row = first + index;
-                    if (matches == all) target = row;
-                    else if (matches instanceof Rows) target = ((Rows<?>)matches).index(row);
-                }
-                if (target >= 0) toggle(all.get(target), target);
-                else {
-                    App app = matches.get(first + index);
-                    toggle(app, batch == null ? -1 : all.indexOf(app));
-                }
+                int target = cachedId(index), row = first + index;
+                if (target < 0 && matches == all) target = row;
+                if (target < 0 && matches instanceof Rows) target = ((Rows<?>)matches).index(row);
+                App app = target >= 0 ? all.get(target) : matches.get(row);
+                if (target < 0 && batch != null) target = all.indexOf(app);
+                toggle(app, target);
                 return true;
             }
         });
@@ -996,7 +986,8 @@ public class Workspace {
 
     private int editKeys(App app) {
         if (indexedPins >= 0 || importedOrder != null) {
-            pins.clear();
+            if (pins == null) pins = new ArrayList<String>(pinCount());
+            else pins.clear();
             for (int i = 0; i < pinCount(); ++i) pins.add(all.get(pinIndex(i)).key());
         }
         boolean remove = pins.remove(app.key());
@@ -1043,8 +1034,8 @@ public class Workspace {
     }
 
     private void resolvePins(String saved) {
-        pins.clear();
-        dockApps.clear();
+        if (pins != null) pins.clear();
+        if (dockApps != null) dockApps.clear();
         indexedPins = -1;
         importedOrder = null;
         if (batch != null) {
@@ -1055,6 +1046,8 @@ public class Workspace {
                 if (order != null) return;
             } catch (UnsatisfiedLinkError stale) {}
         }
+        if (pins == null) pins = new ArrayList<String>(4);
+        if (dockApps == null) dockApps = new ArrayList<App>(4);
         desktop = new ArrayList<App>(all.size());
         if (saved == null) {
             // Seed the dock from installed launchable components only.

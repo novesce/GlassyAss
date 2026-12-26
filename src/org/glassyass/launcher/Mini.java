@@ -84,11 +84,15 @@ final class Mini {
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
     }
     static TextView text(Context c, CharSequence value, int size, int color, boolean bold) {
+        TextView v=label(c,value,size,color,bold);
+        v.setIncludeFontPadding(false);
+        return v;
+    }
+    static TextView label(Context c,CharSequence value,int size,int color,boolean bold) {
         TextView v=new TextView(c);
         v.setTypeface(c.getResources().getFont(bold?R.font.freesans_bold:R.font.freesans));
         v.setGravity(Gravity.CENTER);
         v.setTextColor(color);
-        v.setIncludeFontPadding(false);
         v.setTextSize(size);
         v.setText(value);
         return v;

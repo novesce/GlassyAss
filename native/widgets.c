@@ -241,7 +241,7 @@ static void capture(struct widget_editor *e, const struct widget_cells fitted[2]
 bool widget_begin(struct widget_editor *e, const struct widget_cells fitted[2], int slot,
                   uint32_t initial[2]) {
     if ((unsigned)slot > 1) return false;
-    *e = (struct widget_editor){.selected = slot};
+    *e = (struct widget_editor){.pointer = -1, .selected = slot};
     initial[0] = pack(fitted[0]);
     initial[1] = pack(fitted[1]);
     // Explicitly opening an otherwise suppressed row opts into compact fit.
@@ -255,6 +255,7 @@ static const struct { int cols, rows; } presets[WIDGET_PRESETS] = {{1,1}, {2,2},
 bool widget_change(struct widget_editor *e, const struct widget_cells fitted[2],
                    enum widget_change action, int preset, const struct grid *g, float dx, float dy) {
     int slot = e->selected;
+    if ((unsigned)slot >= 2) return false;
     struct widget_cells next;
     switch (action) {
     case WIDGET_CAPTURE:
@@ -277,18 +278,19 @@ bool widget_change(struct widget_editor *e, const struct widget_cells fitted[2],
         [[fallthrough]];
     case WIDGET_DRAG:
         if (!g) return false;
-        next = widget_drag(g, e->start, e->handle, dx, dy);
+        next = widget_drag(g, unpack(e->start), e->handle, dx, dy);
         break;
     case WIDGET_CANCEL:
-        next = e->start;
+        next = unpack(e->start);
         break;
     default:
         return false;
     }
-    if (pack(next) == pack(e->target)) return false;
-    e->target = next;
-    if (pack(next) == pack(e->start)) {
-        e->preview = e->before;
+    uint32_t target = pack(next);
+    if (target == e->target) return false;
+    e->target = target;
+    if (target == e->start) {
+        e->preview = (struct widget_request){{unpack(e->before[0]), unpack(e->before[1])}, e->priority};
     } else {
         // Preserve the displaced neighbor's original request across drags.
         // Recapture the fitted pair only when changing the priority slot.
@@ -351,6 +353,7 @@ static bool contains(struct widget_frame f, float x, float y) {
 int widget_select(struct widget_editor *e, const struct widget_cells fitted[2],
                   struct widget_view v, float x, float y) {
     int slot = e->selected;
+    if ((unsigned)slot >= 2) return -1;
     struct widget_frame f = widget_bounds(v, fitted[slot]);
     int handle = widget_grip(x - (f.left + f.right) * .5f, y - (f.top + f.bottom) * .5f,
                              f.right - f.left, f.bottom - f.top, ga_dp(22, v.density));
@@ -364,9 +367,44 @@ int widget_select(struct widget_editor *e, const struct widget_cells fitted[2],
     e->handle = handle;
     e->down_x = x;
     e->down_y = y;
-    e->before = e->preview;
-    e->start = e->target = fitted[slot];
+    e->before[0] = pack(e->preview.cells[0]);
+    e->before[1] = pack(e->preview.cells[1]);
+    e->priority = e->preview.priority;
+    e->start = e->target = pack(fitted[slot]);
     return slot;
+}
+
+int widget_input(struct widget_editor *e, const struct widget_cells fitted[2],
+                 const struct grid *g, struct widget_view view, int action, int argument,
+                 int action_index, float x, float y) {
+    if ((unsigned)e->selected >= 2) return WI_IDLE;
+    enum widget_change change;
+    if (action == WI_DOWN) {
+        int selected = e->selected;
+        int slot = widget_select(e, fitted, view, x, y);
+        if (port_tiles_missed_slot(slot)) return WI_IDLE;
+        e->pointer = argument;
+        return port_tiles_changed_selection(selected, slot) ? slot : WI_IDLE;
+    }
+    if (action == WI_SWAP || action == WI_RESIZE) {
+        if (!port_tiles_toolbar_idle(e->pointer)) return WI_IDLE;
+        change = action == WI_SWAP ? WIDGET_SWAP : WIDGET_RESIZE;
+    } else {
+        if (port_tiles_without_pointer(e->pointer)) return WI_IDLE;
+        int index = argument;
+        if (action == WI_CANCEL || port_tiles_lost_pointer_index(index)) {
+            e->pointer = -1;
+            change = WIDGET_CANCEL;
+        } else {
+            // A second finger lifting must not commit the owner's drag.
+            if (action == WI_UP || (action == WI_POINTER_UP && index == action_index))
+                e->pointer = -1;
+            else if (action != WI_MOVE)
+                return WI_IDLE;
+            change = WIDGET_TRACK;
+        }
+    }
+    return widget_change(e, fitted, change, argument, g, x, y) ? WI_LAYOUT | e->selected : WI_IDLE;
 }
 
 static bool label_matches(const uint16_t *labels, int start, int end,
@@ -461,6 +499,19 @@ unsigned widget_replace(int slot, int old_id, int new_id, int other_id, unsigned
     if (old_id == WIDGET_PHOTO && new_id != WIDGET_PHOTO) actions |= WIDGET_DELETE_PHOTO;
     if (old_id > 0 && old_id != new_id && old_id != other_id) actions |= WIDGET_RELEASE_ID;
     return actions;
+}
+
+unsigned widget_commit(int32_t slots[4], int index, int current, unsigned mask,
+                       enum widget_visibility visibility) {
+    if ((unsigned)index > 1) return 0;
+    int bit = port_tiles_visibility_bit(index);
+    unsigned next = visibility == WV_SHOW ? mask | bit :
+                    visibility == WV_REMOVE ? mask & port_tiles_clear_visibility(bit) : mask;
+    unsigned actions = widget_replace(index, slots[index], current, slots[port_tiles_other_slot(index)], mask, next);
+    slots[index] = current;
+    // Supersede any outstanding decode, including when re-showing the same View.
+    slots[2 + index] = (int32_t)((uint32_t)slots[2 + index] + 1);
+    return actions | next << 4;
 }
 
 unsigned widget_inventory(int *owned, int count, int left, int right, int pending) {

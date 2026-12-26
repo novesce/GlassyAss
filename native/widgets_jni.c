@@ -51,54 +51,46 @@ JNIEXPORT jint JNICALL EDIT(saveCells)(JNIEnv *env, jclass, jintArray profile, j
     return n;
 }
 
-// The dialog owns the state. No global references or native heap lifetime.
-JNIEXPORT jint JNICALL EDIT(editorBytes)(JNIEnv *, jclass) {
-    return sizeof(struct widget_editor);
-}
+// The preview itself owns the editor. Pin only across pure C operations.
+static_assert(offsetof(struct widget_editor, pointer) == REQUEST_WORDS * sizeof(jint));
+static_assert(alignof(struct widget_editor) <= alignof(jint));
+enum { EDIT_WORDS = sizeof(struct widget_editor) / sizeof(jint) };
 
-static struct widget_editor *editor(JNIEnv *env, jobject buffer) {
-    if (!buffer || (*env)->GetDirectBufferCapacity(env, buffer) != (jlong)sizeof(struct widget_editor))
-        return nullptr;
-    void *p = (*env)->GetDirectBufferAddress(env, buffer);
-    return (uintptr_t)p % alignof(struct widget_editor) ? nullptr : p;
-}
-
-JNIEXPORT jboolean JNICALL EDIT(beginEdit)(JNIEnv *env, jclass, jobject buffer, jintArray profile,
-                                           jint slot, jintArray initial, jintArray preview) {
-    struct widget_editor *e = editor(env, buffer);
-    if (!e || (unsigned)slot > 1 || !fits(env, profile, PROFILE_WORDS) ||
-        !fits(env, initial, 2) || !fits(env, preview, REQUEST_WORDS)) return false;
+JNIEXPORT jintArray JNICALL EDIT(beginEdit)(JNIEnv *env, jclass, jintArray profile,
+                                            jint slot, jintArray initial) {
+    if ((unsigned)slot > 1 || !fits(env, profile, PROFILE_WORDS) || !fits(env, initial, 2)) return nullptr;
     struct widget_cells cells[2];
     read_cells(env, profile, cells);
+    jintArray state = (*env)->NewIntArray(env, EDIT_WORDS);
+    if (!state) return nullptr;
+    struct widget_editor *e = (*env)->GetPrimitiveArrayCritical(env, state, nullptr);
+    if (!e) return nullptr;
     uint32_t first[2];
-    bool compact = widget_begin(e, cells, slot, first);
+    widget_begin(e, cells, slot, first);
+    (*env)->ReleasePrimitiveArrayCritical(env, state, e, 0);
     jint words[] = {first[0], first[1]};
     (*env)->SetIntArrayRegion(env, initial, 0, 2, words);
-    write_request(env, preview, 0, &e->preview);
-    return compact;
-}
-
-JNIEXPORT jboolean JNICALL EDIT(change)(JNIEnv *env, jclass, jobject buffer, jintArray profile,
-        jintArray preview, jlong ptr, jint action, jint preset, jfloat dx, jfloat dy) {
-    struct widget_editor *e = editor(env, buffer);
-    if (!e || !fits(env, profile, PROFILE_WORDS) || !fits(env, preview, REQUEST_WORDS)) return false;
-    struct widget_cells cells[2];
-    read_cells(env, profile, cells);
-    struct home *home = (struct home *)(intptr_t)ptr;
-    if (!widget_change(e, cells, action, preset, home ? &home->g : nullptr, dx, dy)) return false;
-    write_request(env, preview, 0, &e->preview);
-    return true;
+    return state;
 }
 
 static struct widget_view view(const jint *p, float density) {
     return (struct widget_view){p[40], p[39], p[18], p[27], p[15], density};
 }
 
-JNIEXPORT void JNICALL EDIT(toolbar)(JNIEnv *env, jclass, jintArray profile, jint mask,
+JNIEXPORT void JNICALL EDIT(toolbar)(JNIEnv *env, jclass, jintArray state, jintArray profile, jint mask,
                                      jfloat density, jintArray out) {
     if (!fits(env, profile, PROFILE_WORDS) || !fits(env, out, TOOLBAR_PREFIX)) return;
     jint p[PROFILE_WORDS], words[TOOLBAR_WORDS];
     (*env)->GetIntArrayRegion(env, profile, 0, PROFILE_WORDS, p);
+    if (state && fits(env, state, EDIT_WORDS)) {
+        // Opening a suppressed row forced a compact refit before the toolbar.
+        struct widget_cells cells[2];
+        memcpy(cells, p + CELLS, sizeof cells);
+        struct widget_editor *e = (*env)->GetPrimitiveArrayCritical(env, state, nullptr);
+        if (!e) return;
+        widget_change(e, cells, WIDGET_CAPTURE, 0, nullptr, 0, 0);
+        (*env)->ReleasePrimitiveArrayCritical(env, state, e, 0);
+    }
     struct widget_toolbar t = widget_toolbar(view(p, density), p[17], p[38], mask,
                                              p[0], p[1], p[4], p[5], p[3]);
     widget_controls(&t, p[4], p[2], p[5], p[3]);
@@ -108,29 +100,48 @@ JNIEXPORT void JNICALL EDIT(toolbar)(JNIEnv *env, jclass, jintArray profile, jin
     (*env)->SetIntArrayRegion(env, out, 0, count, words);
 }
 
-JNIEXPORT jint JNICALL EDIT(geometry)(JNIEnv *env, jclass, jobject buffer, jintArray profile,
-        jfloat density, jint dx, jint dy, jfloatArray bounds, jfloat x, jfloat y) {
-    struct widget_editor *e = editor(env, buffer);
-    if (!e || !fits(env, profile, PROFILE_WORDS)) return -1;
-    jint p[PROFILE_WORDS];
-    (*env)->GetIntArrayRegion(env, profile, 0, PROFILE_WORDS, p);
-    struct widget_view v = view(p, density);
-    v.x += dx;
-    v.y += dy;
+JNIEXPORT jint JNICALL EDIT(input)(JNIEnv *env, jclass, jintArray state, jintArray profile,
+        jlong ptr, jint action, jint argument, jint action_index, jfloat x, jfloat y,
+        jfloat density, jint dx, jint dy, jfloatArray bounds) {
+    if (!fits(env, state, EDIT_WORDS) || !fits(env, profile, PROFILE_WORDS)) return WI_IDLE;
     struct widget_cells cells[2];
-    memcpy(cells, p + CELLS, sizeof cells);
-    if (!bounds) return widget_select(e, cells, v, x, y);
-    int n = (*env)->GetArrayLength(env, bounds);
-    if (n < 4) return -1;
-    jfloat values[WIDGET_OUTLINE];
-    widget_outline(v, cells[e->selected], values);
-    (*env)->SetFloatArrayRegion(env, bounds, 0, n >= WIDGET_OUTLINE ? WIDGET_OUTLINE : 4, values);
-    return e->selected;
+    struct widget_view v = {};
+    if (bounds || action == WI_DOWN) {
+        jint p[PROFILE_WORDS];
+        (*env)->GetIntArrayRegion(env, profile, 0, PROFILE_WORDS, p);
+        v = view(p, density);
+        v.x += dx;
+        v.y += dy;
+        memcpy(cells, p + CELLS, sizeof cells);
+    } else {
+        read_cells(env, profile, cells);
+    }
+    if (bounds && !fits(env, bounds, WIDGET_OUTLINE)) return WI_IDLE;
+    struct home *home = (struct home *)(intptr_t)ptr;
+    struct widget_editor *e = (*env)->GetPrimitiveArrayCritical(env, state, nullptr);
+    if (!e) return WI_IDLE;
+    if (bounds) {
+        int slot = e->selected;
+        (*env)->ReleasePrimitiveArrayCritical(env, state, e, JNI_ABORT);
+        jfloat values[WIDGET_OUTLINE];
+        if ((unsigned)slot >= 2) return WI_IDLE;
+        widget_outline(v, cells[slot], values);
+        (*env)->SetFloatArrayRegion(env, bounds, 0, WIDGET_OUTLINE, values);
+        return WI_IDLE;
+    }
+    int result = widget_input(e, cells, home ? &home->g : nullptr, v, action, argument, action_index, x, y);
+    (*env)->ReleasePrimitiveArrayCritical(env, state, e, 0);
+    return result;
 }
 
-JNIEXPORT jint JNICALL SLOTS(replacement)(JNIEnv *, jclass, jint slot, jint previous,
-        jint current, jint other, jint mask, jint next) {
-    return widget_replace(slot, previous, current, other, mask, next);
+JNIEXPORT jint JNICALL SLOTS(replacement)(JNIEnv *env, jclass, jintArray slots, jint index,
+        jint current, jint mask, jint visibility) {
+    if (!fits(env, slots, 4)) return 0;
+    jint *data = (*env)->GetPrimitiveArrayCritical(env, slots, nullptr);
+    if (!data) return 0;
+    unsigned result = widget_commit(data, index, current, mask, visibility);
+    (*env)->ReleasePrimitiveArrayCritical(env, slots, data, 0);
+    return result;
 }
 
 JNIEXPORT jfloatArray JNICALL Java_org_glassyass_launcher_PhotoWidget_orientation(
