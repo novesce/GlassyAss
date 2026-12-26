@@ -37,7 +37,7 @@ def check(path, machine, bits):
     if not re.search(r"Android\s+.*description data: 1a 00 00 00\b", headers):
         raise SystemExit(f"{path}: missing Android API 26 CRT note")
     deps = set(re.findall(r"Shared library: \[(.+?)\]", headers))
-    if deps != {"libc.so", "libm.so", "libjnigraphics.so"}:
+    if deps - {"libdl.so"} != {"libc.so", "libm.so", "libjnigraphics.so"}:
         raise SystemExit(f"{path}: unexpected dependencies {deps}")
     if re.search(r"\bTLS\b|TLSDESC|__tls_get_addr|GLIBC_|TEXTREL|RELR[SZ]*\b|RPATH|RUNPATH", headers):
         raise SystemExit(f"{path}: unsupported relocation or runtime for Android API 26")
@@ -46,7 +46,7 @@ def check(path, machine, bits):
                            for s in segments):
         raise SystemExit(f"{path}: unaligned load segment")
     if ("GNU_RELRO" not in headers or "BIND_NOW" not in headers
-            or not re.search(r"GNU_STACK\s+.*\sRW\s+0x", headers)
+            or not re.search(r"^\s*GNU_STACK\s+.*\sRW\s+(?:0|0x[0-9a-f]+)\s*$", headers, re.M)
             or any("W" in s[-2] and "E" in s[-2] for s in segments)):
         raise SystemExit(f"{path}: expected full RELRO, non-executable stack and separate W/X segments")
     if "GCC:" not in elf(path, "-p", ".comment"):

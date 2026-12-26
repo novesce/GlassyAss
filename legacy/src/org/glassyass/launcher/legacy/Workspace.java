@@ -11,6 +11,10 @@ import android.text.*;
 import android.util.DisplayMetrics;
 import android.view.*;
 import android.widget.*;
+import java.nio.Buffer;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.CharBuffer;
 import java.util.*;
 
 /** Shared lightweight Home. The host owns the Activity, resource IDs and app locks. */
@@ -28,6 +32,11 @@ public class Workspace {
 
     static native int plan(int width, int height, int density, int heap);
 
+    static native int platform(int sdk);
+    static native boolean geometry(int[] metrics);
+    static native boolean arrange(ByteBuffer buffer);
+    static native int select(ByteBuffer buffer, String text, boolean dock);
+
     // Keep the API 1 verifier away from property animation and launch options.
     interface Motion {
         boolean ready(Activity home);
@@ -38,7 +47,7 @@ public class Workspace {
     interface Keyboard { void set(View field, boolean show); }
     private Keyboard keys;
     private void keyboard(boolean show) {
-        if (Integer.parseInt(Build.VERSION.SDK) < 3) return;
+        if (sdk < 3) return;
         try {
             if (keys == null)
                 keys = (Keyboard)Class.forName("org.glassyass.launcher.legacy.SoftKeys").newInstance();
@@ -48,11 +57,15 @@ public class Workspace {
         } catch (LinkageError unavailable) {}
     }
     private boolean library, resetting;
-    private final boolean earlyCanvas = "1".equals(Build.VERSION.SDK) || "2".equals(Build.VERSION.SDK);
+    private int sdk = Integer.parseInt(Build.VERSION.SDK);
+    private final boolean earlyCanvas = sdk <= 2;
+    private boolean nativeReady;
     private final Runnable finishPage = new Runnable() {
         public void run() { page.invalidate(); }
     };
     private int first, columns, pageSize, cellHeight, iconSide;
+    private int cellTop, libraryHeight, libraryTop;
+    private int[] metrics;
     private TextView previous, next, pages;
     private LinearLayout header, page;
     private Drawable backdrop;
@@ -65,14 +78,48 @@ public class Workspace {
     // The API 1 build only needs a few integers and one static backdrop.
     private void readStyle(DisplayMetrics m) {
         SharedPreferences prefs=home.getPreferences(0);
-        palette=Math.max(0,Math.min(COLORS.length-1,prefs.getInt("paletteLegacy",0)));
-        names=prefs.getBoolean("labelsLegacy",true);
-        int requested=prefs.getInt("columnsLegacy",0);
-        columns=requested==0?autoCols:Math.max(2,Math.min(requested,Math.max(2,m.widthPixels/dp(50))));
-        int max=Math.max(dp(24),(m.widthPixels-dp(16))/Math.max(4,columns)-dp(6));
-        int scale=prefs.getInt("scaleLegacy",100);
-        iconSide=dp(iconDp)*scale/100;
-        if (requested!=0 || scale!=100) iconSide=Math.min(iconSide,max);
+        names = prefs.getBoolean("labelsLegacy", true);
+        int requested = prefs.getInt("columnsLegacy", 0);
+        int scale = prefs.getInt("scaleLegacy", 100);
+        metrics = new int[]{prefs.getInt("paletteLegacy", 0), requested, scale, autoCols,
+                m.widthPixels, 0, dp(iconDp), names ? 1 : 0, dp(4), dp(6), dp(16),
+                dp(20), dp(24), dp(28), dp(32), dp(36), dp(50)};
+        measureGrid(0);
+    }
+
+    // API 1/2 and devices without a matching native library. This is also
+    // the host parity oracle for the GNU23 style, row and cell calculations.
+    static void javaGeometry(int[] v) {
+        int requested = v[1], scale = v[2], width = v[4], h = v[5];
+        int columns = requested == 0 ? v[3] : Math.max(2, Math.min(requested, Math.max(2, width / v[16])));
+        int max = Math.max(v[12], (width - v[10]) / Math.max(4, columns) - v[9]);
+        int side = v[6] * scale / 100;
+        if (requested != 0 || scale != 100) side = Math.min(side, max);
+        int rows = Math.max(1, Math.min(7, h / (side + v[15])));
+        int height = Math.max(side + v[13], h / rows);
+        v[0] = Math.max(0, Math.min(COLORS.length - 1, v[0]));
+        v[1] = columns;
+        v[2] = side;
+        v[3] = rows * columns;
+        v[4] = height;
+        v[5] = Math.max(v[8], (height - side - (v[7] != 0 ? v[11] : 0)) / 2);
+        v[6] = side + v[14];
+        v[7] = Math.max(v[8], (v[14] - v[11]) / 2);
+    }
+
+    private final int[] measured = new int[17];
+    private void measureGrid(int h) {
+        System.arraycopy(metrics, 0, measured, 0, metrics.length);
+        measured[5] = h;
+        if (!nativeReady || !geometry(measured)) javaGeometry(measured);
+        palette = measured[0];
+        columns = measured[1];
+        iconSide = measured[2];
+        pageSize = measured[3];
+        cellHeight = measured[4];
+        cellTop = measured[5];
+        libraryHeight = measured[6];
+        libraryTop = measured[7];
     }
     private void paintStyle() {
         backdrop=palette==0?home.getResources().getDrawable(skyResource):
@@ -135,7 +182,7 @@ public class Workspace {
     private final ArrayList<App> desktop = new ArrayList<App>();
 
     private void initMotion() {
-        if (Integer.parseInt(Build.VERSION.SDK) < 21) return;
+        if (sdk < 21) return;
         try {
             Motion candidate = (Motion)Class.forName("org.glassyass.launcher.legacy.MotionEffects").newInstance();
             if (candidate.ready(home)) motion = candidate;
@@ -157,10 +204,13 @@ public class Workspace {
     private int layout(DisplayMetrics m) {
         int w = Math.round(m.widthPixels / m.density), h = Math.round(m.heightPixels / m.density);
         int scale = Math.round(m.density * 256), heap = (int)(Runtime.getRuntime().maxMemory() >> 20);
-        if (!"1".equals(Build.VERSION.SDK) && !"2".equals(Build.VERSION.SDK)) {
+        if (!earlyCanvas) {
             try {
                 if (!embedded) System.loadLibrary("fast");
-                return plan(w, h, scale, heap);
+                sdk = platform(sdk);
+                int sizes = plan(w, h, scale, heap);
+                nativeReady = true;
+                return sizes;
             } catch (LinkageError unavailable) {
                 // No matching ABI, incompatible loader, or missing JNI symbol.
             } catch (SecurityException denied) {}
@@ -181,6 +231,57 @@ public class Workspace {
         public int compareTo(App other) { return search.compareTo(other.search); }
     }
 
+    // Binary layout is shared with legacy/native/catalog.h. Direct memory
+    // belongs to this scan only. Indices reference the filtered app list,
+    // never hidden packages or untrusted components from saved preferences.
+    static final class Batch {
+        final ByteBuffer data;
+        private final CharBuffer strings;
+        private final int order, scratch;
+        private int cursor = 4;
+
+        Batch(int count, int units) {
+            int header = 28 + 16 * count;
+            data = ByteBuffer.allocateDirect(header + 2 * units).order(ByteOrder.nativeOrder());
+            data.putInt(0, count);
+            order = 8 + 8 * count;
+            scratch = order + 4 * count;
+            strings = data.asCharBuffer();
+            ((Buffer)strings).position(header / 2);
+            start = header / 2;
+        }
+        private final int start;
+        void append(String key, String label) {
+            data.putInt(cursor, strings.position() - start);
+            strings.put(key);
+            data.putInt(cursor + 4, strings.position() - start);
+            strings.put(label);
+            cursor += 8;
+        }
+        boolean finish() {
+            data.putInt(cursor, strings.position() - start);
+            return arrange(data);
+        }
+        int original(int i) { return data.getInt(order + 4 * i); }
+        int result(int i) { return data.getInt(scratch + 4 * i); }
+    }
+
+    private static Batch index(ArrayList<App> list) {
+        long units = 0;
+        for (App app : list) units += (long)app.key.length() + app.search.length();
+        if (28 + 16L * list.size() + 2 * units > Integer.MAX_VALUE) return null;
+        try {
+            Batch b = new Batch(list.size(), (int)units);
+            for (App app : list) b.append(app.key, app.search);
+            if (!b.finish()) return null;
+            ArrayList<App> original = new ArrayList<App>(list);
+            for (int i = 0; i < list.size(); ++i) list.set(i, original.get(b.original(i)));
+            return b;
+        } catch (OutOfMemoryError low) {
+            return null;
+        }
+    }
+
     private final Handler ui = new Handler();
     private Handler worker;
     private PackageManager pm;
@@ -192,7 +293,11 @@ public class Workspace {
     private int edge, limit;
     private volatile int generation;
     private ArrayList<App> all = new ArrayList<App>();
-    private final ArrayList<App> matches = new ArrayList<App>();
+    private Batch batch;
+    private ArrayList<App> matches = desktop;
+    private final ArrayList<App> filtered = new ArrayList<App>();
+    private String lastQuery;
+    private final ArrayList<App> dockApps = new ArrayList<App>(4);
     private final ArrayList<String> pins = new ArrayList<String>();
     private final LinkedHashMap<App, Bitmap> icons = new LinkedHashMap<App, Bitmap>(32, .75f, true);
 
@@ -219,7 +324,8 @@ public class Workspace {
         iconDp=m.heightPixels<dp(360) || m.widthPixels<dp(288) ? 36 : 52;
         readStyle(m);
         pageSize = columns;
-        cellHeight = iconSide + dp(32);
+        cellHeight = libraryHeight;
+        cellTop = Math.max(dp(4), (cellHeight - iconSide - (names ? dp(20) : 0)) / 2);
         pm = home.getPackageManager();
         HandlerThread thread = new HandlerThread("Legacy icons", android.os.Process.THREAD_PRIORITY_BACKGROUND);
         thread.start();
@@ -296,7 +402,7 @@ public class Workspace {
         page.addView(tray, strip);
         // The framework handles cutouts and edge-to-edge system bars on
         // recent releases. Keep the old software view tree one level flatter.
-        if (Integer.parseInt(Build.VERSION.SDK) >= 35) {
+        if (sdk >= 35) {
             FrameLayout frame = (FrameLayout)home.getLayoutInflater().inflate(viewportId, null);
             frame.addView(page, -1, -1);
             home.setContentView(frame);
@@ -342,12 +448,16 @@ public class Workspace {
                     App app = new App(a, r.loadLabel(pm), tiles == null ? null : tiles[i]);
                     if (visible(app.key)) list.add(app);
                 }
-                Collections.sort(list);
+                if (ticket != generation) return;
+                final Batch prepared = nativeReady ? index(list) : null;
+                if (prepared == null) Collections.sort(list);
                 ui.post(new Runnable() {
                     public void run() {
                         if (ticket != generation) return;
                         icons.clear();
                         all = list;
+                        batch = prepared;
+                        lastQuery = null;
                         showPins();
                     }
                 });
@@ -393,9 +503,7 @@ public class Workspace {
             measureRows(h);
         }
         void measureRows(int h) {
-            int rows = Math.max(1, Math.min(7, h / (iconSide + dp(36))));
-            cellHeight = Math.max(iconSide + dp(28), h / rows);
-            pageSize = rows * columns;
+            measureGrid(h);
             ui.post(new Runnable() {
                 public void run() { showPage(first, library); }
             });
@@ -427,6 +535,21 @@ public class Workspace {
         }
     }
 
+    private ArrayList<App> searchResults() {
+        String text = search.getText().toString().trim().toLowerCase();
+        if (text.length() == 0) return all;
+        if (text.equals(lastQuery)) return filtered;
+        filtered.clear();
+        int count = batch == null ? -1 : select(batch.data, text, false);
+        if (count >= 0) {
+            for (int i = 0; i < count; ++i) filtered.add(all.get(batch.result(i)));
+        } else {
+            for (App app : all) if (app.search.indexOf(text) >= 0) filtered.add(app);
+        }
+        lastQuery = text;
+        return filtered;
+    }
+
     private void showPage(int offset, boolean vertical) {
         int old = first;
         boolean changed = vertical != library;
@@ -437,11 +560,7 @@ public class Workspace {
             else page.setBackgroundDrawable(backdrop);
         }
         library = vertical;
-        String text = search.getText().toString().trim().toLowerCase();
-        matches.clear();
-        if (library) {
-            for (App app : all) if (app.search.indexOf(text) >= 0) matches.add(app);
-        } else matches.addAll(desktop);
+        matches = library ? searchResults() : desktop;
         int total = Math.max(1, (matches.size() + pageSize - 1) / pageSize);
         int current = library ? 0 : Math.max(0, Math.min(total - 1, offset / pageSize));
         first = current * pageSize;
@@ -496,10 +615,21 @@ public class Workspace {
         else if (motion != null) motion.reveal(tray, dp(4));
     }
 
-    private void showPins() {
-        tray.removeAllViews();
+    private void resolvePins(String saved) {
         pins.clear();
-        String saved = home.getPreferences(0).getString("pins", null);
+        dockApps.clear();
+        desktop.clear();
+        int count = batch == null ? -1 : select(batch.data, saved, true);
+        if (count >= 0) {
+            for (int i = 0; i < count; ++i) {
+                App app = all.get(batch.result(i));
+                pins.add(app.key);
+                dockApps.add(app);
+            }
+            int remaining = batch.result(4);
+            for (int i = 0; i < remaining; ++i) desktop.add(all.get(batch.result(5 + i)));
+            return;
+        }
         if (saved == null) {
             // Seed the dock from installed launchable components only.
             String[] roles = { "dialer", "messaging", "browser", "camera" };
@@ -521,23 +651,30 @@ public class Workspace {
             if (key.length() == 0) continue;
             for (final App app : all) if (app.key.equals(key)) {
                 pins.add(key);
-                Cell cell = new Cell(true);
-                cell.bind(app);
-                cell.setBackgroundResource(android.R.drawable.list_selector_background);
-                // The platform selector replaces padding on some releases.
-                cell.setPadding(0, dp(6), 0, 0);
-                cell.setOnClickListener(new View.OnClickListener() {
-                    public void onClick(View v) { launch(app, v); }
-                });
-                cell.setOnLongClickListener(new View.OnLongClickListener() {
-                    public boolean onLongClick(View v) { toggle(app); return true; }
-                });
-                tray.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
+                dockApps.add(app);
                 break;
             }
         }
-        desktop.clear();
         for (App app : all) if (!pins.contains(app.key)) desktop.add(app);
+    }
+
+    private void showPins() {
+        tray.removeAllViews();
+        resolvePins(home.getPreferences(0).getString("pins", null));
+        for (final App app : dockApps) {
+            Cell cell = new Cell(true);
+            cell.bind(app);
+            cell.setBackgroundResource(android.R.drawable.list_selector_background);
+            // The platform selector replaces padding on some releases.
+            cell.setPadding(0, dp(6), 0, 0);
+            cell.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { launch(app, v); }
+            });
+            cell.setOnLongClickListener(new View.OnLongClickListener() {
+                public boolean onLongClick(View v) { toggle(app); return true; }
+            });
+            tray.addView(cell, new LinearLayout.LayoutParams(0, -1, 1));
+        }
         showPage(first, library);
         if (pins.isEmpty()) {
             TextView hint = new TextView(home);
@@ -590,12 +727,11 @@ public class Workspace {
         }
         void bind(final App app) {
             if (!dock) {
-                int height = library ? iconSide + dp(32) : cellHeight;
-                setHeight(height);
+                setHeight(library ? libraryHeight : cellHeight);
                 boolean show=library || names;
                 setTextColor(show?Color.WHITE:Color.TRANSPARENT);
                 setShadowLayer(show?dp(2):0,0,1,show?0x99000000:0);
-                setPadding(dp(2), Math.max(dp(4), (height - iconSide - (show?dp(20):0)) / 2), dp(2), 0);
+                setPadding(dp(2), library ? libraryTop : cellTop, dp(2), 0);
             }
             if (bound == app) return;
             bound = app;

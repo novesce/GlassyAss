@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// One direct buffer per package scan. Only the worker mutates order, then
+// Handler publishes the complete snapshot to the UI thread. No process-wide
+// state, JNI references or native addresses outlive a call.
+//
+// Native endian u32: count, [keyStart, labelStart] * count, end,
+// order[count], scratch[5 + count]. The remaining u16s are Java UTF-16
+// code units. Offsets are relative to the first u16. Labels already use the
+// device locale's String.toLowerCase(). Keep even unpaired surrogates intact.
+typedef struct {
+    unsigned n;
+    const unsigned *offsets;
+    unsigned *order, *scratch;
+    const jchar *text;
+} LegacyCatalog;
+
+static bool legacy_catalog(LegacyCatalog *c, unsigned *data, unsigned bytes, bool sorted) {
+    if (!data || ((uintptr_t)data & 3u) || bytes < 28 || (bytes & 1u)) return false;
+    unsigned n = data[0];
+    if (n > (bytes - 28) / 16) return false;
+    c->n = n;
+    c->offsets = data + 1;
+    c->order = data + 2 + 2 * n;
+    c->scratch = c->order + n;
+    c->text = (const jchar *)(c->scratch + 5 + n);
+    unsigned units = (bytes - 28 - 16 * n) >> 1;
+    if (c->offsets[0] || c->offsets[2 * n] != units) return false;
+    for (unsigned i = 0; i < n; ++i) {
+        if (c->offsets[2 * i] >= c->offsets[2 * i + 1] ||
+            c->offsets[2 * i + 1] > c->offsets[2 * i + 2] ||
+            (sorted && c->order[i] >= n)) return false;
+    }
+    return true;
+}
+
+typedef struct {
+    const jchar *p;
+    unsigned length;
+} LegacyText;
+
+static LegacyText legacy_field(const LegacyCatalog *c, unsigned id, bool label) {
+    unsigned k = 2 * id + label;
+    return (LegacyText){c->text + c->offsets[k], c->offsets[k + 1] - c->offsets[k]};
+}
+
+static int legacy_compare(LegacyText a, LegacyText b) {
+    unsigned n = a.length < b.length ? a.length : b.length;
+    for (unsigned i = 0; i < n; ++i)
+        if (a.p[i] != b.p[i]) return (int)a.p[i] - (int)b.p[i];
+    return (int)a.length - (int)b.length;
+}
+
+// Bottom-up stable merge. Equal labels retain PackageManager order, as in
+// Collections.sort. Never sort Java object references in native memory.
+static void legacy_sort(LegacyCatalog *c) {
+    unsigned *src = c->order, *dst = c->scratch, n = c->n;
+    for (unsigned i = 0; i < n; ++i) src[i] = i;
+    for (unsigned width = 1; width < n; width *= 2) {
+        for (unsigned start = 0; start < n; start += 2 * width) {
+            unsigned mid = start + width < n ? start + width : n;
+            unsigned end = mid + width < n ? mid + width : n;
+            unsigned left = start, right = mid;
+            for (unsigned k = start; k < end; ++k) {
+                if (right == end || (left < mid &&
+                    legacy_compare(legacy_field(c, src[left], true),
+                                   legacy_field(c, src[right], true)) <= 0))
+                    dst[k] = src[left++];
+                else dst[k] = src[right++];
+            }
+        }
+        unsigned *swap = src;
+        src = dst;
+        dst = swap;
+    }
+    if (src != c->order)
+        for (unsigned i = 0; i < n; ++i) c->order[i] = src[i];
+}
+
+static bool legacy_contains(LegacyText label, LegacyText query) {
+    if (!query.length) return true;
+    if (label.length < query.length) return false;
+    for (unsigned i = 0; i <= label.length - query.length; ++i) {
+        if (label.p[i] != query.p[0]) continue;
+        unsigned j = 1;
+        while (j < query.length && label.p[i + j] == query.p[j]) ++j;
+        if (j == query.length) return true;
+    }
+    return false;
+}
+
+static unsigned legacy_filter(LegacyCatalog *c, LegacyText query) {
+    unsigned count = 0;
+    for (unsigned i = 0; i < c->n; ++i)
+        if (legacy_contains(legacy_field(c, c->order[i], true), query))
+            c->scratch[count++] = i;
+    return count;
+}
+
+static bool legacy_suffix(LegacyText package, const char *suffix, unsigned length) {
+    if (package.length < length) return false;
+    for (unsigned i = 0; i < length; ++i)
+        if (package.p[package.length - length + i] != (unsigned char)suffix[i]) return false;
+    return true;
+}
+
+static unsigned legacy_role(LegacyText key) {
+    unsigned n = 0;
+    while (n < key.length && key.p[n] != '/') ++n;
+    if (n == key.length) return 4;
+    LegacyText package = {key.p, n};
+#define ENDS(s) legacy_suffix(package, s, sizeof(s) - 1)
+    if (ENDS(".dialer")) return 0;
+    if (ENDS(".messaging") || ENDS(".mms")) return 1;
+    if (ENDS(".browser") || ENDS(".chrome")) return 2;
+    if (ENDS(".camera") || ENDS(".camera2")) return 3;
+#undef ENDS
+    return 4;
+}
+
+static LegacyText legacy_key(const LegacyCatalog *c, unsigned i) {
+    return legacy_field(c, c->order[i], false);
+}
+
+// Null preferences seed roles. An explicitly empty dock stays empty. Saved
+// components resolve to their first sorted match, but *all* duplicates of
+// a pinned component are excluded from Home. Never persist a reseed here.
+static int legacy_dock(LegacyCatalog *c, LegacyText saved) {
+    unsigned *pins = c->scratch, count = 0;
+    if (!saved.p) {
+        unsigned roles[4];
+        for (unsigned r = 0; r < 4; ++r) roles[r] = c->n;
+        for (unsigned i = 0; i < c->n; ++i) {
+            unsigned r = legacy_role(legacy_key(c, i));
+            if (r < 4 && roles[r] == c->n) roles[r] = i;
+        }
+        for (unsigned r = 0; r < 4; ++r)
+            if (roles[r] != c->n) pins[count++] = roles[r];
+    } else {
+        for (unsigned start = 0; start < saved.length;) {
+            unsigned end = start;
+            while (end < saved.length && saved.p[end] != '\n') ++end;
+            LegacyText key = {saved.p + start, end - start};
+            start = end + 1;
+            if (!key.length) continue;
+            for (unsigned i = 0; i < c->n; ++i) {
+                if (legacy_compare(legacy_key(c, i), key)) continue;
+                if (count == 4) return -1; // Preserve unusual imported preferences via fallback.
+                pins[count++] = i;
+                break;
+            }
+        }
+    }
+    unsigned desktop = 0;
+    for (unsigned i = 0; i < c->n; ++i) {
+        LegacyText key = legacy_key(c, i);
+        unsigned j = 0;
+        while (j < count && legacy_compare(legacy_key(c, pins[j]), key)) ++j;
+        if (j == count) c->scratch[5 + desktop++] = i;
+    }
+    c->scratch[4] = desktop;
+    return (int)count;
+}

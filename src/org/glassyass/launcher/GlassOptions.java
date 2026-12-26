@@ -18,7 +18,7 @@ final class GlassOptions {
     private static final int PRESET = 0, ENABLED = 1, MODE_SELECTED = 2, MODE_ACTIVE = 3,
         CONTROLS = 4, RIMS = 5, FLAGS = 6;
     final int[] values = new int[19];
-    private final int[] state = new int[FLAGS + 2 * values.length];
+    private final int[] state = new int[FLAGS + 3 * values.length];
     boolean enabled, fine, pro;
     View preview;
 
@@ -45,12 +45,17 @@ final class GlassOptions {
         edit(ENABLE, 0, on ? 1 : 0);
         save(refresh);
     }
+    boolean hasLens() { return active() && (launcher() || values[1] > 0); }
     boolean active() { return enabled && !h.lite(); }
     boolean launcher() { return !h.lite() && state[MODE_ACTIVE] != 0; }
     boolean controls() { return !h.lite() && state[CONTROLS] != 0; }
     private String iconKey() { return state[MODE_SELECTED] != 0 ? "launcherIconRims" : "pearIconRims"; }
     private boolean rimsSelected() { return h.prefs.getBoolean(iconKey(), true); }
     boolean iconRims() { return !h.lite() && state[RIMS] != 0 && rimsSelected(); }
+    int[] folderSnapshot() {
+        if (!h.blur()) return snapshot();
+        return Arrays.copyOfRange(state, FLAGS + 2 * values.length, state.length);
+    }
     int[] snapshot() {
         // Callers can change diffusion on their own copies, including on workers.
         int start = FLAGS + (h.blur() ? 0 : values.length);

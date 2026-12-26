@@ -1071,6 +1071,7 @@ final class SettingsHub {
         }
         option("Original icon pack", "icons", h.prefs.getBoolean("icons", true));
         item("Wallpaper", null, h::appearance);
+        option("Moving wallpaper", "movingWallpaper", h.movingWallpaper);
         item("Liquid Glass", null, h.glass::panel);
     }
     void search() {
@@ -1162,6 +1163,7 @@ final class SettingsHub {
         section("Home Screen");
         item("Surface finishes & colors", null, () -> new Customize(h).materials());
         item("Wallpaper", null, h::appearance);
+        option("Moving wallpaper", "movingWallpaper", h.movingWallpaper);
     }
 
     void grid() {

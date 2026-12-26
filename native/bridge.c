@@ -2,6 +2,7 @@
 #include "glass/mobile.h"
 #include "power.h"
 #include "home.h"
+#include "wallpaper.h"
 #include "dialplan.h"
 #include "scene_cache.h"
 #include "launch.h"
@@ -282,6 +283,9 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
         .folders = STATE->folders, .item_count = STATE->count};
     if (!dial_frame(&view, frames, count, (*env)->GetDirectBufferAddress(env, rows)))
         return 0;
+    struct wallpaper_pan pan=wallpaper_position(STATE->pages,STATE->page,true,STATE->reduced);
+    meta->w=pan.left;
+    meta->h=pan.extra;
     meta->flags = wait_ms(STATE, now);
     frames[MAX_COMMANDS - 1].alpha = STATE->haptic;
     STATE->haptic = false;
@@ -341,6 +345,17 @@ JNIEXPORT jint JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject g
     AndroidBitmap_unlockPixels(env, glass);
     AndroidBitmap_unlockPixels(env, base);
     return rows;
+}
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Surface_lightPhoto(
+        JNIEnv *env, jclass cls, jobject bitmap) {
+    AndroidBitmapInfo a;
+    uint32_t *pixels;
+    if (AndroidBitmap_getInfo(env, bitmap, &a) || a.format!=ANDROID_BITMAP_FORMAT_RGBA_8888 ||
+        a.width>8192 || a.height>8192 || a.stride!=a.width*4 ||
+        AndroidBitmap_lockPixels(env, bitmap, (void **)&pixels)) return JNI_FALSE;
+    bool light=wallpaper_light(pixels,a.width,a.height);
+    AndroidBitmap_unlockPixels(env,bitmap);
+    return light;
 }
 JNIEXPORT jboolean JNICALL API(blurBitmap)(JNIEnv *env, jclass cl, jobject base, jfloat density) {
     AndroidBitmapInfo a;

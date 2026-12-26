@@ -24,6 +24,8 @@ done
 build/test-box
 "$cc" "${flags[@]}" tests/textures.c -o build/test-textures
 build/test-textures
+"$cc" "${flags[@]}" native/{material,look}.c tests/material.c -lm -o build/test-material
+build/test-material
 "$cc" "${flags[@]}" tests/power.c -o build/test-power
 build/test-power
 "$cc" "${flags[@]}" native/indicator.c tests/indicator.c -lm -o build/test-indicator

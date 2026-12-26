@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "material.h"
+#include "gnu23.h"
+#include <math.h>
+#include <string.h>
+
+// The weighted sums of two channels are at most 25500. Packed red and
+// blue lanes therefore have 16 bits each and never carry into each other.
+[[gnu::const, gnu::always_inline]]
+static inline int32_t blend(uint32_t a,uint32_t b,unsigned mix) {
+    constexpr unsigned rb=0xff00ff;
+    uint32_t pair=(a&rb)*(100-mix)+(b&rb)*mix;
+    unsigned green=((a>>8&255)*(100-mix)+(b>>8&255)*mix)/100;
+    return (int32_t)(0xff000000u|((pair>>16)/100<<16)|(green<<8)|((pair&65535)/100));
+}
+bool material_compile(const int32_t *restrict p,float density,Material *restrict plan) {
+    if(!(density>0 && density<=128) || (unsigned)p[LK_MODE]>LK_CLAY ||
+        (unsigned)p[LK_GRAIN]>128 || (unsigned)p[LK_OPACITY]>100 ||
+        (unsigned)p[LK_SHINE]>100 || (unsigned)p[LK_DEPTH]>100) return false;
+    memset(plan,0,sizeof *plan);
+    int32_t *out=plan->color;
+    float *f=plan->dim;
+    int mode=out[MAT_MODE]=p[LK_MODE];
+    if(mode==LK_ORIGINAL || mode==LK_BARE) return true;
+    int32_t a=out[MAT_TINT]=p[LK_TINT],b=out[MAT_END]=p[LK_END];
+    int32_t light=p[LK_LIGHT] ? p[LK_LIGHT] : -1;
+    int32_t rgb=light&0xffffff;
+    int alpha=out[MAT_ALPHA]=p[LK_OPACITY]*255/100;
+    int shine=p[LK_SHINE]*alpha;
+    out[MAT_ANGLE]=p[LK_ANGLE];
+    out[MAT_PATTERN]=p[LK_PATTERN]; out[MAT_PHOTO]=p[LK_PHOTO];
+    out[MAT_PIGMENT]=p[LK_PIGMENT];
+    out[MAT_DEPTH]=p[LK_DEPTH]*(mode==LK_GLASS?255:alpha)/100;
+    out[MAT_EDGE]=p[LK_EDGE];
+    out[MAT_BORDER_ALPHA]=mode==LK_OUTLINE?alpha:255;
+    f[MAT_SCALE]=p[LK_GRAIN]*density;
+    f[MAT_CURVE]=mode==LK_GLASS?1:p[LK_CURVE]*.01f;
+    if(p[LK_STROKE]>0) {
+        f[MAT_STROKE]=p[LK_STROKE]*density*.1f;
+        out[MAT_FLAGS]|=MAT_BORDER;
+    }
+    int32_t *fill=out+MAT_FILL;
+    if(mode>=LK_GRADIENT && mode<=LK_PEARL) {
+        // Exact Java radians multiplier. Strict FP throughout, including LTO.
+        double angle=p[LK_ANGLE]*0x1.1df46a2529d39p-6;
+        f[MAT_X]=(float)cos(angle); f[MAT_Y]=(float)sin(angle);
+        fill[0]=a; fill[1]=b; out[MAT_FILL_COUNT]=2;
+        if(mode==LK_PEARL) {
+            fill[1]=blend(a,light,38); fill[2]=b; fill[3]=blend(b,light,50); fill[4]=a;
+            out[MAT_FILL_COUNT]=5;
+        } else if(mode==LK_METAL) {
+            fill[2]=blend(a,light,48); fill[3]=a; fill[4]=b;
+            out[MAT_FILL_COUNT]=5;
+        }
+    } else if(mode==LK_CLAY) {
+        fill[0]=blend(a,light,28); fill[1]=a; fill[2]=blend(a,0,18);
+        out[MAT_FILL_COUNT]=3;
+        if(p[LK_SHINE]) {
+            out[MAT_BEVEL]=0xd0000000u|rgb;
+            out[MAT_FLAGS]|=MAT_RAISED;
+            f[MAT_STEP]=density*2;
+            for(int i=0;i<3;i++) out[MAT_BEVEL_ALPHA+i]=shine/(100*(i+1));
+        }
+    }
+    if(p[LK_SHINE] && mode!=LK_CLAY) {
+        out[MAT_FLAGS]|=MAT_HIGHLIGHT;
+        out[MAT_GLOSS]=0xba000000u|rgb; out[MAT_GLOSS+1]=0x32000000|rgb;
+        out[MAT_GLOSS+2]=rgb; out[MAT_GLOSS+3]=0x38000000;
+        out[MAT_GLOSS_ALPHA]=shine/100;
+        f[MAT_STOP]=mode==LK_GLOSS?.47f:.86f;
+    }
+    if(mode==LK_GRID || mode==LK_STRIPE || mode==LK_DOTS || mode==LK_METAL) {
+        int px=(int)((double)f[MAT_SCALE]+.5);
+        px=gnu_clamp(px,3,96);
+        out[MAT_PIXELS]=px;
+        f[MAT_LINE]=mode==LK_GRID ? fmaxf(1,px*.06f) : mode==LK_DOTS ? px*.14f : px*.38f;
+    }
+    return true;
+}
+
+// The lens already contains the image. Apply a thin wash over it, keeping
+// the opaque fallback separate so loading a pane never obscures the optics.
+void home_colors(int32_t out[static HOME_COLORS], bool night, bool light_photo, unsigned fill) {
+    fill=gnu_min(fill,100u);
+    uint32_t tint=night?0x00555555:0x00efefef;
+    out[HOME_RIM]=(int32_t)(tint | (night?0x40000000u:0x33000000u));
+    out[HOME_CELL]=(int32_t)(tint | ((night?64u:51u)*fill/45 << 24));
+    out[HOME_FOLDER]=(int32_t)(tint | ((night?36u:24u)*fill/45 << 24));
+    out[HOME_DOCK]=night?0x2c8a8789:0x33efefef;
+    out[HOME_PILL]=night?0x3d858588:0x33efefef;
+    out[HOME_FLAT]=(int32_t)(night?0xec22232bu:0xecfcfcffu);
+    out[HOME_FROST]=(int32_t)(night?0x783b4050u:0x59f5f8ffu);
+    out[HOME_INK]=(int32_t)(light_photo?0xff16171bu:0xffffffffu);
+}

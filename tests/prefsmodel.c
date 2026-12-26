@@ -163,6 +163,11 @@ static void glass(void) {
                 if (launcher) expected[0] = 7, expected[1] = 100, expected[2] = 25;
                 if (!enabled) expected[0] = 0;
                 assert(!memcmp(m.blurred, expected, sizeof expected));
+                if (enabled && launcher) {
+                    assert(m.folder[0] == 7 && m.folder[2] == 0);
+                } else if (enabled && recipe == -1 && intensity == optics[0][1]) {
+                    assert(m.folder[4] > expected[4] && m.folder[2] < expected[2]);
+                } else assert(!memcmp(m.folder, expected, sizeof expected));
                 expected[2] = -1;
                 assert(!memcmp(m.sharp, expected, sizeof expected));
             }

@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+
+// libfast has no compiler runtime. ARMv5 has no divide instruction either.
+static unsigned legacy_div(unsigned a, unsigned b) {
+#if defined(__arm__) && !defined(__ARM_FEATURE_IDIV) && !__STDC_HOSTED__
+    unsigned q = 0, bit = 1;
+    while (b <= (a >> 1)) {
+        b <<= 1;
+        bit <<= 1;
+    }
+    while (bit) {
+        if (a >= b) {
+            a -= b;
+            q |= bit;
+        }
+        b >>= 1;
+        bit >>= 1;
+    }
+    return q;
+#else
+    return a / b;
+#endif
+}
+
+// Cache both cell geometries on style/size changes. dp values come from
+// Math.round(n * density), not the coarser Q8 bitmap-cache density.
+enum { LEGACY_METRICS = 17, LEGACY_GEOMETRY = 8 };
+static bool legacy_geometry(jint *v) {
+    const int palette = v[0], requested = v[1], scale = v[2], automatic = v[3];
+    const int width = v[4], height = v[5], icon = v[6], names = v[7];
+    const int d4 = v[8], d6 = v[9], d16 = v[10], d20 = v[11], d24 = v[12];
+    const int d28 = v[13], d32 = v[14], d36 = v[15];
+    // Preserve the original Java arithmetic for corrupt settings or
+    // degenerate displays rather than overflowing a C signed integer.
+    if (automatic < 3 || automatic > 8 || width < 0 || width > 1000000 ||
+        height < 0 || height > 1000000 || scale < 0 || scale > 1000) return false;
+    for (int i = 6; i < LEGACY_METRICS; ++i)
+        if (v[i] < 0 || v[i] > 100000) return false;
+    if (!d36 || !v[16]) return false;
+    int columns = automatic;
+    if (requested) {
+        int cap = (int)legacy_div(width, v[16]);
+        columns = requested < cap ? requested : cap;
+        if (columns < 2) columns = 2;
+    }
+    int side = (int)legacy_div(icon * scale, 100);
+    if (requested || scale != 100) {
+        int max = width > d16 ? (int)legacy_div(width - d16, columns < 4 ? 4 : columns) - d6 : 0;
+        if (max < d24) max = d24;
+        if (side > max) side = max;
+    }
+    int rows = (int)legacy_div(height, side + d36);
+    if (rows < 1) rows = 1;
+    if (rows > 7) rows = 7;
+    int cell = (int)legacy_div(height, rows);
+    if (cell < side + d28) cell = side + d28;
+    int pad = (cell - side - (names ? d20 : 0)) / 2;
+    int libraryPad = (d32 - d20) / 2;
+    v[0] = palette < 0 ? 0 : palette > 5 ? 5 : palette;
+    v[1] = columns;
+    v[2] = side;
+    v[3] = rows * columns;
+    v[4] = cell;
+    v[5] = pad > d4 ? pad : d4;
+    v[6] = side + d32;
+    v[7] = libraryPad > d4 ? libraryPad : d4;
+    return true;
+}

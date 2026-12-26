@@ -44,6 +44,50 @@ final class Surface extends View {
         int height, int glassWidth, int glassHeight, float density, float baseline, float folderUnit,
         float searchWidth, float searchBaseline, int roundness, int seed, long elapsed, boolean retained,
         boolean launcher);
+    private static native boolean lightPhoto(Bitmap image);
+    private boolean bright;
+    private static native void planColors(int[] out, boolean night, boolean light, int fill);
+    // Mirrors the HOME_* plan in material.h. No color calculation per draw.
+    static final int DOCK_TINT=0, PILL_TINT=1, FOLDER_TINT=2, CELL_TINT=3, FLAT_TINT=4,
+        FROST_TINT=5, RIM_TINT=6, PHOTO_INK=7;
+    final int[] homeColors = new int[8];
+    boolean lightBackdrop() { return bright && host.look.v[Look.WASH] < 40; }
+    private int captionInk=Color.WHITE, searchInk=Color.WHITE, dotInk=Color.WHITE;
+    private float skyLeft, skyExtra;
+    private void backdropBounds(RectF out,int width,int height) {
+        float extra=skyExtra*height*.5f;
+        out.set(skyLeft*width,-extra,(1+skyLeft+skyExtra)*width,height+extra);
+    }
+    private void photoContrast(boolean light) {
+        if (bright==light) return;
+        bright=light;
+        releasePages();
+        applyInk();
+        invalidate();
+    }
+    private void applyInk() {
+        Look look=host.look;
+        boolean darkInk=lightBackdrop();
+        planColors(homeColors, host.night, darkInk, host.glass.values[13]);
+        int ink=homeColors[PHOTO_INK];
+        captionInk=look.color(Look.INK,ink);
+        boolean solid = host.fast() || (!host.lite() && (!host.glass.hasLens() ||
+            (host.glass.values[18] != 0 && !host.glass.launcher())));
+        boolean darkSearch=look.darkSurface(Look.SEARCH,solid || host.aero() ? host.night : !darkInk);
+        searchInk=look.color(Look.PEBBLE,darkSearch?Color.WHITE:0xff16171b);
+        dotInk=look.color(Look.DOT,darkSearch?Color.WHITE:0xff16171b);
+        searchType.setColor(searchInk);
+        captions.setColor(captionInk);
+        int shadow=look.v[Look.SHADOW];
+        if(shadow==0) captions.clearShadowLayer();
+        else captions.setShadowLayer(d*(shadow==1?1.1f:shadow==2?2.4f:4),0,.45f*d,
+            (look.color(Look.SHADE,darkInk && look.v[Look.INK]==0?Color.WHITE:Color.BLACK)&0xffffff)
+            | (shadow==1?0xa0000000:0xee000000));
+        View decor=host.getWindow().getDecorView();
+        int bits=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        int old=decor.getSystemUiVisibility(), flags=darkInk?old|bits:old&~bits;
+        if(flags!=old) decor.setSystemUiVisibility(flags);
+    }
     private static native void layoutPlan(int w, int h, float d, int pitch, int icon, int label,
         boolean themed, float[] out);
     private static native void datePlan(float week, float day, float month, int offset, int today, float[] out);
@@ -101,6 +145,7 @@ final class Surface extends View {
     private Pages retained;
     private final android.util.SparseArray<GlassPane> folderGlass = new android.util.SparseArray<>();
     private final RectF folderBounds = new RectF();
+    private final int[] folderBox = new int[6];
     private Home.Item sourceFolder;
     int commandCount;
     private int removeTarget = -1;
@@ -287,10 +332,19 @@ final class Surface extends View {
             velocity = null;
         }
     }
-    final Runnable hold = () -> {
+    private boolean holdQueued;
+    private final Runnable hold = () -> {
+        holdQueued = false;
         if (pointer >= 0)
             event(4, downX, downY, SystemClock.uptimeMillis());
     };
+    private void cancelHold() {
+        // A fling has many moves beyond touch slop. Only the first one
+        // needs to search Android's callback queues for the pending hold.
+        if (!holdQueued) return;
+        holdQueued = false;
+        removeCallbacks(hold);
+    }
     Surface(Home h) {
         super(h);
         host = h;
@@ -431,11 +485,12 @@ final class Surface extends View {
         if (w <= left + right || h <= t + b || host.ptr == 0)
             return;
         host.dismissShortcuts();
-        removeCallbacks(hold);
+        cancelHold();
         pointer = -1;
         releaseTracker();
         releasePages();
         folderGlass.clear();
+        java.util.Arrays.fill(aeroPanes, null);
         Look look = host.look;
         dockFinish = Coating.forArea(host, Look.DOCK);
         searchFinish = Coating.forArea(host, Look.SEARCH);
@@ -443,7 +498,8 @@ final class Surface extends View {
         for (int i=0;i<2;i++) widgetFinish[i]=Coating.forArea(host,Look.LEFT+i);
         host.slots.style();
         iconFilter = Coating.filter(look);
-        searchType.setColor(look.color(Look.PEBBLE));
+        if (host.palette >= 0 || host.fast()) bright = false;
+        applyInk();
         if (host.panels != null)
             host.panels.updateControlEdge();
         final int cols = host.columns, palette = host.palette, percent = host.percent;
@@ -494,12 +550,8 @@ final class Surface extends View {
         backdropHeight = (int) layout[16];
         if (host.labels) {
             captions.setTextSize(profile[14] * (look.v[Look.FONT] / 100f));
-            captions.setColor(look.color(Look.INK));
-            int weight = look.v[Look.WEIGHT], shadow = look.v[Look.SHADOW];
+            int weight = look.v[Look.WEIGHT];
             captions.setTypeface(weight == 2 ? host.art.bold : weight == 1 ? host.art.font : medium);
-            if (shadow == 0) captions.clearShadowLayer();
-            else captions.setShadowLayer(d * (shadow == 1 ? 1.1f : shadow == 2 ? 2.4f : 4),
-                0, .45f * d, (look.color(Look.SHADE) & 0xffffff) | (shadow == 1 ? 0xa0000000 : 0xee000000));
             captions.setLetterSpacing(layout[0]);
             if (weight==0) opticalWeight(captions, layout[1]);
             else captions.setStyle(Paint.Style.FILL);
@@ -639,14 +691,13 @@ final class Surface extends View {
                         c.drawColor(0xff162244);
                         c.drawBitmap(photo, null, new RectF(x, y, width - x, height - y),
                             new Paint(Paint.FILTER_BITMAP_FLAG));
-                        if (personal)
-                            c.drawColor(0x24000000);
                         theme = -1;
                         photo.recycle();
                     }
                 }
                 if (id != generation)
                     return;
+                final boolean brightPhoto = palette<0 && theme<0 && lightPhoto(bg);
                 int shared = cached ? 0 : Home.bake(bg, fg, d, opticalProfile, reuse == null ? theme : -1, style);
                 boolean ok = shared >= 0;
                 host.loaded(cached ? "scene-hit" : "scene-rendered", host.launchNs);
@@ -661,7 +712,7 @@ final class Surface extends View {
                 if (!preloaded && reuse == null && ok) bg.setHasAlpha(false);
                 if (!host.powerBudget.direct) bg.prepareToDraw();
                 if (lite) {
-                    finishLite(bg, id, palette, style, frost);
+                    finishLite(bg, id, palette, style, frost, brightPhoto);
                     return;
                 }
                 final Bitmap readyGlassPlane = compactGlass(fg, shared);
@@ -677,6 +728,7 @@ final class Surface extends View {
                         if (host.ptr == 0 || generation != id || wallpaper != null
                                 || host.panels.overlayVisible()) return;
                         wallpaper = bg;
+                        photoContrast(brightPhoto);
                         wallpaperType = palette;
                         iconRim = readyRim;
                         glass = readyGlassPlane;
@@ -735,6 +787,7 @@ final class Surface extends View {
                         baking = false;
                         host.loaded("background", host.launchNs);
                         wallpaper = bg;
+                        photoContrast(brightPhoto);
                         frostPaint.setShader(null);
                         libraryAlpha = mix[2];
                         libraryBackdrop = shelfTexture;
@@ -790,7 +843,8 @@ final class Surface extends View {
             && pair[0] < host.items.size() && host.items.get(pair[0]).folder())
             action = pair[0];
         if (action >= 0 && action < host.items.size() && host.items.get(action).folder()) {
-            int[] box = new int[6];
+            int[] box = folderBox;
+            box[0] = box[1] = 0;
             Home.launchPlan(bytes, commandCount, action, getWidth(), getHeight(), false, true, box);
             folderBounds.set(box[0], box[1], box[2], box[3]);
             sourceFolder = folderBounds.isEmpty() ? null : host.items.get(action);
@@ -804,7 +858,7 @@ final class Surface extends View {
         removeTarget = -1;
         pressedItem = null;
         releaseTracker();
-        removeCallbacks(hold);
+        cancelHold();
         pointer = -1;
         event(3, 0, 0, 0);
     }
@@ -812,6 +866,7 @@ final class Surface extends View {
     public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
+            cancelHold();
             releaseTracker();
             velocity = VelocityTracker.obtain();
             velocity.addMovement(e);
@@ -829,12 +884,12 @@ final class Surface extends View {
                 && (pair[0] > 0
                     || (downX >= left + margin && downX < getWidth() - right - margin && downY >= top + margin
                         && downY < getHeight() - bottom - margin)))
-                postDelayed(hold, pair[0] > 0 ? pair[0] : ViewConfiguration.getLongPressTimeout());
+                holdQueued = postDelayed(hold, pair[0] > 0 ? pair[0] : ViewConfiguration.getLongPressTimeout());
         } else if (action == MotionEvent.ACTION_CANCEL) {
             host.dismissShortcuts();
             cancel();
         } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
-            removeCallbacks(hold);
+            cancelHold();
             if (removeTarget != -1 || host.shortcuts != null || host.panels.editing()) {
                 host.dismissShortcuts();
                 cancel();
@@ -864,11 +919,11 @@ final class Surface extends View {
             if (action == MotionEvent.ACTION_MOVE) {
                 // VelocityTracker already consumed the batched history. The pager
                 // uses the current coordinates once per delivered MotionEvent.
-                if (Math.abs(x - downX) > touchSlop || Math.abs(y - downY) > touchSlop)
-                    removeCallbacks(hold);
+                if (holdQueued && (Math.abs(x - downX) > touchSlop || Math.abs(y - downY) > touchSlop))
+                    cancelHold();
                 event(1, x, y, e.getEventTime());
             } else if (action == MotionEvent.ACTION_UP) {
-                removeCallbacks(hold);
+                cancelHold();
                 int release = 0;
                 if (velocity != null) {
                     velocity.computeCurrentVelocity(1000, maxVelocity);
@@ -923,7 +978,7 @@ final class Surface extends View {
         HANDLE_Y1 = 20, TEXT_X = 21, TEXT_Y = 22;
     // A single tiny, immutable texture for every frosted surface. No mesh,
     // backdrop capture, separate control blur or per-scroll sampling jobs.
-    private void finishLite(Bitmap bg, int id, int palette, int[] style, boolean frost) {
+    private void finishLite(Bitmap bg, int id, int palette, int[] style, boolean frost, boolean brightPhoto) {
         Bitmap soft = null;
         if (frost && id == generation) {
             try {
@@ -946,6 +1001,7 @@ final class Surface extends View {
             releasePages();
             wallpaperType = palette;
             wallpaper = bg;
+            photoContrast(brightPhoto);
             libraryBackdrop = iconRim = glass = null;
             softened = controlBlur = ready;
             material = style;
@@ -975,7 +1031,7 @@ final class Surface extends View {
         boolean small = plan.get(at + SMALL) != 0;
         bounds.set(x, y, x + w, y + h);
         if (host.fast()) {
-            paint.setColor(FAST_CARD);
+            paint.setColor(host.night ? FAST_CARD : homeColors[FLAT_TINT]);
             c.drawRoundRect(bounds, r, r, paint);
             line.setStrokeWidth(plan.get(at + BORDER));
             line.setColor(0x60cceaff);
@@ -987,7 +1043,7 @@ final class Surface extends View {
             android.graphics.drawable.GradientDrawable pane = aeroPanes[i];
             if (pane == null) {
                 pane = new android.graphics.drawable.GradientDrawable();
-                LiteFinish.coat(pane, false, d);
+                LiteFinish.coat(pane, !host.night, d);
                 aeroPanes[i] = pane;
             }
             if (pane.getCornerRadius() != r) pane.setCornerRadius(r);
@@ -997,7 +1053,7 @@ final class Surface extends View {
         }
         if (host.frost()) {
             if (frostPaint.getShader() != null) c.drawRoundRect(bounds, r, r, frostPaint);
-            paint.setColor(0x783b4050);
+            paint.setColor(homeColors[FROST_TINT]);
             c.drawRoundRect(bounds, r, r, paint);
             line.setStrokeWidth(plan.get(at + BORDER));
             line.setColor(0x55ffffff);
@@ -1013,20 +1069,31 @@ final class Surface extends View {
             mask.rewind();
             mask.addRoundRect(bounds, r, r, Path.Direction.CW);
             c.clipPath(mask);
+            if (skyExtra > 0) paint.setAlpha(170);
             drawGlass(c, bounds);
             c.restore();
             LauncherRim rim = small ? searchRim : dockRim;
-            rim.draw(c, bounds, r, d, LauncherRim.wallpaper(host));
+            rim.draw(c, bounds, r, d, homeColors[RIM_TINT]);
             return;
         }
         if (glass != null) {
             target.set(plan.get(at + 5), plan.get(at + 6), plan.get(at + 7), plan.get(at + 8));
             paint.setColor(Color.WHITE);
-            drawGlass(c, target);
+            if (skyExtra > 0) {
+                // The baked lens has a rectangular margin of stationary wallpaper.
+                // Clip it to the pane and let the moving image show through.
+                c.save();
+                mask.rewind();
+                mask.addRoundRect(bounds, r, r, Path.Direction.CW);
+                c.clipPath(mask);
+                paint.setAlpha(170);
+                drawGlass(c, target);
+                c.restore();
+            } else drawGlass(c, target);
         }
         boolean flat = glass == null || (material[18] != 0 && small);
         int opacity = (tint >>> 24) * material[13] / 45;
-        paint.setColor(flat ? 0xec22232b : ((tint & 0xffffff) | (Math.min(245, opacity) << 24)));
+        paint.setColor(flat ? homeColors[FLAT_TINT] : ((tint & 0xffffff) | (Math.min(245, opacity) << 24)));
         c.drawRoundRect(bounds, r, r, paint);
         if (!flat && material[17] != 0) {
             int color = host.palette == 1 ? 0xff9652
@@ -1261,7 +1328,7 @@ final class Surface extends View {
                 folder.draw(c);
                 c.restore();
             } else if (folderFinish == null || !folderFinish.replaces()) {
-                paint.setColor(0xac323239);
+                paint.setColor(host.glass.hasLens() ? homeColors[CELL_TINT] : homeColors[FLAT_TINT]);
                 c.drawRoundRect(bounds, plan.get(at + 3), plan.get(at + 3), paint);
             }
             if (folderFinish != null) folderFinish.draw(c,x,y,w,w,plan.get(at + 3));
@@ -1308,7 +1375,10 @@ final class Surface extends View {
         c.scale((float) backdropWidth / w, (float) backdropHeight / h);
         paint.setColor(Color.WHITE);
         bounds.set(0, 0, w, h);
-        if (glass == null) c.drawBitmap(wallpaper, null, bounds, paint);
+        if (skyExtra>0) {
+            backdropBounds(bounds,w,h);
+            c.drawBitmap(wallpaper,null,bounds,paint);
+        } else if (glass == null) c.drawBitmap(wallpaper, null, bounds, paint);
         else {
             crop.set(0, 0, wallpaper.getWidth(), wallpaper.getHeight());
             drawGlass(c, bounds);
@@ -1412,16 +1482,6 @@ final class Surface extends View {
                 getViewTreeObserver().registerFrameCommitCallback(
                     () -> host.loaded("home-commit", host.launchNs));
         }
-        if (!host.panels.overlayVisible()) {
-            Bitmap sky = host.fast() ? fastSky : wallpaper;
-            if (sky != null) {
-                bounds.set(0, 0, getWidth(), getHeight());
-                paint.setColor(Color.WHITE);
-                c.drawBitmap(sky, null, bounds, paint);
-            } else
-                c.drawColor(host.fast() ? FAST_BG : 0xff1c3460);
-            if (host.look.v[Look.WASH] != 0) c.drawColor(host.look.wash());
-        }
         second = host.lite() ? 0 : (int) (System.currentTimeMillis() / 1000 % 60);
         boolean clockVisible = false;
         host.slots.begin();
@@ -1441,6 +1501,18 @@ final class Surface extends View {
             performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         commandCount = count;
         final int meta = 191 * 8;
+        skyLeft=!host.movingWallpaper || count==0?0:list.get(meta+4);
+        skyExtra=!host.movingWallpaper || count==0?0:list.get(meta+5);
+        if (!host.panels.overlayVisible()) {
+            Bitmap sky = host.fast() ? fastSky : wallpaper;
+            if (sky != null) {
+                backdropBounds(bounds,getWidth(),getHeight());
+                paint.setColor(Color.WHITE);
+                c.drawBitmap(sky, null, bounds, paint);
+            } else
+                c.drawColor(host.fast() ? FAST_BG : 0xff1c3460);
+            if (host.look.v[Look.WASH] != 0) c.drawColor(host.look.wash());
+        }
         locateSlot = count == 0 ? -1 : (int)list.get(meta + 1);
         if (shade != 0 || locateSlot >= 0) host.slots.invalidate();
         shade = 0;
@@ -1511,7 +1583,7 @@ final class Surface extends View {
                     }
                     break;
                 case 2:
-                    pane(c, at, x, y, w, h, 0x2c8a8789);
+                    pane(c, at, x, y, w, h, homeColors[DOCK_TINT]);
                     break;
                 case 3:
                 case 4:
@@ -1533,15 +1605,15 @@ final class Surface extends View {
                     // The resize handle occupies the label baseline. The editor
                     // shows the selected widget name alongside its dimensions.
                     if (selectedWidget != kind-3 && host.look.v[Look.CAPTIONS]!=0) {
-                        captions.setColor(host.look.color(Look.WIDGET_INK,host.look.color(Look.INK)));
+                        captions.setColor(host.look.color(Look.WIDGET_INK,captionInk));
                         caption(c,widgetTitles[kind-3],row);
-                        captions.setColor(host.look.color(Look.INK));
+                        captions.setColor(captionInk);
                     }
                     break;
                 case 5:
-                    pane(c, at, x, y, w, h, 0x3d858588);
+                    pane(c, at, x, y, w, h, homeColors[PILL_TINT]);
                     if (a > 0) {
-                        line.setColor(host.look.color(Look.PEBBLE));
+                        line.setColor(searchInk);
                         int alpha = (int) plan.get(at + SEARCH_ALPHA);
                         line.setAlpha(alpha);
                         searchType.setAlpha(alpha);
@@ -1553,7 +1625,7 @@ final class Surface extends View {
                     }
                     break;
                 case 6:
-                    paint.setColor(host.look.color(Look.DOT));
+                    paint.setColor(dotInk);
                     paint.setAlpha((int) plan.get(at + 1));
                     c.drawCircle(plan.get(row + CX), plan.get(row + CY), plan.get(at), paint);
                     break;
@@ -1595,7 +1667,7 @@ final class Surface extends View {
         vsyncNs = 0;
         updateClock(false);
         releasePages();
-        removeCallbacks(hold);
+        cancelHold();
         releaseTracker();
         super.onDetachedFromWindow();
     }

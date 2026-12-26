@@ -27,6 +27,32 @@ final class Textures {
             tiles[type]=Bitmap.createBitmap(tile(type),64,64,Bitmap.Config.ARGB_8888);
         return tiles[type];
     }
+    // The four overlay families have one cache slot each. Match exact
+    // fractional Canvas coverage, share the bitmap, rotate each shader locally.
+    private final Bitmap[] strokes=new Bitmap[4];
+    private final int[] strokeColors=new int[4];
+    Bitmap lines(int mode,int px,int color,float line) {
+        int slot=mode==Look.METAL ? 0 : mode-Look.STRIPE+1;
+        Bitmap tile=strokes[slot];
+        if (tile!=null && tile.getWidth()==px && (mode==Look.METAL || strokeColors[slot]==color))
+            return tile;
+        tile=Bitmap.createBitmap(px,px,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(tile);
+        Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG);
+        brush.setColor(color);
+        if(mode==Look.DOTS) canvas.drawCircle(px*.5f,px*.5f,line,brush);
+        else if(mode==Look.METAL) {
+            for(int y=0;y<px;y+=2) {
+                brush.setColor(y%6==0 ? 0x26ffffff : 0x14000000);
+                canvas.drawRect(0,y,px,y+1,brush);
+            }
+        } else {
+            canvas.drawRect(0,0,px,line,brush);
+            if(mode==Look.GRID) canvas.drawRect(0,0,line,px,brush);
+        }
+        strokeColors[slot]=color;
+        return strokes[slot]=tile;
+    }
     private File dir(Home h) { return new File(h.getFilesDir(),"textures"); }
     void restore(Home h) {
         if (!h.prefs.getBoolean("hasTextures",false)) return;

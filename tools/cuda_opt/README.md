@@ -1,0 +1,91 @@
+# Offline launcher tuning
+
+Run from the repository root. Python 3's standard library suffices for the
+CPU path. The checked-in generated/tuned_params.h contains only portable
+integer constants. No tool, CUDA library or telemetry file belongs in the APK.
+
+```sh
+python3 -B tools/cuda_opt/tune.py --backend cpu --out build/cuda-opt
+cmp generated/tuned_params.h build/cuda-opt/tuned_params.h
+python3 -B tools/cuda_opt/test.py -v
+```
+
+The first command enumerates plans and regenerates the baseline without
+inventing measurements. The default backend is auto. It tries nvcc (override
+with NVCC) and a local GPU, then reports failures and uses the CPU. Explicit
+`--backend cuda` fails on CUDA errors. Add `--verify` to check all estimates,
+scores and Pareto memberships against CPU. Set TEST_CUDA=1 for GPU unit tests.
+
+## Capture and score
+
+Keep each device, ABI, workload and refresh rate in a separate series.
+Use a fresh process for each round and a distinct round ID per configuration.
+Use baseline for the unchanged build. Supply a CSV with this exact header.
+
+```csv
+round,device,config,p99_frame_ms,search_p99_us,cold_index_ms,pss_mb,binary_size_kb
+```
+
+PSS uses MiB and binary size uses KiB. Use the same stripped library and
+ABI convention across rounds. Leave unavailable fields empty. Only positive
+finite values are accepted. The optional importer appends one row from
+existing captures. It never connects to Android.
+
+```sh
+python3 -B tools/cuda_opt/ingest.py build/rounds.csv --device avd --round 1 \
+  --framestats build/gfxinfo.txt --meminfo build/meminfo.txt \
+  --search-us build/search-us.txt --binary build/lib/x86_64/libglassyass.so
+python3 -B tools/cuda_opt/tune.py --telemetry build/rounds.csv --device avd \
+  --backend cuda --verify --out build/cuda-opt
+```
+
+For subsequent rounds change the ID and capture files. Add `--cold-ms` with
+measured index construction time when available. The importer reads a single
+process's dumpsys meminfo and gfxinfo framestats. It excludes flagged and
+unfinished frames and uses FrameCompleted minus IntendedVsync. For Perfetto
+durations use `--frame-ms FILE` instead. Both duration files take one positive
+number per line. Percentiles use nearest rank. Keep timing sources consistent.
+
+## Search and deployment
+
+* sweep.csv includes the baseline, all individual levels, all isolated pairs,
+  observed configurations and seeded mixed samples. Default count is 1024,
+  maximum 4096. Each v1 ID encodes level indices in AXES order. ASTC and ETC2
+  share one mix axis, with remaining pixels uncompressed. Prefetch is in bytes.
+* For each metric, use medians from at least two distinct rounds per plan.
+  Fit a log-linear ridge model with an unpenalized intercept, unit penalty
+  and one indicator per nonbaseline level. Use observed medians directly,
+  clip predictions to the observed range and identify measured columns in
+  measured_metrics. Unseen levels have zero fitted effect. Repeated baseline
+  alone supplies a constant reference and cannot establish gains.
+* The GPU shares model coefficients per block and uses warp reductions for
+  inference and dominance tests. Minimize the weighted sum in CSV units.
+  Default `--weights 1,0.001,0.01,0.1,0.0001` is a starting preference.
+  Zero-weight metrics are excluded from scoring and Pareto comparisons.
+  Missing weighted evidence leaves both outputs blank. Equal vectors tie.
+  summary.json reports counts, backend, weights, and legal GCC profiles.
+* Use `--trial CONFIG` to create a separate trial.h under the output directory.
+  Apply the associated GCC profile externally, keeping ABI and strict FP
+  constraints. Confirm the intended code consumes each changed knob. Rerun
+  parity checks and gather new rounds under that ID. The model proposes
+  experiments and cannot establish visual, physics or ranking equivalence.
+* The emitted tuned_params.h selects only measured plans with two complete
+  rounds for both the baseline and candidate. Compression, nonbaseline spring
+  substeps and pruning remain trial-only. Host data never selects a new header.
+  Use `--header generated/tuned_params.h` only for deliberate regeneration.
+  The shipped snapshot disables prefetch, compression and pruning.
+
+## Optional Linux smoke benchmark
+
+```sh
+python3 -B tools/cuda_opt/probe.py build/cuda-opt/host.csv
+python3 -B tools/cuda_opt/tune.py --telemetry build/cuda-opt/host.csv --verify
+```
+
+This sequential GCC GNU23 probe measures six builds across strict GCC profiles
+and prefetch distances. Each process constructs a synthetic packed UTF-16
+index of 2048 entries, times 400 scene command generations and search_direct
+queries, reads Linux PSS when available, and records executable size. It
+compares command and result digests across builds. The reserved host- device
+prefix keeps these diagnostics separate from Android. They measure neither
+display presentation nor device startup, GPU atlas costs or APK size.

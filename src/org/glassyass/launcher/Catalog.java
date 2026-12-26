@@ -36,6 +36,38 @@ final class Catalog {
         h.sheet(box, true, null);
         return rows;
     }
+    // Confirmations have two text levels and may contain nested action rows.
+    // Resolve all of them against the same material, including custom menus.
+    private void actions(ViewGroup row, boolean dark) {
+        for(int i=0;i<row.getChildCount();i++) {
+            View v=row.getChildAt(i);
+            if(v instanceof ViewGroup) actions((ViewGroup)v,dark);
+            else if(v instanceof TextView && v.isClickable()) {
+                TextView action=(TextView)v;
+                action.setTextColor(dark ? Home.INK : 0xff13151c);
+                if(!dark) action.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x22000000),
+                    h.rounded(0xadffffff,15),null));
+            }
+        }
+    }
+    private void confirmation(LinearLayout box, TextView heading, TextView detail,
+                              TextView destructive, int darkFill) {
+        boolean dark=h.look.darkSurface(Look.MENU,h.night);
+        heading.setTextColor(dark ? Home.INK : 0xff14151b);
+        detail.setTextColor(dark ? Home.INK : 0xff343641);
+        actions(box,dark);
+        if(destructive!=null) destructive.setTextColor(dark ? 0xffff837c : 0xffb01320);
+        h.sheet(box,false,null);
+        if (!dark) {
+            android.view.Window window=h.popup.getWindow();
+            window.setDimAmount(.14f);
+            window.getDecorView().setSystemUiVisibility(h.getWindow().getDecorView().getSystemUiVisibility());
+        }
+        GradientDrawable plate=GlassPane.confirmation(h,box,dark?darkFill:0xe3fafafd);
+        plate.setStroke(Math.max(1,h.dp(.5f)),dark?0x50ffffff:0x85ffffff);
+        box.setBackground(plate);
+    }
     void confirm(String title, String description, String yes, Runnable action) {
         LinearLayout box = h.column();
         TextView header = h.title(title, 18);
@@ -52,10 +84,7 @@ final class Catalog {
             action.run();
         }), new LinearLayout.LayoutParams(0, -2, 1));
         box.addView(buttons, -1, -2);
-        h.sheet(box, false, null);
-        GradientDrawable material = GlassPane.wallpaper(h, box, 0xc8242429, h.dp(36), .2f);
-        material.setStroke(Math.max(1, h.dp(.5f)), 0x50ffffff);
-        box.setBackground(material);
+        confirmation(box,header,text,null,0xc8242429);
     }
     private void edit(String heading, String initial, Runnable reset, Consumer<String> save) {
         LinearLayout box = h.column();
@@ -118,8 +147,9 @@ final class Catalog {
         text.setGravity(Gravity.CENTER);
         text.setPadding(h.dp(6), h.dp(8), h.dp(6), h.dp(16));
         box.addView(text, -1, -2);
+        TextView uninstall=null;
         if (removable(pkg)) {
-            TextView uninstall = h.button("Uninstall", () -> {
+            uninstall = h.button("Uninstall", () -> {
                 h.close();
                 if (h.homeSlot(item) < 0 || !removable(pkg))
                     return;
@@ -132,7 +162,6 @@ final class Catalog {
                 else
                     request.run();
             });
-            uninstall.setTextColor(0xffff837c);
             box.addView(uninstall, -1, -2);
             box.addView(new Space(h), -1, h.dp(6));
         }
@@ -148,10 +177,7 @@ final class Catalog {
             h.close();
             h.edit(true);
         }), -1, -2);
-        h.sheet(box, false, null);
-        GradientDrawable plate = GlassPane.wallpaper(h, box, 0xd1212126, h.dp(36), .2f);
-        plate.setStroke(Math.max(1, h.dp(.5f)), 0x50ffffff);
-        box.setBackground(plate);
+        confirmation(box,title,text,uninstall,0xd1212126);
     }
     void removeFolder(Item folder) {
         confirm("Remove " + folder.name + "?", "All apps in the folder will remain in App Library.", "Remove",

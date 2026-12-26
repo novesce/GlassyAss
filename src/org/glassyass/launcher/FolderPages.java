@@ -33,7 +33,7 @@ final class FolderPages extends HorizontalScrollView {
     private final Item folder;
     private final LinearLayout strip, dots;
     private final int columns, rows, pageSize, pages, width, height, dotCount;
-    private final boolean editable;
+    private final boolean editable, darkPanel;
     private int current = -1, firstPage, pageLimit, dotStart = -1;
     private final Swipe pager;
     private final LinearLayout box, panel;
@@ -181,9 +181,11 @@ final class FolderPages extends HorizontalScrollView {
             });
         }
         box.addView(name, width, -2);
+        darkPanel = h.look.darkSurface(Look.FOLDERS,
+            h.glass.hasLens() ? !h.surface.lightBackdrop() : h.night);
         panel = h.column();
-        glass = GlassPane.folderPanel(h, panel, 0xa73a3a41, h.dp(30), .2f);
-        glass.setStroke(Math.max(1, h.dp(.5f)), 0x40ffffff);
+        glass = GlassPane.folderPanel(h, panel, darkPanel ? 0xa73a3a41 : 0xcdf8f8fc, h.dp(30), .2f);
+        glass.setStroke(Math.max(1, h.dp(.7f)), 0x65ffffff);
         panel.setBackground(glass);
         panel.setClipToOutline(true);
         panel.setPadding(0, h.dp(16), 0, h.dp(pages > 1 ? 5 : 10));
@@ -194,6 +196,7 @@ final class FolderPages extends HorizontalScrollView {
         if (folder.members.isEmpty()) {
             TextView empty = h.title("No games installed", 16);
             empty.setGravity(Gravity.CENTER);
+            empty.setTextColor(folderInk());
             panel.addView(empty, width, height);
         } else
             panel.addView(this, width, height);
@@ -345,9 +348,9 @@ final class FolderPages extends HorizontalScrollView {
         field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         field.setTypeface(h.art.font);
         field.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 34);
-        field.setTextColor(0xffffffff);
+        field.setTextColor(h.night ? 0xffffffff : 0xff17181d);
         field.setGravity(Gravity.CENTER);
-        field.setBackground(h.rounded(0xb93f3f3f, 16));
+        field.setBackground(h.rounded(h.night ? 0xb93f3f3f : 0xe8fafafa, 16));
         field.setPadding(h.dp(12), h.dp(4), h.dp(12), h.dp(4));
         field.setText(folder.name);
         field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(30)});
@@ -701,6 +704,10 @@ final class FolderPages extends HorizontalScrollView {
                 TextView text = h.title(item.name, 13);
                 text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
                 text.setIncludeFontPadding(false);
+                text.setTextColor(folderInk());
+                if (h.glass.hasLens())
+                    text.setShadowLayer(h.density * 1.6f, 0, h.density * .45f,
+                        darkPanel ? 0xc8000000 : 0xdcffffff);
                 if (!h.labels) {
                     text.setVisibility(INVISIBLE);
                     cell.setContentDescription(item.name);
@@ -810,6 +817,9 @@ final class FolderPages extends HorizontalScrollView {
             v.performLongClick();
         }
     }
+    private int folderInk() {
+        return h.look.color(Look.INK,darkPanel ? Home.INK : 0xff17181d);
+    }
     private void updatePages(int pixel) {
         viewAt(state, scratch, pixel);
         int page = scratch[0], first = scratch[1], limit = scratch[2];
@@ -843,12 +853,11 @@ final class FolderPages extends HorizontalScrollView {
         dots.removeAllViews();
         dots.setClipChildren(false);
         selectedDot = -1;
-        boolean night = h.night;
         for (int i = start; i < start + dotCount; i++) {
             int target = i;
             FrameLayout hit = new FrameLayout(h);
             View dot = new View(h);
-            dot.setBackground(h.rounded(night ? 0xffffffff : 0xff000000, 4));
+            dot.setBackground(h.rounded(darkPanel ? 0xffffffff : 0xff000000, 4));
             hit.setClipChildren(false);
             hit.addView(dot, new FrameLayout.LayoutParams(h.dp(6), h.dp(6), Gravity.CENTER));
             hit.setContentDescription("Page " + (i + 1));

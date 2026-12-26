@@ -27,3 +27,57 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_plan(
         JNIEnv *, jclass, jint width, jint height, jint density, jint heap) {
     return layout(width, height, density, heap);
 }
+
+#include <stdint.h>
+#include <stddef.h>
+#include "catalog.h"
+#include "geometry.h"
+#include "../../shim/legacy_platform.h"
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_platform(
+        JNIEnv *env, jclass cls, jint sdk) {
+    (void)env;
+    (void)cls;
+    return legacy_platform(sdk);
+}
+
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_geometry(
+        JNIEnv *env, jclass cls, jintArray metrics) {
+    (void)cls;
+    if (!metrics || (*env)->GetArrayLength(env, metrics) < LEGACY_METRICS) return JNI_FALSE;
+    jint values[LEGACY_METRICS];
+    (*env)->GetIntArrayRegion(env, metrics, 0, LEGACY_METRICS, values);
+    if ((*env)->ExceptionCheck(env) || !legacy_geometry(values)) return JNI_FALSE;
+    (*env)->SetIntArrayRegion(env, metrics, 0, LEGACY_GEOMETRY, values);
+    return JNI_TRUE;
+}
+
+static bool batch(JNIEnv *env, jobject buffer, LegacyCatalog *c, bool sorted) {
+    if (!buffer) return false;
+    jlong size = (*env)->GetDirectBufferCapacity(env, buffer);
+    if (size < 0 || size > 0x7fffffff) return false;
+    return legacy_catalog(c, (*env)->GetDirectBufferAddress(env, buffer), (unsigned)size, sorted);
+}
+
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_arrange(
+        JNIEnv *env, jclass cls, jobject buffer) {
+    (void)cls;
+    LegacyCatalog c;
+    if (!batch(env, buffer, &c, false)) return JNI_FALSE;
+    legacy_sort(&c);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_select(
+        JNIEnv *env, jclass cls, jobject buffer, jstring text, jboolean dock) {
+    (void)cls;
+    LegacyCatalog c;
+    if (!batch(env, buffer, &c, true) || (!text && !dock)) return -1;
+    unsigned length = text ? (unsigned)(*env)->GetStringLength(env, text) : 0;
+    const jchar *p = text ? (*env)->GetStringChars(env, text, NULL) : NULL;
+    if (text && !p) return -1;
+    LegacyText input = {p, length};
+    int count = dock ? legacy_dock(&c, input) : (int)legacy_filter(&c, input);
+    if (text) (*env)->ReleaseStringChars(env, text, p);
+    return count;
+}

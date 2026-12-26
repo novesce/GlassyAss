@@ -152,5 +152,15 @@ struct prefs_material prefs_material(const struct prefs_glass *g) {
     if (!g->enabled) v[STYLE] = 0;
     memcpy(result.sharp, v, sizeof result.sharp);
     result.sharp[DIFFUSION] = -1;
+    // Open folders already sample the softened Home scene. Keep the edge
+    // crisp and refract the colours of the icons beneath the panel. Respect
+    // explicit presets and fine tuning, including a zero intensity.
+    memcpy(result.folder, v, sizeof result.folder);
+    if (result.launcher) {
+        result.folder[DIFFUSION] = 0;
+    } else if (g->enabled && !memcmp(v, defaults, 18 * sizeof *v)) {
+        static constexpr int folder[] = {2, 92, 8, 50, 77, 71, 42, 78, 65, 60, 72, 68, 35, 45, 68, 0, 63};
+        memcpy(result.folder, folder, sizeof folder);
+    }
     return result;
 }

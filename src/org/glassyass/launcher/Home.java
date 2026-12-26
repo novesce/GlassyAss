@@ -201,7 +201,7 @@ public final class Home extends Activity {
     long ptr;
     float density;
     int columns, palette, percent;
-    boolean night, fromFunctions;
+    boolean night, fromFunctions, movingWallpaper;
     void refreshMode() {
         boolean next = SettingsHub.isDark(this);
         if (night == next) return;
@@ -387,6 +387,7 @@ public final class Home extends Activity {
         firstGuide = !prefs.contains("known") && !prefs.contains("order") && !prefs.contains("guide_seen");
         edgeWindow = new ControlEdgeWindow(this);
         night = SettingsHub.isDark(this);
+        movingWallpaper = prefs.getBoolean("movingWallpaper", false);
         columns = prefs.getInt("columns", 0);
         percent = prefs.getInt("size", 100);
         art = new Artwork(this);
@@ -1784,6 +1785,11 @@ public final class Home extends Activity {
         s.setChecked(state);
         s.setOnCheckedChangeListener((view, value) -> {
             prefs.edit().putBoolean(key, value).apply();
+            if (key.equals("movingWallpaper")) {
+                movingWallpaper = value;
+                surface.invalidate();
+                return;
+            }
             if (key.equals("widgets")) {
                 widgets = value;
                 if (value && prefs.getInt("widgetMask", 3) == 0)
@@ -1842,6 +1848,7 @@ public final class Home extends Activity {
         });
         if (art.starters)
             art.starters(this, box);
+        toggle(box, "Moving wallpaper", "movingWallpaper", movingWallpaper);
         row(box, "Choose a photo", () -> {
             Intent photo = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                                .addCategory(Intent.CATEGORY_OPENABLE)

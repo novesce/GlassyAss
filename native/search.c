@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gnu23.h"
 #include "search.h"
+#include "../src/simd/search.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -53,8 +54,8 @@ static double score(int64_t now, int64_t last, int32_t uses) {
 // Share a single KMP prefix table across the batch. Start over at each label
 // boundary, including empty labels. These are Java String code units, not bytes.
 [[gnu::hot]]
-static enum tier classify(const uint16_t *text, int32_t size, const uint16_t *query,
-                          int32_t length, const int32_t *failure) {
+static enum tier kmp(const uint16_t *text, int32_t size, const uint16_t *query,
+                     int32_t length, const int32_t *failure) {
     if (size < length)
         return MISS;
     uint16_t first = query[0];
@@ -77,13 +78,42 @@ static enum tier classify(const uint16_t *text, int32_t size, const uint16_t *qu
     return MISS;
 }
 
+// Carry the first possible match forward across labels. A scan can skip many
+// short labels in one pass. Verify endpoints against the current label before
+// accepting even a one-unit match, so concatenation cannot create a hit.
+struct search_cursor {
+    search_scan scan;
+    int32_t next;
+};
+
+static inline enum tier classify(struct search_cursor *cursor, struct search_batch b,
+                                 int32_t start, int32_t end, const uint16_t *query,
+                                 int32_t length, const int32_t *failure) {
+    if (end - start < length)
+        return MISS;
+    if (!cursor->scan)
+        return kmp(b.labels + start, end - start, query, length, failure);
+    if (cursor->next < start)
+        cursor->next = cursor->scan(b.labels, start, b.length - length + 1, query, length);
+    int32_t at = cursor->next;
+    if (at > end - length)
+        return MISS;
+    if (length <= 2 || !memcmp(b.labels + at + 1, query + 1, (size_t)(length - 2) * sizeof *query))
+        return end - start == length ? EXACT : at == start ? PREFIX : CONTAINS;
+
+    // One false positive per label at most. Fall back to KMP on the suffix
+    // to preserve linear worst-case work even for repetitive input.
+    return kmp(b.labels + at + 1, end - at - 1, query, length, failure) == MISS ? MISS : CONTAINS;
+}
+
 // App Library never ranks by usage. Three stable buckets preserve Android's
 // locale order without sorting the matching labels on every keystroke.
-static int32_t library_matches(struct search_batch b, const uint16_t *query, int32_t length,
+static int32_t library_matches(struct search_cursor *cursor, struct search_batch b,
+                               const uint16_t *query, int32_t length,
                                const int32_t *failure, int32_t *order, uint8_t *tiers) {
     int32_t count[MISS + 1] = {}, start = 0;
     for (int32_t i = 0; i < b.count; i++) {
-        tiers[i] = classify(b.labels + start, b.ends[i] - start, query, length, failure);
+        tiers[i] = classify(cursor, b, start, b.ends[i], query, length, failure);
         ++count[tiers[i]];
         start = b.ends[i];
     }
@@ -135,10 +165,16 @@ static int32_t rank_batch(struct search_batch b, const uint16_t *query, int32_t 
             prefix++;
         failure[i] = prefix;
     }
+    // Below eight possible starts even the narrowest fixed vector won't fit.
+    struct search_cursor cursor = {
+        .scan = length && b.length - length + 1 >= 8 ? batch_scan() : NULL,
+        .next = -1
+    };
     if (!b.opened) {
         uint8_t small[512];
         uint8_t *tiers = work ? work : b.count <= (int32_t)sizeof small ? small : malloc((size_t)b.count);
-        int32_t found = tiers ? library_matches(b, query, length, failure, order, tiers) : SEARCH_NOMEM;
+        int32_t found = tiers ? library_matches(&cursor, b, query, length, failure, order, tiers)
+                              : SEARCH_NOMEM;
         if (!work && tiers != small)
             free(tiers);
         if (!work && failure != local)
@@ -155,7 +191,7 @@ static int32_t rank_batch(struct search_batch b, const uint16_t *query, int32_t 
     for (int32_t i = 0; i < b.count; i++) {
         enum tier tier = EXACT;
         if (length) {
-            tier = classify(b.labels + start, b.ends[i] - start, query, length, failure);
+            tier = classify(&cursor, b, start, b.ends[i], query, length, failure);
             start = b.ends[i];
             if (tier == MISS)
                 continue;

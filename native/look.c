@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "look.h"
+#include <string.h>
+#include <limits.h>
+
+static void link_area(int32_t *p) {
+    memset(p,0,LK_STRIDE*sizeof(*p));
+    p[LK_MODE]=-1;
+}
+static void match(int32_t *v,int32_t color) {
+    v[LK_ACCENT]=v[LK_SWITCH]=v[LK_RADIO]=v[LK_METER]=v[LK_MONTH]=v[LK_HAND]=v[LK_DOT]=color;
+}
+static void finish(int32_t *p,int mode) {
+    p[LK_MODE]=mode;
+    p[LK_OPACITY]=mode==LK_GLASS ? 38 : 100;
+    p[LK_SHINE]=mode==LK_GLOSS ? 62 : mode==LK_PEARL ? 35 : mode==LK_CLAY ? 58 : 0;
+    p[LK_STROKE]=mode==LK_OUTLINE ? 15 : 0;
+}
+static void preset(int32_t *v,unsigned index) {
+    static constexpr int32_t base[LK_STRIDE]={LK_ORIGINAL,(int32_t)0xff257eaa,(int32_t)0xff6436ad,
+        38,135,0,-1,0,14,100,0,35,0,0,0};
+    struct style { uint32_t accent,sky,end,mode; };
+    static constexpr struct style styles[]={
+        {0,0,0,0},{0xff42edd2,0xff09667a,0xff142d59,LK_GLASS},
+        {0xffffb274,0xff982d58,0xff5b348a,LK_GRADIENT},
+        {0xffd3d9ec,0xff17191d,0xff485061,LK_MATTE},
+        {0xffef9cff,0xff783989,0xff313275,LK_PEARL},
+        {0xff6ed1ff,0xff14315e,0xff5099dc,LK_GRID},
+        {0xffffab7c,0xff593132,0,LK_CLAY}
+    };
+    static_assert(sizeof styles/sizeof *styles==LK_PRESETS);
+    memset(v,0,sizeof(LookValues));
+    v[LK_SIZE]=v[LK_FONT]=100;
+    v[LK_LABELS]=v[LK_SHADOW]=v[LK_TRANSITION]=v[LK_SECONDS]=v[LK_CAPTIONS]=1;
+    v[LK_FRAME]=6;
+    int32_t *p=v+LK_OFFSET;
+    memcpy(p,base,sizeof base);
+    for(unsigned i=1;i<LK_AREAS;i++) p[i*LK_STRIDE]=-1;
+    if(!index) return;
+    const uint32_t accent=styles[index].accent;
+    match(v,accent);
+    v[LK_SKY]=styles[index].sky;
+    finish(p,styles[index].mode);
+    if(index==6) {
+        v[LK_MONTH]=0xff70291a; v[LK_WEEKEND]=0xffffe2c9; v[LK_WASH]=49;
+        p[LK_TINT]=0xffb86854; p[LK_PATTERN]=3; p[LK_DEPTH]=14;
+    } else {
+        v[LK_WASH]=index==3 ? 68 : 27;
+        v[LK_ICON]=accent; v[LK_ICON_MODE]=index==3;
+        p[LK_TINT]=styles[index].sky; p[LK_END]=styles[index].end;
+        p[LK_EDGE]=accent; p[LK_STROKE]=8;
+    }
+}
+bool look_edit(int32_t v[static LK_COUNT],unsigned op,unsigned area,unsigned key,int32_t value) {
+    if(area>=LK_AREAS || key>=LK_STRIDE) return false;
+    int32_t *p=v+LK_OFFSET+area*LK_STRIDE;
+    switch(op) {
+    case LK_STYLE_SAMPLE: {
+        if((unsigned)value>=LK_PRESETS) return false;
+        // Preserve layout, actions and widget options without copying the materials.
+        int32_t keep[LK_OFFSET];
+        memcpy(keep,v,sizeof keep);
+        preset(v,value);
+        memcpy(v,keep,LK_ICON_MODE*sizeof(*v));
+        memcpy(v+LK_TRANSITION,keep+LK_TRANSITION,(LK_INK-LK_TRANSITION)*sizeof(*v));
+        memcpy(v+LK_DIAL,keep+LK_DIAL,(LK_OFFSET-LK_DIAL)*sizeof(*v));
+        return true;
+    }
+    case LK_PRESET:
+        if((unsigned)value>=LK_PRESETS) return false;
+        preset(v,value);
+        return true;
+    case LK_MATCH: match(v,value); return true;
+    case LK_LINK: if(area) link_area(p); return true;
+    case LK_LINK_ALL:
+        for(unsigned i=1;i<LK_AREAS;i++) link_area(v+LK_OFFSET+i*LK_STRIDE);
+        return true;
+    case LK_RESET_COLORS:
+        v[LK_SKY]=v[LK_INK]=v[LK_SHADE]=v[LK_WASH]=0;
+        memset(v+LK_PEBBLE,0,(LK_METER-LK_PEBBLE+1)*sizeof(*v));
+        memset(v+LK_PANEL,0,(LK_SUB-LK_PANEL+1)*sizeof(*v));
+        return true;
+    case LK_SET: case LK_FINISH: case LK_TEXTURE_SAMPLE: case LK_TEXTURE: case LK_PICTURE:
+        break;
+    default: return false;
+    }
+    if(p[LK_MODE]<0 && area) memcpy(p,v+LK_OFFSET,LK_STRIDE*sizeof(*v));
+    if(op==LK_SET) p[key]=value;
+    else if(op==LK_FINISH) finish(p,value);
+    else if(op==LK_PICTURE) {
+        p[LK_PATTERN]=LK_IMAGE; p[LK_PHOTO]=value; p[LK_GRAIN]=72; p[LK_DEPTH]=90;
+    } else {
+        if(op==LK_TEXTURE_SAMPLE) { p[LK_DEPTH]=85; p[LK_GRAIN]=30; }
+        else if(!p[LK_PATTERN] || p[LK_PATTERN]==LK_IMAGE) { p[LK_DEPTH]=50; p[LK_GRAIN]=32; }
+        p[LK_PATTERN]=value;
+    }
+    return true;
+}
+
+[[gnu::const, gnu::always_inline]]
+static inline int brightness(uint32_t c) {
+    return (54*(c>>16&255)+183*(c>>8&255)+19*(c&255))>>8;
+}
+// Negative keys encode surface contrast. Positive keys select the settings palette.
+int32_t look_contrast(const int32_t *v,int key,int32_t fallback) {
+    if(key<0 && key>=-LK_AREAS) {
+        const int32_t *p=look_surface(v,-key-1);
+        int mode=p[LK_MODE];
+        if(mode==LK_ORIGINAL || mode==LK_BARE || mode==LK_OUTLINE || p[LK_OPACITY]<64) return fallback;
+        int light=brightness(p[LK_TINT]);
+        if(mode>=LK_GRADIENT && mode<=LK_GRID) light=(light+brightness(p[LK_END]))/2;
+        return light<142;
+    }
+    if(key==LK_TEXT) {
+        if(v[LK_TEXT]) return v[LK_TEXT];
+        int32_t color=v[LK_CARD]?v[LK_CARD]:v[LK_PANEL];
+        return !color ? fallback : brightness(color)<142 ? -1 : (int32_t)0xff101219;
+    }
+    if(key!=LK_CARD && key!=LK_PANEL) return fallback;
+    if(v[key]) return v[key];
+    int32_t other=v[key==LK_CARD?LK_PANEL:LK_CARD];
+    bool dark=brightness(other)<142;
+    if(!other || dark==(brightness(fallback)<142)) return fallback;
+    return dark ? (key==LK_CARD?0xff292931:0xff141418) : (key==LK_CARD?0xffffffff:0xfff2f1f6);
+}
+
+static bool accept(int32_t *v,unsigned i,int32_t n) {
+    static constexpr uint8_t lo[]={80,0,80,0,0,0,0,1,0,0,0};
+    static constexpr uint8_t hi[]={120,1,115,2,3,2,100,5,1,6,6};
+    static constexpr int32_t limit[]={LK_CLAY,-1,-1,100,360,100,-1,50,128,100,LK_IMAGE,100,INT32_MAX,-1,-1};
+    static_assert(sizeof lo==LK_INK && sizeof hi==LK_INK && sizeof limit/sizeof *limit==LK_STRIDE);
+    bool opaque=(uint32_t)n>>24==255;
+    if(i<LK_INK) {
+        if(n<lo[i] || n>hi[i]) return false;
+    } else if(i<LK_DIAL) {
+        if(n && !opaque) return false;
+    } else if(i<LK_OFFSET) {
+        if((uint32_t)n>(i==LK_FRAME?16u:i==LK_DIAL?2u:1u)) return false;
+    } else {
+        unsigned k=(i-LK_OFFSET)%LK_STRIDE;
+        if(k==LK_MODE && n==-1 && i>LK_OFFSET) { link_area(v+i); return true; }
+        if(k && v[i-k]==-1) return true;
+        if(limit[k]<0) {
+            if(!opaque && !(n==0 && (k==LK_PIGMENT || k==LK_LIGHT))) return false;
+        } else if(n<0 || n>limit[k] || (k==LK_GRAIN && n<3)) return false;
+    }
+    v[i]=n;
+    return true;
+}
+
+// Single pass. Values are signed decimal Java ints, including MIN_VALUE.
+// Only publish the completed array on success. No temporary strings or libc locale.
+bool look_decode(int32_t *restrict v,const char *restrict code,size_t length) {
+    if(length<3+2*LK_COUNT || length>LK_LIMIT || memcmp(code,"GA1",3)) return false;
+    const char *p=code+3,*end=code+length;
+    for(unsigned i=0;i<LK_COUNT;i++) {
+        if(p==end || *p++!=',' || p==end) return false;
+        bool neg=*p=='-';
+        if(neg || *p=='+') p++;
+        if(p==end || (unsigned)(*p-'0')>9) return false;
+        uint32_t a=0;
+        do {
+            unsigned d=*p++-'0';
+            if(a>214748364u || (a==214748364u && d>7u+neg)) return false;
+            a=a*10+d;
+        } while(p!=end && (unsigned)(*p-'0')<=9);
+        if(!accept(v,i,(int32_t)(neg?0u-a:a))) return false;
+    }
+    return p==end;
+}
+size_t look_encode(const int32_t *restrict v,char *restrict code) {
+    memcpy(code,"GA1",3);
+    char *p=code+3;
+    for(unsigned i=0;i<LK_COUNT;i++) {
+        int32_t n=v[i];
+        *p++=',';
+        if(n<0) *p++='-';
+        uint32_t a=n<0 ? 0u-(uint32_t)n : (uint32_t)n;
+        char *start=p;
+        do { *p++=(char)('0'+a%10); a/=10; } while(a);
+        for(char *last=p-1;start<last;start++,last--) {
+            char c=*start; *start=*last; *last=c;
+        }
+    }
+    *p=0;
+    return (size_t)(p-code);
+}

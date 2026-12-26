@@ -20,7 +20,7 @@ final class Customize {
     private final SettingsHub hub;
     private final Look before;
     private Look look;
-    private final ArrayDeque<Look> undo=new ArrayDeque<>(), redo=new ArrayDeque<>();
+    private final Look.History history=new Look.History();
     private final LinkedHashSet<Integer> recent=new LinkedHashSet<>();
     private final TextView[] headings=new TextView[tabs.length];
     private TextView back,forward,apply;
@@ -99,8 +99,8 @@ final class Customize {
             p.topMargin=dp(8); shell.addView(preview,p);
         }
         LinearLayout history=bar();
-        back=button("Undo",()->restore(undo,redo));
-        forward=button("Redo",()->restore(redo,undo));
+        back=button("Undo",()->restore(false));
+        forward=button("Redo",()->restore(true));
         flex(history,back,1); flex(history,forward,1);
         TextView compare=button("Hold to compare",()->{});
         compare.setOnTouchListener((v,e)->{
@@ -172,14 +172,10 @@ final class Customize {
             .setNegativeButton("Stay here",null).show();
     }
     private void mark() {
-        if (undo.size()>=40) undo.removeFirst();
-        undo.addLast(look.copy());
-        redo.clear();
+        history.mark(look);
     }
-    private void restore(ArrayDeque<Look> from, ArrayDeque<Look> to) {
-        if (from.isEmpty()) return;
-        to.addLast(look);
-        look=from.removeLast();
+    private void restore(boolean redo) {
+        history.restore(look,redo);
         render(scroll.getScrollY());
     }
     private void edit(Runnable change) {
@@ -198,8 +194,8 @@ final class Customize {
     }
     private void refresh() {
         sample(look);
-        back.setEnabled(!undo.isEmpty()); forward.setEnabled(!redo.isEmpty());
-        back.setAlpha(undo.isEmpty()?.45f:1); forward.setAlpha(redo.isEmpty()?.45f:1);
+        back.setEnabled(history.canUndo()); forward.setEnabled(history.canRedo());
+        back.setAlpha(history.canUndo()?1:.45f); forward.setAlpha(history.canRedo()?1:.45f);
         apply.setText(dirty()?"Apply":"Done");
     }
     private void render(int y) {
@@ -325,14 +321,9 @@ final class Customize {
     }
     private void looks() {
         section("Start with a look");
-        Look[] samples=new Look[presets.length];
+        Look[] samples=look.styles();
         int selected=-1;
-        for(int i=0;i<samples.length;i++) {
-            Look l=samples[i]=Look.preset(i);
-            for(int k:new int[]{UP,DOWN,REDUCED,TRANSITION,SIZE,LABELS,FONT,WEIGHT,SHADOW,
-                        DIAL,SECONDS,CAPTIONS,FRAME}) l.v[k]=look.v[k];
-            if(Arrays.equals(l.v,look.v)) selected=i;
-        }
+        for(int i=0;i<samples.length;i++) if(Arrays.equals(samples[i].v,look.v)) selected=i;
         tiles(presets,samples,ALL,selected,i->edit(()->look=samples[i]));
         note("Looks change colors and finishes. Your layout, swipes and widget choices stay in place.");
         section("My looks");
@@ -398,9 +389,7 @@ final class Customize {
             int overrides=0;
             for(int i=1;i<names.length;i++) if(!look.linked(i)) overrides++;
             if(overrides>0)
-                body.addView(button("Link all surfaces again ("+overrides+" custom)",()->edit(()->{
-                    for(int i=1;i<names.length;i++) look.link(i);
-                })),-1,-2);
+                body.addView(button("Link all surfaces again ("+overrides+" custom)",()->edit(look::linkAll)),-1,-2);
             else note("Choose a surface above to customize it separately.");
         }
         int mode=look.get(area,MODE);
@@ -410,11 +399,7 @@ final class Customize {
         flex(shortcuts,button("Edges",()->jump(false,true)),1);
         body.addView(shortcuts);
         section("Finish");
-        Look[] samples=new Look[finishes.length];
-        for(int i=0;i<samples.length;i++) {
-            samples[i]=look.copy();
-            samples[i].finish(area,i);
-        }
+        Look[] samples=look.materials(area);
         tiles(finishes,samples,area,mode,i->{ if(i!=mode) edit(()->look.finish(area,i)); });
         if(mode==ORIGINAL || mode==BARE) {
             note(mode==BARE?"Hides the plate. Icons and controls keep their touch areas."
@@ -478,30 +463,14 @@ final class Customize {
     }
     private void photo(int id) {
         if(!body.isAttachedToWindow()) return;
-        edit(()->{
-            look.set(area,PATTERN,IMAGE);
-            look.set(area,PHOTO,id);
-            look.set(area,GRAIN,72);
-            look.set(area,DEPTH,90);
-        });
+        edit(()->look.picture(area,id));
     }
     private void textures() {
         section("Texture");
         textureTitle=body.getChildAt(body.getChildCount()-1);
         int current=look.get(area,PATTERN);
-        Look[] samples=new Look[IMAGE];
-        for(int i=0;i<IMAGE;i++) {
-            samples[i]=look.copy();
-            samples[i].set(area,PATTERN,i);
-            samples[i].set(area,DEPTH,85);
-            samples[i].set(area,GRAIN,30);
-        }
-        tiles(Arrays.copyOf(patterns,IMAGE),samples,area,current,i->edit(()->{
-            look.set(area,PATTERN,i);
-            if(current==IMAGE || current==0) {
-                look.set(area,DEPTH,50); look.set(area,GRAIN,32);
-            }
-        }));
+        tiles(Arrays.copyOf(patterns,IMAGE),look.textures(area),area,current,
+            i->edit(()->look.texture(area,i)));
         section("My textures");
         if (current==IMAGE && h.textures.images.get(look.get(area,PHOTO))==null)
             note("This texture is missing. Choose an image below.");
@@ -560,10 +529,7 @@ final class Customize {
         ink("Accent",ACCENT); ink("Switches",SWITCH); ink("Background",PANEL);
         ink("Cards",CARD); ink("Headings & text",TEXT); ink("Secondary text",SUB);
         note("Auto follows the current theme. Reset any color in its picker.");
-        body.addView(button("Reset these colors",()->edit(()->{
-            for (int k:new int[]{SKY,INK,SHADE,PEBBLE,DOT,FOLDER,LIBRARY,RESULT,RADIO,METER,ACCENT,SWITCH,
-                    PANEL,CARD,TEXT,SUB,WASH}) look.v[k]=0;
-        })),-1,-2);
+        body.addView(button("Reset these colors",()->edit(look::resetColors)),-1,-2);
     }
     private void widgets() {
         String[] names={h.slots.label(0),h.slots.label(1)};

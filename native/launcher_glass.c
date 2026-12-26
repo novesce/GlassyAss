@@ -14,6 +14,11 @@ struct field {
     float radius, band, distance;
 };
 
+// Keep the clamping bounds as the unordered case, like fminf/fmaxf
+// with one finite bound. This also avoids libm calls in strict FP builds.
+static inline float at_least(float value, float low) { return value > low ? value : low; }
+static inline float clip(float value, float high) { return at_least(value < high ? value : high, 0); }
+
 // Linear interpolation in premultiplied RGBA. No color conversion for a
 // stationary interior pixel. The two partial sums fit in 16 bits per lane.
 [[gnu::const, gnu::always_inline]]
@@ -23,33 +28,39 @@ static inline uint32_t mix(uint32_t a, uint32_t b, unsigned f) {
     unsigned ga = ((a >> 8) & mask) * (256 - f) + ((b >> 8) & mask) * f + 0x00800080;
     return ((rb >> 8) & mask) | (ga & ~mask);
 }
+// Each pair of mirrored rows shares the same two horizontal taps. The
+// columns likewise share vertical taps. A weight can round up to 256.
+struct tap { int start, step; unsigned weight; };
+static inline struct tap tap(float pos, int extent, int stride) {
+    pos = clip(pos, extent - 1);
+    int i = (int)pos;
+    return (struct tap){i * stride, i + 1 < extent ? stride : 0,
+                        (unsigned)((pos - i) * 256 + .5f)};
+}
 [[gnu::pure, gnu::always_inline]]
-static inline uint32_t sample(const struct field *p, float x, float y) {
-    x = fmaxf(0, fminf(x, p->w - 1));
-    y = fmaxf(0, fminf(y, p->h - 1));
-    int i = x, j = y, next = i + 1 < p->w;
-    const uint32_t *a = p->src + (p->y + j) * p->stride + p->x + i;
-    const uint32_t *b = a + (j + 1 < p->h ? p->stride : 0);
-    unsigned u = (unsigned)((x - i) * 256 + .5f), v = (unsigned)((y - j) * 256 + .5f);
-    return mix(mix(*a, a[next], u), mix(*b, b[next], u), v);
+static inline uint32_t sample(const uint32_t *origin, struct tap x, struct tap y) {
+    const uint32_t *a = origin + y.start + x.start, *b = a + y.step;
+    return mix(mix(*a, a[x.step], x.weight), mix(*b, b[x.step], x.weight), y.weight);
 }
 
 // Fillet a rounded rectangle along the surface normal. The projected arc
 // has zero slope where it meets the undistorted center. Use a wider radius
 // for the normal than the outline so the displacement turns smoothly.
+static inline float normal_radius(const struct field *p) {
+    return fminf(1.5f * p->radius, .5f * (p->w < p->h ? p->w : p->h));
+}
 [[gnu::hot, gnu::always_inline]]
-static inline bool offset(const struct field *p, float x, float y, float *ox, float *oy) {
+static inline bool offset(const struct field *p, float bend, float x, float y, float *ox, float *oy) {
     const float mx = p->w * .5f, my = p->h * .5f, r = p->radius;
-    const float bend = fminf(1.5f * r, fminf(mx, my));
     float u = fabsf(x) - mx, v = fabsf(y) - my;
-    float inside = -fmaxf(u, v);
+    float inside = -(u > v ? u : v);
     if (u > -r && v > -r)
         inside = r - sqrtf((u + r) * (u + r) + (v + r) * (v + r));
     if (inside >= p->band)
         return false;
-    float t = fmaxf(0, inside) / p->band;
+    float t = at_least(inside, 0) / p->band;
     float shift = p->distance * (1.f - sqrtf(t * (2.f - t)));
-    float a = fmaxf(0, u + bend), b = fmaxf(0, v + bend);
+    float a = at_least(u + bend, 0), b = at_least(v + bend, 0);
     float len = sqrtf(a * a + b * b);
     if (len > .001f) {
         a /= len;
@@ -59,10 +70,10 @@ static inline bool offset(const struct field *p, float x, float y, float *ox, fl
         b = 1 - a;
     }
     // Blend the outward normal with the ray from the panel center.
-    float radial = 1.f / fmaxf(.001f, sqrtf(x * x + y * y));
+    float radial = 1.f / at_least(sqrtf(x * x + y * y), .001f);
     a = copysignf(a, x) + x * radial;
     b = copysignf(b, y) + y * radial;
-    shift /= fmaxf(.001f, sqrtf(a * a + b * b));
+    shift /= at_least(sqrtf(a * a + b * b), .001f);
     *ox = shift * a;
     *oy = shift * b;
     return true;
@@ -72,9 +83,9 @@ void launcher_ray(int side, float r, float x, float y, float *u, float *v) {
     float half = .5f * side, dx = 0, dy = 0;
     struct field f = {.w = side, .h = side, .radius = fminf(r, half),
                       .band = side * .2f, .distance = half};
-    offset(&f, x - half, y - half, &dx, &dy);
-    *u = fmaxf(0, fminf(side, x - dx));
-    *v = fmaxf(0, fminf(side, y - dy));
+    offset(&f, normal_radius(&f), x - half, y - half, &dx, &dy);
+    *u = clip(x - dx, side);
+    *v = clip(y - dy, side);
 }
 
 // The output already contains the source. On each half-row, distance
@@ -83,6 +94,8 @@ void launcher_ray(int side, float r, float x, float y, float *u, float *v) {
 [[gnu::hot]]
 static void refract_edges(void *ctx, int first, int end) {
     const struct field *p = ctx;
+    const uint32_t *origin = p->src + p->y * p->stride + p->x;
+    const float bend = normal_radius(p);
     int pairs = (p->h + 1) / 2;
     bool tiled = first != 0 || end != pairs;
     int b0 = (pairs + 3) / 4, b1 = b0 + (pairs + 2) / 4, b2 = b1 + (pairs + 1) / 4;
@@ -97,18 +110,21 @@ static void refract_edges(void *ctx, int first, int end) {
         float y = j + .5f - p->h * .5f;
         for (int i = 0; i < (p->w + 1) / 2; ++i) {
             float x = i + .5f - p->w * .5f, dx, dy;
-            if (!offset(p, x, y, &dx, &dy))
+            if (!offset(p, bend, x, y, &dx, &dy))
                 break;
             // Reflect the displacement only. Rounding a reflected sample
             // coordinate instead would change the 8-bit bilinear weights.
             int right = p->w - 1 - i;
-            top_row[i] = sample(p, i - dx, j - dy);
+            struct tap left = tap(i - dx, p->w, 1), top = tap(j - dy, p->h, p->stride);
+            struct tap far = tap(right + dx, p->w, 1);
+            top_row[i] = sample(origin, left, top);
             if (right != i)
-                top_row[right] = sample(p, right + dx, j - dy);
+                top_row[right] = sample(origin, far, top);
             if (bottom != j) {
-                bottom_row[i] = sample(p, i - dx, bottom + dy);
+                struct tap low = tap(bottom + dy, p->h, p->stride);
+                bottom_row[i] = sample(origin, left, low);
                 if (right != i)
-                    bottom_row[right] = sample(p, right + dx, bottom + dy);
+                    bottom_row[right] = sample(origin, far, low);
             }
         }
     }
@@ -175,7 +191,7 @@ bool launcher_glass(const struct grid *g, const uint32_t *src, uint32_t *out, fl
         && panel(g, src, out, g->search, g->search.h * .5f, .2f, blur, &g->dock);
 }
 
-static float saturate(float x) { return fminf(1, fmaxf(0, x)); }
+static float saturate(float x) { return x > 1 ? 1 : at_least(x, 0); }
 
 static float highlight(float x, float y, bool control) {
     static const float angle[] = {.01f, .02f, .13f, .23f, .38f, .63f, .88f, .99f};
@@ -244,7 +260,7 @@ bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint
         for (int i = 0; i < w; i++) {
             float x = i + .5f - mx, dx = mx - fabsf(x);
             float d = dx < r && dy < r ? r - sqrtf((r - dx) * (r - dx) + (r - dy) * (r - dy))
-                                       : fminf(dx, dy);
+                                       : (dx < dy ? dx : dy);
             // Distance to the outline increases up to the midpoint and
             // mirrors exactly. Fill the solid span with packed stores.
             if (d >= width + .5f && i < w - i) {

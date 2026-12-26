@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 set -euo pipefail
 cd "$(dirname "$0")"
+source tools/gcc/android.sh
 cache="$HOME/.cache/pear-launcher"
 sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.local/share/pear-music/android-player/sdk}}
 tools=${ANDROID_BUILD_TOOLS:-$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)}
@@ -10,22 +11,12 @@ if [[ ! -f "$jar" ]]; then jar="$cache/android-36/android.jar"; fi
 ndk=${ANDROID_NDK_HOME:-"$cache/android-ndk-r29"}
 sysroot="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
 out=build
-abis=(arm64-v8a armeabi-v7a x86_64)
+abis=("${modern_abis[@]}")
 mkdir -p "$out"/{classes,dex,gen,jni}
 for tool in "$jar" "$tools/aapt2" "$sysroot/usr/include/jni.h"; do
   [[ -f "$tool" ]] || { echo "Missing $tool. See README.md."; exit 1; }
 done
-# Use Bionic headers, CRT and API stubs, never the host or cross libc.
-api=26
-for dir in "$HOME/.cache/glassyass"/{cross,armv7}/usr/bin; do
-  if [[ -d "$dir" ]]; then export PATH="$PATH:$dir"; fi
-done
-# Every translation unit, including JNI glue, uses one release profile.
-# Keep the baseline ISA on each ABI and strict FP for glass and gesture math.
 sources=(native/*.c native/glass/*.c legacy/native/fast.c)
-optimize=(-O2 -fvect-cost-model=dynamic -flto=auto -fipa-pta -fno-semantic-interposition
-          -fno-math-errno -ffp-contract=off -fmerge-all-constants
-          -fno-unwind-tables -fno-asynchronous-unwind-tables)
 echo "Optimizing ${#sources[@]} GNU23 translation units per ABI"
 # Prevent a previous application ID or extra DEX from leaking into a rebuild.
 find "$out/gen" -type f -name 'R.java' -delete
@@ -61,74 +52,7 @@ javac -h "$out/jni" -encoding UTF-8 -source 11 -target 11 -Xlint:-options -class
 # fail the build on the host rather than crashing on a user's device.
 (cd "$out/jni" && printf '#include "jni/%s"\n' org_glassyass_launcher_*.h) >"$out/native-bindings.h"
 for abi in "${abis[@]}"; do
-  linker=()
-  runtime=()
-  if [[ $abi == arm64-v8a ]]; then
-    target=aarch64-linux-android
-    prefix=aarch64-linux-gnu-
-    # Android reserves x18. Avoid runtime dispatch helpers from Linux libgcc.
-    cpu=(-march=armv8-a -ffixed-x18 -mno-outline-atomics -fno-plt)
-  elif [[ $abi == armeabi-v7a ]]; then
-    target=arm-linux-androideabi
-    prefix=${GLASSYASS_ARMV7_PREFIX:-arm-none-eabi-}
-    cpu=(-march=armv7-a -mthumb -mabi=aapcs-linux -mfloat-abi=softfp -mfpu=vfpv3-d16 -fno-short-enums)
-  else
-    target=x86_64-linux-android
-    prefix=
-    cpu=(-march=x86-64 -mtune=generic -mstack-protector-guard=global -fno-plt)
-  fi
-  cc="${prefix}gcc"
-  lib="$sysroot/usr/lib/$target/$api"
-  crt="$lib"
-  stubs="$lib"
-  if [[ ${GLASSYASS_STRIP_STUB_DEBUG:-0} == 1 ]]; then
-    # Azure's cross BFD lacks zstd. Strip only debug data from private
-    # copies of the NDK link stubs. Never edit the SDK or ship these stubs.
-    stubs="$out/stubs/$abi"
-    mkdir -p "$stubs"
-    for stub in libjnigraphics.so libm.so libc.so; do
-      "$sysroot/../bin/llvm-objcopy" --strip-debug "$lib/$stub" "$stubs/$stub"
-    done
-  fi
-  mkdir -p "$out/lib/$abi"
-  so="$out/lib/$abi/libglassyass.so"
-  command -v "$cc" >/dev/null || { echo "Missing $cc. See README.md."; exit 1; }
-  echo "$abi Android API $api using $cc $("$cc" -dumpfullversion)"
-  if [[ $abi == armeabi-v7a ]]; then
-    # Azure Linux ships a Linux ARM linker. Local bare-metal toolchains
-    # need the 32-bit emulation from AArch64 ld to honor -z relro.
-    crt="$out/armv7"
-    mkdir -p "$crt"
-    if [[ $prefix == arm-none-eabi- ]]; then
-      ln -sfnT "$(command -v aarch64-linux-gnu-ld)" "$crt/ld"
-      linker+=(-B"$crt/")
-    fi
-    # Azure's ARM libgcc is hard-float only. CI supplies GCC's softfp
-    # multilib instead. Only arithmetic helpers are linked from it.
-    runtime=("${GLASSYASS_ARMV7_LIBGCC:-$("$cc" "${cpu[@]}" -print-libgcc-file-name)}")
-    [[ -s ${runtime[0]} ]]
-    linker+=(-Wl,-m,armelf_linux_eabi,--fix-cortex-a8,--exclude-libs,libgcc.a,--no-enum-size-warning)
-    # r29 tags both CRT objects as NEON. Check that their code is entirely
-    # scalar before letting GCC's objects specify the actual FP requirements.
-    for obj in crtbegin_so.o crtend_so.o; do
-      "${prefix}objdump" -d --no-show-raw-insn "$lib/$obj" |
-        awk '/^[[:space:]]*[[:xdigit:]]+:/ && $2 !~ /^(push|pop|popeq|mov|ldr|add|cmp|b|bx|\.word)$/ {
-          print "Unexpected ARM CRT instruction:", $0 > "/dev/stderr"; exit 1
-        }'
-      "${prefix}objcopy" -R .ARM.attributes "$lib/$obj" "$crt/$obj"
-    done
-  fi
-  "$cc" "${cpu[@]}" -std=gnu23 "${optimize[@]}" -fPIC -shared "${linker[@]}" \
-    --sysroot="$sysroot" -nostdinc -nostdlib -isystem "$("$cc" -print-file-name=include)" \
-    -isystem "$sysroot/usr/include/$target" -isystem "$sysroot/usr/include" \
-    -D__ANDROID__=1 -D__ANDROID_API__="$api" -D__ANDROID_MIN_SDK_VERSION__="$api" \
-    -include tools/android-gcc.h -include "$out/native-bindings.h" -D_GNU_SOURCE -fvisibility=hidden \
-    -fstack-protector-strong -ffunction-sections -fdata-sections -Wall -Wextra -Wno-unused-parameter \
-    -Werror=implicit-function-declaration "$crt/crtbegin_so.o" "${sources[@]}" "${runtime[@]}" \
-    -Wl,-soname,libglassyass.so,--gc-sections,-O3,-z,relro,-z,now,-z,noexecstack,-z,text,--no-undefined,--hash-style=both \
-    -Wl,-z,max-page-size=16384,-z,common-page-size=16384 \
-    "$stubs/libjnigraphics.so" "$stubs/libm.so" "$stubs/libc.so" "$crt/crtend_so.o" -o "$so"
-  "${prefix}strip" --strip-unneeded "$so"
+  android_library modern "$abi" "$out" "$out/native-bindings.h" "${sources[@]}"
 done
 python3 tests/check_native.py "$out/lib" "$out/jni"
 "$tools/d8" --min-api 26 --lib "$jar" --release --output "$out/dex" $(find "$out/classes" -name '*.class' | LC_ALL=C sort)
@@ -167,6 +91,7 @@ with zipfile.ZipFile(root/'unsigned.apk', 'a') as apk:
         apk.write(root/name,name)
     apk.write(root/'classes.dex','classes.dex',compress_type=zipfile.ZIP_DEFLATED)
 PACK
+python3 tools/gcc/normalize.py "$out/unsigned.apk"
 "$tools/zipalign" -f -P 16 4 "$out/unsigned.apk" "$out/aligned.apk"
 key="$HOME/.local/share/glassyass/debug.jks"
 if [[ ! -f "$key" ]]; then

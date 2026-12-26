@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Host tests only. No APK, SDK mutation, emulator or device required.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.local/share/pear-music/android-player/sdk}}
+jar=${ANDROID_JAR:-"$sdk/platforms/android-36/android.jar"}
+if [[ ! -f "$jar" && -z ${ANDROID_JAR:-} ]]; then jar="$HOME/.cache/pear-launcher/android-36/android.jar"; fi
+boot=${LEGACY_ANDROID_JAR:-"$sdk/platforms/android-1/android.jar"}
+if [[ ! -f "$boot" && -z ${LEGACY_ANDROID_JAR:-} ]]; then boot="$jar"; fi
+[[ -f "$boot" && -f "$jar" ]] || { echo "Missing Android jar: $boot or $jar" >&2; exit 1; }
+echo "Workspace boot class path: $boot"
+mkdir -p build/agent3
+work=$(mktemp -d "$PWD/build/agent3/legacy.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+jdk=$(dirname "$(readlink -f "$(command -v javac)")")/..
+mkdir "$work/classes" "$work/jni"
+javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
+    -bootclasspath "$boot" -h "$work/jni" -d "$work/classes" \
+    legacy/src/org/glassyass/launcher/legacy/Workspace.java
+"${CC:-gcc}" -std=gnu23 -O2 -Wall -Wextra -Werror -shared -fPIC \
+    -I "$jdk/include" -I "$jdk/include/linux" -include "$work/jni/org_glassyass_launcher_legacy_Workspace.h" \
+    legacy/native/fast.c -o "$work/fast.so"
+javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -cp "$work/classes:$jar" -d "$work/classes" \
+    legacy/tests/PlanTest.java tests/legacy_port.java
+for test in PlanTest legacy_port; do
+    java -Xcheck:jni -cp "$work/classes:$jar" "org.glassyass.launcher.legacy.$test" "$work/fast.so"
+done

@@ -6,6 +6,7 @@
 #include "blend.h"
 #include "mobile.h"
 #include "../gnu23.h"
+#include "../../generated/tuned_params.h"
 #ifdef COMPARE_GLASS
 #include <assert.h>
 #endif
@@ -217,7 +218,7 @@ static void reconstruct(const struct image *src, struct image *dst, float step,
         }
     // src is at most as tall as dst. Allow four extra rows on either
     // side, the bilinear neighbour and one row for coordinate rounding.
-    color stripe[TH + 10][5];
+    alignas(GA_ALIGNMENT) color stripe[TH + 10][5];
     for (int x = x0; x < end; x++) {
         struct coord u[5];
         taps(u, x, dst->w, src->w, (1.f / src->w) * step, true);
@@ -411,6 +412,12 @@ static inline color sample_line(const uint32_t *line, int stride, int n, float u
     return blend(unpack(line[c.a * stride]), unpack(line[c.b * stride]), c.frac);
 }
 #endif
+static inline color spectrum(color mid, color p1, color m1, color p2, color m2, color p3, color m3) {
+    const float a = 1.f / 3.f, b = 2.f / 3.f;
+    return (color){.5f * fmaf(p1[0], a, fmaf(p2[0], b, p3[0])),
+                   a * fmaf(p2[1] + m2[1], a, fmaf(p1[1] + m1[1], b, mid[1])),
+                   .5f * fmaf(m1[2], a, fmaf(m2[2], b, m3[2])), 1};
+}
 static inline color fringe(const struct image *im, float u, float v, float du, float dv) {
     struct coord x = coord(u, im->w), y = coord(v, im->h);
     color mid = bilinear(im, x, y);
@@ -442,9 +449,7 @@ static inline color fringe(const struct image *im, float u, float v, float du, f
         p3 = sample(im, u + du, v + dv);
         m3 = sample(im, u - du, v - dv);
     }
-    return (color){.5f * fmaf(p1[0], a, fmaf(p2[0], b, p3[0])),
-                   a * fmaf(p2[1] + m2[1], a, fmaf(p1[1] + m1[1], b, mid[1])),
-                   .5f * fmaf(m1[2], a, fmaf(m2[2], b, m3[2])), 1};
+    return spectrum(mid, p1, m1, p2, m2, p3, m3);
 }
 static inline float linear(float c) {
     c = sat(c);
@@ -536,14 +541,39 @@ void glass_rays(const struct glass_material *m, const struct glass_optics *o, st
         uv[2*i+1] = y - (ny * bend + py * scale) * m->strength;
     }
 }
-static inline color shade(const struct software_glass *g, const struct pane *p, int x, int y, color base,
-                          color under) {
+// Inside the straight section of a wide capsule all rays in a row have
+// the same vertical component. Keep the original x coordinate even here:
+// multiplying by the reciprocal width can round down to (x - 1, 256).
+struct straight_row {
+    float d, ny, inner, outer;
+    struct coord tap[7], catch, soft;
+    bool disperse;
+};
+static inline color vertical_fringe(const struct image *im, struct coord x, const struct straight_row *r) {
+    const struct coord *t = r->tap;
+    color mid = bilinear(im, x, t[0]);
+    if (!r->disperse) return mid;
+    if (!x.frac) {
+        const uint32_t *line = im->pixels + x.a;
+        color c[6];
+        for (int k = 0; k < 6; ++k) {
+            struct coord v = t[k+1];
+            c[k] = blend(unpack(line[v.a * im->w]), unpack(line[v.b * im->w]), v.frac);
+        }
+        return spectrum(mid, c[0], c[1], c[2], c[3], c[4], c[5]);
+    }
+    return spectrum(mid, bilinear(im, x, t[1]), bilinear(im, x, t[2]),
+                    bilinear(im, x, t[3]), bilinear(im, x, t[4]),
+                    bilinear(im, x, t[5]), bilinear(im, x, t[6]));
+}
+static inline color shade_at(const struct software_glass *g, const struct pane *p, int x, int y, color base,
+                             color under, const struct straight_row *row, const struct coord *col) {
     const struct image *bg = &g->level[0], *soft = &g->level[LEVELS - 1];
     const struct glass_optics *o = &g->o;
     float px = x + .5f - p->lens.cx, py = y + .5f - p->lens.cy;
     float bx = fabsf(px) - p->lens.hw, by = fabsf(py) - p->lens.hh;
     if (hi(bx, by) >= .5f + g->shadow_span) return under;
-    float d = -distance_to_edge(p, bx, by);
+    float d = row ? row->d : -distance_to_edge(p, bx, by);
     float opacity = sat(p->lens.opacity) * g->m.strength;
     if (d <= -.5f) {
         if (o->shadow <= .00001f || d <= -.5f - g->shadow_span) return under;
@@ -564,9 +594,11 @@ static inline color shade(const struct software_glass *g, const struct pane *p, 
 #endif
     }
 #endif
-    float nx, ny;
-    surface_normal(p, px, py, bx, by, &nx, &ny);
-    float inner = dome(d, p->bevel), outer = dome(d, p->outer_h);
+    float nx = 0, ny;
+    if (row) ny = row->ny;
+    else surface_normal(p, px, py, bx, by, &nx, &ny);
+    float inner = row ? row->inner : dome(d, p->bevel);
+    float outer = row ? row->outer : dome(d, p->outer_h);
     float travel = p->bend * inner, off = p->outer_bend * outer;
     float dx = 1.f / bg->w, dy = 1.f / bg->h, u = (x + .5f) * dx, v = (y + .5f) * dy;
     float ox = nx * dx * off, oy = ny * dy * off;
@@ -575,16 +607,19 @@ static inline color shade(const struct software_glass *g, const struct pane *p, 
     color light = blend(base, blur, s);
     if (travel > .00001f || o->magnify > .00001f) {
         float ax = nx * dx * travel, ay = ny * dy * travel;
-        color c = fringe(bg, u - ax - px * dx * o->magnify, v - ay - py * dy * o->magnify, ax * g->dispersion,
-                         ay * g->dispersion);
+        color c = row ? vertical_fringe(bg, *col, row) :
+            fringe(bg, u - ax - px * dx * o->magnify, v - ay - py * dy * o->magnify, ax * g->dispersion,
+                   ay * g->dispersion);
         light = blend(light, fill(c, blur, s), o->magnify > .00001f ? 1 : inner);
         float weight = outer * p->catch;
-        if (weight > .00001f) light = blend(light, sample(bg, u + ox, v + oy), weight);
+        if (weight > .00001f)
+            light = blend(light, row ? bilinear(bg, *col, row->catch) : sample(bg, u + ox, v + oy), weight);
     }
     color body = tint(g, light, s);
     if (s * outer > .00001f && g->m.look != 6) {
         float w = square(square(sat(luma(body)) * .5f + .5f) * outer) * s * (.28f * o->fresnel);
-        body = blend(body, sample(soft, u + ox * .65f, v + oy * .65f), w);
+        body = blend(body, row ? bilinear(soft, *col, row->soft) :
+                     sample(soft, u + ox * .65f, v + oy * .65f), w);
     }
     color lit = reflection(g, body, d, nx, ny);
     if (g->specular) lit += (1.f - lit) * (inner * inner * inner * (.035f * o->fresnel));
@@ -596,6 +631,10 @@ static inline color shade(const struct software_glass *g, const struct pane *p, 
             assert(shortcut[i] == result[i]);
 #endif
     return result;
+}
+static inline color shade(const struct software_glass *g, const struct pane *p, int x, int y, color base,
+                          color under) {
+    return shade_at(g, p, x, y, base, under, NULL, NULL);
 }
 
 // The foreground changes independently of the glass. Preserve sub-byte
@@ -662,6 +701,53 @@ static void interior(struct software_glass *g, uint32_t *dst, const struct pane 
     }
 }
 
+#ifndef GLASS_BENCH_REFERENCE
+static void straight_tile(struct software_glass *g, uint32_t *dst, const struct pane *p,
+                          int x0, int y0, int end, int bottom) {
+    const struct image *bg = g->level;
+    float dx = 1.f / bg->w, dy = 1.f / bg->h;
+    alignas(GA_ALIGNMENT) struct coord columns[TW];
+    for (int x = x0; x < end; ++x)
+        columns[x-x0] = coord((x + .5f) * dx, bg->w);
+    float px = x0 + .5f - p->lens.cx, bx = fabsf(px) - p->lens.hw;
+    for (int y = y0; y < bottom; ++y) {
+        float py = y + .5f - p->lens.cy, by = fabsf(py) - p->lens.hh;
+        struct straight_row r = {0};
+        r.d = -distance_to_edge(p, bx, by);
+        float nx;
+        surface_normal(p, px, py, bx, by, &nx, &r.ny);
+        r.inner = dome(r.d, p->bevel);
+        r.outer = dome(r.d, p->outer_h);
+        float v = (y + .5f) * dy;
+        float ay = r.ny * dy * (p->bend * r.inner), oy = r.ny * dy * (p->outer_bend * r.outer);
+        float center = v - ay, delta = ay * g->dispersion;
+        r.tap[0] = coord(center, bg->h);
+        r.disperse = delta != 0;
+        if (r.disperse) {
+            float a = delta * (1.f / 3.f), b = delta * (2.f / 3.f);
+            r.tap[1] = coord(center + a, bg->h);
+            r.tap[2] = coord(center - a, bg->h);
+            r.tap[3] = coord(center + b, bg->h);
+            r.tap[4] = coord(center - b, bg->h);
+            r.tap[5] = coord(center + delta, bg->h);
+            r.tap[6] = coord(center - delta, bg->h);
+        }
+        r.catch = coord(v + oy, bg->h);
+        r.soft = coord(v + oy * .65f, bg->h);
+        for (int x = x0; x < end; ++x) {
+            int i = y * bg->w + x;
+            color base = unpack(bg->pixels[i]);
+            color lit = shade_at(g, p, x, y, base, base, &r, columns + (x - x0));
+#ifdef COMPARE_GLASS
+            color ref = shade(g, p, x, y, base, base);
+            for (int k = 0; k < 3; ++k) assert(lit[k] == ref[k]);
+#endif
+            store_light(g, dst, i, lit);
+        }
+    }
+}
+#endif
+
 // Tiles are disjoint writes, even when several panes cast overlapping
 // shadows. Apply the panes in the same order as the shader's bit scan.
 struct lighting {
@@ -719,6 +805,19 @@ static void light_tiles(void *ctx, int first, int last) {
                     interior(g, job->dst, p, x0, by * TH, end, bottom);
                     continue;
                 }
+#ifndef GLASS_BENCH_REFERENCE
+                // bx is largest at one endpoint. Where bx <= by and
+                // both x terms in the corner curve and normal clamp to
+                // zero, the signed distance and normal depend only on y.
+                if (job->dst && g->o.magnify == 0) {
+                    float bx_max = hi(fabsf(x0 + .5f - p->lens.cx), fabsf(end - .5f - p->lens.cx))
+                                   - p->lens.hw;
+                    if (bx_max <= -hi(p->lens.hh, hi(p->scaled, p->reach))) {
+                        straight_tile(g, job->dst, p, x0, by * TH, end, bottom);
+                        continue;
+                    }
+                }
+#endif
             }
             t->revision = g->revision;
             for (int y = by * TH; y < bottom; y++)

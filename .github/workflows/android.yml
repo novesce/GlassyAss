@@ -61,7 +61,7 @@ jobs:
           test -f "$sysroot/usr/include/jni.h"
           for target in aarch64-linux-android arm-linux-androideabi x86_64-linux-android; do
             test -d "$sysroot/usr/include/$target"
-            for input in crtbegin_so.o crtend_so.o libc.so libm.so libjnigraphics.so; do
+            for input in crtbegin_so.o crtend_so.o libc.so libm.so libjnigraphics.so libdl.so libandroid.so; do
               test -s "$sysroot/usr/lib/$target/26/$input"
             done
           done
@@ -107,7 +107,9 @@ jobs:
                 status=0
                 bash test.sh || status=1
                 bash test.sh --sanitize || status=1
-                if [[ -f tests/LookTest.java ]]; then
+                if [[ -f tools/test-look.sh ]]; then
+                  bash tools/test-look.sh || status=1
+                elif [[ -f tests/LookTest.java ]]; then
                   mkdir -p build/look-test
                   javac -d build/look-test src/org/glassyass/launcher/Look.java tests/LookTest.java &&
                     java -ea -cp build/look-test org.glassyass.launcher.LookTest || status=1

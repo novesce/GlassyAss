@@ -22,7 +22,9 @@ final class GlassPane extends GradientDrawable
     private LauncherRim rim;
     private final RectF face = new RectF();
     static GlassPane folder(Surface screen, int x, int y, int size) {
-        GlassPane cell = new GlassPane(screen.host, screen, null, 0xa4323239, .25f * size, .2f);
+        GlassPane cell = new GlassPane(screen.host, screen, null,
+            screen.homeColors[screen.host.glass.hasLens() ? Surface.CELL_TINT : Surface.FLAT_TINT],
+            .25f * size, .2f);
         cell.finish = null; // Surface also draws moving and uncached cells.
         cell.homeCell = new Rect(x, y, x + size, y + size);
         cell.setBounds(0, 0, size, size);
@@ -38,7 +40,11 @@ final class GlassPane extends GradientDrawable
     private Bitmap folderBackdrop;
     private boolean preparingFolder;
     private boolean navigation, inFlight, pending;
-    private int panelScrim;
+    // Only navigation serializes capture, native sampling and publication.
+    // This backing never becomes a shader or enters a RenderNode.
+    private Bitmap viewport;
+    private Canvas capture;
+    private int panelScrim, minimumTint;
     private void cancelSample() {
         request++;
         sampledX = Integer.MIN_VALUE;
@@ -55,6 +61,9 @@ final class GlassPane extends GradientDrawable
     static GlassPane folderPanel(Home h, View panel, int color, float radius, float depth) {
         GlassPane pane = new GlassPane(h, panel, null, color, radius, depth);
         pane.blurContainer = true;
+        // Only the static fallback needs a solid backing. Both glass engines
+        // sample the same undimmed Home scene and keep their own edge optics.
+        if (h.glass.hasLens()) pane.setColor(h.surface.homeColors[Surface.FOLDER_TINT]);
         pane.finish = Coating.forArea(h,Look.FOLDERS);
         pane.preparingFolder = h.blur();
         if (pane.rim != null)
@@ -67,6 +76,11 @@ final class GlassPane extends GradientDrawable
         schedule(0);
     }
 
+    static GradientDrawable confirmation(Home h, View view, int fill) {
+        GlassPane pane=new GlassPane(h,view,null,fill,h.dp(36),.2f);
+        if(!h.night) pane.minimumTint=194;
+        return pane;
+    }
     static GradientDrawable wallpaper(Home h, View view, int color, float r, float depth) {
         return new GlassPane(h, view, null, color, r, depth);
     }
@@ -123,6 +137,8 @@ final class GlassPane extends GradientDrawable
         v.removeCallbacks(this);
         queued = false;
         pending = false;
+        viewport = null;
+        capture = null;
         cancelSample();
     }
     static void reposition(View v) {
@@ -171,6 +187,31 @@ final class GlassPane extends GradientDrawable
             schedule(0);
         }
     }
+    private Bitmap captureSource(int w, int height, int pad, float k, int x, int y) {
+        // The worker may blur the input in place. Navigation does not
+        // schedule another capture until finished() returns it to the UI.
+        // Other panes can overlap, so keep their inputs independent.
+        Bitmap image = navigation ? viewport : null;
+        Canvas canvas = capture;
+        if (image == null || image.getWidth() != w || image.getHeight() != height) {
+            image = Bitmap.createBitmap(w, height, Bitmap.Config.ARGB_8888);
+            canvas = new Canvas(image);
+            if (navigation) {
+                viewport = image;
+                capture = canvas;
+            }
+        }
+        int saved = canvas.save();
+        try {
+            canvas.drawColor(fill | 0xff000000);
+            canvas.translate(pad - k * x, pad - k * y);
+            canvas.scale(k, k);
+            source.draw(canvas);
+        } finally {
+            canvas.restoreToCount(saved);
+        }
+        return image;
+    }
     private Bitmap backdrop(Surface screen) {
         if (folderBackdrop != null) return folderBackdrop;
         boolean soft = depth == 0 || (panelScrim != 0 && rim != null && h.blur());
@@ -199,7 +240,8 @@ final class GlassPane extends GradientDrawable
             super.draw(c);
         else {
             face.set(getBounds());
-            rim.draw(c, face, round, h.density, fill);
+            rim.draw(c, face, round, h.density, blurContainer || homeCell != null
+                ? h.surface.homeColors[Surface.RIM_TINT] : fill);
         }
     }
     @Override
@@ -262,7 +304,7 @@ final class GlassPane extends GradientDrawable
         if (sampledX == x && sampledY == y && sw == w && sh == height && revision == screen.generation
                 && textureId == texture && originWidth == fullW && originHeight == fullH)
             return;
-        int[] style = h.glass.snapshot();
+        int[] style = blurContainer && folderBackdrop != null ? h.glass.folderSnapshot() : h.glass.snapshot();
         if (homeCell != null)
             style[2] = -1;
         else if (style[18] != 0 && height <= h.dp(70)) {
@@ -294,12 +336,7 @@ final class GlassPane extends GradientDrawable
             // Only our own list behind the dock. No screen capture, file or credential window.
             try {
                 recording = true;
-                content = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(content);
-                canvas.drawColor((fill & 0xffffff) | 0xff000000);
-                canvas.translate(pad - k * x, pad - k * y);
-                canvas.scale(k, k);
-                source.draw(canvas);
+                content = captureSource(bw, bh, pad, k, x, y);
             } catch (OutOfMemoryError | IllegalArgumentException ex) {
                 sampledX = Integer.MIN_VALUE;
                 return;
@@ -347,25 +384,29 @@ final class GlassPane extends GradientDrawable
                         return;
                     done.prepareToDraw();
                     posted = h.ui.post(() -> {
-                        if (h.ptr == 0 || serial != request || gen != screen.generation
-                            || !owner.isAttachedToWindow())
-                            return;
-                        if (source == null && wallpaper != backdrop(screen)) {
-                            sampledX = Integer.MIN_VALUE;
-                            schedule(0);
-                            return;
+                        try {
+                            if (h.ptr == 0 || serial != request || gen != screen.generation
+                                || !owner.isAttachedToWindow())
+                                return;
+                            if (source == null && wallpaper != backdrop(screen)) {
+                                sampledX = Integer.MIN_VALUE;
+                                schedule(0);
+                                return;
+                            }
+                            apply(done, pad, ww, hh, style[13]);
+                        } finally {
+                            if (navigation) finished();
                         }
-                        apply(done, pad, ww, hh, style[13]);
                     });
                 } catch (OutOfMemoryError ignored) { /* Rounded tint remains usable. */
                 } finally {
                     // A failed lens is not a cache hit. Allow the next layout
                     // or reposition to retry, without looping under memory pressure.
-                    if (!posted && serial == request)
+                    if (!posted && (navigation || serial == request))
                         h.ui.post(() -> {
                             if (serial == request) sampledX = Integer.MIN_VALUE;
+                            if (navigation) finished();
                         });
-                    if (navigation) h.ui.post(this::finished);
                 }
             });
         } catch (RejectedExecutionException ignored) {
@@ -385,8 +426,11 @@ final class GlassPane extends GradientDrawable
         // The opened folder already contains the refracted scene. A second
         // unfiltered copy below it would put a sharp ghost over the lens.
         paint.setAlpha(source == null && rim == null && !blurContainer ? 200 : 255);
-        int alpha = Math.min(245, Color.alpha(fill) * tint / 45);
-        setColor((fill & 0xffffff) | (alpha << 24));
+        int alpha = Math.max(minimumTint,Math.min(245, Color.alpha(fill) * tint / 45));
+        if (blurContainer || homeCell != null)
+            setColor(h.surface.homeColors[blurContainer ? Surface.FOLDER_TINT : Surface.CELL_TINT]);
+        else
+            setColor((fill & 0xffffff) | (alpha << 24));
         if (homeCell != null) {
             h.surface.releasePages();
             h.surface.invalidate();

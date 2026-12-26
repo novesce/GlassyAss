@@ -56,7 +56,7 @@ JNIEXPORT jboolean JNICALL PREVIEW(shrinks)(JNIEnv *, jclass, jint initial, jint
 // so reads from views and render setup need no further JNI calls.
 JNIEXPORT jboolean JNICALL GLASS(editOptics)(JNIEnv *env, jclass, jintArray values, jintArray state,
         jint action, jint key, jint value) {
-    enum { FLAGS = 6, WORDS = FLAGS + 2 * PREFS_OPTICS };
+    enum { FLAGS = 6, WORDS = FLAGS + 3 * PREFS_OPTICS };
     if (!values || !state || (*env)->GetArrayLength(env, values) != PREFS_OPTICS ||
             (*env)->GetArrayLength(env, state) != WORDS)
         return false;
@@ -74,6 +74,7 @@ JNIEXPORT jboolean JNICALL GLASS(editOptics)(JNIEnv *env, jclass, jintArray valu
     data[5] = m.rims;
     memcpy(data + FLAGS, m.blurred, sizeof m.blurred);
     memcpy(data + FLAGS + PREFS_OPTICS, m.sharp, sizeof m.sharp);
+    memcpy(data + FLAGS + 2 * PREFS_OPTICS, m.folder, sizeof m.folder);
     (*env)->SetIntArrayRegion(env, values, 0, PREFS_OPTICS, g.values);
     (*env)->SetIntArrayRegion(env, state, 0, WORDS, data);
     return reset_rims;

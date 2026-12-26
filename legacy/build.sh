@@ -5,6 +5,7 @@ set -euo pipefail
 export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
+source "$root/tools/gcc/android.sh"
 cache="$HOME/.cache/pear-launcher"
 sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.local/share/pear-music/android-player/sdk}}
 tools=${ANDROID_BUILD_TOOLS:-$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)}
@@ -15,8 +16,8 @@ if [[ ! -f "$jar" && -z ${ANDROID_JAR:-} ]]; then jar="$cache/android-36/android
 bootjar=${LEGACY_ANDROID_JAR:-"$sdk/platforms/android-1/android.jar"}
 if [[ ! -f "$bootjar" && -z ${LEGACY_ANDROID_JAR:-} ]]; then bootjar="$jar"; fi
 ndk=${ANDROID_NDK_HOME:-"$cache/android-ndk-r29"}
-include="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/include"
-export PATH="$PATH:$HOME/.cache/glassyass/cross/usr/bin:$HOME/.cache/glassyass/armv7/usr/bin"
+sysroot="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+include="$sysroot/usr/include"
 apk="$root/build/GlassyAss-Legacy-unsigned.apk"
 api=1
 
@@ -72,37 +73,9 @@ for header in "$work"/jni/*.h; do
   printf '#include "%s"\n' "${header##*/}"
 done > "$work/jni/bindings.inc"
 
-build_abi() {
-  local abi=$1 prefix=$2
-  shift 2
-  local cc=${prefix}gcc dir="$work/lib/$abi"
-  local -a extra=()
-  mkdir -p "$dir"
-  if [[ $abi == armeabi ]]; then
-    # The bare-metal linker lacks Android's Linux ELF emulation.
-    if [[ $prefix == arm-none-eabi- ]]; then
-      ln -s "$(command -v aarch64-linux-gnu-ld)" "$work/ld"
-      extra+=(-B"$work/")
-    fi
-    extra+=(-Wl,-m,armelf_linux_eabi)
-  fi
-  echo "$abi using $cc $("$cc" -dumpfullversion)"
-  "$cc" "$@" "${extra[@]}" -std=gnu23 -Os -fPIC -shared -ffreestanding -nostdlib -nostdinc \
-    -isystem "$("$cc" -print-file-name=include)" -isystem "$include" -D__ANDROID__=1 \
-    -include "$work/jni/bindings.inc" -fvisibility=hidden -fno-stack-protector \
-    -fno-unwind-tables -fno-asynchronous-unwind-tables -ffunction-sections -fdata-sections \
-    -Wall -Wextra -Wno-unused-parameter \
-    -Wl,-soname,libfast.so,--gc-sections,--no-undefined,--exclude-libs,ALL,--hash-style=sysv \
-    -Wl,-z,relro,-z,now,-z,noexecstack,-z,text,-z,max-page-size=16384,-z,common-page-size=16384 \
-    "${native[@]}" -o "$dir/libfast.so"
-  "${prefix}strip" --strip-unneeded "$dir/libfast.so"
-}
-
-build_abi armeabi "${GLASSYASS_ARMV7_PREFIX:-arm-none-eabi-}" \
-  -march=armv5te -marm -mabi=aapcs-linux -mfloat-abi=soft -fno-short-enums
-build_abi x86 '' -m32 -march=i686 -mstackrealign
-build_abi x86_64 '' -m64 -march=x86-64
-build_abi arm64-v8a aarch64-linux-gnu- -march=armv8-a -ffixed-x18 -mno-outline-atomics
+for abi in "${legacy_abis[@]}"; do
+  android_library legacy "$abi" "$work" "$work/jni/bindings.inc" "${native[@]}"
+done
 
 python3 - "$work" "$root/LICENSE" <<'PY'
 import re
@@ -132,6 +105,7 @@ with ZipFile(work / "base.apk", "a") as apk:
             raise SystemExit(f"{lib}: Java/JNI mismatch {declared ^ exported}")
         apk.write(lib, lib.relative_to(work))
 PY
+python3 "$root/tools/gcc/normalize.py" "$work/base.apk"
 "$tools/zipalign" -P 16 4 "$work/base.apk" "$work/aligned.apk"
 "$tools/zipalign" -c -P 16 4 "$work/aligned.apk"
 mv -f "$work/aligned.apk" "$apk"
