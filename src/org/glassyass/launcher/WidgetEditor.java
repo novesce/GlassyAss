@@ -162,12 +162,11 @@ final class WidgetEditor extends View {
         dialog.dismiss();
     }
     static void save(SharedPreferences prefs, int mask, int[] initial, int[] p) {
-        int[] saved = new int[2];
-        int changed = saveCells(p, mask, initial, saved);
-        if (changed == 0) return;
+        int[] saved = new int[4];
+        int end = saveCells(p, mask, initial, saved);
+        if (end == 0) return;
         SharedPreferences.Editor edit = prefs.edit();
-        for (int i = 0; i < saved.length; i++)
-            if ((changed & (1 << i)) != 0) edit.putInt(KEYS[i], saved[i]);
+        for (int at = 0; at < end;) edit.putInt(KEYS[saved[at++]], saved[at++]);
         edit.apply();
     }
     private void updateHint() {

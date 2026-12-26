@@ -8,14 +8,14 @@ int background_preview(int32_t *out, int count, int height, float density) {
     int width = gp_min(port_dp(170, density), gp_max(port_dp(106, density), height / 5));
     int32_t grid[] = {8, 35, 18, 40, 4, width, port_background_preview_height(width)};
     memcpy(out, grid, sizeof grid);
-    int at = BACKGROUND_GRID;
     for (int i = 0; i < count; i++) {
         int x = port_background_icon_x(i), y = port_background_icon_y(i);
+        int at = port_controls_preview_slot(i);
         out[at++] = x; out[at++] = y;
         out[at++] = port_offset_8(x); out[at++] = port_offset_8(y);
-        out[at++] = port_background_center_x(i); out[at++] = port_background_center_y(i);
+        out[at] = port_background_center_x(i); out[port_offset_1(at)] = port_background_center_y(i);
     }
-    return at;
+    return port_controls_preview_slot(count);
 }
 
 void background_crop(float *out, int w, int ht, int sw, int sh) {

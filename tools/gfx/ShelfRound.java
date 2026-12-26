@@ -65,7 +65,9 @@ public final class ShelfRound {
         IntBuffer boxes = ByteBuffer.allocateDirect(64).order(ByteOrder.nativeOrder()).asIntBuffer();
         ByteBuffer masks = ByteBuffer.allocateDirect(24);
         float[] vertices = new float[338], coords = new float[338];
-        short[] full = new short[864], reduced = new short[864];
+        short[] full = new short[864], reduced = new short[864], fused = new short[864];
+        ByteBuffer view = ByteBuffer.allocateDirect((int)glass("frameBytes").invoke(null))
+            .order(ByteOrder.nativeOrder());
         Bitmap a = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888);
         Bitmap b = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888);
         Bitmap[] images = {Bitmap.createBitmap(151, 151, Bitmap.Config.ARGB_8888), null, null, null};
@@ -79,7 +81,10 @@ public final class ShelfRound {
         int trials = 0;
         for (int mode : new int[]{2, 7}) {
             style[0] = mode;
-            glass("mesh").invoke(null, mesh, 320, 48f, 2f, style);
+            long plan = (long)glass("mesh").invoke(null, mesh, 320, 48f, 2f, style,
+                0x6dfafafa, 45, mode == 7);
+            if ((int)(plan >> 32) != 0x6dfafafa || (int)plan != (mode == 7 ? 511 : 200))
+                throw new AssertionError("card material");
             for (int alpha : new int[]{0, 127, 254, 255}) {
                 images[0].eraseColor(0xff008866);
                 for (int y = 45; y < 84; ++y)
@@ -92,6 +97,19 @@ public final class ShelfRound {
                     if (mesh.get(0) != 1 || mesh.get(1) != 0) throw new AssertionError("coverage slots");
                     if (used < 0 || used >= n || LibraryGlass.exposed(mesh, masks, new short[1]) != -1)
                         throw new AssertionError("indices " + n + " / " + used);
+                    // A first fill must match the old full mesh followed by
+                    // exposure. Losing a binding must restore the full array.
+                    glass("layoutBatch").invoke(null, view, positions, 320, 320, mesh, 0, false);
+                    long actual = (long)glass("paintFrame").invoke(null, view, mesh, positions,
+                        vertices, coords, fused, 320, 320, 320, 320, 0, top, 0, 0, 0, 320, 1f, 0f, 0f, masks);
+                    if (actual != packed || view.getInt(60) != used || mesh.get(0) != 1)
+                        throw new AssertionError("fused coverage plan");
+                    for (int i = 0; i < used; ++i)
+                        if (fused[i] != reduced[i]) throw new AssertionError("index order");
+                    if (LibraryGlass.exposed(mesh, null, fused) != n || mesh.get(0) != 0)
+                        throw new AssertionError("restore after rebinding");
+                    for (int i = 0; i < n; ++i)
+                        if (fused[i] != full[i]) throw new AssertionError("restored topology");
                     for (Bitmap target : new Bitmap[]{a, b}) {
                         target.eraseColor(0xff413257);
                         Canvas c = new Canvas(target);

@@ -17,7 +17,7 @@ static int local_time(JNIEnv *env, jobjectArray times, int at, bool hourly) {
 }
 
 // Populate the private city snapshot directly. Publish only on success.
-static bool local_times(JNIEnv *env, jobjectArray times, int offset, double *out) {
+bool weather_local_times(JNIEnv *env, jobjectArray times, int offset, double *out) {
     int k=6;
     for (int i=0; port_weather_read_hour(i); ++i) {
         k+=5;
@@ -30,17 +30,6 @@ static bool local_times(JNIEnv *env, jobjectArray times, int offset, double *out
         if (out[k-1]<0) return false;
     }
     return true;
-}
-
-JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_Weather_localTimes(
-        JNIEnv *env, jclass, jobjectArray times, jdoubleArray values) {
-    if (!times || !values || (*env)->GetArrayLength(env,times)!=COUNT ||
-        (*env)->GetArrayLength(env,values)!=WEATHER_INPUTS) return JNI_FALSE;
-    double out[WEATHER_INPUTS];
-    (*env)->GetDoubleArrayRegion(env,values,0,WEATHER_INPUTS,out);
-    if (!local_times(env,times,0,out)) return JNI_FALSE;
-    (*env)->SetDoubleArrayRegion(env,values,0,WEATHER_INPUTS,out);
-    return JNI_TRUE;
 }
 
 // One call for the entire list. A corrupt cached forecast affects only its own
@@ -65,7 +54,7 @@ JNIEXPORT jobjectArray JNICALL Java_org_glassyass_launcher_Weather_citySummaries
         struct weather_summary card;
         kinds[i]=-1;
         (*env)->GetDoubleArrayRegion(env,values,port_weather_input_offset(i),WEATHER_INPUTS,data);
-        if (!local_times(env,times,port_weather_time_offset(i),data)) {
+        if (!weather_local_times(env,times,port_weather_time_offset(i),data)) {
             if ((*env)->ExceptionCheck(env)) return nullptr;
             continue;
         }
@@ -90,9 +79,10 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Weather_rowSizes(
         JNIEnv *env, jclass, jfloat density, jintArray out) {
     if (!out) return;
     int n=(*env)->GetArrayLength(env,out);
-    int sizes[WEATHER_LAYOUT];
+    int sizes[WEATHER_SCREEN];
     if ((n==WEATHER_SIZES && weather_sizes(density,sizes)) ||
-        (n==WEATHER_LAYOUT && weather_layout(density,sizes)))
+        (n==WEATHER_LAYOUT && weather_layout(density,sizes)) ||
+        (n==WEATHER_SCREEN && weather_screen(density,sizes)))
         (*env)->SetIntArrayRegion(env,out,0,n,sizes);
 }
 

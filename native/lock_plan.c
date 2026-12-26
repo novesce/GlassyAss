@@ -2,8 +2,18 @@
 #include "lock_plan.h"
 #include "ported.h"
 
-void lock_layout(int32_t out[LOCK_LAYOUT_WORDS], float density, bool dark,
-                 int32_t card, int32_t ink, int32_t line) {
+static void row_styles(int32_t *out, int radius) {
+    for (int flags = 0; flags < LOCK_ROW_STYLES; ++flags) {
+        int32_t *row = out + LOCK_ROWS + flags * LOCK_ROW_WORDS;
+        row[0] = port_lock_header(flags); // Header visibility, title index, top padding.
+        row[1] = port_lock_recommended(flags);
+        row[2] = port_lock_header_gap(flags, radius);
+        row[3] = port_lock_corners(flags); // Corner profile and divider visibility.
+        row[4] = port_lock_divider(flags);
+    }
+}
+
+static void theme(int32_t *out, float density, bool dark, int32_t card, int32_t ink, int32_t line) {
     for (int dp = 0; port_lock_cached_dp(dp); ++dp)
         out[dp] = port_dp(dp, density);
     out[LOCK_SEGMENTS] = port_dp(204, density);
@@ -15,14 +25,14 @@ void lock_layout(int32_t out[LOCK_LAYOUT_WORDS], float density, bool dark,
     out[LOCK_CONFIRM_EDGE] = port_lock_outline(dark);
     out[LOCK_PILL_TINT] = port_lock_nav_fill(dark);
     for (int state = 0; state < 2; ++state) {
-        out[LOCK_BUTTON + state] = port_lock_button(state, dark);
-        out[LOCK_LABEL_END + state] = out[port_lock_select_offset(state)];
-        out[LOCK_ROW_FILL + state] = port_lock_indication(state, dark, card);
-        out[LOCK_DIM + state] = port_lock_scrim(state);
-        out[LOCK_PROMPT_GAP + state] = port_lock_inset(state);
-        out[LOCK_PROMPT_RADIUS + state] = port_lock_radius(state);
-        out[LOCK_TAB_INK + state] = port_lock_nav_ink(state, ink);
-        out[LOCK_TAB_FILL + state] = port_lock_nav_line(state, line);
+        out[port_securityui_style_index(LOCK_BUTTON, state)] = port_lock_button(state, dark);
+        out[port_securityui_style_index(LOCK_LABEL_END, state)] = out[port_lock_select_offset(state)];
+        out[port_securityui_style_index(LOCK_ROW_FILL, state)] = port_lock_indication(state, dark, card);
+        out[port_securityui_style_index(LOCK_DIM, state)] = port_lock_scrim(state);
+        out[port_securityui_style_index(LOCK_PROMPT_GAP, state)] = port_lock_inset(state);
+        out[port_securityui_style_index(LOCK_PROMPT_RADIUS, state)] = port_lock_radius(state);
+        out[port_securityui_style_index(LOCK_TAB_INK, state)] = port_lock_nav_ink(state, ink);
+        out[port_securityui_style_index(LOCK_TAB_FILL, state)] = port_lock_nav_line(state, line);
     }
 
     // Each profile supplies the top and bottom radii for GradientDrawable.
@@ -31,14 +41,12 @@ void lock_layout(int32_t out[LOCK_LAYOUT_WORDS], float density, bool dark,
         out[LOCK_CORNERS + 2*i] = port_lock_first(i) ? radius : 0;
         out[LOCK_CORNERS + 2*i + 1] = port_lock_last(i) ? radius : 0;
     }
-    for (int flags = 0; flags < LOCK_ROW_STYLES; ++flags) {
-        int32_t *row = out + LOCK_ROWS + flags * LOCK_ROW_WORDS;
-        row[0] = port_lock_header(flags); // Header visibility, title index, top padding.
-        row[1] = port_lock_recommended(flags);
-        row[2] = port_lock_header_gap(flags, radius);
-        row[3] = port_lock_corners(flags); // Corner profile and divider visibility.
-        row[4] = port_lock_divider(flags);
-    }
+}
+
+void lock_layout(int32_t out[LOCK_LAYOUT_WORDS], float density, bool dark,
+                 int32_t card, int32_t ink, int32_t line) {
+    theme(out, density, dark, card, ink, line);
+    row_styles(out, out[24]);
 }
 
 // Resolve the paint transitions once, preserving successive rotations and
@@ -96,19 +104,33 @@ void lock_rest(double frames[2][LOCK_FRAME], int32_t style[LOCK_REST_WORDS]) {
     }
 }
 
+static void row_columns(const int32_t *layout, int8_t *columns) {
+    for (int key = 0; key < LOCK_ROW_STYLES; ++key) {
+        int at = LOCK_ROWS + key * LOCK_ROW_WORDS;
+        columns[port_securityui_row_header_index(key)] = layout[at];
+        columns[port_securityui_row_title_index(key)] = layout[port_offset_1(at)];
+        columns[port_securityui_row_gap_index(key)] = layout[port_offset_2(at)] ? 24 : 0;
+        columns[port_securityui_row_profile_index(key)] = layout[port_offset_3(at)];
+        columns[port_securityui_row_divider_index(key)] = layout[port_offset_4(at)];
+    }
+}
+
 void lock_bindings(const int32_t *layout, int8_t *columns, float corners[4][8]) {
     for (int i = 0; i < 4; ++i) {
         float top = layout[port_lock_corner_top(i)], bottom = layout[port_lock_corner_bottom(i)];
         for (int j = 0; j < 8; ++j) corners[i][j] = j < 4 ? top : bottom;
     }
-    for (int key = 0; key < LOCK_ROW_STYLES; ++key) {
-        int at = LOCK_ROWS + key * LOCK_ROW_WORDS;
-        columns[key] = layout[at];
-        columns[LOCK_ROW_STYLES + key] = layout[port_offset_1(at)];
-        columns[2*LOCK_ROW_STYLES + key] = layout[port_offset_2(at)] ? 24 : 0;
-        columns[3*LOCK_ROW_STYLES + key] = layout[port_offset_3(at)];
-        columns[4*LOCK_ROW_STYLES + key] = layout[port_offset_4(at)];
-    }
+    if (columns) row_columns(layout, columns);
+}
+
+// All dialogs share the same row columns. A gap is a dp index, so the
+// column table can be built at unit density alongside the glyph palette.
+void lock_shared(int8_t *columns) {
+    int32_t layout[LOCK_LAYOUT_WORDS];
+    row_styles(layout, 24);
+    row_columns(layout, columns);
+    for (int size = 0; size < LOCK_ROW_STYLES; ++size)
+        columns[LOCK_BIND_BYTES + size] = port_securityui_center_bold(size);
 }
 
 // Intern exact float operands once. Each view starts at its byte offset
@@ -165,13 +187,29 @@ void lock_switches(double out[2][LOCK_FRAME + 3]) {
     }
 }
 
+// Fixed-size marks are measured at the rounded px size. Preserve both
+// divisions before multiplying by density, including for the two Lock sizes.
+void lock_panel(int32_t layout[LOCK_LAYOUT_SIZE], float corners[4][8], float density,
+                bool dark, int32_t card, int32_t ink, int32_t line) {
+    theme(layout, density, dark, card, ink, line);
+    lock_bindings(layout, nullptr, corners);
+    // The summary reuses the corner slots once the profiles are ready.
+    memset(layout + LOCK_SUMMARY, 0, (LOCK_SCALE - LOCK_SUMMARY) * sizeof *layout);
+    static const int dp[LOCK_SCALE_COUNT] = {20, 22, 24, 32, 52, 72};
+    for (int i = 0; i < LOCK_SCALE_COUNT; ++i) {
+        float size = layout[dp[i]] / density;
+        layout[LOCK_SCALE + i] = gp_bits(density * port_securityui_mark_scale(dp[i] >= 52, size));
+    }
+}
+
 void lock_summary(int32_t *layout, int n, bool locked, int32_t line) {
     layout[LOCK_SUMMARY] = port_lock_summary_empty(n);
     layout[LOCK_STATUS] = port_lock_status_empty(n) ? 0 : port_lock_status_single(n) ? 1 : 2;
-    for (int i = 0; i < 2; ++i) {
-        bool on = i == 0;
-        layout[LOCK_FILTER_ON + i] = port_lock_filter_selected(locked, on);
-        layout[LOCK_FILTER_ON_FILL + i] = port_lock_filter_fill(locked, on, line);
+    for (int i = 0; port_securityui_filter_more(i); ++i) {
+        bool on = port_securityui_filter_locked(i);
+        layout[port_securityui_filter_state_index(i)] = port_lock_filter_selected(locked, on);
+        layout[port_securityui_filter_fill_index(i)] = port_lock_filter_fill(locked, on, line);
+        layout[LOCK_CHANGE + i] = port_securityui_filter_change(locked, on);
     }
     layout[LOCK_EMPTY] = port_lock_empty_unlocked(locked);
 }
@@ -185,8 +223,11 @@ void lock_selection(int32_t *out, int n, bool locked, bool picker, bool all) {
     out[LOCK_ALPHA] = gp_bits(port_lock_action_alpha(n));
     out[LOCK_SKIP] = port_lock_confirm_empty(n);
     out[LOCK_QUOTED] = port_lock_confirm_quoted(n);
-    out[LOCK_SUBJECT] = port_lock_confirm_number(all, n) ? (port_lock_confirm_singular(n) ? LOCK_COUNT_SINGLE : LOCK_COUNT_PLURAL)
+    int last = port_lock_confirm_number(all, n) ? (port_lock_confirm_singular(n) ? LOCK_COUNT_SINGLE : LOCK_COUNT_PLURAL)
                         : port_lock_confirm_name(n) ? LOCK_SINGLE_NAME : port_lock_confirm_last(n);
+    out[LOCK_SUBJECT] = last;
+    out[LOCK_FORMAT] = port_securityui_subject_numeric(last) ? (port_securityui_subject_singular(last) ? LOCK_APP : LOCK_APPS)
+                       : port_securityui_subject_name(last) ? LOCK_ONE : port_securityui_subject_three(last) ? LOCK_THREE : LOCK_TWO;
     out[LOCK_KEEP] = port_lock_confirm_keep(all);
     out[LOCK_FEEDBACK_ONE] = port_lock_feedback_single(n);
 }

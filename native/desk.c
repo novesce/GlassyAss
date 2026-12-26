@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "desk.h"
+#include "ported.h"
 #include "home.h"
 #include <limits.h>
 #include <stddef.h>
@@ -19,13 +20,22 @@ int desk_plan(int32_t *batch, int words, const int32_t *saved, int length,
 
 int desk_plan_pins(int32_t *batch, int words, const int32_t *saved, int length,
                    bool preload, bool add, bool has_order, int *pins) {
-    if (words < 0 || words % 3 || (words && !batch) || length < 0 || (length && !saved))
+    int32_t binding[DESK_BIND_WORDS] = {pins ? *pins : 0};
+    int size = desk_bind(batch, words, saved, length, preload, add, has_order, binding);
+    if (pins) *pins = binding[DESK_PINS];
+    return size;
+}
+
+int desk_bind(int32_t *batch, int words, const int32_t *saved, int length,
+              bool preload, bool add, bool has_order, int32_t *binding) {
+    if (!binding || words < 0 || words % 3 || (words && !batch) || length < 0 || (length && !saved))
         return -1;
-    int count = words / 3, dock = pins ? *pins : 0;
-    if (pins) *pins = 0;
+    int count = words / 3, dock = binding[DESK_PINS];
+    binding[DESK_PINS] = binding[DESK_PRESERVE] = binding[DESK_HIDE_COUNT] = 0;
+    binding[DESK_DEFAULTS] = !length && port_desk_restore_unsaved(has_order);
     if (!count) return 0;
     int32_t *out = batch + count;
-    for (int i = 0; i < count; ++i) {
+    for (int i = 0; port_desk_restore_next(i, count); ++i) {
         batch[i] &= ~USED;
         if (preload) continue;
         if (!add && has_order && (batch[i] & DESK_NEW)) batch[i] |= DESK_HIDDEN;
@@ -37,11 +47,12 @@ int desk_plan_pins(int32_t *batch, int words, const int32_t *saved, int length,
     for (int slot = 0, pos = 0; pos < length; ++slot) {
         if (preload && slot == FRONT_SLOTS) break;
         int id = saved[pos++];
-        if (id >= 0) {
+        if (port_desk_restore_loose(id)) {
+            if (port_desk_restore_valid(id, count) && (batch[id] & DESK_MINI_HIDDEN)) binding[DESK_PRESERVE] = 1;
             saved_keys = true;
             if (take(batch, count, id)) {
                 out[size++] = id;
-                if (slot < dock) ++*pins;
+                if (slot < dock) ++binding[DESK_PINS];
             }
             continue;
         }
@@ -50,8 +61,9 @@ int desk_plan_pins(int32_t *batch, int words, const int32_t *saved, int length,
         int limit = preload && members > MINIATURES ? MINIATURES : members;
         saved_keys |= limit > 0;
         int start = size;
-        for (int j = 0; j < limit; ++j) {
+        for (int j = 0; port_desk_restore_member_next(j, limit); ++j) {
             int app = saved[pos + j];
+            if (port_desk_restore_valid(app, count) && (batch[app] & DESK_MINI_HIDDEN)) binding[DESK_PRESERVE] = 1;
             if (!take(batch, count, app)) continue;
             // Delay the header until the second survivor. Empty folders vanish,
             // singletons stay loose, and two output words per app always suffice.
@@ -62,7 +74,7 @@ int desk_plan_pins(int32_t *batch, int words, const int32_t *saved, int length,
             }
             out[size++] = app;
         }
-        if (size > start && slot < dock) ++*pins;
+        if (size > start && slot < dock) ++binding[DESK_PINS];
         if (!preload && size > start + 1) out[start + 1] = size - start - 2;
         pos += members;
     }
@@ -76,6 +88,14 @@ int desk_plan_pins(int32_t *batch, int words, const int32_t *saved, int length,
     for (int i = 0; i < count && (!preload || size < INITIAL_ICONS); ++i)
         if (take(batch, count, i)) out[size++] = i;
     return size;
+}
+
+int desk_hidden(int32_t *batch, int n) {
+    int hidden = 0;
+    for (int i = 0; port_desk_restore_hidden_next(i, n); ++i)
+        if ((batch[i] & (DESK_NEW | DESK_HIDDEN)) == (DESK_NEW | DESK_HIDDEN))
+            batch[hidden++] = i;
+    return hidden;
 }
 
 int desk_drop(int action, int count, int dock, bool arrange, int from, int to,

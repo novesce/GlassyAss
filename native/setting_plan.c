@@ -18,7 +18,7 @@ static int dp(float units, float density) {
 
 struct setting_tab setting_tab(bool home, int settings_y, int tools_y) {
     int sign = home ? -1 : 1;
-    return (struct setting_tab){home ? settings_y : tools_y, sign, -sign};
+    return (struct setting_tab){home ? settings_y : tools_y, sign, -sign, port_prefs_functions_active(home)};
 }
 
 void setting_guide(struct setting_guide_page *pages, bool is_home, int library, int search) {
@@ -34,6 +34,28 @@ void setting_guide(struct setting_guide_page *pages, bool is_home, int library, 
         p->number = port_welcome_next(page);
         for (int i = 0; i < SET_GUIDE_PAGES; ++i)
             p->rail[i] = port_welcome_selected(i, page) ? -1 : 0x60ffffff;
+    }
+}
+
+// Store neighbor row offsets and Android visibility values directly. A swipe
+// ignores the -1 sentinel while Back and Continue handle it separately.
+void setting_guide_bindings(int32_t *out, const struct setting_guide_page *pages) {
+    enum { VISIBLE = 0, INVISIBLE = 4, GONE = 8 };
+    for (int page = 0; page < SET_GUIDE_PAGES; ++page) {
+        const struct setting_guide_page *p = &pages[page];
+        int32_t *row = out + port_guide_row_offset(page, SET_GUIDE_BOUND, 0);
+        bool last = port_guide_at_end(p->next);
+        row[0] = port_guide_can_return(p->previous) ? port_guide_row_offset(p->previous, SET_GUIDE_BOUND, 0) : -1;
+        row[1] = last ? -1 : port_guide_row_offset(p->next, SET_GUIDE_BOUND, 0);
+        row[2] = p->panel;
+        row[3] = port_guide_shows_controls(p->flags) ? VISIBLE : GONE;
+        row[4] = p->number;
+        for (int i = 0; i < SET_GUIDE_PAGES; ++i)
+            row[port_guide_rail_slot(i)] = p->rail[i];
+        row[SET_GUIDE_WORDS] = page;
+        row[SET_GUIDE_WORDS + 1] = port_guide_default_home_note(p->flags);
+        row[SET_GUIDE_WORDS + 2] = port_guide_action_visible(p->flags) ? VISIBLE : GONE;
+        row[SET_GUIDE_WORDS + 3] = last ? INVISIBLE : VISIBLE;
     }
 }
 
@@ -189,4 +211,29 @@ struct setting_effects setting_effects(int saved, int requested, float density) 
         .check_inset = dp(32, density), .stroke = dp(1.75f, density),
         .first = dp(1, density), .joint = dp(6, density), .last = dp(15, density)
     };
+}
+
+void setting_styles(int32_t *data) {
+    for (int i = 0; i < 2; ++i) {
+        bool hero = i != 0;
+        int at = hero ? SET_HERO_STYLE : SET_NORMAL_STYLE;
+        data[at] = data[hero ? 18 : 19];
+        data[at+1] = data[port_prefs_edge_index(hero)];
+        data[at+2] = data[port_prefs_gap_index(hero)];
+        data[at+3] = data[port_prefs_title_index(hero)];
+        data[at+4] = data[port_prefs_bitmap_index(hero)];
+        data[at+5] = data[port_prefs_radius_index(hero)];
+    }
+}
+
+// Bind hero rows to their style. Home Style and Releases consume a
+// boolean instead (badge visibility and ready status, respectively).
+void setting_bindings(int32_t *out, const struct setting_row *rows, int count) {
+    for (int i = 0; port_prefs_more_rows(i, count); i += 3, ++rows) {
+        int flags = rows->flags;
+        out[i] = rows->action;
+        out[port_offset_1(i)] = rows->group;
+        out[port_offset_2(i)] = port_prefs_row_hero(flags) ? SET_HERO_STYLE :
+            port_prefs_row_badge(flags) || port_prefs_row_ready(flags);
+    }
 }

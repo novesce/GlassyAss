@@ -9,10 +9,17 @@ enum route_frame {
     ROUTE_SLIDING = 1 << 8, ROUTE_COVER = 1 << 9, ROUTE_REVEAL = 1 << 10
 };
 int route_frame(float progress);
-// Direct-buffer prefix shared with PanelHost. The two backdrop pairs hold
-// Home alpha and flags for a plain scrim and a wallpaper sample respectively.
+// Direct-buffer prefix shared with PanelHost. A wallpaper can arrive or
+// disappear between animation frames. Both variants must remain available.
+struct route_backdrop {
+    float alpha;
+    uint8_t reveal, covered, sliding;
+};
 struct route_display {
-    float frame[12];
+    float frame[6];
+    int32_t duration;
+    uint8_t closing, immediate, vertical, title;
+    struct route_backdrop layer[2];
     int32_t tint;
 };
 struct route_display route_display(const struct panel_host *host, int kind, struct panel_frame f);

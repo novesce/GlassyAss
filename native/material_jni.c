@@ -16,6 +16,7 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compile(
     if(p[LK_MODE]<0) (*env)->GetIntArrayRegion(env,settings,LK_OFFSET,LK_STRIDE,p);
     Material plan;
     if(!material_compile(p,density,&plan)) return;
+    material_canvas(plan.color);
     (*env)->SetIntArrayRegion(env,colors,0,MAT_COUNT,plan.color);
     (*env)->SetFloatArrayRegion(env,dims,0,MAT_FLOATS,plan.dim);
 }
@@ -60,11 +61,12 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compileSamples(
     material_samples(src,area,n,density,sky,plans,geometry);
     for (int i=0; i<n; ++i) {
         if (!input && !src[port_coating_gallery_offset(i,MAT_PREFIX)+LK_SIZE]) continue;
-        const jint *plan = plans + port_coating_plan_offset(i);
+        jint *plan = plans + port_coating_plan_offset(i);
         jintArray row = (*env)->NewIntArray(env,MAT_SAMPLE_WORDS);
         if (!row) return;
         jfloatArray dim = (*env)->NewFloatArray(env,material_dimensions(plan));
         if (!dim) return;
+        material_canvas(plan);
         (*env)->SetIntArrayRegion(env,row,0,MAT_SAMPLE_WORDS,plan);
         (*env)->SetFloatArrayRegion(env,dim,0,MAT_FLOATS,geometry + port_coating_dim_offset(i));
         (*env)->SetObjectArrayElement(env,colors,i,row);

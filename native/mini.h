@@ -79,5 +79,6 @@ int mini_task(bool ready, int owner, bool same_home, int revision, int prior_rev
               bool opened, int parked, int controls);
 
 // Attachment side effects run before the one action returned for onResume.
-enum { TASK_PARK, TASK_RELEASE, TASK_ATTACH, TASK_RESTORE, TASK_REOPEN, TASK_FLAGS };
+enum { TASK_PARK, TASK_RELEASE, TASK_ATTACH, TASK_RESTORE, TASK_REOPEN,
+       TASK_WAIT, TASK_CLOSE, TASK_OPEN, TASK_SETUP, TASK_FLAGS };
 int mini_transition(int plan, uint8_t flags[TASK_FLAGS]);

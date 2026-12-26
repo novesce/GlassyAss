@@ -10,6 +10,8 @@ struct mini_history {
 };
 
 enum { MINI_EXPRESSION=1, MINI_VALUE=2, MINI_CLEAR=4, MINI_ALL_CLEAR=8 };
+enum { BIND_EXPRESSION, BIND_VALUE, BIND_CLEAR, BIND_ALL_CLEAR, BIND_FIELDS };
+bool mini_bind(int changes, uint8_t flags[BIND_FIELDS]);
 int mini_changes(const struct calculator *before, const struct calculator *after);
 int mini_clear_key(const struct calculator *state, int key);
 bool mini_frame(const struct calculator *state, char out[HISTORY_FRAME]);

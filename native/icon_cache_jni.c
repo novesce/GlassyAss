@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "trace_scope.h"
+#include "ported.h"
 #include "memoryplan.h"
 #include "icon_cache_art.h"
 #include "power.h"
@@ -84,15 +85,35 @@ JNIEXPORT jboolean JNICALL API(transfer)(JNIEnv *env, jclass, jlong handle, jlon
 enum { READ_BATCH = MEMORYPLAN_BATCH };
 static_assert((int)READ_BATCH == (int)ICON_BATCH);
 
-JNIEXPORT jint JNICALL API(candidates)(JNIEnv *env, jclass, jlong handle, jlongArray keys,
+// Share the exact UTF-16 key builder with standalone writes. Keep hashing
+// and directory selection in one worker transition.
+JNIEXPORT jint JNICALL API(applicationKeys)(JNIEnv *, jclass, jobjectArray, jintArray, jlongArray,
+                                           jint, jlongArray);
+
+JNIEXPORT void JNICALL API(storeApplication)(JNIEnv *env, jclass type, jlong handle, jobjectArray names,
+        jintArray fields, jlongArray stamps, jlongArray keys, jint i, jobject image) {
+    if (i < 0 || !port_icon_standalone_slot(i) || !API(applicationKeys)(env, type, names, fields, stamps, port_icon_standalone_mask(i), keys))
+        return;
+    jlong pairs[2 * READ_BATCH];
+    (*env)->GetLongArrayRegion(env, keys, 0, 2 * READ_BATCH, pairs);
+    if (!(*env)->ExceptionCheck(env))
+        API(transfer)(env, type, handle, pairs[port_icon_application_identity(i)], pairs[port_icon_application_revision(i)], JNI_FALSE, image, JNI_TRUE);
+}
+
+JNIEXPORT jint JNICALL API(candidates)(JNIEnv *env, jclass type, jlong handle, jlongArray keys,
+        jobjectArray names, jlongArray stamps,
         jint requested, jlongArray previous, jint offset, jint count, jlongArray current, jintArray fields) {
     struct icon_cache *cache = (struct icon_cache *)(intptr_t)handle;
-    if (!cache || !keys || !current || !fields || (unsigned)count > READ_BATCH ||
+    if (!cache || !keys || !current || !fields || !port_icon_queue_nonempty(count) || (unsigned)count > READ_BATCH ||
         (unsigned)requested >= (1u << count) || offset < 0 ||
         offset > (*env)->GetArrayLength(env, current) / 2 - count ||
         (*env)->GetArrayLength(env, fields) < ICON_SELECTION ||
         (*env)->GetArrayLength(env, keys) < 2 * count)
         return 0;
+    if (port_icon_hash_requested(requested)) {
+        requested = API(applicationKeys)(env, type, names, fields, stamps, requested, keys);
+        if ((*env)->ExceptionCheck(env)) return 0;
+    }
     jlong pairs[2 * READ_BATCH], old[2 * READ_BATCH];
     (*env)->GetLongArrayRegion(env, keys, 0, port_icon_pair_length(count), pairs);
     if ((*env)->ExceptionCheck(env)) return 0;
@@ -152,7 +173,7 @@ JNIEXPORT jint JNICALL API(readBatch)(JNIEnv *env, jclass, jlong handle, jlongAr
         // No JNI array access or second lock while this bitmap is pinned.
         while (requested && !found) {
             int i = __builtin_ctz((unsigned)requested);
-            int bit = 1 << i;
+            int bit = port_icon_request_mask(i);
             requested &= requested - 1;
             struct icon_key key = icon_cache_key((uint64_t)pairs[2 * i],
                                                  (uint64_t)pairs[2 * i + 1], false);

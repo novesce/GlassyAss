@@ -7,6 +7,11 @@
 // Each second has stepped hour/minute, sweeping hour/minute and seconds.
 // The round widget, bitmap widget and adaptive icon use different pairs.
 enum { DIAL_ANGLES = 5, DIAL_MINUTE = 60 * DIAL_ANGLES, DIAL_DATE = 3 + 31 };
+// The adaptive icon uses one stepped hour, 60 minute sweeps and 60 seconds.
+// The widget receives the minute of the 12-hour cycle as a scalar instead.
+enum { DIAL_ICON = 1 + 60 + 60 };
+int dial_icon_minute(int hour, int minute, float out[DIAL_ICON]);
+void dial_tick(int time, int second, float out[DIAL_ANGLES]);
 void dial_minute(int hour, int minute, float out[DIAL_MINUTE]);
 void dial_date(float weekday, float day, float month, int offset, int today, float out[DIAL_DATE]);
 

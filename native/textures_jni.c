@@ -15,3 +15,8 @@ JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_Textures_tile(
     (*env)->ReleaseIntArrayElements(env,out,pixels,0);
     return out;
 }
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Textures_sampleSize(
+        JNIEnv *, jclass, jint width, jint height) {
+    return texture_sample_size(width, height);
+}

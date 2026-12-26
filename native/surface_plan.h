@@ -44,8 +44,16 @@ int surface_month(int offset, int days, float header, int width, int height,
 enum { ICON_CROP_WORDS = 8 };
 bool surface_icon(struct icon_fit box, int edge, float out[ICON_CROP_WORDS]);
 
+// The last draw row overlays the focus path (19..28) with folder replay
+// after presentation. Binding the material sets the two persistent words.
+enum { CANVAS_FOCUS = 19, CANVAS_HEIGHT = 30, CANVAS_SPLIT = 31 };
+enum { CANVAS_ROTATE = GRID_RUN + 1, CANVAS_FLIP, CANVAS_SCALE };
+// Only pane opcodes use these two page-transform bits for texture selection.
+enum { CANVAS_WALL = DRAW_ROTATE, CANVAS_LOWER = DRAW_FLIP };
+
 // After framePlan and before Android draws, lower the parallel rows in place.
-// The touch stream, pose, label, hosted-view fields and app origins stay put.
+// Preserve touch, hosted-view and app geometry. Dot and drop primitives
+// reuse their unused caption fields for sequential reads from Android.
 // Word 1 links drawable rows by absolute word offset (-1 ends the chain).
 // The reserved draw row holds frame timing, wallpaper edges and clock angles.
 struct surface_view {
@@ -62,3 +70,15 @@ int surface_folder(struct dial_buffer *frame, int count, struct surface_backdrop
 enum { SURFACE_LAYOUT = 21, SURFACE_PROFILE = 37 };
 void surface_layout(int width, int height, float density, bool themed,
                     const int32_t profile[SURFACE_PROFILE], float out[SURFACE_LAYOUT]);
+
+// Extra results on resize only. The worker reuses the four caption words
+// for the decoded photo's cover rectangle after Android has measured labels.
+enum { SCENE_FONT = SURFACE_LAYOUT, SCENE_FACE, SCENE_STYLE, SCENE_FLAGS, SCENE_LAYOUT };
+enum { TABLET_MOTION = 1, KEEP_SCENE = 2, REUSE_SKY = 4, COLD_SCENE = 8 };
+struct scene_options {
+    bool themed, labels, lite, tiny, refresh, baking, optics;
+    int palette, wallpaper_type, wallpaper_width, wallpaper_height;
+};
+void surface_scene(float density, const int32_t profile[SURFACE_PROFILE], const int32_t *look,
+                   struct scene_options options, float out[SCENE_LAYOUT]);
+void surface_cover(int width, int height, int source_width, int source_height, float out[4]);

@@ -9,8 +9,9 @@ import android.widget.*;
 
 // Home and the optional overlay each keep geometry for their own safe frame.
 final class ControlPosition {
-    private static native int bounds(int[] out, int w, int h, int side, int thickness,
+    private static native int bounds(int[] out, int left, int top, int w, int h, int side, int thickness,
             int length, int offset, int dp, int opacity, int overlayDepth);
+    private static native int[] channels(int color);
     private static native float[] diagrams(float density);
     static native int direction(int side, float dx, float dy, int slop);
     private final Home h;
@@ -55,25 +56,22 @@ final class ControlPosition {
             side = 0;
             return hit;
         }
-        int alpha = bounds(box, w, height, side, h.prefs.getInt("cc_width", -1),
+        int alphas = bounds(box, left, top, w, height, side, h.prefs.getInt("cc_width", -1),
             h.prefs.getInt("cc_length", -1), h.prefs.getInt("cc_offset", 20),
             h.dp(7), h.prefs.getInt("cc_opacity", OPACITY), overlayDepth);
-        box[0] += left;
-        box[1] += top;
-        int x = left + box[7], y = top + box[8];
-        hit.set(x, y, x + box[4], y + box[5]);
+        hit.set(box[5], box[6], box[7], box[8]);
         int tint = h.prefs.getInt("cc_tint", Color.WHITE);
         paint.setColor(tint);
-        paint.setAlpha(h.prefs.getBoolean("cc_hide", false) ? 0 : alpha);
+        paint.setAlpha(h.prefs.getBoolean("cc_hide", false) ? 0 : alphas & 255);
         outline.setColor(Color.luminance(tint) > .4f ? Color.BLACK : Color.WHITE);
-        outline.setAlpha(alpha / 2);
+        outline.setAlpha(alphas >>> 8);
         return hit;
     }
     int hit(float x, float y) { return hit.contains((int)x, (int)y) ? side : 0; }
     void draw(Canvas c) {
         if (side != 0 && paint.getAlpha() != 0) {
-            c.drawRoundRect(box[0], box[1], box[0] + box[2], box[1] + box[3], box[6], box[6], outline);
-            c.drawRoundRect(box[0], box[1], box[0] + box[2], box[1] + box[3], box[6], box[6], paint);
+            c.drawRoundRect(box[0], box[1], box[2], box[3], box[4], box[4], outline);
+            c.drawRoundRect(box[0], box[1], box[2], box[3], box[4], box[4], paint);
         }
     }
 
@@ -210,12 +208,13 @@ final class ControlPosition {
                     rgb[2].getProgress()),12));
             }
         };
-        for (int i=0;i<3;i++) {
+        int[] values = channels(color);
+        for (int i=0, at=0; i<rgb.length; ++i) {
             SeekBar channel = rgb[i];
             channel.setContentDescription(names[i]);
             channel.setMax(255);
-            channel.setProgress((color >> (16-8*i)) & 255);
-            channel.setProgressTintList(ColorStateList.valueOf(0xff000000 | (255 << (16-8*i))));
+            channel.setProgress(values[at++]);
+            channel.setProgressTintList(ColorStateList.valueOf(values[at++]));
             panel.addView(channel,-1,h.dp(48));
             channel.setOnSeekBarChangeListener(update);
         }

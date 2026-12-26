@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "library.h"
 #include "cards.h"
+#include "shelf.h"
+#include "sections.h"
 #include "gnu23.h"
 #include "launcher_math.h"
 #include "ported.h"
@@ -75,13 +77,15 @@ void library_profile(struct library_screen s, bool legacy, bool night, int32_t o
     out[LIB_CANCEL_MAX] = port_shelf_cancel_cap(s.span);
     out[LIB_FIELD_COLOR] = port_shelf_search_color(night);
     out[LIB_CARD_COLOR] = port_shelf_card_fill(night);
+    static_assert(LIB_BROWSE == 69 && LIB_QUERY == 74);
     for (int query = 0; query <= 1; ++query) {
-        int *state = out + (query ? LIB_QUERY : LIB_BROWSE);
-        state[0] = port_shelf_clear_visibility(query);
-        state[1] = out[port_shelf_field_padding_slot(query)];
-        state[2] = port_shelf_index_visibility(query);
-        state[3] = port_shelf_grid_accessibility(query);
-        state[4] = port_shelf_results_accessibility(query);
+        int state = port_shelf_query_profile(query);
+        out[state] = port_shelf_clear_visibility(query);
+        out[port_offset_1(state)] = out[port_shelf_field_padding_slot(query)];
+        out[port_offset_2(state)] = port_shelf_index_visibility(query);
+        state = port_shelf_list_profile(query);
+        out[port_offset_3(state)] = port_shelf_grid_accessibility(query);
+        out[port_offset_4(state)] = port_shelf_results_accessibility(query);
     }
 }
 
@@ -112,6 +116,36 @@ int library_groups(int32_t *groups, int count, int columns) {
     return words;
 }
 
+void library_cells(int32_t *icons, int32_t *groups, int count, const int32_t *profile) {
+    for (int group = 0; port_shelf_build_group(group, count); ++group, groups += LIB_GROUP_WORDS) {
+        int cells = groups[LIB_CELLS], direct = groups[LIB_DIRECT], minis = groups[LIB_MINIS];
+        const int32_t *offset = groups + LIB_OFFSETS;
+        groups[LIB_DIRECT] = port_shelf_hidden_group(cells) ? LIB_END : offset[0];
+        for (int i = 0; port_shelf_construct_cell(i, cells); ++i) {
+            int32_t *p = icons + offset[i];
+            *p++ = LIB_CLIPPED;
+            *p++ = i + 1 < cells ? offset[i + 1] : LIB_END;
+            *p++ = i;
+            if (port_shelf_preview_quadrant(i, direct)) {
+                *p++ = minis;
+                for (int j = 0; port_shelf_construct_mini(j, minis); ++j) {
+                    int m = port_shelf_quadrant_start(j);
+                    *p++ = profile[port_shelf_preview_x_index(m)];
+                    *p++ = profile[port_shelf_preview_y_index(m)];
+                    *p++ = profile[port_shelf_preview_app_index(m)];
+                }
+            } else {
+                int q = port_shelf_quadrant_start(i);
+                *p++ = 0;
+                *p++ = profile[port_shelf_target_corner_index(q)];
+                *p++ = profile[port_shelf_target_start_index(q)];
+                *p++ = profile[port_shelf_target_top_index(q)];
+                *p++ = profile[port_shelf_target_bottom_index(q)];
+            }
+        }
+    }
+}
+
 int library_rail(float *rail, int count, int pitch, int ascent, int gutter) {
     int widest = 0;
     for (int i = 0; i < count; ++i) {
@@ -123,6 +157,12 @@ int library_rail(float *rail, int count, int pitch, int ascent, int gutter) {
     rail[LIB_RAIL_LTR] = port_library_index_right_center(widest);
     rail[LIB_RAIL_RTL] = port_library_index_left_center(gutter, widest);
     return port_library_index_width(widest, gutter);
+}
+
+int64_t library_rail_action(int hit, int last) {
+    if (port_shelf_reject_rail(hit)) return -1;
+    if (port_shelf_select_rail(hit)) return (INT64_C(1) << 32) | hit;
+    return (uint32_t)(port_shelf_reset_rail(hit) ? -1 : last);
 }
 
 void library_clear(float *out, int width, int height, int size, int inset, bool rtl) {
@@ -200,7 +240,9 @@ void library_category_plan(int32_t *plan, struct library_category c, int count) 
 void library_captions(float *widths, int columns, int width, float density) {
     if (columns <= 0) return;
     int cell = width / columns, low = ga_dp(1, density), high = ga_dp(5, density);
-    for (int x = 0; x < columns; ++x) {
+    for (int x = 0; port_shelf_bind_column(x, columns); ++x) {
+        // A negative entry keeps the padding of an unchanged caption.
+        if (widths[x] < 0) continue;
         // Only a narrow band below the cell width needs integer conversion.
         float measured = widths[x];
         int spare = measured >= cell ? 0 : cell - (int)ceilf(measured);
@@ -211,6 +253,40 @@ void library_captions(float *widths, int columns, int width, float density) {
 int library_category_top(int screen, int inset, int available, int height) {
     int center = screen / 2 - inset;
     return gnu_max(0, gnu_min(available - height, center - height / 2));
+}
+
+int library_layers(int32_t *out, const struct shelf_update *u) {
+    out[0] = u->band.rows.first;
+    out[1] = u->band.rows.end;
+    out[2] = u->band.min_scroll;
+    out[3] = u->band.max_scroll;
+    int at = LIB_BAND_HEADER;
+    const int ranges[] = {u->drop[0].first, u->drop[0].end, u->drop[1].first, u->drop[1].end,
+                          u->add[0].first, u->add[0].end, u->add[1].first, u->add[1].end};
+    for (int run = 4; port_shelf_layer_run(run); run += 2) {
+        int first = ranges[run - 4], end = ranges[port_offset_1(run) - 4];
+        if (first == end) continue;
+        out[at++] = first;
+        out[at++] = end;
+        out[at++] = port_shelf_run_layer_type(run);
+    }
+    out[4] = at;
+    return out[1] - out[0];
+}
+
+void library_search(float *out, const struct shelf_search *frame, float progress) {
+    out[0] = frame->mode;
+    out[1] = frame->body;
+    out[2] = frame->hint_x;
+    out[3] = port_shelf_preview_complement(frame->body);
+    out[4] = port_shelf_search_complete(progress);
+}
+
+void library_index(float *out, const struct sections_rail *rail, int pitch, int count) {
+    out[0] = rail->step;
+    out[1] = rail->origin;
+    out[2] = port_shelf_rail_scale(rail->step, pitch);
+    out[3] = rail->step * count;
 }
 
 // A fractional pull expands the clip by one pixel. For any integer dy,
@@ -290,7 +366,9 @@ uint64_t library_frame(struct library_viewport *v, struct library_sample s, bool
     v->sx = s.width / (s.zoom * s.bitmap_w);
     v->sy = s.height / (s.zoom * s.bitmap_h);
     v->tx = -(float)s.left - (s.x + s.subpixel) / s.zoom;
-    v->ty = -(float)s.top - s.shift - s.y / s.zoom;
+    v->ty = port_cards_unit_zoom(s.zoom) && s.shift == 0 && !signbit(s.shift)
+        ? port_cards_scroll_origin(s.top, s.y)
+        : -(float)s.top - s.shift - s.y / s.zoom;
     int dx = s.zoom == 1 ? s.x + s.left + (int)ceilf(s.subpixel) : s.left;
     int dy = s.top + (int)ceilf(s.shift) - s.clip_top;
     int w = s.width + (s.subpixel != 0);

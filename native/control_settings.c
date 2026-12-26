@@ -39,6 +39,14 @@ int control_setup(int event, bool enable, bool enabled, bool wanted, bool grante
     return flags;
 }
 
+void control_setup_state(uint8_t out[4], int event, bool enable, bool enabled, bool wanted, bool granted) {
+    int result = control_setup(event,enable,enabled,wanted,granted);
+    out[0] = port_controls_setup_enabled(result);
+    out[1] = port_controls_setup_pending(result);
+    out[2] = port_controls_setup_granted(result);
+    out[3] = (result & SETUP_PROMPT) != 0;
+}
+
 // This switch interpolates unpremultiplied ARGB channels, including the
 // translucent off state. Truncate each channel before packing the result.
 static uint32_t mix(uint32_t off, uint32_t on, float progress) {
@@ -81,6 +89,37 @@ void control_slides(void *rows, int count, float density, bool dark) {
 struct control_style control_style(float density, int width, bool dark, int ink) {
     return (struct control_style){control_options(density,width), port_control_style_accent(dark),
         port_control_style_ripple(dark), port_control_style_stroke(dark), port_control_style_hint(dark), port_control_style_note(dark), port_control_style_arrow(true,ink), port_control_style_arrow(false,ink)};
+}
+
+void control_style_words(int32_t out[CONTROL_STYLE_WORDS], float density, int width, bool dark, int ink) {
+    struct control_style style = control_style(density,width,dark,ink);
+    int32_t raw[24];
+    static_assert(sizeof raw == sizeof style);
+    memcpy(raw,&style,sizeof raw);
+    // Emit each row in View setter order, including the common paddings.
+    int at = 0;
+    for (int i=0; i<8; i+=4) {
+        out[at++] = raw[i];
+        out[at++] = style.metrics.start;
+        out[at++] = raw[port_offset_1(i)];
+        out[at++] = raw[port_offset_2(i)];
+        out[at++] = raw[port_offset_3(i)];
+        out[at++] = style.metrics.vertical;
+        out[at++] = style.metrics.gap;
+    }
+    out[at++] = style.metrics.symbol;
+    memcpy(out+at,raw+12,10*sizeof *out);
+    at += 10;
+    // ControlSettings.Icon order, starting at BACK. CHECK uses the accent.
+    out[at++] = raw[port_controls_arrow_ink_word(true)];
+    out[at++] = raw[port_controls_arrow_ink_word(false)];
+    static const uint32_t tiles[][2] = {
+        {0xff52d7fb,0xff12aeed}, {0xff76b5ff,0xff375bef}, {0xffffbd62,0xffef9028},
+        {0xffef7364,0xffeb4d3d}, {0xff5e99f5,0xff3377f6}, {0xff007aff,0xff007aff},
+        {0xff41dd43,0xff24a126}
+    };
+    static_assert(27 + sizeof tiles/sizeof *out == CONTROL_STYLE_WORDS);
+    memcpy(out+at,tiles,sizeof tiles);
 }
 
 void control_switch_rows(int32_t *rows, int count, float density, bool dark) {

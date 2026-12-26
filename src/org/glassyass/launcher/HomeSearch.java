@@ -41,7 +41,7 @@ final class HomeSearch {
     private static native int focusOffset(int height, int top, int row);
     private static native int pull(ByteBuffer state, int action, int pointer, float x, float y, int slop,
         boolean canUp, boolean canDown, boolean focused, boolean hasText);
-    private static native int arrivalFrame(float[] out, int position, float fraction);
+    private static native void arrivalFrame(float[] out, float fraction);
 
     // route_metric in routes.h. Android reads these once per overlay.
     private static final int LIST_BOTTOM = 0, FIELD = 1, CORNER = 2, STROKE = 3, ELEVATION = 4,
@@ -56,16 +56,17 @@ final class HomeSearch {
     private static native boolean blankTap(float y, int scroll, int top, int bottom);
     private static native boolean allowSubmit(long now, long previous);
     private static native void suggestionRows(int[] out, int available, int columns);
+    private static native void suggestionPlan(int[] out, int available, int columns, int pitch);
     private static native int resultRows(ByteBuffer state, int[] out, int available,
         int width, int padding, float textWidth);
     private static native int resultPlan(ByteBuffer state, int[] out, int[] indices, int available,
-        boolean expanded, boolean previous, int width, int padding, float textWidth);
+        boolean expanded, boolean previous, boolean reduced, int width, int padding, float textWidth);
 
     private final int[] px = new int[23];
     private final float[] detail = new float[2]; // locator center, caption increment
     // Reuse the grid snapshot for suggestions, then the title and eight cells.
-    private static final int ARRIVE = 1, FIRST = 2, DIVIDE = 4;
-    private final int[] rows = new int[12];
+    private static final int SOURCE = 12, DIVIDERS = 13;
+    private final int[] rows = new int[14];
     private final int[] indices = new int[8]; // FIND_RESULTS, also fits both suggestion rows
     private final Home h;
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
@@ -500,8 +501,8 @@ final class HomeSearch {
         if (h.prefs.getBoolean("suggest", true))
             index.find("", matches, indices);
         if (!matches.isEmpty()) {
-            suggestionRows(rows, matches.size(), columns);
-            boolean two = rows[1] > rows[0];
+            suggestionPlan(rows, matches.size(), columns, pitch);
+            boolean two = rows[0] > 1;
             TextView more = heading(suggestions, "Suggestions", two ? "See more" : null, false);
             LinearLayout card = h.column();
             card.setBackground(h.rounded(0x33efefef, 24));
@@ -510,10 +511,11 @@ final class HomeSearch {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.topMargin = px[ELEVATION];
             suggestions.addView(card, lp);
-            for (int first = 0; first < rows[1]; first += columns) {
+            for (int r = 0, at = 1, j = 0; r < rows[0]; ++r) {
+                int end = rows[at++], height = rows[at++], toggle = rows[at++];
                 LinearLayout row = new LinearLayout(h);
                 row.setWeightSum(columns);
-                for (int j = first; j < (first == 0 ? rows[0] : rows[1]); j++) {
+                for (; j < end; j++) {
                     Item app = matches.get(j);
                     LinearLayout cell = h.column();
                     cell.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -533,8 +535,8 @@ final class HomeSearch {
                     bind(cell, source, app, false);
                     row.addView(cell, new LinearLayout.LayoutParams(0, pitch, 1));
                 }
-                card.addView(row, -1, first == 0 ? pitch : 0);
-                if (first != 0) {
+                card.addView(row, -1, height);
+                if (toggle != 0) {
                     row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
                     more.setOnClickListener(v -> {
                         boolean show = row.getLayoutParams().height == 0;
@@ -637,7 +639,7 @@ final class HomeSearch {
             content.addView(empty, -1, -2);
             return -1;
         }
-        int start = resultPlan(state, rows, indices, matches.size(), expanded, previous,
+        int start = resultPlan(state, rows, indices, matches.size(), expanded, previous, h.reduced,
             bar.getWidth(), input.getPaddingStart(), textWidth);
         LinearLayout title = h.column();
         title.setPadding(px[INSET], px[TITLE_TOP], px[INSET], px[ELEVATION]);
@@ -648,8 +650,7 @@ final class HomeSearch {
             results(true, 0);
         });
         append(title, rows[3]);
-        for (int i = 0; i < rows[1]; i++) {
-            int flags = rows[4 + i];
+        for (int i = 0, at = 4; i < rows[1]; i++) {
             Item app = matches.get(i);
             LinearLayout cell = h.column();
             cell.setPadding(px[INSET], 0, px[INSET], 0);
@@ -658,7 +659,7 @@ final class HomeSearch {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, px[ROW], 0, px[ROW]);
             Home.Tile source = tile(app);
-            if ((flags & FIRST) != 0)
+            if (i == rows[SOURCE])
                 firstIcon = source;
             row.addView(source, icon, icon);
             TextView name = label(app.name, 16, h.look.color(Look.RESULT));
@@ -667,10 +668,10 @@ final class HomeSearch {
             if (h.homeSlot(app) >= 0)
                 row.addView(locator(app), px[SCAN], px[SCAN]);
             cell.addView(row, -1, -2);
-            if ((flags & DIVIDE) != 0)
+            if (i < rows[DIVIDERS])
                 divider(cell, px[DIVIDER]);
             bind(cell, source, app, true);
-            append(cell, flags);
+            append(cell, rows[at++]);
         }
         return start;
     }
@@ -706,23 +707,21 @@ final class HomeSearch {
         return pin;
     }
 
-    private void append(View v, int flags) {
-        int position = content.getChildCount();
+    private void append(View v, int delay) {
         content.addView(v, -1, -2);
-        if (h.reduced || (flags & ARRIVE) == 0)
+        if (delay < 0)
             return;
         ValueAnimator arrival = ValueAnimator.ofFloat(0, 1);
-        arrival.setStartDelay(applyArrival(v, position, 0));
+        v.setAlpha(0);
+        v.setTranslationY(-50);
+        arrival.setStartDelay(delay);
         arrival.setDuration(px[ARRIVAL_MS]);
         arrival.setInterpolator(LINEAR);
-        arrival.addUpdateListener(a -> applyArrival(v, position, a.getAnimatedFraction()));
+        arrival.addUpdateListener(a -> {
+            arrivalFrame(frame, a.getAnimatedFraction());
+            v.setAlpha(frame[0]);
+            v.setTranslationY(frame[1]);
+        });
         arrival.start();
-    }
-
-    private int applyArrival(View v, int position, float fraction) {
-        int delay = arrivalFrame(frame, position, fraction);
-        v.setAlpha(frame[0]);
-        v.setTranslationY(frame[1]);
-        return delay;
     }
 }

@@ -80,8 +80,10 @@ final class IconCache implements AutoCloseable {
         int edge, long heap, long[] result);
     private static native int applicationKeys(String[] names, int[] fields, long[] stamps,
         int requested, long[] keys);
+    private static native void storeApplication(long handle, String[] names, int[] fields, long[] stamps,
+        long[] keys, int row, Bitmap icon);
     private static native long open(String directory, int edge, long context, long heap);
-    private static native int candidates(long handle, long[] keys, int requested,
+    private static native int candidates(long handle, long[] keys, String[] names, long[] stamps, int requested,
         long[] previous, int offset, int count, long[] current, int[] fields);
     private static native int readBatch(long handle, long[] keys, int requested,
         Bitmap[] destinations, int capacity, int[] fields);
@@ -164,13 +166,11 @@ final class IconCache implements AutoCloseable {
     }
 
     private void flush(Miss miss) {
-        if (requested != 0)
-            requested = applicationKeys(names, fields, stamps, requested, keys);
-        // Hashing is done. Borrow fields for the absolute tile indices
+        // After hashing, native reuses fields for the absolute tile indices
         // followed by the dense weak-reference and disk-hit lists.
         if (current != null && count != 0) {
             current.reserve(offset, count);
-            requested = candidates(handle, keys, requested, previous == null ? null : previous.keys,
+            requested = candidates(handle, keys, names, stamps, requested, previous == null ? null : previous.keys,
                 offset, count, current.keys, fields);
             int at = BATCH + 1;
             for (int n = fields[BATCH]; n > 0; --n) {
@@ -337,9 +337,8 @@ final class IconCache implements AutoCloseable {
         // Standalone writes can borrow the next free row. Home normally
         // reaches this path only for ineligible (e.g. foreign-package) jobs.
         int i = count;
-        if (i < BATCH && collect(ri, style, stamp, i)
-                && applicationKeys(names, fields, stamps, 1 << i, keys) != 0)
-            transfer(handle, keys[2 * i], keys[2 * i + 1], false, icon, true);
+        if (i < BATCH && collect(ri, style, stamp, i))
+            storeApplication(handle, names, fields, stamps, keys, i, icon);
     }
 
     Bitmap get(String id, String style) {

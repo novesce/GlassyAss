@@ -39,7 +39,7 @@ static bool legacy_geometry(jint *v) {
         if (v[i] < 0 || v[i] > 100000) return false;
     if (!d36 || !v[16]) return false;
     int columns = automatic;
-    if (requested) {
+    if (!port_legacy_auto_columns(requested)) {
         int cap = (int)legacy_div(width, v[16]);
         columns = requested < cap ? requested : cap;
         if (columns < 2) columns = 2;
@@ -55,12 +55,12 @@ static bool legacy_geometry(jint *v) {
     if (rows > 7) rows = 7;
     int cell = (int)legacy_div(height, rows);
     if (cell < side + d28) cell = side + d28;
-    int pad = (cell - side - (names ? d20 : 0)) / 2;
+    int pad = (port_legacy_cell_space(cell, side) - (names ? d20 : 0)) / 2;
     int libraryPad = (d32 - d20) / 2;
     v[0] = palette < 0 ? 0 : palette > 5 ? 5 : palette;
     v[1] = columns;
     v[2] = side;
-    v[3] = rows * columns;
+    v[3] = port_legacy_grid_capacity(rows, columns);
     v[4] = cell;
     v[5] = pad > d4 ? pad : d4;
     v[6] = side + d32;

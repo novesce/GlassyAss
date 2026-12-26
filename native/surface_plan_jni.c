@@ -1,34 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "surface_plan.h"
+#include "look.h"
 #include <jni.h>
-#include "ported.h"
 
 #define API(f) Java_org_glassyass_launcher_Surface_##f
 
-static struct dial_buffer *canvas(JNIEnv *env, jobject frame, int second, jfloatArray angles,
+static struct dial_buffer *canvas(JNIEnv *env, jobject frame, int second, jint time,
                                   float tick[DIAL_ANGLES]) {
     if (!frame || (*env)->GetDirectBufferCapacity(env, frame) != sizeof(struct dial_buffer) ||
-        !angles || (*env)->GetArrayLength(env, angles) < DIAL_MINUTE || second < 0 || second >= 60)
+        second < 0 || second >= 60 || time < 0 || time >= 12 * 60)
         return nullptr;
     void *base = (*env)->GetDirectBufferAddress(env, frame);
     if (!base || dial_padding(base)) return nullptr;
-    (*env)->GetFloatArrayRegion(env, angles, port_surface_clock_tick(second), DIAL_ANGLES, tick);
+    dial_tick(time, second, tick);
     return base;
 }
 
 JNIEXPORT jint JNICALL API(canvasBatch)(JNIEnv *env, jclass, jobject frame, jint result,
-        jint width, jint height, jfloat d, jint shade, jboolean editing, jint second, jfloatArray angles) {
+        jint width, jint height, jfloat d, jint shade, jboolean editing, jint second, jint time) {
     float tick[DIAL_ANGLES];
-    struct dial_buffer *f = canvas(env, frame, second, angles, tick);
+    struct dial_buffer *f = canvas(env, frame, second, time, tick);
     struct surface_view view = {width, height, shade, d, editing};
     return surface_batch(f, result, view, tick);
 }
 
 JNIEXPORT jint JNICALL API(replayPlan)(JNIEnv *env, jclass, jobject frame, jint count,
         jint width, jint height, jint bw, jint bh, jfloat left, jfloat extra, jboolean glass,
-        jint items, jint hosted, jint second, jfloatArray angles) {
+        jint items, jint hosted, jint second, jint time) {
     float tick[DIAL_ANGLES];
-    struct dial_buffer *f = canvas(env, frame, second, angles, tick);
+    struct dial_buffer *f = canvas(env, frame, second, time, tick);
     struct surface_backdrop view = {width, height, bw, bh, left, extra, glass, items, hosted};
     return surface_folder(f, count, view, tick);
 }
@@ -59,14 +59,25 @@ JNIEXPORT jint JNICALL API(monthPlan)(JNIEnv *env, jclass, jint offset, jint day
     return n;
 }
 
-JNIEXPORT jfloatArray JNICALL API(sceneLayout)(JNIEnv *env, jclass, jint w, jint h, jfloat d,
-        jboolean themed, jintArray profile) {
-    if (!profile || (*env)->GetArrayLength(env, profile) < SURFACE_PROFILE) return nullptr;
-    jint grid[SURFACE_PROFILE];
+JNIEXPORT jfloatArray JNICALL API(sceneLayout)(JNIEnv *env, jclass, jfloat d, jintArray profile,
+        jintArray look, jboolean themed, jboolean labels, jboolean lite, jboolean tiny,
+        jboolean refresh, jboolean baking, jboolean optics, jint palette, jint type, jint ww, jint wh) {
+    if (!profile || (*env)->GetArrayLength(env, profile) < SURFACE_PROFILE ||
+        !look || (*env)->GetArrayLength(env, look) < LK_COUNT) return nullptr;
+    jint grid[SURFACE_PROFILE], values[LK_COUNT];
     (*env)->GetIntArrayRegion(env, profile, 0, SURFACE_PROFILE, grid);
-    float layout[SURFACE_LAYOUT];
-    surface_layout(w, h, d, themed, grid, layout);
-    jfloatArray out = (*env)->NewFloatArray(env, SURFACE_LAYOUT);
-    if (out) (*env)->SetFloatArrayRegion(env, out, 0, SURFACE_LAYOUT, layout);
+    (*env)->GetIntArrayRegion(env, look, 0, LK_COUNT, values);
+    struct scene_options options = {themed, labels, lite, tiny, refresh, baking, optics, palette, type, ww, wh};
+    float layout[SCENE_LAYOUT];
+    surface_scene(d, grid, values, options, layout);
+    jfloatArray out = (*env)->NewFloatArray(env, SCENE_LAYOUT);
+    if (out) (*env)->SetFloatArrayRegion(env, out, 0, SCENE_LAYOUT, layout);
     return out;
+}
+
+JNIEXPORT void JNICALL API(photoCover)(JNIEnv *env, jclass, jint width, jint height,
+                                        jint sw, jint sh, jfloatArray layout) {
+    float rect[4];
+    surface_cover(width, height, sw, sh, rect);
+    (*env)->SetFloatArrayRegion(env, layout, 0, 4, rect);
 }

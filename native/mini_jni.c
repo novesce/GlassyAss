@@ -157,14 +157,22 @@ JNIEXPORT jboolean JNICALL MINI(settingIcon)(JNIEnv *env,jclass,jobject bitmap,j
 
 #endif
 
+bool weather_local_times(JNIEnv *env,jobjectArray times,int offset,double *out);
+
 static jobjectArray report(JNIEnv *env, jdoubleArray source, jboolean f, jlong fetched, jlong now,
-                           jintArray result, jobjectArray labels) {
+                           jintArray result, jobjectArray labels, jobjectArray times) {
     enum { COUNT=FORECAST_ROWS*WEATHER_FIELDS };
     if (!source || !result || (*env)->GetArrayLength(env,source)!=WEATHER_INPUTS ||
         (*env)->GetArrayLength(env,result)!=COUNT+WEATHER_ART) return nullptr;
     double values[WEATHER_INPUTS];
     struct weather_report r;
     (*env)->GetDoubleArrayRegion(env,source,0,WEATHER_INPUTS,values);
+    if (times) {
+        if ((*env)->GetArrayLength(env,times)!=FORECAST_HOURS+FORECAST_DAYS ||
+            !weather_local_times(env,times,0,values)) return nullptr;
+        // Retain the validated hours and weekdays for subsequent unit changes.
+        (*env)->SetDoubleArrayRegion(env,source,0,WEATHER_INPUTS,values);
+    }
     bool patch=labels!=nullptr;
     jint fresh=-1;
     if (patch) {
@@ -194,14 +202,14 @@ static jobjectArray report(JNIEnv *env, jdoubleArray source, jboolean f, jlong f
     return labels;
 }
 
-JNIEXPORT jobjectArray JNICALL MINI(weatherReport)(JNIEnv *env, jclass, jdoubleArray source, jboolean f,
-        jlong fetched, jlong now, jintArray result) {
-    return report(env,source,f,fetched,now,result,nullptr);
+JNIEXPORT jobjectArray JNICALL MINI(readForecast)(JNIEnv *env, jclass, jdoubleArray source, jboolean f,
+        jlong fetched, jlong now, jintArray result, jobjectArray times) {
+    return report(env,source,f,fetched,now,result,nullptr,times);
 }
 
 JNIEXPORT jboolean JNICALL MINI(weatherUnits)(JNIEnv *env, jclass, jdoubleArray source, jboolean f,
         jlong fetched, jlong now, jintArray result, jobjectArray labels) {
-    return labels && report(env,source,f,fetched,now,result,labels);
+    return labels && report(env,source,f,fetched,now,result,labels,nullptr);
 }
 
 JNIEXPORT jintArray JNICALL MINI(cityOrder)(JNIEnv *env, jclass, jlongArray saved, jlong selected, jint remove_at) {

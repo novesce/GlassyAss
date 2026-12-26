@@ -101,6 +101,13 @@ int control_edit_page(int page, float down, float up, int threshold) {
     return gnu_clamp(page + (down > up ? 1 : -1), 0, 2);
 }
 
+bool control_catalog_layout(struct control_catalog_layout *out, int count, int64_t bytes) {
+    if (count < 0 || bytes < 8LL*count || bytes > INT32_MAX || bytes%2) return false;
+    int text = port_controls_catalog_text_offset(count);
+    *out = (struct control_catalog_layout){port_controls_catalog_ends_offset(count), text, ((int)bytes-text)/2};
+    return true;
+}
+
 static bool valid(struct control_catalog c) {
     if (c.count < 0 || c.length < 0 || (c.count && (!c.ends || !c.matches)) ||
         (c.length && !c.text)) return false;

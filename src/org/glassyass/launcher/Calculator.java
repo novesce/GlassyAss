@@ -22,7 +22,8 @@ public final class Calculator extends Activity {
     private static native String press(byte[] state, char key);
     private final String[] face=new String[2];
     private byte[] state;
-    private static final int EXPRESSION=1, VALUE=2, CLEAR=4, ALL_CLEAR=8;
+    private static final int EXPRESSION=0, VALUE=1, CLEAR=2, ALL_CLEAR=3;
+    private final boolean[] changed=new boolean[4];
     private static final int HISTORY_LIMIT=50;
     private byte[] history;
     private final TextView[] keys = new TextView[20];
@@ -34,10 +35,9 @@ public final class Calculator extends Activity {
         MiniTask.describe(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         state = b == null ? newState() : b.getByteArray("state");
-        int changes=Mini.keyChanges(state,null,(char)0,face);
-        if (changes<0) {
+        if (Mini.bindKey(state,null,(char)0,face,changed)<0) {
             state=newState();
-            changes=Mini.keyChanges(state,null,(char)0,face);
+            Mini.bindKey(state,null,(char)0,face,changed);
         }
         ArrayList<String> lines=b==null?null:b.getStringArrayList("lines");
         byte[][] saved=new byte[lines==null?0:Math.min(HISTORY_LIMIT,lines.size())][];
@@ -47,7 +47,7 @@ public final class Calculator extends Activity {
         root.addView(new Keypad(),MATCH_PARENT,MATCH_PARENT);
         Mini.insets(getWindow(),root,false);
         setContentView(root);
-        update(changes);
+        update();
         if (b!=null && b.getBoolean("history")) history();
     }
     @Override protected void onSaveInstanceState(Bundle b) {
@@ -65,13 +65,14 @@ public final class Calculator extends Activity {
         super.onDestroy();
     }
     private String frame() { return Mini.calculate(state,null,(char)0,null); }
-    private void key(char ch) { update(Mini.keyChanges(state,history,ch,face)); }
-    private void update(int changes) {
-        if (changes<0) return;
-        if ((changes&EXPRESSION)!=0) expression.setText(face[0]);
-        if ((changes&VALUE)!=0) value.setText(face[1]);
-        if ((changes&CLEAR)!=0) {
-            boolean all=(changes&ALL_CLEAR)!=0;
+    private void key(char ch) {
+        if (Mini.bindKey(state,history,ch,face,changed)>=0) update();
+    }
+    private void update() {
+        if (changed[EXPRESSION]) expression.setText(face[0]);
+        if (changed[VALUE]) value.setText(face[1]);
+        if (changed[CLEAR]) {
+            boolean all=changed[ALL_CLEAR];
             keys[1].setText(all?"AC":"C");
             keys[1].setContentDescription(all?"All clear":"Clear entry");
         }
@@ -119,7 +120,10 @@ public final class Calculator extends Activity {
             row.setGravity(Gravity.END);
             row.setPadding(0,pad,0,pad);
             row.setOnClickListener(v -> {
-                Mini.recall(history,at,state,face); update(EXPRESSION|VALUE|CLEAR|ALL_CLEAR); dialog.dismiss();
+                Mini.recall(history,at,state,face);
+                java.util.Arrays.fill(changed,true);
+                update();
+                dialog.dismiss();
             });
             row.setOnLongClickListener(v -> { copy(Mini.recall(history,at,null,null)); return true; });
             list.addView(row);

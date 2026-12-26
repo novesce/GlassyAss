@@ -88,8 +88,7 @@ JNIEXPORT jboolean JNICALL API(identify)(JNIEnv *env, jclass, jintArray rows, jo
     bool ok = collect(env, columns, length, &strings);
     if (ok && words) {
         jint *data = (*env)->GetIntArrayElements(env, rows, nullptr);
-        ok = data && catalog_inventory(data, words, strings.values, length / 4)
-            && sections_prepare(data, words);
+        ok = data && catalog_snapshot(data, words, strings.values, length / 4);
         if (data) (*env)->ReleaseIntArrayElements(env, rows, data, ok ? 0 : JNI_ABORT);
     } else ok = ok && !length;
     release(&strings);

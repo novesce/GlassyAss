@@ -8,7 +8,8 @@ import org.json.*;
 // Created after the locale sort on the icons worker, then handed off to the UI
 // with that scan. Keep the original slot titles only until binding.
 final class HomeOrder {
-    private static final int PRIORITY = 1, HIDDEN = 2, CONCEALED = 4, NEW = 8;
+    private static final int PRIORITY = 1, HIDDEN = 2, CONCEALED = 4, NEW = 8, MINI_HIDDEN = 32;
+    private static final int PINS = 0, PRESERVE = 1, DEFAULTS = 2, HIDE_COUNT = 3;
     static final int PIN = -16, UNPIN = -17;
     private static native int plan(int[] batch, int[] saved, boolean preload, boolean add, boolean hasOrder,
         int[] pins);
@@ -90,32 +91,24 @@ final class HomeOrder {
         for (int i = 0; i < n; i++) {
             Item item = h.apps.get(i);
             batch[i] = (h.hidden.contains(item.key) ? HIDDEN : 0) | (!h.visible(item) ? CONCEALED : 0)
+                | (item.miniHidden ? MINI_HIDDEN : 0)
                 | (!item.mini && previous != null && !previous.contains(item.key) ? NEW : 0);
         }
-        // A visibility change may collapse a folder. Keep the original order,
-        // including its members, until the user actually edits the workspace.
-        boolean preserveOrder = false;
-        for (int id : saved)
-            if (id >= 0 && id < n && h.apps.get(id).miniHidden) {
-                preserveOrder = true;
-                break;
-            }
+        // Restore and drag edits never overlap. Reuse the edit buffer for
+        // pins, preservation of hidden mini slots and newly hidden app ids.
         int capacity = h.dockCapacity();
-        int[] pins = {h.prefs.getInt("dockPins", capacity)};
+        edit[PINS] = h.prefs.getInt("dockPins", capacity);
         boolean hasOrder = h.prefs.contains("order");
-        int size = plan(batch, saved, false, h.prefs.getBoolean("add", true), hasOrder, pins);
+        int size = plan(batch, saved, false, h.prefs.getBoolean("add", true), hasOrder, edit);
         if (size < 0) throw new IllegalStateException("Invalid restore plan");
-        if (previous != null)
-            for (int i = 0; i < n; i++)
-                if ((batch[i] & (NEW | HIDDEN)) == (NEW | HIDDEN))
-                    h.hidden.add(h.apps.get(i).key);
+        for (int i = 0; i < edit[HIDE_COUNT]; i++) h.hidden.add(h.apps.get(batch[i]).key);
 
         h.items.clear();
-        if (saved.length == 0 && !hasOrder) {
+        if (edit[DEFAULTS] != 0) {
             ArrayList<Item> rest = new ArrayList<>(size);
             for (int i = 0; i < size; i++) rest.add(h.apps.get(appAt(i)));
             h.defaults(rest);
-            pins[0] = Math.min(capacity, h.items.size());
+            edit[PINS] = Math.min(capacity, h.items.size());
         } else {
             for (int i = 0; i < size;) {
                 int index = appAt(i++);
@@ -133,7 +126,7 @@ final class HomeOrder {
         titles = null;
         saved = null;
         source = null;
-        h.save(preserveOrder, pins[0]);
+        h.save(edit[PRESERVE] != 0, edit[PINS]);
     }
 
     private static final int SWAP = 1, MOVE = 2, GROUP = 3;

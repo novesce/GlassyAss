@@ -48,18 +48,20 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_geometry
     return JNI_TRUE;
 }
 
-static bool batch(JNIEnv *env, jobject buffer, LegacyCatalog *c, bool sorted) {
+enum catalog_read { UNSORTED, SORTED, PROJECTION };
+static bool batch(JNIEnv *env, jobject buffer, LegacyCatalog *c, enum catalog_read mode) {
     if (!buffer) return false;
     jlong size = (*env)->GetDirectBufferCapacity(env, buffer);
     if (size < 0 || size > 0x7fffffff) return false;
-    return legacy_catalog(c, (*env)->GetDirectBufferAddress(env, buffer), (unsigned)size, sorted);
+    unsigned *data = (*env)->GetDirectBufferAddress(env, buffer);
+    return mode == PROJECTION ? legacy_storage(c, data, size) : legacy_catalog(c, data, size, mode == SORTED);
 }
 
 JNIEXPORT jlong JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyArrange(
         JNIEnv *env, jclass cls, jobject buffer) {
     (void)cls;
     LegacyCatalog c;
-    if (!batch(env, buffer, &c, false)) return 0;
+    if (!batch(env, buffer, &c, UNSORTED)) return 0;
     legacy_sort(&c);
     // Publish both byte offsets with the move plan. Zero means rejected.
     int order = port_legacy_catalog_order(c.n);
@@ -70,7 +72,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_select(
         JNIEnv *env, jclass cls, jobject buffer, jstring text, jboolean dock) {
     (void)cls;
     LegacyCatalog c;
-    if (!batch(env, buffer, &c, true) || (!text && !dock)) return -1;
+    if (!batch(env, buffer, &c, SORTED) || (!text && !dock)) return -1;
     unsigned length = text ? (unsigned)(*env)->GetStringLength(env, text) : 0;
     const jchar *p = text ? (*env)->GetStringChars(env, text, NULL) : NULL;
     if (text && !p) return -1;
@@ -83,13 +85,12 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_select(
 // The UI can store search results in the unused high halves of order.
 // Standalone queries and larger catalogs use the caller's own row array.
 static int legacy_search(JNIEnv *env, jobject buffer, jstring text, jintArray rows, jint previous,
-        bool packed) {
-    LegacyCatalog c;
-    if (!text || !batch(env, buffer, &c, true) || previous < -1 || previous > (jint)c.n)
+        bool packed, LegacyCatalog *c) {
+    if (!text || !batch(env, buffer, c, SORTED) || previous < -1 || previous > (jint)c->n)
         return -1;
-    if (packed ? rows || c.n > 65536 : !rows || (*env)->GetArrayLength(env, rows) < (jint)c.n)
+    if (packed ? rows || c->n > 65536 : !rows || (*env)->GetArrayLength(env, rows) < (jint)c->n)
         return -1;
-    if (!previous || !c.n) return 0;
+    if (!previous || !c->n) return 0;
     unsigned length = (*env)->GetStringLength(env, text);
     jchar small[64];
     const jchar *p = small;
@@ -104,21 +105,21 @@ static int legacy_search(JNIEnv *env, jobject buffer, jstring text, jintArray ro
     // Avoid copying a catalog-sized array in both directions on VMs
     // without pinning. Most prefixes narrow to a small handful of rows.
     jint local[128];
-    unsigned candidates = previous < 0 ? c.n : (unsigned)previous;
+    unsigned candidates = previous < 0 ? c->n : (unsigned)previous;
     jint *ids = local;
     int count = -1;
     if (packed) {
-        count = legacy_matches(&c, query, NULL, previous);
+        count = legacy_matches(c, query, NULL, previous);
     } else if (candidates > sizeof local / sizeof *local) {
         ids = (*env)->GetIntArrayElements(env, rows, NULL);
         if (ids) {
-            count = legacy_matches(&c, query, (unsigned *)ids, previous);
+            count = legacy_matches(c, query, (unsigned *)ids, previous);
             (*env)->ReleaseIntArrayElements(env, rows, ids, count < 0 ? JNI_ABORT : 0);
         }
     } else {
         if (previous > 0) (*env)->GetIntArrayRegion(env, rows, 0, previous, ids);
         if (!(*env)->ExceptionCheck(env)) {
-            count = legacy_matches(&c, query, (unsigned *)ids, previous);
+            count = legacy_matches(c, query, (unsigned *)ids, previous);
             if (count > 0 && count != previous)
                 (*env)->SetIntArrayRegion(env, rows, 0, count, ids);
         }
@@ -129,19 +130,17 @@ static int legacy_search(JNIEnv *env, jobject buffer, jstring text, jintArray ro
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacySearch(
         JNIEnv *env, jclass, jobject buffer, jstring text, jintArray rows, jint previous) {
-    return legacy_search(env, buffer, text, rows, previous, false);
+    LegacyCatalog c;
+    return legacy_search(env, buffer, text, rows, previous, false, &c);
 }
 
 // Touch uses the full MotionEvent action, including pointer index bits. The
 // other input sources use negative numbers. Return the requested offset in
 // the high word, leaving the low word for ordered Android side effects.
 enum {
-    INPUT_PREV = -1, INPUT_NEXT = -2, INPUT_CENTER = -3, INPUT_BACK = -4,
-    INPUT_HOME = -5, INPUT_TEXT = -6,
+    INPUT_PREV = -1, INPUT_NEXT = -2,
     LEGACY_DOWN = 0, LEGACY_UP = 1, LEGACY_MOVE = 2,
-    LIBRARY = 1, CANCELLED = 2, FOCUSED = 4, TYPED = 8, RESETTING = 16,
-    TRACK = 1, EAT = 2, CANCEL_GRID = 4, SHOW = 8, VERTICAL = 16, FOCUS = 32,
-    HIDE_IME = 64, CLEAR_TEXT = 128, CLEAR_FOCUS = 256, FOCUS_HOME = 512
+    LIBRARY = 1, TRACK = 1, EAT = 2, CANCEL_GRID = 4, SHOW = 8, VERTICAL = 16, FOCUS = 32
 };
 
 // Absolute IEEE binary32 bit patterns sort like non-negative floats.
@@ -164,7 +163,7 @@ static jint display_pixels(jint w, jint h, jfloat density, jint heap, jint *px) 
     };
     static_assert(sizeof units == PX_NARROW - PX_FIRST);
     for (unsigned i = 0; i < sizeof units; ++i)
-        px[PX_FIRST + i] = legacy_pixels(bits, units[i]);
+        px[port_legacy_pixel_slot(i)] = legacy_pixels(bits, units[i]);
     // Scaling the exponent by powers of two is exact.
     unsigned eight = bits + (3u << 23);
     px[PX_NARROW] = legacy_pixels(eight, 36);
@@ -195,41 +194,27 @@ static bool exceeds(unsigned magnitude, jfloat limit) {
 JNIEXPORT jlong JNICALL Java_org_glassyass_launcher_legacy_Workspace_input(
         JNIEnv *, jclass, jint action, jint state, jint first, jint size,
         jfloat dx, jfloat dy, jfloat horizontal, jfloat vertical) {
-    unsigned flags = SHOW;
-    switch (action) {
-    case INPUT_TEXT:
-        return state & RESETTING ? 0 : SHOW | VERTICAL;
-    case INPUT_CENTER:
-        if (!(state & LIBRARY)) return SHOW | VERTICAL | FOCUS;
-        break;
-    case INPUT_BACK:
-        if (!(state & (LIBRARY | TYPED | FOCUSED)) && !first) return 0;
-        break;
-    case INPUT_HOME:
-        break;
-    case LEGACY_DOWN:
-        return TRACK;
-    default: {
-        if (state & CANCELLED) return EAT;
-        if ((state & LIBRARY) || (action != LEGACY_MOVE && action != LEGACY_UP)) return 0;
+    bool library = port_legacy_input_library(state);
+    int flags = SHOW;
+    if (port_legacy_input_text(action)) return port_legacy_text_command(state);
+    if (port_legacy_input_open_search(action, library)) return SHOW | VERTICAL | FOCUS;
+    if (port_legacy_input_unhandled_back(action, first, state)) return 0;
+    if (port_legacy_input_home(action)) return port_legacy_home_command(library, state);
+    if (port_legacy_input_pointer(action)) {
+        if (action == LEGACY_DOWN) return TRACK;
+        if (port_legacy_input_cancelled(state)) return EAT;
+        if (library || (action != LEGACY_MOVE && action != LEGACY_UP)) return 0;
         unsigned x = float_bits(dx) & 0x7fffffffu, y = float_bits(dy) & 0x7fffffffu;
         if (x > 0x7f800000u || y > 0x7f800000u) return 0;
+        bool swipe = x > y && exceeds(x, horizontal);
+        bool up = y > x && (float_bits(dy) >> 31) && exceeds(y, vertical);
+        if (port_legacy_no_swipe(swipe, up)) return 0;
         flags |= CANCEL_GRID | EAT;
-        if (y > x && (float_bits(dy) >> 31) && exceeds(y, vertical))
-            return flags | VERTICAL;
-        if (x <= y || !exceeds(x, horizontal)) return 0;
+        if (up) return port_legacy_swipe_library(flags);
         action = float_bits(dx) >> 31 ? INPUT_NEXT : INPUT_PREV;
-        [[fallthrough]];
     }
-    case INPUT_NEXT:
-    case INPUT_PREV: {
-        // Mirror Java int wrapping, even for an imported oversized grid.
-        unsigned offset = action == INPUT_NEXT ? (unsigned)first + size : (unsigned)first - size;
-        return (jlong)(((uint64_t)offset << 32) | flags);
-    }
-    }
-    return SHOW | FOCUS_HOME | (state & LIBRARY ? HIDE_IME : 0)
-        | (state & TYPED ? CLEAR_TEXT : 0) | (state & FOCUSED ? CLEAR_FOCUS : 0);
+    uint32_t offset = port_legacy_turn_offset(action, first, size);
+    return (jlong)(((uint64_t)offset << 32) | (unsigned)flags);
 }
 
 // One plan per layout/page change, never one JNI crossing per bound cell.
@@ -243,7 +228,7 @@ enum {
     F_SHADE, F_BACKGROUND, F_ACCENT, F_HINT, F_GLASS_TOP,
     F_GLASS_BOTTOM, F_BAKED, F_SCROLL, FRAME_WORDS,
     FRAME_INPUTS = 11,
-    STAGE = 16, PACKED_SEARCH = 32,
+    STAGE = 16, PACKED_SEARCH = 32, LIVE_PAGE = 64, PAGE_ROWS = 56,
     VISIBLE = 0, INVISIBLE = 4, GONE = 8
 };
 static bool legacy_frame_valid(const jint *v) {
@@ -255,29 +240,29 @@ static bool page(jint *v) {
     const int shadow = v[6], height = v[7], top = v[8];
     const int libraryHeight = v[9], libraryTop = v[10];
     if (!legacy_frame_valid(v)) return false;
-    const bool library = state & LIBRARY, changed = port_legacy_view_changed(library, state);
+    const bool library = port_legacy_frame_library(state), changed = port_legacy_view_changed(library, state);
     const bool labels = port_legacy_labels(library, state);
-    const int total = count ? 1 + (int)legacy_div(count - 1, size) : 1;
+    const int total = port_legacy_frame_empty(count) ? 1 : 1 + (int)legacy_div(port_legacy_last_row(count), size);
     int current = library || offset <= 0 ? 0 : (int)legacy_div(offset, size);
-    if (current >= total) current = total - 1;
+    if (current >= total) current = port_legacy_last_page(total);
     const int first = port_legacy_first(state, old, current, size);
     v[F_FIRST] = first;
-    v[F_NUMBER] = current + 1;
+    v[F_NUMBER] = port_legacy_page_number(current);
     v[F_TOTAL] = total;
     v[F_COUNT] = port_legacy_visible(library, count, size, first);
-    v[F_PREVIOUS] = current ? VISIBLE : INVISIBLE;
+    v[F_PREVIOUS] = port_legacy_has_previous(current) ? VISIBLE : INVISIBLE;
     v[F_FOLLOWING] = port_legacy_has_next(library, current, total) ? VISIBLE : INVISIBLE;
     v[F_HEADER] = changed ? (library ? VISIBLE : GONE) : -1;
     v[F_TRAY] = library ? GONE : VISIBLE;
     v[F_TITLE] = port_legacy_nav(library, total);
     v[F_EMPTY] = port_legacy_app_mode(state, library);
     v[F_REVEAL] = port_legacy_redraw(changed, old, first, count);
-    v[F_HEIGHT] = library ? libraryHeight : height;
-    v[F_TOP] = library ? libraryTop : top;
+    v[F_HEIGHT] = port_legacy_row_height(library, libraryHeight, height);
+    v[F_TOP] = port_legacy_row_top(library, libraryTop, top);
     v[F_INK] = labels ? -1 : 0;
-    v[F_SHADOW] = labels ? shadow : 0;
-    v[F_SHADE] = labels ? (jint)0x99000000u : 0;
-    v[F_SCROLL] = library;
+    v[F_SHADOW] = port_legacy_label_shadow(labels, shadow);
+    v[F_SHADE] = port_legacy_label_shade(labels);
+    v[F_SCROLL] = port_legacy_scroll_enabled(library);
     return true;
 }
 
@@ -293,10 +278,10 @@ static bool frame(jint *v) {
     };
     v[F_BACKGROUND] = base[palette];
     v[F_ACCENT] = light[palette];
-    v[F_HINT] = palette ? light[palette] : 0xffc3e3ed;
-    v[F_GLASS_TOP] = palette ? 0x44ffffff : 0x552d567b;
-    v[F_GLASS_BOTTOM] = palette ? base[palette] : 0x44305575;
-    v[F_BAKED] = !palette; // baked sky and glass strip
+    v[F_HINT] = port_legacy_original_hint(palette) ? 0xffc3e3ed : light[palette];
+    v[F_GLASS_TOP] = port_legacy_glass_top(palette);
+    v[F_GLASS_BOTTOM] = port_legacy_original_glass_bottom(palette) ? 0x44305575 : base[palette];
+    v[F_BAKED] = port_legacy_baked_backdrop(palette); // baked sky and glass strip
     return true;
 }
 
@@ -326,7 +311,7 @@ static bool stage_layout(jint *m, bool initial, jint *v, int first, int count,
         int state, int shadow) {
     if (initial ? !legacy_surface(m) : !legacy_geometry(m)) return false;
     m[11] += m[2]; // Rounded 20dp label space plus the scaled icon.
-    frame_inputs(v, m, first, first, count, state | STAGE, shadow);
+    frame_inputs(v, m, first, first, count, port_legacy_stage_layout(state), shadow);
     return frame(v);
 }
 
@@ -376,8 +361,8 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyAttach
     m[18] = px[PX_NARROW];
     m[19] = px[PX_SHORT];
     m[20] = legacy_platform(sdk);
-    m[21] = animate;
-    m[LEGACY_BITMAP_EDGE] = port_legacy_icon_size(sizes);
+    m[21] = port_legacy_enable_animation(animate);
+    m[LEGACY_BITMAP_EDGE] = port_legacy_attach_edge(sizes);
     if (!stage_layout(m, true, v, first, count, state, px[PX_CELL_INSET])) return -1;
     px[6] = m[8]; // Keep the unscaled icon for later style changes.
     m[LEGACY_CACHE_LIMIT] = port_legacy_cache_limit(sizes);
@@ -399,8 +384,9 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyLibrar
     (*env)->GetIntArrayRegion(env, plan, 0, FRAME_INPUTS, v);
     if ((*env)->ExceptionCheck(env) || !legacy_frame_valid(v) ||
             (v[4] & (LIBRARY | STAGE)) != LIBRARY) return -1;
-    int count = legacy_search(env, buffer, text, rows, previous, false);
-    if (count < 0 || (*env)->ExceptionCheck(env)) return -1;
+    LegacyCatalog c;
+    int count = legacy_search(env, buffer, text, rows, previous, false, &c);
+    if (port_legacy_search_failed(count) || (*env)->ExceptionCheck(env)) return -1;
     v[3] = count;
     if (!frame(v)) return -1;
     (*env)->SetIntArrayRegion(env, plan, 0, FRAME_WORDS, v);
@@ -421,34 +407,58 @@ static int page_changes(const jint *old, const jint *v) {
          | (v[F_HEADER] >= 0 ? SCROLLBAR : 0);
 }
 
-// A turn, cached query or incremental filter uses the same page planner.
-// Leave the seven layout-time paint words in place. On rejection neither
-// the last displayed frame nor a valid search projection is consumed.
+// Copy at most one automatic grid (8 columns x 7 rows). A long library
+// keeps its packed backing for later scrolls. Only read the projection on
+// cached pages, never rescan UTF-16 labels just to turn a page.
+static int page_rows(const LegacyCatalog *c, jint *out, bool search, int first, int count) {
+    if (search ? c->n > 65536 : c->scratch[4] > c->n) return -1;
+    int limit = search ? (int)c->n : (int)c->scratch[4];
+    int n = gp_min(count, PAGE_ROWS);
+    for (int i = 0; i < n; ++i) {
+        int row = port_legacy_adapter_row(first, i);
+        if (port_legacy_projection_outside(row, limit)) return -1;
+        int id = port_legacy_projection_desktop(search) ? c->scratch[port_legacy_projection_slot(row)] : c->order[row] >> 16;
+        if (port_legacy_row_outside(id, c->n)) return -1;
+        out[i] = id;
+    }
+    return n;
+}
+
+// The live frame retains the eight measured words alongside paint. One
+// region read and write cover geometry, controls and any projected rows.
+// Standalone callers keep the original separate measured/plan contract.
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPage(
         JNIEnv *env, jclass, jintArray measured, jintArray plan, jint offset, jint count,
         jint state, jint shadow, jobject buffer, jstring query, jintArray rows, jint previous) {
-    if (!measured || !plan || (state & STAGE) ||
-            (*env)->GetArrayLength(env, measured) < LEGACY_GEOMETRY ||
-            (*env)->GetArrayLength(env, plan) < FRAME_WORDS ||
-            (*env)->IsSameObject(env, measured, plan)) return -1;
-    jint m[LEGACY_GEOMETRY], old[F_EMPTY + 1], v[FRAME_WORDS];
-    (*env)->GetIntArrayRegion(env, measured, 0, LEGACY_GEOMETRY, m);
+    enum { ROW_START = FRAME_WORDS + LEGACY_GEOMETRY, LIVE_WORDS = ROW_START + PAGE_ROWS };
+    bool live = state & LIVE_PAGE, library = state & LIBRARY, packed = state & PACKED_SEARCH;
+    if (!plan || (state & STAGE) ||
+            (*env)->GetArrayLength(env, plan) < (live ? LIVE_WORDS : FRAME_WORDS)) return -1;
+    jint old[F_EMPTY + 1], v[LIVE_WORDS];
+    if (!live) {
+        if (!measured || (*env)->GetArrayLength(env, measured) < LEGACY_GEOMETRY ||
+                (*env)->IsSameObject(env, measured, plan)) return -1;
+        (*env)->GetIntArrayRegion(env, measured, 0, LEGACY_GEOMETRY, v + FRAME_WORDS);
+        if ((*env)->ExceptionCheck(env)) return -1;
+    }
+    (*env)->GetIntArrayRegion(env, plan, 0, live ? ROW_START : F_SCROLL, v);
     if ((*env)->ExceptionCheck(env)) return -1;
-    (*env)->GetIntArrayRegion(env, plan, 0, F_EMPTY + 1, old);
-    if ((*env)->ExceptionCheck(env)) return -1;
-    frame_inputs(v, m, offset, old[F_FIRST], count, state, shadow);
+    for (int i = 0; i <= F_EMPTY; ++i) old[i] = v[i];
+    frame_inputs(v, v + FRAME_WORDS, offset, old[F_FIRST], count, state, shadow);
+    LegacyCatalog c;
+    bool project = live && buffer && (!library || packed);
     if (query) {
-        if (!(state & LIBRARY) || !legacy_frame_valid(v) ||
-                (*env)->IsSameObject(env, rows, plan) || (*env)->IsSameObject(env, rows, measured))
-            return -1;
-        int matches = legacy_search(env, buffer, query, rows, previous, state & PACKED_SEARCH);
+        if (!library || !legacy_frame_valid(v) || (rows && ((*env)->IsSameObject(env, rows, plan)
+                || (*env)->IsSameObject(env, rows, measured)))) return -1;
+        int matches = legacy_search(env, buffer, query, rows, previous, packed, &c);
         if (matches < 0 || (*env)->ExceptionCheck(env)) return -1;
         v[3] = matches;
-    }
+    } else if (project && !batch(env, buffer, &c, PROJECTION)) return -1;
     if (!page(v)) return -1;
-    (*env)->SetIntArrayRegion(env, plan, 0, F_BACKGROUND, v);
-    (*env)->SetIntArrayRegion(env, plan, F_SCROLL, 1, v + F_SCROLL);
-    return page_changes(old, v);
+    int cached = project ? page_rows(&c, v + ROW_START, library, v[F_FIRST], v[F_COUNT]) : 0;
+    if (cached < 0) return -1;
+    (*env)->SetIntArrayRegion(env, plan, 0, cached ? ROW_START + cached : FRAME_WORDS, v);
+    return page_changes(old, v) | (cached << 5);
 }
 
 // Keep service probes staged. An ineligible device never needs the memory
@@ -494,7 +504,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_effect(
 // Compare component keys, not indices: duplicate activities are legal.
 // Return new count in bits 0..2 and feedback in the high bits. An imported
 // dock with more than four entries is edited during serialization below.
-enum { DOCK_FULL = 8, PINNED = 16, UNPINNED = 24, REVEAL_DOCK = 32 };
+enum { DOCK_FULL = 8 };
 static int legacy_edit(const LegacyCatalog *c, jint *ids, int count, int target, bool library) {
     LegacyText key = legacy_key(c, target);
     int match = -1;
@@ -502,14 +512,14 @@ static int legacy_edit(const LegacyCatalog *c, jint *ids, int count, int target,
         if ((unsigned)ids[i] >= c->n) return -1;
         if (match < 0 && legacy_key_equal(key, legacy_key(c, ids[i]))) match = i;
     }
-    if (match >= 0) {
+    bool remove = match >= 0;
+    if (port_legacy_check_dock_space(remove) && count == 4) return DOCK_FULL;
+    if (port_legacy_add_pin(remove)) ids[count++] = target;
+    else {
         --count;
         for (int i = match; i < count; ++i) ids[i] = ids[i + 1];
-    } else {
-        if (count == 4) return DOCK_FULL;
-        ids[count++] = target;
     }
-    return count | (!library ? REVEAL_DOCK : match >= 0 ? UNPINNED : PINNED);
+    return count | port_legacy_pin_feedback(library, remove);
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_editDock(
@@ -517,7 +527,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_editDock(
         jboolean library) {
     LegacyCatalog c;
     if (count < 0 || count > 4 || !order || (*env)->GetArrayLength(env, order) < 4 ||
-            !batch(env, buffer, &c, true) || (unsigned)target >= c.n) return -1;
+            !batch(env, buffer, &c, SORTED) || (unsigned)target >= c.n) return -1;
     jint ids[4];
     (*env)->GetIntArrayRegion(env, order, 0, count, ids);
     if ((*env)->ExceptionCheck(env)) return -1;
@@ -542,14 +552,12 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacySu
 // where the effective count will be capped by legacy_geometry.
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyStyle(
         JNIEnv *, jclass, jint action, jint choice, jboolean names) {
-    switch (action) {
-    case 0: return choice >= 0 && choice < 6 ? choice : -1;
-    case 1: return choice >= 0 && choice < 4 ? (choice ? choice + 2 : 0) : -1;
-    case 2: return choice >= 0 && choice < 4 ? 80 + choice * 10 : -1;
-    case 3: return !names;
-    case 4: return 0;
-    default: return -1;
-    }
+    if (port_legacy_style_toggle(action)) return port_legacy_toggle_labels(names);
+    if (port_legacy_style_reset(action)) return 0;
+    if (port_legacy_style_missing_choice(choice) || choice >= (port_legacy_style_palette_limit(action) ? 6 : 4)) return -1;
+    if (port_legacy_style_palette(action)) return choice;
+    if (port_legacy_style_columns(action)) return port_legacy_style_column_value(choice);
+    return port_legacy_style_scale(action, choice);
 }
 
 // Serialize directly from sorted IDs. The normal path needs only the
@@ -558,10 +566,12 @@ static jstring legacy_serialize(JNIEnv *env, const LegacyCatalog *c, const jint 
         int count, int target, bool bounded) {
     unsigned units = 0;
     int skip = -1;
+    bool remove = port_legacy_has_pin_target(target);
+    LegacyText selected = remove ? legacy_key(c, target) : (LegacyText){0};
     for (int i = 0; i < count; ++i) {
         if ((unsigned)ids[i] >= c->n) return NULL;
         LegacyText key = legacy_key(c, ids[i]);
-        if (target >= 0 && skip < 0 && legacy_key_equal(key, legacy_key(c, target))) {
+        if (remove && skip < 0 && legacy_key_equal(key, selected)) {
             skip = i;
             continue;
         }
@@ -569,7 +579,7 @@ static jstring legacy_serialize(JNIEnv *env, const LegacyCatalog *c, const jint 
         if (add > INT32_MAX - units) return NULL;
         units += add;
     }
-    if (target >= 0 && skip < 0) return NULL;
+    if (port_legacy_remove_target(target) && skip < 0) return NULL;
     jchar local[512], *out = local;
     local[0] = 0; // Removing the last pin writes an empty string.
     jcharArray storage = NULL;
@@ -599,7 +609,7 @@ JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPin
         JNIEnv *env, jclass, jobject buffer, jintArray order, jint count) {
     LegacyCatalog c;
     if (count < 0 || count > 4 || !order || (*env)->GetArrayLength(env, order) < count ||
-            !batch(env, buffer, &c, true)) return NULL;
+            !batch(env, buffer, &c, SORTED)) return NULL;
     jint ids[4];
     (*env)->GetIntArrayRegion(env, order, 0, count, ids);
     if ((*env)->ExceptionCheck(env)) return NULL;
@@ -614,7 +624,7 @@ JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyWri
         JNIEnv *env, jclass, jobject buffer, jintArray order, jint count, jint target) {
     LegacyCatalog c;
     if (!order || count < 1 || count > (*env)->GetArrayLength(env, order) ||
-            !batch(env, buffer, &c, true) ||
+            !batch(env, buffer, &c, SORTED) ||
             (target != -1 && (unsigned)target >= c.n)) return NULL;
     jint *ids = (*env)->GetIntArrayElements(env, order, NULL);
     if (!ids) return NULL;
@@ -631,14 +641,14 @@ JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyTog
         jboolean library) {
     LegacyCatalog c;
     if (count < 0 || count > 4 || !order || (*env)->GetArrayLength(env, order) < 5 ||
-            !batch(env, buffer, &c, true) || (unsigned)target >= c.n) return NULL;
+            !batch(env, buffer, &c, SORTED) || (unsigned)target >= c.n) return NULL;
     jint ids[5];
     (*env)->GetIntArrayRegion(env, order, 0, 4, ids);
     if ((*env)->ExceptionCheck(env)) return NULL;
     int edit = legacy_edit(&c, ids, count, target, library);
-    if (edit < 0) return NULL;
+    if (port_legacy_pin_rejected(edit)) return NULL;
     ids[4] = edit;
-    if (edit == DOCK_FULL) {
+    if (port_legacy_dock_full(edit)) {
         (*env)->SetIntArrayRegion(env, order, 4, 1, ids + 4);
         return NULL;
     }
@@ -654,7 +664,7 @@ JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyTog
     jstring saved = legacy_serialize(env, &c, ids, count, -1, false);
     if (!saved) return NULL;
     legacy_project(&c, count ? keys : NULL, count);
-    for (int i = 0; i < count; ++i) ids[i] = c.scratch[i];
+    for (int i = 0; port_legacy_more_pins(i, count); ++i) ids[i] = c.scratch[i];
     (*env)->SetIntArrayRegion(env, order, 0, 5, ids);
     return saved;
 }
@@ -663,7 +673,7 @@ JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyTog
 // imports allocate, including a five-pin dock (distinguished by identity).
 static jintArray resolve_dock(JNIEnv *env, jobject buffer, jstring saved, jintArray slots) {
     LegacyCatalog c;
-    if (!batch(env, buffer, &c, true)) return NULL;
+    if (!batch(env, buffer, &c, SORTED)) return NULL;
     unsigned length = saved ? (unsigned)(*env)->GetStringLength(env, saved) : 0;
     const jchar *p = saved ? (*env)->GetStringChars(env, saved, NULL) : NULL;
     if (saved && !p) return NULL;

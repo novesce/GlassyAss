@@ -13,13 +13,12 @@ import java.util.function.IntConsumer;
 final class ColorPicker {
     private final Home h;
     private final float[] hsv=new float[3], saturation=new float[3], brightness=new float[3];
-    private final int[] progress=new int[3];
-    private static final int SAT_RAMP=8, VALUE_RAMP=16;
+    private static final int SAT_RAMP=4, VALUE_RAMP=5;
     private static final String[] NAMES={"Hue","Saturation","Brightness"};
     private final GradientDrawable[] tracks=new GradientDrawable[3];
     private final int[] satColors={Color.WHITE,Color.WHITE}, valueColors={Color.BLACK,Color.WHITE};
     private final GradientDrawable sample;
-    private static native int planColor(float[] hsv,int channel,int value,int[] bars,
+    private static native long planColor(float[] hsv,int channel,int value,
         float[] saturation,float[] brightness);
     private static native int parseHex(String text);
     private static native void descriptions(int[] colors,String[] out);
@@ -70,7 +69,7 @@ final class ColorPicker {
                 public void onStopTrackingTouch(SeekBar b) {}
                 public void onProgressChanged(SeekBar b,int value,boolean user) {
                     if (!user || updating) return;
-                    int changes=planColor(hsv,k,value,progress,saturation,brightness);
+                    long changes=planColor(hsv,k,value,saturation,brightness);
                     setColor(Color.HSVToColor(hsv),true,changes);
                 }
             });
@@ -127,25 +126,27 @@ final class ColorPicker {
     }
     private void render(int c,boolean write) {
         Color.colorToHSV(c,hsv);
-        setColor(c,write,planColor(hsv,-1,0,progress,saturation,brightness));
+        setColor(c,write,planColor(hsv,-1,0,saturation,brightness));
     }
-    private void setColor(int c,boolean write,int changes) {
+    private void setColor(int c,boolean write,long changes) {
         updating=true;
         color=c;
         if(write) hex.setText(code(c));
         if(dialog.isShowing()) dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
         sample.setColor(c);
-        for(int i=0;i<3;i++) if ((changes & (1<<i))!=0) {
-            bars[i].setProgress(progress[i]);
-            values[i].setText(NAMES[i]+"   "+bars[i].getProgress()+(i==0?"°":"%"));
-        }
-        if ((changes & SAT_RAMP)!=0) {
-            satColors[1]=Color.HSVToColor(saturation);
-            tracks[1].setColors(satColors);
-        }
-        if ((changes & VALUE_RAMP)!=0) {
-            valueColors[1]=Color.HSVToColor(brightness);
-            tracks[2].setColors(valueColors);
+        for(;changes!=0;changes>>>=12) {
+            int command=(int)changes&7;
+            if (command==SAT_RAMP) {
+                satColors[1]=Color.HSVToColor(saturation);
+                tracks[1].setColors(satColors);
+            } else if (command==VALUE_RAMP) {
+                valueColors[1]=Color.HSVToColor(brightness);
+                tracks[2].setColors(valueColors);
+            } else {
+                int i=command-1;
+                bars[i].setProgress(((int)changes>>>3)&511);
+                values[i].setText(NAMES[i]+"   "+bars[i].getProgress()+(i==0?"°":"%"));
+            }
         }
         updating=false;
     }

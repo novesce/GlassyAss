@@ -43,11 +43,11 @@ JNIEXPORT jint JNICALL API(meshBytes)(JNIEnv *, jclass) {
     return sizeof(struct card_mesh);
 }
 
-JNIEXPORT jfloat JNICALL API(mesh)(JNIEnv *env, jclass, jobject buffer, jint side,
-        jfloat radius, jfloat density, jintArray settings) {
+JNIEXPORT jlong JNICALL API(mesh)(JNIEnv *env, jclass, jobject buffer, jint side,
+        jfloat radius, jfloat density, jintArray settings, jint color, jint strength, jboolean launcher) {
     struct card_mesh *m = state(env, buffer);
     if (!m || !settings || (*env)->GetArrayLength(env, settings) != 19)
-        return -1;
+        return 0;
     jint p[19];
     (*env)->GetIntArrayRegion(env, settings, 0, 19, p);
     float mix = library_mesh(side, radius, density, p, CARD_GRID, m->xy, m->uv, m->triangles);
@@ -55,7 +55,13 @@ JNIEXPORT jfloat JNICALL API(mesh)(JNIEnv *env, jclass, jobject buffer, jint sid
         m->side = side;
         cards_prepare(m);
     }
-    return mix;
+    // Low byte is the opacity. The upper word contains the signed ARGB
+    // fallback for every card in this shelf, including unfused wallpaper.
+    int opacity = port_cards_opacity(mix, launcher);
+    if (port_cards_inactive(opacity)) return 0;
+    int a = (int32_t)(((uint32_t)color >> 24) * (uint32_t)strength) / 45;
+    uint32_t fill = port_cards_fallback(opacity, color, a < 245 ? a : 245);
+    return ((uint64_t)fill << 32) | (port_cards_soft_wallpaper(launcher, p[2] > 0) << 8) | opacity;
 }
 
 // Only pin one output at a time. The bounded loops below do no allocation,
@@ -75,9 +81,11 @@ static bool publish(JNIEnv *env, jarray array, const float *tile,
     return true;
 }
 
-JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass, jobject buffer, jobject positions,
+// Keep the index array pinned only for the selected topology. On a direct
+// software scroll there is no reason to publish the full mesh first.
+jlong cards_publish(JNIEnv *env, jobject buffer, jobject positions,
         jint start, jint dx, jint dy, jint width, jint height, jfloatArray vertices, jfloatArray coords,
-        jshortArray faces) {
+        jshortArray faces, jobject masks, int32_t *used) {
     TRACE_SCOPE("Library glass");
     struct card_mesh *m = state(env, buffer);
     if (!m || !positions || !vertices || (coords && !faces))
@@ -103,9 +111,23 @@ JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass, jobject buffer, jobject 
         return ((jlong)b.next << 32) | (2 * b.count);
     }
     struct card_draw b = cards_visible(m, origins, size / 2, start, dx, dy, width, height);
-    if ((b.end_dirty && (!publish(env, vertices, m->xy, m, b) ||
-                         !publish(env, coords, m->uv, m, b))) ||
-        (b.face_start < b.indices && !publish(env, faces, nullptr, m, b))) {
+    if (b.end_dirty && (!publish(env, vertices, m->xy, m, b) ||
+                        !publish(env, coords, m->uv, m, b))) {
+        m->valid = 0;
+        return 0;
+    }
+    if (masks && used && !start && port_cards_final_batch(b.next) && port_cards_nonempty(b.indices)) {
+        jlong bytes = (*env)->GetDirectBufferCapacity(env, masks);
+        const struct card_cover *covers = (*env)->GetDirectBufferAddress(env, masks);
+        if (covers && bytes == size / 2 * (jlong)sizeof *covers) {
+            int capacity = (*env)->GetArrayLength(env, faces);
+            int16_t *out = (*env)->GetPrimitiveArrayCritical(env, faces, nullptr);
+            if (!out) { m->valid = 0; return 0; }
+            *used = cards_select(out, capacity, m, covers, size / 2);
+            (*env)->ReleasePrimitiveArrayCritical(env, faces, out, 0);
+        }
+    }
+    if ((!used || port_cards_need_indices(*used)) && b.face_start < b.indices && !publish(env, faces, nullptr, m, b)) {
         m->valid = 0;
         return 0;
     }
@@ -114,6 +136,13 @@ JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass, jobject buffer, jobject 
         origins[size + 1] = b.max_dy;
     }
     return ((jlong)b.next << 32) | ((jlong)b.indices << 16) | b.floats;
+}
+
+JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass, jobject buffer, jobject positions,
+        jint start, jint dx, jint dy, jint width, jint height, jfloatArray vertices, jfloatArray coords,
+        jshortArray faces) {
+    return cards_publish(env, buffer, positions, start, dx, dy, width, height, vertices, coords,
+                         faces, nullptr, nullptr);
 }
 
 // RGBA locks are limited to static, software bitmaps at layout. No pixel

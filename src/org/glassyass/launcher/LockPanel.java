@@ -21,8 +21,8 @@ import static org.glassyass.launcher.LockIndicator.BLUE;
 final class LockPanel extends Dialog implements Application.ActivityLifecycleCallbacks {
     private enum Page { SETUP, PICK, HOME, SELECT, SEARCH, SETTINGS }
     private static native int[] layoutPlan(float density, boolean dark, int card, int ink, int line,
-                                           byte[] sections, float[][] corners);
-    private static native byte[] markPlan(float[] palette);
+                                           float[][] corners);
+    private static native byte[] markPlan(float[] palette, byte[][] bindings);
     private static native void rowPlan(byte[] plan, int count, int split, boolean picker,
                                        int[] layout, int protectedCount, boolean locked, int line);
     private static native void selectionPlan(int[] plan, int count, boolean locked, boolean picker, boolean all);
@@ -31,12 +31,16 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
     private static final int DP_COUNT=119, SEGMENTS=DP_COUNT, PILL=120, STROKE=121, GLASS=122, EDGE=123,
             CONFIRM_FILL=124, CONFIRM_EDGE=125, PILL_TINT=126, BUTTON=127, LABEL_END=129,
             ROW_FILL=131, DIM=133, PROMPT_GAP=135, PROMPT_RADIUS=137, TAB_INK=139,
-            TAB_FILL=141, SUMMARY=143, STATUS=144, FILTER=145, FILTER_FILL=147, EMPTY=149;
-    // Five byte columns indexed by the section key, then one key per app.
-    private static final int HEADER=0, TITLE=32, GAP=64, PROFILE=96, DIVIDER=128, ROWS=160;
+            TAB_FILL=141, SUMMARY=143, STATUS=144, FILTER_ON=145, FILTER_OFF=146,
+            ON_FILL=147, OFF_FILL=148, EMPTY=149, CHANGE_ON=150, CHANGE_OFF=151;
+    private static final int MENU_SCALE=152, TAB_SCALE=153, SEARCH_SCALE=154, CLEAR_SCALE=155,
+            LOCK_SCALE=156, PICK_SCALE=157;
+    private static final int HEADER=0, TITLE=1, GAP=2, PROFILE=3, DIVIDER=4, BOLD=5;
+    private static final byte[][] BINDINGS = new byte[6][32];
     // Selection presentation shares the overlay scratch space until prompt measurement.
     private static final int VERB=0, COUNT=1, ENABLED=2, ALPHA=3, SKIP=4, QUOTED=5,
-            SUBJECT=6, KEEP=7, FEEDBACK_ONE=8;
+            KEEP=7, FEEDBACK_ONE=8, FORMAT=9;
+    private static final int APP=0, APPS=1, ONE=2, TWO=3, THREE=4;
     private static final String[] HEADERS = {"Other Apps", "Recommended"};
     private final int[] layout;
     // Five inset-relative anchor inputs followed by measure and placement outputs.
@@ -94,8 +98,8 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             page = !h.prefs.contains("guard") && !apps.isEmpty() ? Page.PICK : Page.HOME;
         }
         labels = verified ? new ControlCatalog(apps.size(), i -> fold(apps.get(i).name)) : null;
-        sections = new byte[ROWS + apps.size()];
-        layout = layoutPlan(h.density, dark, card, ink, line, sections, corners);
+        sections = new byte[apps.size()];
+        layout = layoutPlan(h.density, dark, card, ink, line, corners);
     }
 
     @Override
@@ -178,9 +182,6 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
     private int dp(int value) {
         return layout[value];
     }
-    private int style(int pair, boolean state) {
-        return layout[pair + (state ? 1 : 0)];
-    }
     private LinearLayout horizontal() {
         LinearLayout box = new LinearLayout(h);
         box.setGravity(Gravity.CENTER_VERTICAL);
@@ -202,7 +203,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         parent.addView(new Space(h), 1, dp(height));
     }
     private void center(LinearLayout parent, String message, int size, int color, int top) {
-        TextView v = text(message, size, color, size >= 16);
+        TextView v = text(message, size, color, BINDINGS[BOLD][size] != 0);
         v.setGravity(Gravity.CENTER);
         v.setPadding(dp(12), dp(top), dp(12), 0);
         parent.addView(v, -1, -2);
@@ -217,7 +218,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         TextView v = text(s, 14, primary ? Color.WHITE : secondary, false);
         v.setMinHeight(dp(44));
         v.setGravity(Gravity.CENTER);
-        tap(v, h.rounded(style(BUTTON, primary), 24), run);
+        tap(v, h.rounded(layout[primary ? BUTTON + 1 : BUTTON], 24), run);
         return v;
     }
     private void glass(View v) {
@@ -227,7 +228,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         v.setElevation(dp(3));
     }
     private View tool(String name, int size, View.OnClickListener listener) {
-        View v = mark(name, ink);
+        View v = mark(name, ink, 0);
         v.setContentDescription(name);
         v.setMinimumWidth(dp(size));
         v.setMinimumHeight(dp(size));
@@ -324,7 +325,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         LinearLayout bar = horizontal();
         bar.setBackground(h.rounded(card, 24));
         bar.setPadding(dp(12), dp(12), dp(16), dp(12));
-        bar.addView(mark("Lock", BLUE), dp(52), dp(52));
+        bar.addView(mark("Lock", BLUE, LOCK_SCALE), dp(52), dp(52));
         LinearLayout info = h.column();
         info.setPadding(dp(12), 0, dp(8), 0);
         info.addView(text(layout[SUMMARY] != 0 ? "App Lock" : "Protection is on", 14, ink, true));
@@ -342,24 +343,25 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         head.addView(bar);
         gap(head, 24);
     }
+    private void filter(LinearLayout segments, boolean on, int state, int fill, int change) {
+        TextView v = text(on ? "Locked" : "Not locked", 14, ink, false);
+        v.setGravity(Gravity.CENTER);
+        v.setMinHeight(dp(38));
+        v.setSelected(layout[state] != 0);
+        tap(v, h.rounded(layout[fill], 24), () -> {
+            if (layout[change] != 0) {
+                locked = on;
+                display(Page.HOME, true);
+            }
+        });
+        segments.addView(v, wide());
+    }
     private void filters(LinearLayout head) {
         LinearLayout bar = horizontal(), segments = horizontal();
         glass(segments);
         segments.setPadding(dp(4), dp(4), dp(4), dp(4));
-        for (int i = 0; i < 2; i++) {
-            boolean on = i == 0;
-            TextView v = text(on ? "Locked" : "Not locked", 14, ink, false);
-            v.setGravity(Gravity.CENTER);
-            v.setMinHeight(dp(38));
-            v.setSelected(layout[FILTER+i] != 0);
-            tap(v, h.rounded(layout[FILTER_FILL+i], 24), () -> {
-                if (locked != on) {
-                    locked = on;
-                    display(Page.HOME, true);
-                }
-            });
-            segments.addView(v, wide());
-        }
+        filter(segments, true, FILTER_ON, ON_FILL, CHANGE_ON);
+        filter(segments, false, FILTER_OFF, OFF_FILL, CHANGE_OFF);
         FrameLayout slot = new FrameLayout(h);
         slot.addView(segments, layout[SEGMENTS], -2);
         slot.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
@@ -393,7 +395,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         box.setBackground(h.rounded(card, 24));
         box.setPadding(dp(16), dp(24), dp(16), dp(24));
-        box.addView(mark("Lock", BLUE), dp(52), dp(52));
+        box.addView(mark("Lock", BLUE, LOCK_SCALE), dp(52), dp(52));
         center(box, "Lock your first app", 16, ink, 16);
         center(box, SCOPE, 12, MUTED, 4);
         gap(box, 16);
@@ -405,7 +407,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
     }
     private void picker(LinearLayout head) {
         head.setGravity(Gravity.CENTER_HORIZONTAL);
-        head.addView(mark("Lock", BLUE), dp(72), dp(72));
+        head.addView(mark("Lock", BLUE, PICK_SCALE), dp(72), dp(72));
         center(head, "Choose Apps to Lock", 20, ink, 32);
         center(head, SCOPE, 14, MUTED, 8);
         gap(head, 32);
@@ -473,7 +475,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         bar.setPadding(dp(16), 0, dp(16), 0);
         glass(field);
         field.setPadding(dp(12), 0, dp(8), 0);
-        field.addView(mark("Search", ink), dp(24), dp(24));
+        field.addView(mark("Search", ink, SEARCH_SCALE), dp(24), dp(24));
         EditText input = new EditText(h);
         input.setBackground(null);
         input.setTypeface(h.art.font);
@@ -488,7 +490,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setSaveEnabled(false);
         field.addView(input, new LinearLayout.LayoutParams(0, dp(44), 1));
-        View clear = mark("Close", MUTED);
+        View clear = mark("Close", MUTED, CLEAR_SCALE);
         clear.setContentDescription("Clear text");
         clear.setVisibility(View.GONE);
         tap(clear, null, () -> input.setText(""));
@@ -573,7 +575,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             FrameLayout detail = new FrameLayout(h);
             label.setSingleLine();
             label.setEllipsize(TextUtils.TruncateAt.END);
-            label.setPaddingRelative(0, 0, style(LABEL_END, select), 0);
+            label.setPaddingRelative(0, 0, layout[select ? LABEL_END + 1 : LABEL_END], 0);
             label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
             detail.addView(label, -1, -1);
             if (select) {
@@ -603,12 +605,12 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             bar.addView(detail, rest);
         }
         void bind(Home.Item app, int index) {
-            int key = sections[ROWS + index];
-            header.setVisibility(sections[HEADER + key]);
-            header.setText(HEADERS[sections[TITLE + key]]);
-            header.setPadding(dp(12), dp(sections[GAP + key]), 0, dp(8));
-            shape.setCornerRadii(corners[sections[PROFILE + key]]);
-            rule.setVisibility(sections[DIVIDER + key]);
+            int key = sections[index];
+            header.setVisibility(BINDINGS[HEADER][key]);
+            header.setText(HEADERS[BINDINGS[TITLE][key]]);
+            header.setPadding(dp(12), dp(BINDINGS[GAP][key]), 0, dp(8));
+            shape.setCornerRadii(corners[BINDINGS[PROFILE][key]]);
+            rule.setVisibility(BINDINGS[DIVIDER][key]);
             icon.item = app;
             icon.invalidate();
             label.setText(app.name);
@@ -629,7 +631,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         void indicate(Home.Item app, boolean on, boolean animate) {
             checked = on;
             if (page == Page.SELECT)
-                shape.setColor(style(ROW_FILL, on));
+                shape.setColor(layout[on ? ROW_FILL + 1 : ROW_FILL]);
             toggle.bind(page == Page.SELECT, on, animate);
             target.setContentDescription(app.name);
             if (animate)
@@ -693,7 +695,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         }
         LinearLayout row = horizontal();
         row.setPadding(dp(8), dp(8), dp(8), dp(8));
-        row.addView(mark(icon, tint), dp(20), dp(20));
+        row.addView(mark(icon, tint, MENU_SCALE), dp(20), dp(20));
         row.addView(new Space(h), dp(8), 1);
         TextView caption = text(label, 14, tint, false);
         caption.setSingleLine();
@@ -729,12 +731,15 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         String verb = lock ? "Lock" : "Unlock";
         String who = overlay[QUOTED] != 0 ? "“" + items.get(0).name + "”" : n + " Apps";
         String title = verb + " " + (all && category == null ? "All Apps" : who) + "?";
-        int last = overlay[SUBJECT];
         String subject;
-        if (last < 0) subject = n + (last == -1 ? " app" : " apps");
-        else if (last == 0) subject = items.get(0).name;
-        else subject = items.get(0).name + (last == 2 ? ", " + items.get(1).name : "")
-                       + " and " + items.get(last).name;
+        switch (overlay[FORMAT]) {
+        case APP: subject = n + " app"; break;
+        case APPS: subject = n + " apps"; break;
+        case ONE: subject = items.get(0).name; break;
+        case TWO: subject = items.get(0).name + " and " + items.get(1).name; break;
+        case THREE: subject = items.get(0).name + ", " + items.get(1).name + " and " + items.get(2).name; break;
+        default: throw new AssertionError();
+        }
         LinearLayout box =
             prompt(title, subject + (lock ? " will require device unlock when opened from GlassyAss."
                                           : " will open from GlassyAss without device unlock."));
@@ -839,7 +844,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
 
     private LinearLayout prompt(String title, String explanation) {
         boolean confirm = explanation != null;
-        FrameLayout shade = modal(style(DIM, confirm));
+        FrameLayout shade = modal(layout[confirm ? DIM + 1 : DIM]);
         shade.setPadding(dp(8), dp(8), dp(8), dp(8));
         LinearLayout box = h.column();
         box.setPadding(dp(16), dp(24), dp(16), dp(16));
@@ -853,10 +858,10 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             detail.setGravity(Gravity.CENTER);
             box.addView(detail, -1, -2);
         }
-        gap(box, style(PROMPT_GAP, confirm));
+        gap(box, layout[confirm ? PROMPT_GAP + 1 : PROMPT_GAP]);
         ScrollView scroll = new ScrollView(h);
         measureOverlay(null);
-        GradientDrawable surface = h.rounded(card, style(PROMPT_RADIUS, confirm));
+        GradientDrawable surface = h.rounded(card, layout[confirm ? PROMPT_RADIUS + 1 : PROMPT_RADIUS]);
         if (confirm) {
             surface.setColor(layout[CONFIRM_FILL]);
             surface.setStroke(overlay[CONFIRM_STROKE], layout[CONFIRM_EDGE]);
@@ -891,12 +896,12 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             LinearLayout tab = h.column();
             tab.setGravity(Gravity.CENTER);
             boolean current = p == page;
-            int tint = style(TAB_INK, current);
+            int tint = layout[current ? TAB_INK + 1 : TAB_INK];
             String name = p == Page.HOME ? "Home" : "Settings";
-            tab.addView(mark(name, tint), dp(22), dp(22));
+            tab.addView(mark(name, tint, TAB_SCALE), dp(22), dp(22));
             center(tab, name, 10, tint, 4);
             tab.setSelected(current);
-            tap(tab, h.rounded(style(TAB_FILL, current), 32), () -> display(p));
+            tap(tab, h.rounded(layout[current ? TAB_FILL + 1 : TAB_FILL], 32), () -> display(p));
             tabs.addView(tab, new LinearLayout.LayoutParams(0, dp(46), 1));
         }
         FrameLayout.LayoutParams pill =
@@ -922,7 +927,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         box.setPadding(dp(16), dp(24), dp(16), dp(16));
         box.setBackground(h.rounded(card, 24));
-        box.addView(mark("Lock", BLUE), dp(52), dp(52));
+        box.addView(mark("Lock", BLUE, LOCK_SCALE), dp(52), dp(52));
         center(box, setup ? "Set a screen lock first" : "Unlock Method", 16, ink, 16);
         center(box,
                setup ? "Set up a screen lock in Android settings, then reopen App Lock."
@@ -948,25 +953,31 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
     private static final List<String> MARKS = Arrays.asList("Search", "Close", "More", "Select",
             "Secure", "Unlock", "Categories", "Lock", "Home", "Settings");
     private static final float[] VALUES = new float[32];
-    private static final byte[] ART = markPlan(VALUES);
+    private static final byte[] ART = markPlan(VALUES, BINDINGS);
     private static final int LINE=0, CIRCLE=1, RECT=2, ARC=3, ROTATE=4,
             TINT_FILL=5, WHITE_STROKE=6, WHITE_FILL=7, END=8;
 
-    private View mark(String kind, int color) {
+    private View mark(String kind, int color, int scaleIndex) {
         int start = ART[MARKS.indexOf(kind)] & 255;
-        boolean enlarge = kind.equals("Lock");
         return new View(h) {
             final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
             {
                 p.setStrokeWidth(2);
                 p.setStrokeCap(Paint.Cap.ROUND);
             }
+            float cx, cy, scale;
+            @Override
+            protected void onSizeChanged(int w, int height, int oldW, int oldH) {
+                cx = w * .5f;
+                cy = height * .5f;
+                // Toolbar buttons have a minimum size, not a fixed layout size.
+                scale = scaleIndex == 0 ? h.density * Math.min(1, Math.min(w, height) / h.density / 24)
+                                        : Float.intBitsToFloat(layout[scaleIndex]);
+            }
             @Override
             protected void onDraw(Canvas c) {
-                float size = Math.min(getWidth(), getHeight()) / h.density;
-                float scale = enlarge ? size / 24 : Math.min(1, size / 24);
-                c.translate(getWidth() * .5f, getHeight() * .5f);
-                c.scale(h.density * scale, h.density * scale);
+                c.translate(cx, cy);
+                c.scale(scale, scale);
                 p.setColor(color);
                 p.setStyle(Paint.Style.STROKE);
                 for (int i = start;;) {

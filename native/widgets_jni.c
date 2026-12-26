@@ -38,16 +38,17 @@ static void read_cells(JNIEnv *env, jintArray profile, struct widget_cells cells
 
 JNIEXPORT jint JNICALL EDIT(saveCells)(JNIEnv *env, jclass, jintArray profile, jint mask,
                                        jintArray initial, jintArray saved) {
-    if (!fits(env, profile, PROFILE_WORDS) || !fits(env, initial, 2) || !fits(env, saved, 2)) return 0;
+    if (!fits(env, profile, PROFILE_WORDS) || !fits(env, initial, 2) || !fits(env, saved, 4)) return 0;
     jint before[2];
     (*env)->GetIntArrayRegion(env, initial, 0, 2, before);
     struct widget_cells cells[2];
     read_cells(env, profile, cells);
     uint32_t first[] = {before[0], before[1]}, out[2];
     unsigned changed = widget_save(mask, first, cells, out);
-    jint words[] = {out[0], out[1]};
-    if (changed) (*env)->SetIntArrayRegion(env, saved, 0, 2, words);
-    return changed;
+    jint words[4];
+    int n = widget_writes(changed, out, words);
+    if (n) (*env)->SetIntArrayRegion(env, saved, 0, n, words);
+    return n;
 }
 
 // The dialog owns the state. No global references or native heap lifetime.
@@ -200,9 +201,14 @@ JNIEXPORT jint JNICALL SLOTS(restoreAction)(JNIEnv *, jclass, jint slot, jint id
     return widget_restore(slot, id, attached, failed, present);
 }
 
-JNIEXPORT jint JNICALL SLOTS(menu)(JNIEnv *, jclass, jint slot, jint mask, jint id,
-                                   jboolean attached, jboolean configure, jint features) {
-    return widget_menu(slot, mask, id, attached, configure, features);
+JNIEXPORT jint JNICALL SLOTS(menu)(JNIEnv *env, jclass, jint slot, jint mask, jint id,
+        jboolean attached, jboolean configure, jint features, jintArray out) {
+    if (!fits(env, out, WIDGET_MENU_WORDS)) return 0;
+    jint words[WIDGET_MENU_WORDS];
+    unsigned actions = widget_menu(slot, mask, id, attached, configure, features);
+    int n = widget_menu_plan(slot, actions, words);
+    (*env)->SetIntArrayRegion(env, out, 0, n, words);
+    return n;
 }
 
 JNIEXPORT jboolean JNICALL SLOTS(pickable)(JNIEnv *, jclass, jint category, jint features) {
@@ -258,18 +264,19 @@ JNIEXPORT jint JNICALL SLOTS(frameChanges)(JNIEnv *env, jclass, jobject buffer, 
         jint state0, jint at0, jint pose0, jint inset0, jfloat x0, jfloat y0,
         jint state1, jint at1, jint pose1, jint inset1, jfloat x1, jfloat y1) {
     if (!buffer || !plan || (*env)->GetDirectBufferCapacity(env, buffer) != sizeof(struct widget_host))
-        return 0;
+        return -1;
     jlong length = (*env)->GetDirectBufferCapacity(env, plan);
-    if (length < 10 || length > INT32_MAX) return 0;
+    if (length < 10 || length > INT32_MAX) return -1;
     struct widget_host *host = (*env)->GetDirectBufferAddress(env, buffer);
     const float *rows = (*env)->GetDirectBufferAddress(env, plan);
-    if (!host || !rows) return 0;
+    if (!host || !rows) return -1;
     host->state[0] = state0;
     host->state[1] = state1;
     host->preview = preview;
     host->editing = editing;
     struct widget_slot_sample slots[] = {{at0, pose0, inset0, x0, y0}, {at1, pose1, inset1, x1, y1}};
-    return widget_updates(widget_frames(host, rows, length, slots, shown, previous), shown);
+    unsigned changes = widget_frames(host, rows, length, slots, shown, previous);
+    return widget_replay(host, changes, shown, previous);
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_PhotoWidget_completion(

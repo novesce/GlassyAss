@@ -1,5 +1,37 @@
 # GNU23 migration and Home appearance
 
+## Native batches and software scrolling since 0dc4d29
+
+The [GNU23 harness](tools/port/README.md) generated 1,636 candidates from
+the previous Java source. Of these, 522 have reviewed native bindings
+using 460 distinct helpers. This count includes repeated formulas and
+expressions that still occur in Java. After removing obsolete helpers,
+the regular and Legacy builds have 1,271 pinned functions, up from 835.
+The latest scan of 62 files finds 1,386 candidates, including 205 new
+occurrences. Android view callbacks, API calls and compatibility code
+still use Java. The scanner counts expressions, not CPU time.
+
+- Surface, folder, widget and control plans batch coordinates and drawing
+  operations. The settings gallery shares four backing geometries per
+  editor. Power and gesture handlers return several actions at once.
+- App Library processes the first visible mesh and its covered faces
+  together. A failed batch invalidates the reuse interval. The software
+  renderer also requests a full redraw during large shelf rebounds.
+  This avoids copying the previous buffer during partial redraws.
+- The expanded category reuses one row of item references. The letter
+  index reserves one heading per section. Selected setup and dispatch
+  units use size optimization with vectorization. Frame and image loops
+  keep their speed profile. Host-only CPU options stay off Android.
+
+GCC and CUDA matched Java on 26,804,224 baseline candidate results,
+20,824,064 reviewed results and 22,708,224 current candidate results.
+The two candidate scans overlap. Native checks matched 450 glass planes
+against 0dc4d29. The Android emulator compared 12 lens hashes, 24 covered
+frames, 24 opaque copies and 48 shelf handoffs. On one four-swipe trace
+at 720 × 1280 with software drawing, Android made 220 buffer reads for
+114 Home draws before and 140 reads for 138 draws after. These figures
+describe one emulator and do not predict phone battery life.
+
 ## UI and memory changes since 673bb78
 
 The two batches started from 2,112 expressions in 62 Android files. Of

@@ -49,6 +49,16 @@ void preview_frame(float *out, int width, int height, int effect, float progress
     }
 }
 
+void preview_chip(float *out, int w, int b, int sw, int sh, float d) {
+    float m = port_swatch_margin(d);
+    out[0] = sw > 0 ? port_swatch_sky_top(b, w, sh, sw) : 0;
+    out[1] = m;
+    out[2] = port_swatch_right(w, m);
+    out[3] = port_swatch_bottom(b, m);
+    out[4] = port_swatch_inner_width(w, m);
+    out[5] = port_swatch_inner_height(b, m);
+    out[6] = port_swatch_radius(b);
+}
 
 bool preview_settings(int area, int key) {
     return area != LK_LEFT && area != LK_RIGHT &&
@@ -146,6 +156,18 @@ int preview_look(struct preview_scene *p, struct preview_sample sample,
         }
     }
     return n;
+}
+
+// Fold change detection and dispatch into one pass. Visit backwards so
+// the low nibble is always the first setter, even for a sparse frame.
+uint64_t preview_actions(const float *before, const float *after) {
+    uint32_t pages[2] = {};
+    for (int index = PREVIEW_FRAME - 1; index >= 0; --index) {
+        if (before[index] == after[index]) continue;
+        int child = port_miniature_page(index);
+        pages[child] = (pages[child] << 4) | (port_miniature_property(index) + 1);
+    }
+    return pages[0] | ((uint64_t)pages[1] << 32);
 }
 
 unsigned preview_changes(const float *before, const float *after) {

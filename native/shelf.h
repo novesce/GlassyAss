@@ -17,6 +17,7 @@ enum shelf_action {
     SHELF_PREVIEW = 8, SHELF_RELEASE = 16, SHELF_SPRING = 32, SHELF_OPEN = 64
 };
 
+// First member of the EdgeFrame direct buffer. DOWN and MOVE only need this prefix.
 struct shelf_edge {
     enum shelf_target target;
     float down_x, anchor, shift, release_shift;
@@ -133,6 +134,21 @@ struct shelf_hit {
     float left, top, right, bottom;
 };
 enum shelf_target shelf_target_at(struct shelf_hit hit, float x, float y);
+
+// DOWN returns the scroll owner, or a negative result for a blocked stream.
+enum shelf_owner { SO_BLOCK = -1, SO_NONE, SO_GRID, SO_LIST };
+int shelf_begin(struct shelf_edge *edge, struct shelf_hit hit, float x, float y);
+
+// Nonpositive decisions dispatch to the child. Positive decisions consume
+// the event. The low byte selects a single ordered group of view operations.
+enum shelf_decision {
+    SD_TRACK = -1, SD_PASS, SD_CONSUME, SD_DRAG, SD_CATCH, SD_RESET, SD_CANCEL_RESET,
+    SD_SPRING, SD_CANCEL_SPRING, SD_PREVIEW = 256, SD_OPEN = 512
+};
+int shelf_decide(int actions);
+enum { SHELF_PULL_WORDS = 4 };
+int shelf_drag(struct shelf_edge *edge, struct shelf_input in, bool tracking, float anchor,
+               float out[SHELF_PULL_WORDS]);
 
 // ScrollView's provisional contact ends independently of edge pulling.
 // A real scroll commits the current position. A tap rolls back a preview.

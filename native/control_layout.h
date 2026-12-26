@@ -89,6 +89,13 @@ struct control_meter { int level, start, moving; float y; };
 int control_meter_step(struct control_meter *, int event, float y, int progress,
                        int height, int slop, bool pressed, bool sound, bool expanded);
 
+// Replay low nibble first. A typical drag changes just the progress,
+// or progress followed by a brightness write.
+enum control_meter_op {
+    CM_PRESS=1, CM_WAIT, CM_CLEAR, CM_SET, CM_APPLY, CM_CLICK, CM_LONG, CM_RELEASE
+};
+uint32_t control_meter_actions(int effects);
+
 struct control_motion { float page, pull; };
 struct control_snap { int page, ms; };
 struct control_motion control_drag(float start, float dy, int width);
@@ -99,8 +106,13 @@ struct control_snap control_snap(float page, int start, float dy, int velocity, 
 struct control_presets {
     int brightness[101], ink[2];
     struct { float alpha, scale; int selected, accessibility; } rail[3][3];
+    int rail_start[3];
+    int preview_words[3], preview_icons[3], preview_access[3], preview_label[3];
+    int header_size[2], header_color[2];
 };
 void control_presets(struct control_presets *out);
+enum { CC_PRESET_WORDS = sizeof(struct control_presets)/sizeof(int) };
+void control_preset_words(int32_t out[CC_PRESET_WORDS]);
 
 // One persistent pager per dialog. Android supplies velocity and the
 // animator fraction (linear for paging, path for elastic return). The first seven 32-bit words are also read by the view.
@@ -123,6 +135,14 @@ void control_pager_init(struct control_pager *p, int width, int height, int slop
 // value is the velocity at UP or the target for GO. FRAME takes its fraction in x.
 int control_pager_step(struct control_pager *p, enum control_event event, float x, float y,
                        int value, bool reduced);
+
+// Six bits per action, low two bits select a page. MOVE precedes
+// visibility for that page. SHOW + Android INVISIBLE gives HIDE.
+enum control_page_op {
+    CP_CAPTURE=4, CP_SHOW=8, CP_HIDE=12, CP_TIMELINE=16, CP_CANCEL=20,
+    CP_SELECT=24, CP_ANIMATE=28, CP_SPRING=32, CP_MOVE_PAGE=36, CP_DISMISS=40
+};
+uint64_t control_page_actions(const struct control_pager *p, int effects, bool initial);
 
 struct zero_screen {
     int width, fallback_width, height, pitch, row, icon, inset;

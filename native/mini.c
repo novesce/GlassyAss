@@ -325,7 +325,7 @@ bool weather_update(const double *source, bool fahrenheit, int64_t fetched, int6
     r->art[WEATHER_CONTROLS]=day ? 0xe33c87cc : 0xf123395d;
     int mask=0;
     reading(r->readings[0],r->rows[0],false);
-    for (int i=0;i<FORECAST_HOURS;++i) {
+    for (int i=0;port_weather_bind_hour_row(i);++i) {
         const int *row=r->rows+(1+i)*WEATHER_FIELDS;
         mask|=port_weather_bitmap_bit(row[2]);
         reading(r->readings[1+i],row[0],false);
@@ -334,7 +334,7 @@ bool weather_update(const double *source, bool fahrenheit, int64_t fetched, int6
         if (row[3]) reading(chance,row[3],true);
         else chance[0]=0;
     }
-    for (int i=0;i<FORECAST_DAYS;++i) {
+    for (int i=0;port_weather_bind_day_row(i);++i) {
         const int *row=r->rows+(1+FORECAST_HOURS+i)*WEATHER_FIELDS;
         mask|=port_weather_bitmap_bit(row[2]);
         reading(r->readings[WEATHER_LOW-WEATHER_TEMP+i],row[0],false);
@@ -630,8 +630,11 @@ int mini_transition(int plan, uint8_t flags[TASK_FLAGS]) {
     flags[TASK_ATTACH]=port_mini_attach_task(plan);
     flags[TASK_RESTORE]=port_mini_restore_dialog(plan);
     flags[TASK_REOPEN]=port_mini_reopen_task(plan);
-    if (port_mini_wait_home(plan)) return MINI_WAIT;
-    if (port_mini_close_task(plan)) return MINI_CLOSE;
-    if (!port_mini_resume_panel(plan)) return MINI_READY;
-    return port_mini_setup_controls(plan) ? MINI_SETUP : MINI_OPEN;
+    int action=port_mini_wait_home(plan) ? MINI_WAIT : port_mini_close_task(plan) ? MINI_CLOSE :
+        !port_mini_resume_panel(plan) ? MINI_READY : port_mini_setup_controls(plan) ? MINI_SETUP : MINI_OPEN;
+    flags[TASK_WAIT]=port_mini_resume_wait(action);
+    flags[TASK_CLOSE]=port_mini_resume_close(action);
+    flags[TASK_OPEN]=port_mini_resume_open(action);
+    flags[TASK_SETUP]=port_mini_resume_setup(action);
+    return action;
 }

@@ -19,6 +19,10 @@ struct custom_picker {
 // channel -1 refreshes all bars on swatch or valid text input.
 struct custom_picker custom_picker(const float *hsv, int channel, int progress);
 
+// Low 12 bits first. Commands 1..3 carry a nine-bit seek position,
+// followed by optional saturation and value ramp refreshes (4 and 5).
+uint64_t custom_picker_updates(const struct custom_picker *p);
+
 struct custom_layout { int columns, height; bool pinned; };
 struct custom_layout custom_layout(int width, int height, int insets, float density, float font_scale);
 
@@ -58,3 +62,10 @@ struct custom_swatch {
 };
 int custom_swatches(struct custom_swatch *out, const int32_t *draft, const int32_t *defaults,
                     int page, unsigned area, int flags, int slot, bool active);
+
+// A sheet reuses the original panel and single-grid storage. Material
+// swatches only use surface keys, leaving room for both tile grids.
+enum { CUSTOM_PAGE_WORDS = 240 };
+int custom_page(int32_t *out, const int32_t *draft, const struct custom_panel *panel,
+                const struct custom_swatch *rows, int count, int page, int columns,
+                int flags, int slot, bool active, int *first_grid);

@@ -32,14 +32,14 @@ JNIEXPORT jbyteArray JNICALL MINI(historyBuffer)(JNIEnv *env, jclass, jobjectArr
     return bytes(env,&h,sizeof h);
 }
 
-static bool bind_face(JNIEnv *env, const struct calculator *s, jobjectArray face, int changes) {
+static bool bind_face(JNIEnv *env, const struct calculator *s, jobjectArray face, const uint8_t flags[BIND_FIELDS]) {
     if (!face || (*env)->GetArrayLength(env,face)!=2) return false;
-    if (!(changes & (MINI_EXPRESSION|MINI_VALUE))) return true;
+    if (!flags[BIND_EXPRESSION] && !flags[BIND_VALUE]) return true;
     jchar visible[HISTORY_FRAME];
     int split=mini_display(s,visible);
     if (split<0) return false;
     for (int i=0;i<2;++i) {
-        if (!(changes & (1<<i))) continue;
+        if (!flags[i]) continue;
         jstring label=(*env)->NewString(env,visible+(i?split+1:0),i?(int)strlen(s->display):split);
         if (!label) return false;
         (*env)->SetObjectArrayElement(env,face,i,label);
@@ -53,7 +53,8 @@ static bool bind_face(JNIEnv *env, const struct calculator *s, jobjectArray face
 static jstring readout(JNIEnv *env, const struct calculator *s, jobjectArray face) {
     char frame[HISTORY_FRAME];
     if (!mini_frame(s,frame)) return nullptr;
-    if (face && !bind_face(env,s,face,MINI_EXPRESSION|MINI_VALUE)) return nullptr;
+    static const uint8_t both[BIND_FIELDS]={[BIND_EXPRESSION]=1,[BIND_VALUE]=1};
+    if (face && !bind_face(env,s,face,both)) return nullptr;
     return (*env)->NewStringUTF(env,frame);
 }
 
@@ -89,15 +90,19 @@ JNIEXPORT jstring JNICALL MINI(calculate)(JNIEnv *env, jclass, jbyteArray state,
 
 // The UI keeps the same face array between taps. A zero key binds both
 // labels and the clear button from a restored state.
-JNIEXPORT jint JNICALL MINI(keyChanges)(JNIEnv *env, jclass, jbyteArray state,
-                                        jbyteArray history, jchar key, jobjectArray face) {
+JNIEXPORT jint JNICALL MINI(bindKey)(JNIEnv *env, jclass, jbyteArray state,
+        jbyteArray history, jchar key, jobjectArray face, jbooleanArray out) {
+    if (out && (*env)->GetArrayLength(env,out)!=BIND_FIELDS) return -1;
     struct calculator s;
     if (!read_bytes(env,state,&s,sizeof s)) return -1;
     struct calculator before=s;
     if (key && !calculator_press(&s,mini_clear_key(&s,key))) return -1;
     int changes=mini_changes(key?&before:nullptr,&s);
-    if (changes<0 || !bind_face(env,&s,face,changes)) return -1;
-    return !key || save_key(env,state,history,key,&s) ? changes : -1;
+    jboolean flags[BIND_FIELDS];
+    if (!mini_bind(changes,flags) || !bind_face(env,&s,face,flags) ||
+        (key && !save_key(env,state,history,key,&s))) return -1;
+    if (out) (*env)->SetBooleanArrayRegion(env,out,0,BIND_FIELDS,flags);
+    return changes;
 }
 
 // Opening the dialog only needs the visible lines. Materialize snapshots for

@@ -8,57 +8,56 @@ import android.os.PowerManager;
 // The same low-work renderer runs on battery and AC. Load limits change
 // only with hardware capabilities, thermal pressure and window visibility.
 final class PowerBudget {
-    private static native void configure(boolean lowRam, boolean hot, boolean hidden);
+    private static native int configure(int plan, boolean hot, boolean hidden, int api);
+    private static final int CANVAS = 1, PRELOAD = 2, THERMAL = 4;
+    private static final int BOOT = 64, LEGACY = 128, DIRECT = 256, SAVE = 512,
+        LAYOUT = 1024, REFRESH = 2048;
     private final PowerManager power;
     static final int AUTO = 0, FULL = 1, FROST = 2, AERO = 3, FAST = 4;
     private static final String PROFILE = "renderProfile";
-    private static native int detect(boolean low, int heap, int api);
+    private static native int detect(boolean low, int heap, int api, boolean emulator, int selected);
     static native int shift(int width, int height, boolean tiny);
     static native boolean batchWorker(boolean enable);
     private static native int canvasPlan(long heap, long available, int width, int height,
-                                         int span, int pitch, boolean trimming, boolean solid);
+                                         int span, int pitch, boolean trimming, int plan);
     static final int BACKDROP = 1 << 16;
     int layersForCanvas(int width, int height, int span, int pitch, boolean trimming) {
-        if (hot || hidden) return 0;
+        if ((permits & CANVAS) == 0) return 0;
         Runtime rt = Runtime.getRuntime();
         long heap = rt.maxMemory(), available = heap - rt.totalMemory() + rt.freeMemory();
-        return canvasPlan(heap, available, width, height, span, pitch, trimming, mode == FAST);
+        return canvasPlan(heap, available, width, height, span, pitch, trimming, plan);
     }
 
-    private final boolean reportedLow;
-    private boolean lowRam;
+    private final int profile;
+    private int plan, permits;
     final boolean tiny, direct;
     final int automatic;
     int choice;
     volatile int mode;
 
-    private static native int renderPlan(int choice, int automatic, boolean low, boolean virtualDevice);
-    private boolean autoLegacy;
-
     // A positive software probe is valid for this boot and OS image only.
     // Never infer a hardware driver from a failed probe or persist an EGL handle.
     private static final String RASTER_BOOT = "rasterBoot.v1";
-    private static native boolean probeNeeded(int automatic, boolean emulator, int selected);
-    private static native int softwarePlan(int selected, int automatic, boolean low);
-    private boolean sameBoot;
+    private static native int renderPlan(int profile, int selected, int previous, boolean sameBoot, int boot);
+    private final boolean sameBoot;
 
-    private boolean select(int selected) {
-        int plan = sameBoot ? softwarePlan(selected, automatic, reportedLow)
-            : renderPlan(selected, automatic, reportedLow,
-                Build.HARDWARE.equals("ranchu") || Build.HARDWARE.equals("goldfish"));
-        choice = plan & 7;
-        mode = (plan >> 3) & 7;
-        lowRam = (plan & 64) != 0;
-        autoLegacy = (plan & 128) != 0;
-        configure(lowRam, hot, hidden);
-        return (plan & 256) != 0;
+    private void select(int next) {
+        plan = next;
+        choice = next & 7;
+        mode = (next >> 3) & 7;
+        configure(hidden);
     }
 
-    boolean preloadScene() { return !lowRam && !hot && !hidden; }
+    private void configure(boolean offscreen) {
+        hidden = offscreen;
+        permits = configure(plan, hot, offscreen, Build.VERSION.SDK_INT);
+    }
+
+    boolean preloadScene() { return (permits & PRELOAD) != 0; }
 
     // FAST is the smallest hardware tier. Explicit Fast keeps the regular
     // layout. A manual Legacy session leaves the previous renderer intact.
-    boolean automaticLegacy() { return autoLegacy; }
+    boolean automaticLegacy() { return (plan & LEGACY) != 0; }
 
     void regular(Home h) {
         android.content.SharedPreferences.Editor edit = h.prefs.edit().remove("legacyHome");
@@ -68,21 +67,21 @@ final class PowerBudget {
     }
 
     void choose(Home h, int selected) {
-        if (selected == choice) return;
-        int before = mode;
+        int next = renderPlan(profile, selected, plan, sameBoot, -1);
+        if (next == 0) return;
         stop();
-        select(selected);
+        select(next);
         h.prefs.edit().putInt(PROFILE, choice).apply();
         if (automaticLegacy()) {
             h.useLegacy(false);
             return;
         }
         if (h.active) start();
-        if (mode != before) {
+        if ((next & LAYOUT) != 0) {
             h.panels.reset();
             h.controlBackground.trim();
             h.refreshMotion();
-            if (mode == FAST || before == FAST || (tiny && (mode == FULL || before == FULL))) {
+            if ((next & REFRESH) != 0) {
                 h.surface.prepareMonth();
                 h.surface.syncTime();
                 // Batch repeated changes until Home is visible again.
@@ -98,25 +97,27 @@ final class PowerBudget {
     PowerBudget(Home home) {
         power = home.getSystemService(PowerManager.class);
         ActivityManager am = home.getSystemService(ActivityManager.class);
-        reportedLow = am.isLowRamDevice();
-        int profile = detect(reportedLow, am.getMemoryClass(), Build.VERSION.SDK_INT);
+        int selected = home.prefs.getInt(PROFILE, AUTO);
+        profile = detect(am.isLowRamDevice(), am.getMemoryClass(), Build.VERSION.SDK_INT,
+            Build.HARDWARE.equals("ranchu") || Build.HARDWARE.equals("goldfish"), selected);
         tiny = (profile & 8) != 0;
         automatic = profile & 7;
-        int selected = home.prefs.getInt(PROFILE, AUTO);
+        int boot = -1;
         long token = -1;
-        if (probeNeeded(automatic, Build.HARDWARE.equals("ranchu") || Build.HARDWARE.equals("goldfish"),
-                        selected)) {
+        if ((profile & BOOT) != 0) {
             try {
-                int boot = android.provider.Settings.Global.getInt(home.getContentResolver(),
+                boot = android.provider.Settings.Global.getInt(home.getContentResolver(),
                     android.provider.Settings.Global.BOOT_COUNT, -1);
                 if (boot >= 0) token = ((long)boot << 32) | (Build.FINGERPRINT.hashCode() & 0xffffffffL);
             } catch (RuntimeException unsupported) {
                 // Some vendor builds restrict global settings.
+                boot = -1;
             }
-            sameBoot = token >= 0 && home.prefs.getLong(RASTER_BOOT, -1) == token;
         }
-        direct = select(selected);
-        if (!sameBoot && direct && !autoLegacy && token >= 0)
+        sameBoot = token >= 0 && home.prefs.getLong(RASTER_BOOT, -1) == token;
+        select(renderPlan(profile, selected, 0, sameBoot, boot));
+        direct = (plan & DIRECT) != 0;
+        if ((plan & SAVE) != 0)
             home.prefs.edit().putLong(RASTER_BOOT, token).apply();
         if (home.traceLoad)
             android.util.Log.d("GlassyLoad", "profile " + mode + " automatic " + automatic + " tiny " + tiny
@@ -124,22 +125,20 @@ final class PowerBudget {
     }
 
     void start() {
-        hidden = false;
-        configure(lowRam, hot, false);
-        if (!lowRam && stopThermal == null && Build.VERSION.SDK_INT >= 29) {
+        configure(false);
+        if ((permits & THERMAL) != 0 && stopThermal == null) {
             try {
                 stopThermal = Thermal.listen(power, this, ++thermalSession);
             } catch (RuntimeException unsupported) {
                 // A vendor without a working thermal service can still render.
                 hot = false;
-                configure(false, false, false);
+                configure(false);
             }
         }
     }
 
     void stop() {
-        hidden = true;
-        configure(lowRam, hot, true);
+        configure(true);
         if (stopThermal == null) return;
         // A queued callback can outlive removal and arrive after the next start.
         ++thermalSession;
@@ -158,7 +157,7 @@ final class PowerBudget {
                 boolean warm = level >= PowerManager.THERMAL_STATUS_MODERATE;
                 if (session != owner.thermalSession || owner.hidden || warm == owner.hot) return;
                 owner.hot = warm;
-                configure(owner.lowRam, warm, false);
+                owner.configure(false);
             };
             pm.addThermalStatusListener(listener);
             return () -> pm.removeThermalStatusListener(listener);

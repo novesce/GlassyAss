@@ -32,10 +32,10 @@ final class FolderPages extends HorizontalScrollView {
     private final Home h;
     private final Item folder;
     private final LinearLayout strip, dots;
-    private final int columns, rows, pageSize, pages, width, height, dotCount, cellPad, dotPitch;
+    private final int columns, pageSize, pages, width, height, dotCount, cellPad, dotPitch;
     private final boolean editable, darkPanel;
     private final float swipeLeft, swipeRight;
-    private int current = -1, pageChild, pagePixel, pageNumber, firstRank;
+    private int current = -1, pagePixel, pageNumber, firstRank;
     private int dotStart = -1, stableLow, stableHigh = -1;
     private final Swipe pager;
     private final LinearLayout box, panel;
@@ -55,9 +55,10 @@ final class FolderPages extends HorizontalScrollView {
     // State and one-shot effects shared with folder_window_step.
     private static final int SHOW = 0, BACK = 1, LEAVE = 2, CANCEL_DRAG = 3,
         RELEASE_DRAG = 4, ANIMATION_END = 5;
-    private static final int CLOSING = 1, RENAME = 4, RESET_STRIP = 1024;
+    private static final int FINISH_NAME = 1, RESTORE_LABEL = 2, EXIT_LABEL = 3;
+    private static final int HIDE_PANEL = 1, SET_ALPHA = 2, EXPAND = 3, SHRINK = 4;
     private int windowState;
-    private boolean closing() { return (windowState & CLOSING) != 0; }
+    private boolean closing;
     private static native void windowStep(int[] plan, int state, int event, boolean current, boolean attached,
         boolean finishing, boolean editing, boolean dragging, boolean measured, boolean source,
         boolean reduced, boolean transparent, boolean settling);
@@ -83,7 +84,7 @@ final class FolderPages extends HorizontalScrollView {
     private static native int scrollPixel(float start, float end, float fraction);
     private static native boolean closeTap(float x, float y, boolean editing,
         int left, int top, int right, int bottom, int panelLeft, int panelTop, int panelRight, int panelBottom);
-    private static final int CAPTURE = 1, CONSUME = 2, REMOVE = 4, ARM = 8, STOP = 16;
+    private static final int ARM = 1, STOP = 2, CAPTURE = 3, REMOVE = 5;
     private static final int LAUNCH = 0, HOLD = 1, TIMEOUT = 2;
     private static final int IGNORE = 0, OPEN_APP = 1, DRAG = 2, LONG_CLICK = 4;
     private static native int cellTouch(int action, float x, float y, int width, int height, int slop,
@@ -93,12 +94,12 @@ final class FolderPages extends HorizontalScrollView {
         boolean current, boolean attached, boolean focused, boolean paging, boolean editing, boolean editable);
     private static native int editFrame(int[] geometry, float[] out, int first, int count,
         int seed, long elapsed);
-    private static native int pageFrame(ByteBuffer layout, float[] out, int first, int count,
+    private static native void pageFrame(ByteBuffer layout, float[] out, int first, int count,
         int icon, int seed, long elapsed);
     private static native void snap(ByteBuffer state, int[] out, int page, int shown, int duration);
-    private static native int motionPlan(int[] geometry, float[] out, int width, int height,
+    private static native void motionPlan(int[] geometry, float[] out, int width, int height,
         int gridTop, int homeX, int homeY, int panelX, int panelY, float left, float top,
-        float sourceWidth, float sourceHeight, float tx, float ty, float unit, boolean open, int count);
+        float sourceWidth, float sourceHeight, float tx, float ty, float unit, boolean open, int count, boolean reset);
     private static native float radius(float small, float large, float initial,
         boolean open, float fraction);
     private static native void startNativeDrag(ByteBuffer state, int count, int page, int origin);
@@ -113,20 +114,21 @@ final class FolderPages extends HorizontalScrollView {
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
     private static final int PAGE_INSERT = 19, PAGE_STRIDE = 2;
     private int[] scratch = new int[PAGE_INSERT + 3 * PAGE_STRIDE];
-    private static final int MINIS = 9, CELLS = 16, POSE_STRIDE = 3, GEOMETRY_STRIDE = 6;
-    private static final int PANEL = 0, RADIUS = 4, ALPHA_TARGET = 41,
-        DELAY = 42, DURATION = 43, POP_START = 44, POP_STEP = 45, POP_DURATION = 46,
-        PANEL_TARGET = 51, COMMANDS = 52;
-    private static final int WIDTHS = 10, HEIGHTS = 14, LABEL_INSET = 18, LABEL_TOP = 19,
+    private static final int MINIS = 9, CELLS = 16, BADGE = 50;
+    private static final int RADIUS = 0, ALPHA_TARGET = 1, DELAY = 2, DURATION = 3,
+        POP_START = 4, POP_STEP = 5, POP_DURATION = 6, PANEL = 7, PANEL_TARGET = 11,
+        COMMANDS = 15, MOTION_WORDS = COMMANDS + CELLS + 8 * MINIS + 2;
+    private static final int LABEL_INSET = 18, LABEL_TOP = 19,
         DOT_SIDE = 20, PANEL_RADIUS = 21, PANEL_COLOR = 22, LABEL_SHADOW = 23, DOT_COLOR = 24,
         STRIP_WIDTH = 25, INITIAL = 26, GAP_WORDS = 27, POSE_WORDS = 28,
         SWIPE_LEFT = 29, SWIPE_RIGHT = 30, TITLE_X = 31, TITLE_Y = 32,
         PANEL_STROKE = 33, PANEL_TOP = 34, EXIT_HEIGHT = 35, SHADOW_RADIUS = 36, SHADOW_DY = 37,
-        TITLE_BLUR = 38, TITLE_DY = 39, FOOTER_HEIGHT = 40, FOOTER_MARGIN = 41;
-    private final int[] layout = new int[42];
-    private float[] motion;
+        TITLE_BLUR = 38, TITLE_DY = 39, FOOTER_HEIGHT = 40, FOOTER_MARGIN = 41, GRID = 42;
+    private final int[] layout = new int[GRID + 4 * (2 + 4 * 3) + 1];
+    private final float[] motion;
     private final int holdSlop;
-    private int poseCount, poseSeed, badgeAlpha;
+    private int poseCount, poseSeed;
+    private Page activePage;
     private long poseTime = -1;
     private int dragFrom = -1, gap;
     private Item dragged;
@@ -143,18 +145,18 @@ final class FolderPages extends HorizontalScrollView {
             if (strip.getChildAt(i).getWidth() != 0) laidOut |= 1 << i;
         int words = gapPlan(state, scratch, current, dragFrom, gap, target, animate, h.reduced, laidOut);
         for (int at = 0; at < words;) {
-            int command = scratch[at++], dx = scratch[at++], dy = scratch[at++];
-            int i = command & 63, mode = command >>> 7;
+            int i = scratch[at++], alpha = scratch[at++], delay = scratch[at++];
             FolderCell cell = (FolderCell) ((Page) strip.getChildAt(i / pageSize)).cell(i % pageSize);
-            cell.setAlpha((command >>> 6) & 1);
-            if (mode == 0) continue;
+            cell.setAlpha(alpha);
+            if (delay == -2) continue;
+            int dx = scratch[at++], dy = scratch[at++];
             // View.animate() creates a persistent animator even to cancel
             // nothing. Only a previous gap preview can animate the cell itself.
             if (cell.animatedGap) cell.animate().cancel();
-            cell.animatedGap = mode != 1;
+            cell.animatedGap = delay >= 0;
             if (cell.animatedGap) {
                 cell.animate().translationX(dx).translationY(dy)
-                    .setStartDelay(mode - 2).setDuration(230).start();
+                    .setStartDelay(delay).setDuration(230).start();
             } else {
                 cell.setTranslationX(dx);
                 cell.setTranslationY(dy);
@@ -193,8 +195,9 @@ final class FolderPages extends HorizontalScrollView {
         openLayout(state, layout, folder.members.size(), h.density, surface.getWidth(), surface.getHeight(),
             surface.left, surface.top, surface.right, surface.bottom, surface.cellWidth, surface.cellHeight,
             config.smallestScreenWidthDp, config.screenWidthDp, landscape, hinge, darkPanel, initial);
+        // One buffer serves opening, closing and editing. Never grow it in dispatchDraw.
+        motion = editable ? new float[Math.max(MOTION_WORDS, layout[POSE_WORDS])] : null;
         columns = layout[0];
-        rows = layout[1];
         pageSize = layout[2];
         pages = layout[3];
         width = layout[4];
@@ -221,7 +224,7 @@ final class FolderPages extends HorizontalScrollView {
             name.setContentDescription(folder.name + ", rename folder");
             name.setOnClickListener(v -> beginRename());
             name.setOnLongClickListener(v -> {
-                if (dragged == null && !closing() && v.isAttachedToWindow())
+                if (dragged == null && !closing && v.isAttachedToWindow())
                     h.menu(folder);
                 return true;
             });
@@ -367,7 +370,7 @@ final class FolderPages extends HorizontalScrollView {
         }
     }
     private void beginRename() {
-        if (dragged != null || closing() || editor != null || h.popup != window)
+        if (dragged != null || closing || editor != null || h.popup != window)
             return;
         EditText field = new EditText(h) {
             @Override
@@ -443,31 +446,39 @@ final class FolderPages extends HorizontalScrollView {
             source != null && !source.isEmpty(), h.reduced, panel.getAlpha() == 0,
             settle != null && settle.isRunning());
         windowState = scratch[0];
-        int label = scratch[1], alpha = scratch[2], title = scratch[3], background = scratch[4];
-        boolean dismiss = scratch[5] != 0, snap = scratch[6] != 0, reset = scratch[8] != 0;
-        int direction = scratch[7];
-        if (label == RENAME) finishRename();
-        if (label == RESET_STRIP) exit.setText("Drag here to move to Home");
-        if (label == LEAVE) {
-            exit.setText("Release to move to Home");
-            showGap(dragFrom, false);
+        closing = scratch[1] != 0;
+        // showGap and display may both reuse scratch synchronously.
+        int action = scratch[3], alpha = scratch[4], title = scratch[5], background = scratch[6];
+        boolean dismiss = scratch[7] != 0, snap = scratch[8] != 0, reset = scratch[9] != 0;
+        switch (scratch[2]) {
+            case FINISH_NAME: finishRename(); break;
+            case RESTORE_LABEL: exit.setText("Drag here to move to Home"); break;
+            case EXIT_LABEL:
+                exit.setText("Release to move to Home");
+                showGap(dragFrom, false);
         }
-        if (alpha >= 0) panel.setAlpha(alpha);
-        if (title >= 0) name.setAlpha(title);
-        if (background >= 0 && backdrop != null) backdrop.setAlpha(background);
+        switch (action) {
+            case HIDE_PANEL: panel.setAlpha(alpha); break;
+            case SET_ALPHA:
+                panel.setAlpha(alpha);
+                name.setAlpha(title);
+                if (backdrop != null) backdrop.setAlpha(background);
+                break;
+            case EXPAND: animateFolder(true, reset); break;
+            case SHRINK:
+                if (snap) {
+                    settle.cancel();
+                    display(pagePixel);
+                }
+                animateFolder(false, reset);
+        }
         if (dismiss) window.dismiss();
-        if (snap) {
-            settle.cancel();
-            display(pagePixel);
-        }
-        if (direction >= 0) animateFolder(direction != 0, reset);
     }
     private void animateFolder(boolean open, boolean reset) {
-        Page stack = (Page) strip.getChildAt(pageChild);
+        Page stack = activePage;
         // Animator setters copy their inputs. Reuse the edit buffer and
         // regenerate the static geometry on the next editing draw.
         poseCount = 0;
-        if (motion == null || motion.length < COMMANDS + CELLS) motion = new float[COMMANDS + CELLS];
         int measurements = MINIS * 6 + CELLS - MINIS;
         if (scratch.length < measurements) scratch = new int[measurements];
         h.surface.getLocationOnScreen(scratch);
@@ -490,9 +501,9 @@ final class FolderPages extends HorizontalScrollView {
             scratch[offset++] = tile.getWidth();
             scratch[offset++] = tile.getHeight();
         }
-        int words = motionPlan(scratch, motion, panel.getWidth(), panel.getHeight(), getTop(), homeX, homeY,
+        motionPlan(scratch, motion, panel.getWidth(), panel.getHeight(), getTop(), homeX, homeY,
             panelX, panelY, source.left, source.top, source.width(), source.height(),
-            panel.getTranslationX(), panel.getTranslationY(), h.surface.folderUnit(1), open, stack.populated);
+            panel.getTranslationX(), panel.getTranslationY(), h.surface.folderUnit(1), open, stack.populated, reset);
         float small = motion[RADIUS], large = layout[PANEL_RADIUS];
         panel.animate().cancel();
         panel.setPivotX(0);
@@ -503,19 +514,20 @@ final class FolderPages extends HorizontalScrollView {
         }
         float initial = name.getAlpha();
         if (curve == null) curve = new PathInterpolator(.2f, 0, 0, 1);
-        for (int at = COMMANDS; at < words; at++) {
-            int command = (int)motion[at];
-            LinearLayout cell = stack.cell(command & 15);
+        int at = COMMANDS;
+        while (motion[at] >= 0) {
+            LinearLayout cell = stack.cell((int)motion[at++]);
             View tile = cell.getChildAt(0);
             fade(cell.getChildAt(1), reset);
-            int collapsed = (command >>> 4) & 63;
-            if (collapsed == 0) {
-                fade(tile, reset);
-                continue;
-            }
             tile.animate().cancel();
-            if (reset) resetTransform(tile, collapsed);
-            transform(tile, command >>> 10).start();
+            if (reset) at = resetTransform(tile, at);
+            transform(tile, at).start();
+            at += 4;
+        }
+        for (at++; motion[at] >= 0;) {
+            LinearLayout cell = stack.cell((int)motion[at++]);
+            fade(cell.getChildAt(1), reset);
+            fade(cell.getChildAt(0), reset);
         }
         fade(name, reset);
         if (dots != null) {
@@ -536,7 +548,7 @@ final class FolderPages extends HorizontalScrollView {
         }
         if (reset)
             glass.setCornerRadius(small);
-        transform(panel, (int)motion[PANEL_TARGET])
+        transform(panel, PANEL_TARGET)
             .setUpdateListener(a -> {
                 long frame = panelFrame(small, large, initial, open, a.getAnimatedFraction());
                 glass.setCornerRadius(Float.intBitsToFloat((int)frame));
@@ -548,19 +560,20 @@ final class FolderPages extends HorizontalScrollView {
             })
             .start();
     }
-    private void resetTransform(View view, int offset) {
-        view.setTranslationX(motion[offset]);
-        view.setTranslationY(motion[offset + 1]);
-        view.setScaleX(motion[offset + 2]);
-        view.setScaleY(motion[offset + 3]);
+    private int resetTransform(View view, int offset) {
+        view.setTranslationX(motion[offset++]);
+        view.setTranslationY(motion[offset++]);
+        view.setScaleX(motion[offset++]);
+        view.setScaleY(motion[offset++]);
+        return offset;
     }
     private ViewPropertyAnimator timing(ViewPropertyAnimator animator) {
         return animator.setStartDelay((long)motion[DELAY]).setDuration((long)motion[DURATION])
             .setInterpolator(curve);
     }
     private ViewPropertyAnimator transform(View view, int offset) {
-        return timing(view.animate().translationX(motion[offset]).translationY(motion[offset + 1])
-            .scaleX(motion[offset + 2]).scaleY(motion[offset + 3]));
+        return timing(view.animate().translationX(motion[offset++]).translationY(motion[offset++])
+            .scaleX(motion[offset++]).scaleY(motion[offset]));
     }
     private void fade(View view, boolean reset) {
         view.animate().cancel();
@@ -613,7 +626,7 @@ final class FolderPages extends HorizontalScrollView {
         }
     }
     private int actionFor(View cell, int request) {
-        return cellAction(request, closing(), dragged != null, editor != null, h.popup == window,
+        return cellAction(request, closing, dragged != null, editor != null, h.popup == window,
             cell.isAttachedToWindow(), request == TIMEOUT && cell.hasWindowFocus(),
             pager.active, h.panels.editing(), editable);
     }
@@ -732,7 +745,8 @@ final class FolderPages extends HorizontalScrollView {
         boolean shadow = h.glass.hasLens();
         float radius = Float.intBitsToFloat(layout[SHADOW_RADIUS]);
         float dy = Float.intBitsToFloat(layout[SHADOW_DY]);
-        for (int y = 0; y < rows; y++) {
+        int at = GRID;
+        while (layout[at] >= 0) {
             LinearLayout row = new LinearLayout(h);
             row.setClipChildren(false);
             row.setClipToPadding(false);
@@ -740,14 +754,17 @@ final class FolderPages extends HorizontalScrollView {
             row.setLayoutDirection(LAYOUT_DIRECTION_LTR);
             // Native shares match the old weighted measurements. Fixed sizes
             // avoid remeasuring every label and icon in the weight pass.
-            stack.addView(row, new LinearLayout.LayoutParams(-1, layout[HEIGHTS + y]));
-            for (int x = 0; x < columns; x++, index++) {
-                LinearLayout cell = editable ? new FolderCell(index) : h.column();
+            stack.addView(row, new LinearLayout.LayoutParams(-1, layout[at++]));
+            while (layout[at] >= 0) {
+                int w = layout[at++], pose = layout[at++], pivot = layout[at++];
+                int rank = index++;
+                LinearLayout cell = editable
+                    ? new FolderCell(rank, populated > 0 ? stack : null, pose, pivot) : h.column();
                 cell.setClipChildren(false);
-                row.addView(cell, new LinearLayout.LayoutParams(layout[WIDTHS + x], -1));
+                row.addView(cell, new LinearLayout.LayoutParams(w, -1));
                 if (populated-- <= 0)
                     continue;
-                Item item = folder.members.get(index);
+                Item item = folder.members.get(rank);
                 cell.setGravity(Gravity.CENTER);
                 Home.Tile tile = h.new Tile();
                 tile.item = item;
@@ -774,6 +791,7 @@ final class FolderPages extends HorizontalScrollView {
                 }
                 cell.setOnLongClickListener(holdCell);
             }
+            at++;
         }
     }
     private final OnClickListener launchCell = this::launchCell;
@@ -794,63 +812,62 @@ final class FolderPages extends HorizontalScrollView {
         int seed = EditMotion.seed();
         boolean layoutChanged = poseCount == 0;
         if (!layoutChanged && poseTime == elapsed && poseSeed == seed) return;
-        if (motion == null || motion.length < layout[POSE_WORDS]) motion = new float[layout[POSE_WORDS]];
-        Page page = (Page) strip.getChildAt(pageChild);
-        poseCount = page.populated;
-        badgeAlpha = pageFrame(layoutChanged ? state : null, motion, firstRank,
-            poseCount, page.side, seed, elapsed);
+        poseCount = activePage.populated;
+        pageFrame(layoutChanged ? state : null, motion, firstRank,
+            poseCount, activePage.side, seed, elapsed);
         poseTime = elapsed;
         poseSeed = seed;
     }
     private final class FolderCell extends LinearLayout implements OnTouchListener, Runnable {
-        private final int index;
+        private final int index, pose, pivot;
+        private final Page owner;
         private boolean animatedGap;
         private int touch;
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
             int action = e.getActionMasked();
-            boolean captured = (touch & CAPTURE) != 0;
+            boolean captured = touch == CAPTURE;
             View icon = action == MotionEvent.ACTION_DOWN || (captured && action == MotionEvent.ACTION_UP)
                 ? getChildAt(0) : null;
             touch = cellTouch(action, e.getX(), e.getY(), getWidth(), getHeight(), holdSlop,
-                captured, icon != null && h.panels.editing(), closing(), dragged != null, editor != null,
+                captured, icon != null && h.panels.editing(), closing, dragged != null, editor != null,
                 icon == null ? 0 : icon.getX(), icon == null ? 0 : icon.getY(), icon == null ? 0 : icon.getWidth());
-            if ((touch & CONSUME) == 0)
+            if (touch < CAPTURE)
                 return super.dispatchTouchEvent(e);
-            if ((touch & REMOVE) != 0 && h.popup == window && h.items.contains(folder)
+            if (touch == REMOVE && h.popup == window && h.items.contains(folder)
                     && index < folder.members.size())
                 h.catalog.removeFromHome(folder.members.get(index));
             return true;
         }
-        FolderCell(int index) {
+        FolderCell(int index, Page owner, int pose, int pivot) {
             super(FolderPages.this.h);
             this.index = index;
+            this.owner = owner;
+            this.pose = pose;
+            this.pivot = pivot;
             setOrientation(VERTICAL);
         }
         @Override
         protected void dispatchDraw(android.graphics.Canvas canvas) {
             long elapsed = h.panels.editElapsed();
-            int slot = index - firstRank;
-            boolean moving = elapsed >= 0 && index != dragFrom && windowState == 0
-                && slot >= 0 && slot < pageSize && getChildCount() != 0;
-            int geometry = 0;
+            boolean moving = elapsed >= 0 && owner != null && owner == activePage
+                && index != dragFrom && windowState == 0;
             if (moving) {
                 preparePoses(elapsed);
-                geometry = poseCount * POSE_STRIDE + slot * GEOMETRY_STRIDE;
-                EditMotion.begin(canvas, motion, slot * POSE_STRIDE, geometry);
+                EditMotion.begin(canvas, motion, pose, pivot);
             }
             super.dispatchDraw(canvas);
             if (moving) {
                 View icon = getChildAt(0);
                 // The live opening translation can change after layout.
-                float x = icon.getX(), y = Math.max(motion[geometry + 2], icon.getY());
+                float x = icon.getX(), y = Math.max(motion[BADGE], icon.getY());
                 Surface s = h.surface;
                 s.paint.setColor(0xffeeedef);
-                s.paint.setAlpha(badgeAlpha >>> 8);
-                canvas.drawCircle(x, y, motion[geometry + 3], s.paint);
+                s.paint.setAlpha((int)motion[0]);
+                canvas.drawCircle(x, y, motion[BADGE + 1], s.paint);
                 s.line.setColor(0xff171719);
-                s.line.setAlpha(badgeAlpha & 255);
-                s.line.setStrokeWidth(motion[geometry + 5]);
-                canvas.drawLine(x - motion[geometry + 4], y, x + motion[geometry + 4], y, s.line);
+                s.line.setAlpha((int)motion[1]);
+                s.line.setStrokeWidth(motion[BADGE + 2]);
+                canvas.drawLine(x - motion[BADGE + 3], y, x + motion[BADGE + 3], y, s.line);
                 canvas.restore();
                 postInvalidateOnAnimation();
             }
@@ -858,10 +875,10 @@ final class FolderPages extends HorizontalScrollView {
         private boolean holding;
         @Override
         public boolean onTouch(View v, MotionEvent event) {
-            if ((touch & ARM) != 0) {
+            if (touch == ARM) {
                 holding = true;
                 v.postDelayed(this, 300);
-            } else if ((touch & STOP) != 0) {
+            } else if (touch == STOP) {
                 holding = false;
                 v.removeCallbacks(this);
             }
@@ -899,7 +916,7 @@ final class FolderPages extends HorizontalScrollView {
         boolean rebuild = scratch[9] != 0;
         if (words > 10) {
             current = scratch[2];
-            pageChild = scratch[15];
+            int pageChild = scratch[15];
             pagePixel = scratch[16];
             pageNumber = scratch[17];
             firstRank = scratch[18];
@@ -914,6 +931,7 @@ final class FolderPages extends HorizontalScrollView {
                 int command = scratch[i++];
                 fill(command & 3, scratch[i++], command >>> 2, scratch[14]);
             }
+            activePage = (Page) strip.getChildAt(pageChild);
             if (dragFrom >= 0)
                 post(refreshGap);
             setContentDescription(folder.name + ", page " + pageNumber + " of " + pages);
@@ -992,7 +1010,7 @@ final class FolderPages extends HorizontalScrollView {
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
-        if (closing())
+        if (closing)
             return true;
         if (action == MotionEvent.ACTION_DOWN) {
             boolean running = settle != null && settle.isRunning()
@@ -1050,7 +1068,6 @@ final class FolderPages extends HorizontalScrollView {
             panel.animate().cancel();
             name.animate().cancel();
         }
-        motion = null;
         poseCount = 0;
         pager.close();
         if (settle != null)

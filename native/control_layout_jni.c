@@ -51,7 +51,8 @@ JNIEXPORT jint JNICALL API(meterStep)(JNIEnv *env, jclass, jobject buffer, jint 
         return 0;
     void *data = (*env)->GetDirectBufferAddress(env, buffer);
     if (!data || (uintptr_t)data % alignof(struct control_meter)) return 0;
-    return control_meter_step(data, event, y, progress, height, slop, pressed, sound, expanded);
+    int effects = control_meter_step(data, event, y, progress, height, slop, pressed, sound, expanded);
+    return control_meter_actions(effects);
 }
 JNIEXPORT jint JNICALL API(level)(JNIEnv *, jclass, jint start, jfloat dy, jint height) {
     return control_level(start, dy, height);
@@ -76,11 +77,8 @@ static struct control_pager *pager(JNIEnv *env, jobject buffer) {
 }
 
 JNIEXPORT jintArray JNICALL API(presets)(JNIEnv *env, jclass) {
-    struct control_presets table;
-    jint words[103 + 3*3*4];
-    static_assert(offsetof(struct control_presets, rail) == 103*4 && sizeof table == sizeof words);
-    control_presets(&table);
-    memcpy(words, &table, sizeof words);
+    jint words[CC_PRESET_WORDS];
+    control_preset_words(words);
     jsize count = sizeof words / sizeof *words;
     jintArray out = (*env)->NewIntArray(env, count);
     if (out) (*env)->SetIntArrayRegion(env, out, 0, count, words);
@@ -91,16 +89,20 @@ JNIEXPORT jint JNICALL API(pagerBytes)(JNIEnv *, jclass) {
     return sizeof(struct control_pager);
 }
 
-JNIEXPORT void JNICALL API(pagerInit)(JNIEnv *env, jclass, jobject buffer, jint width, jint height,
+JNIEXPORT jlong JNICALL API(pagerInit)(JNIEnv *env, jclass, jobject buffer, jint width, jint height,
                                      jint slop, jfloat density) {
     struct control_pager *p = pager(env, buffer);
-    if (p) control_pager_init(p, width, height, slop, density);
+    if (!p) return 0;
+    control_pager_init(p, width, height, slop, density);
+    return control_page_actions(p, CC_DISPLAY, true);
 }
 
-JNIEXPORT jint JNICALL API(pagerStep)(JNIEnv *env, jclass, jobject buffer, jint event, jfloat x,
+JNIEXPORT jlong JNICALL API(pagerStep)(JNIEnv *env, jclass, jobject buffer, jint event, jfloat x,
                                      jfloat y, jint value, jboolean reduced) {
     struct control_pager *p = pager(env, buffer);
-    return p ? control_pager_step(p, event, x, y, value, reduced) : 0;
+    if (!p) return 0;
+    int effects = control_pager_step(p, event, x, y, value, reduced);
+    return control_page_actions(p, effects, false);
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_ZeroPage_measure(

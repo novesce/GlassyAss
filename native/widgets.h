@@ -36,6 +36,9 @@ struct widget_request widget_requests(unsigned mask, uint32_t left, uint32_t rig
 unsigned widget_save(unsigned mask, const uint32_t initial[2], const struct widget_cells fitted[2],
                      uint32_t out[2]);
 
+// Alternate preference keys and packed cell values, in slot order.
+int widget_writes(unsigned changed, const uint32_t saved[2], int out[4]);
+
 struct widget_editor {
     struct widget_request preview, before;
     struct widget_cells start, target;
@@ -95,6 +98,11 @@ enum widget_menu {
     WIDGET_RESTORE = 16, WIDGET_EMPTY = 32
 };
 unsigned widget_menu(int slot, unsigned mask, int id, bool attached, bool configure, int features);
+// Header (title style, slot number, enable bit), then at most seven rows.
+enum widget_row { WR_EDIT, WR_SHOW, WR_CUSTOMIZE, WR_CHANGE, WR_CHOOSE, WR_PICK,
+                  WR_SETTINGS, WR_RESTORE, WR_REMOVE };
+enum { WIDGET_MENU_WORDS = 10 };
+int widget_menu_plan(int index, unsigned actions, int out[WIDGET_MENU_WORDS]);
 bool widget_pickable(int category, int features);
 // Compact category/feature pairs to eligible source indices, in source order.
 int widget_providers(int32_t *pairs, int count);
@@ -143,12 +151,16 @@ struct widget_host {
         struct widget_size published;
         bool editing;
     } last[2];
+    // Per slot: up to ten setter/offset pairs, one extra height address
+    // for publication, then a hidden (-1) or visible (-2) terminator.
+    uint8_t replay[2 * 22];
 };
 unsigned widget_frames(struct widget_host *host, const float *plan, int length,
                        const struct widget_slot_sample slots[2], unsigned shown, unsigned previous);
 // Bits in Android setter order, 16 per slot. The operands are already
 // cached in host.last, so no second copy of the frame crosses JNI.
 unsigned widget_updates(unsigned changes, unsigned shown);
+int widget_replay(struct widget_host *, unsigned changes, unsigned shown, unsigned previous);
 bool widget_editable(int slot, int rows, unsigned mask);
 enum { WIDGET_OUTLINE = 10 };
 void widget_outline(struct widget_view v, struct widget_cells cells, float out[WIDGET_OUTLINE]);

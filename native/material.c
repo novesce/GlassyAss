@@ -98,9 +98,29 @@ bool material_compile(const int32_t *restrict p,float density,Material *restrict
     return true;
 }
 
+// The order is fixed. Decode once per coating instead of dispatching each
+// nibble on every replay. Only probe a tile when it can affect the result.
+void material_canvas(int32_t p[static MAT_COUNT]) {
+    int count = p[MAT_FILL_COUNT];
+    p[MAT_FLAGS] = port_coats_has_fill(count) ? port_coats_fill_end(count) | (port_coats_clay_ramp(p[MAT_MODE]) ? MAT_CLAY_STOPS : 0) : 0;
+    int type = p[MAT_PATTERN];
+    if (port_coats_missing_tile(type) || type > LK_IMAGE) p[MAT_OPS_TEXTURED] = 0;
+    bool pattern = false;
+    for (int slot = MAT_OPS; slot <= MAT_OPS_TEXTURED; ++slot) {
+        unsigned mask = 0;
+        for (unsigned ops = p[slot]; port_coats_more_layers(ops); ops >>= 4) {
+            int op = port_coats_next_layer(ops);
+            pattern |= port_coats_pattern_layer(op);
+            mask |= 1u << op;
+        }
+        p[slot] = mask;
+    }
+    if (!pattern) p[MAT_PATTERN] = 0;
+}
+
 int material_dimensions(const int32_t plan[static MAT_COUNT]) {
     if (!port_coating_has_gradient(plan[MAT_FILL_COUNT])) return MAT_FLOATS;
-    return MAT_FLOATS + (port_coating_clay_stops(plan[MAT_MODE]) && (plan[MAT_FLAGS] & MAT_RAISED)
+    return MAT_FLOATS + (port_coating_clay_stops(plan[MAT_MODE]) && plan[MAT_BEVEL]
         ? MAT_GEOMETRY : MAT_BEVEL_WIDTH);
 }
 

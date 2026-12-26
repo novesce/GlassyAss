@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "preview.h"
+#include "setting_plan.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static void swatches(void) {
+    for (int i = 0; i < 4096; ++i) {
+        int w = 1 + i, b = 1 + i % 257, sw = i % 677, sh = 3000 - i % 2999;
+        float d = (80 + i % 881) / 160.f, m = 4 * d;
+        float expected[] = {sw ? b - fmaxf(b, (float)w * sh / sw) : 0, m,
+                            w - m, b - m, w - 2*m, b - 2*m, b * .2f};
+        float out[PV_CHIP + 1] = {[PV_CHIP] = -77};
+        preview_chip(out, w, b, sw, sh, d);
+        assert(!memcmp(expected, out, sizeof expected) && out[PV_CHIP] == -77);
+    }
+}
+
+static void actions(void) {
+    float before[PREVIEW_FRAME] = {}, after[PREVIEW_FRAME];
+    for (unsigned mask = 0; mask < (1u << PREVIEW_FRAME); ++mask) {
+        for (int i = 0; i < PREVIEW_FRAME; ++i)
+            after[i] = mask & (1u << i) ? (i & 1 ? NAN : i + 1.f) : -0.f;
+        uint64_t packed = preview_actions(before, after);
+        uint64_t original = preview_updates(preview_changes(before, after));
+        for (int page = 0; page < 2; ++page, packed >>= 32) {
+            for (uint32_t list = packed; list; list >>= 4) {
+                assert((list & 15) && (list & 15) <= 7);
+                assert((original & 15) == page * 7 + (list & 15));
+                original >>= 4;
+            }
+        }
+        assert(!original);
+    }
+}
+
+static void guide(void) {
+    struct setting_guide_page pages[SET_GUIDE_PAGES];
+    int32_t out[SET_GUIDE_PAGES * SET_GUIDE_BOUND];
+    for (int home = 0; home <= 1; ++home) {
+        setting_guide(pages, home, 71, 82);
+        setting_guide_bindings(out, pages);
+        for (int i = 0; i < 5; ++i) {
+            const int32_t *r = out + 14*i;
+            assert(r[0] == (i ? (i-1)*14 : -1) && r[1] == (i == 4 ? -1 : (i+1)*14));
+            assert(r[2] == (i == 1 ? 71 : i == 2 ? 82 : 0));
+            assert(r[3] == (i == 3 ? 0 : 8) && r[4] == i+1);
+            for (int j = 0; j < 5; ++j) assert(r[5+j] == (i == j ? -1 : 0x60ffffff));
+            assert(r[10] == i && r[11] == (home && i == 4));
+            assert(r[12] == (i == 3 || (i == 4 && !home) ? 0 : 8));
+            assert(r[13] == (i == 4 ? 4 : 0));
+        }
+    }
+}
+
+int main(void) {
+    swatches();
+    actions();
+    guide();
+    puts("Swatch geometry, transition order and guide bindings passed");
+}

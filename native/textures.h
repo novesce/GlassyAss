@@ -60,3 +60,13 @@ static inline void texture_metal(int px, int32_t *restrict dst) {
         if (port_texture_next(y) < px) memset(row + px, 0, px * sizeof *row);
     }
 }
+
+// BitmapFactory accepts a power-of-two subsample. Use integer division
+// before testing the threshold, even for non-divisible image dimensions.
+static inline int texture_sample_size(int width, int height) {
+    int dim = width > height ? width : height;
+    if (width <= 0 || height <= 0 || port_coats_oversized_texture(dim)) return 0;
+    int sample = 1;
+    while (dim / sample > 384) sample *= 2;
+    return sample;
+}

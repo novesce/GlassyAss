@@ -104,3 +104,14 @@ bool weather_layout(float density, int out[WEATHER_LAYOUT]) {
     }
     return true;
 }
+
+bool weather_screen(float density,int out[WEATHER_SCREEN]) {
+    if (!weather_layout(density,out)) return false;
+    int *p=out+WEATHER_LAYOUT;
+    for (int n=0;n<=WEATHER_CITIES;n++) {
+        *p++=port_weather_city_value_capacity(n);
+        *p++=port_weather_city_time_capacity(n);
+        *p++=port_offset_1(n);
+    }
+    return true;
+}

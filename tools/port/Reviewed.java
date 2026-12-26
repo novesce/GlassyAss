@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Frozen Android arithmetic. Host tests only.
 final class Reviewed {
-    // From 685aa78.
 
     // Artwork.java.drawSource
     static float port_icon_extent(boolean fills, int edge) { return fills ? edge : 0.73F * edge; }
@@ -574,11 +573,9 @@ final class Reviewed {
     static float port_dial_text_size(boolean icon, float scale) { return (icon ? 0.139F : 0.22F) * scale; }
 
     // Surface.java.buildMonth
-    static boolean port_is_weekday_index(int i) { return i < 7; }
     static int port_weekday_x(int i) { return 2 * i; }
     static int port_weekday_y(int i) { return 2 * i + 1; }
     static int port_weekday_color(int i, int weekend, int ink) { return i >= 5 ? weekend : ink; }
-    static boolean port_is_month_day(int i, int monthDays) { return i <= monthDays; }
     static int port_date_label(int i) { return 2 + i; }
     static int port_date_position(int i) { return (i + 6) * 2; }
     static int port_date_y(int index) { return index + 1; }
@@ -812,8 +809,6 @@ final class Reviewed {
     }
     static int port_legacy_center(int a, int edge) { return (a - edge) / 2; }
     static int port_legacy_inset(int padding, int b, int edge) { return Math.min(padding, b - edge); }
-
-    // Additional Android expressions from 673bb78.
 
     // Shared buffer offsets
     static int port_offset_1(int index) { return index + 1; }
@@ -1714,13 +1709,6 @@ final class Reviewed {
         return (plan & SETUP) != 0;
     }
 
-    // PanelHost.java.updateBackdrop
-    static int port_panel_backdrop_offset(boolean sampled) {
-        final int SAMPLED = 10;
-        final int SCRIM = 8;
-        return sampled ? SAMPLED : SCRIM;
-    }
-
     // PanelHost.java.dispatchTouchEvent
     static boolean port_panel_shortcut_move(int result) {
         final int SHORTCUT_UP = 7;
@@ -1830,7 +1818,6 @@ final class Reviewed {
     static float port_surface_sky_bottom(int height, float extra) { return height + extra; }
 
     // Surface.java.draw
-    static boolean port_surface_retained_more(int i, int start, int count) { return i < start + count; }
     static int port_surface_retained_row(int i) {
         final int STRIDE = 32;
         return i * STRIDE;
@@ -1889,23 +1876,11 @@ final class Reviewed {
         final int CLIP = 16384;
         return launcher || (op & CLIP) != 0;
     }
-    static boolean port_surface_pane_flat(int op) {
-        final int FLAT = 32768;
-        return (op & FLAT) != 0;
-    }
-    static int port_surface_pane_border(int at) {
-        final int BORDER = 9;
-        return at + BORDER;
-    }
     static int port_surface_pane_rim(boolean flat) { return flat ? 536870911 : 1090519039; }
     static float port_surface_pane_inset_x(float border) { return border * 0.5F; }
     static float port_surface_pane_inset_y(float border) { return border * 0.5F; }
 
     // Surface.java.clock
-    static int port_surface_clock_data(int row) {
-        final int DATA = 9;
-        return row + DATA;
-    }
     static int port_surface_clock_tick(int second) {
         final int ANGLES = 5;
         return second * ANGLES;
@@ -1923,8 +1898,6 @@ final class Reviewed {
         final int TICK = 256;
         return (op & TICK) == 0 ? 3 : 4;
     }
-    static boolean port_surface_clock_more(int i, int layers) { return i < layers; }
-    static boolean port_surface_clock_full_size(int i) { return i < 2; }
     static int port_surface_clock_inset(int at, int i) {
         final int MINUTE_INSET = 19;
         final int SECOND_INSET = 20;
@@ -1965,19 +1938,9 @@ final class Reviewed {
     static float port_surface_month_bottom(float y, float h) { return y + h; }
 
     // Surface.java.drawApp
-    static int port_surface_app_data(int row) {
-        final int DATA = 9;
-        return row + DATA;
-    }
-    static boolean port_surface_folder_lens(int op) {
-        final int FOLDER_GLASS = 4096;
-        return (op & FOLDER_GLASS) != 0;
-    }
     static int port_surface_folder_left(float x) { return Math.round(x); }
     static int port_surface_folder_top(float y) { return Math.round(y); }
     static int port_surface_folder_size(float w) { return Math.round(w); }
-    static float port_surface_folder_right(float x, float w) { return x + w; }
-    static float port_surface_folder_bottom(float y, float w) { return y + w; }
 
     // Surface.java.folderScene
     static boolean port_surface_empty_replay(int end) { return end == 0; }
@@ -2037,10 +2000,6 @@ final class Reviewed {
     static boolean port_surface_frame_restore(int kind) { return kind == 9; }
     static boolean port_surface_frame_retained(int kind) { return kind == 10; }
     static boolean port_surface_frame_app(int kind) { return kind == 1; }
-    static boolean port_surface_frame_focus(int op) {
-        final int FOCUS = 32;
-        return (op & FOCUS) != 0;
-    }
     static boolean port_surface_page_start(int kind) { return kind == 8; }
     static boolean port_surface_page_rotate(int op) {
         final int ROTATE = 262144;
@@ -2280,4 +2239,1346 @@ final class Reviewed {
     // Workspace.java.index
     static boolean port_legacy_row_outside(int i, int count) { return i < 0 || i >= count; }
     static int port_legacy_desktop_slot(int i) { return 5 + i; }
+
+    // Calculator.java.update
+    static boolean port_calculator_invalid_changes(int changes) { return changes < 0; }
+    static boolean port_calculator_bind_expression(int changes) {
+        final int EXPRESSION = 1;
+        return (changes & EXPRESSION) != 0;
+    }
+    static boolean port_calculator_bind_value(int changes) {
+        final int VALUE = 2;
+        return (changes & VALUE) != 0;
+    }
+    static boolean port_calculator_bind_clear(int changes) {
+        final int CLEAR = 4;
+        return (changes & CLEAR) != 0;
+    }
+    static boolean port_calculator_bind_all_clear(int changes) {
+        final int ALL_CLEAR = 8;
+        return (changes & ALL_CLEAR) != 0;
+    }
+
+    // Catalog.java.<init>
+    static int port_inventory_column_count(int n) { return 4 * n; }
+    static boolean port_inventory_scan_next(int i, int n) { return i < n; }
+    static int port_inventory_scope_cell(int n, int i) { return 2 * n + i; }
+    static int port_inventory_heading_cell(int n, int i) { return 3 * n + i; }
+    static int port_inventory_app_word(int i) {
+        final int APP = 8;
+        return i * APP;
+    }
+    static int port_inventory_own_flag(boolean own) {
+        final int INTERNAL = 1;
+        return own ? INTERNAL : 0;
+    }
+    static int port_inventory_auto_word(int at) {
+        final int AUTOMATIC = 1;
+        return at + AUTOMATIC;
+    }
+    static int port_inventory_install_low(int at) {
+        final int LOW = 5;
+        return at + LOW;
+    }
+    static int port_inventory_install_high(int at) {
+        final int HIGH = 6;
+        return at + HIGH;
+    }
+
+    // Coating.java.prepare
+    static boolean port_coats_has_fill(int count) { return count != 0; }
+    static int port_coats_fill_end(int count) {
+        final int FILL = 13;
+        return FILL + count;
+    }
+    static boolean port_coats_clay_ramp(int mode) {
+        final int CLAY = 12;
+        return mode == CLAY;
+    }
+
+    // Coating.java.draw
+    static boolean port_coats_more_layers(int ops) { return ops != 0; }
+    static int port_coats_next_layer(int ops) { return ops & 15; }
+    static boolean port_coats_pattern_layer(int op) {
+        final int PATTERN_LAYER = 3;
+        return op == PATTERN_LAYER;
+    }
+
+    // ColorPicker.java.setColor
+    static boolean port_prefs_picker_channel_changed(int changes, int i) {
+        return (changes & (1 << i)) != 0;
+    }
+    static boolean port_prefs_picker_sat_changed(int changes) {
+        final int SAT_RAMP = 8;
+        return (changes & SAT_RAMP) != 0;
+    }
+    static boolean port_prefs_picker_value_changed(int changes) {
+        final int VALUE_RAMP = 16;
+        return (changes & VALUE_RAMP) != 0;
+    }
+
+    // ControlBackground.java.show
+    static int port_controls_preview_slot(int i) { return 7 + 6 * i; }
+
+    // ControlCatalog.java.<init>
+    static boolean port_controls_catalog_more(int i, int count) { return i < count; }
+    static int port_controls_catalog_ends_offset(int count) { return count * 4; }
+    static int port_controls_catalog_text_offset(int count) { return count * 8; }
+
+    // ControlEditor.java.open
+    static boolean port_drawer_editor_has_indicator(int i) { return i < 3; }
+
+    // ControlEditor.java.headerButton
+    static int port_drawer_header_text_size(boolean save) { return save ? 22 : 32; }
+    static int port_drawer_header_fill(boolean save) { return save ? -16745729 : 1090519039; }
+
+    // ControlEditorPreview.java.<init>
+    static int port_drawer_preview_command_words(int page) {
+        return page == 0 ? 195 : page == 1 ? 130 : 202;
+    }
+    static int port_drawer_preview_icon_count(int page) { return page == 0 ? 12 : 6; }
+    static int port_drawer_preview_accessibility(int page) {
+        final int IMPORTANT_FOR_ACCESSIBILITY_NO = 2;
+        final int IMPORTANT_FOR_ACCESSIBILITY_YES = 1;
+        return page == 0 ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_YES;
+    }
+    static boolean port_drawer_preview_has_label(int page) { return page != 0; }
+    static boolean port_drawer_preview_music_label(int page) { return page == 1; }
+
+    // ControlPanel.java.selectPage
+    static int port_drawer_rail_page_offset(int index) { return 12 * index; }
+    static boolean port_drawer_rail_has_dot(int i) { return i < 3; }
+
+    // ControlPanel.java.step
+    static boolean port_drawer_meter_press(int effects) {
+        final int PRESS = 1;
+        return (effects & PRESS) != 0;
+    }
+    static boolean port_drawer_meter_wait(int effects) {
+        final int WAIT = 4;
+        return (effects & WAIT) != 0;
+    }
+    static boolean port_drawer_meter_clear(int effects) {
+        final int CLEAR = 8;
+        return (effects & CLEAR) != 0;
+    }
+    static boolean port_drawer_meter_set(int effects) {
+        final int SET = 16;
+        return (effects & SET) != 0;
+    }
+    static boolean port_drawer_meter_apply(int effects) {
+        final int APPLY = 32;
+        return (effects & APPLY) != 0;
+    }
+    static boolean port_drawer_meter_click(int effects) {
+        final int CLICK = 64;
+        return (effects & CLICK) != 0;
+    }
+    static boolean port_drawer_meter_long_click(int effects) {
+        final int LONG = 128;
+        return (effects & LONG) != 0;
+    }
+    static boolean port_drawer_meter_release(int effects) {
+        final int RELEASE = 2;
+        return (effects & RELEASE) != 0;
+    }
+
+    // ControlPanel.java.display
+    static int port_drawer_page_bit(int i) { return 1 << i; }
+    static boolean port_drawer_page_moved(int moved, int bit) { return (moved & bit) != 0; }
+    static boolean port_drawer_page_toggled(int toggled, int bit) { return (toggled & bit) != 0; }
+    static int port_drawer_page_visibility(int mask, int bit) {
+        final int VISIBLE = 0;
+        final int INVISIBLE = 4;
+        return (mask & bit) != 0 ? VISIBLE : INVISIBLE;
+    }
+    static boolean port_drawer_timeline_revealed(int toggled, int mask) { return (toggled & mask & 2) != 0; }
+
+    // ControlPanel.java.step
+    static boolean port_drawer_pager_dismiss(int effects) {
+        final int DISMISS = 32;
+        return (effects & DISMISS) != 0;
+    }
+    static boolean port_drawer_pager_cancel_animation(int effects) {
+        final int CAPTURE = 1;
+        final int SELECT = 4;
+        return (effects & (CAPTURE | SELECT)) != 0;
+    }
+    static boolean port_drawer_pager_select(int effects) {
+        final int SELECT = 4;
+        return (effects & SELECT) != 0;
+    }
+    static boolean port_drawer_pager_display(int effects) {
+        final int DISPLAY = 2;
+        return (effects & DISPLAY) != 0;
+    }
+    static boolean port_drawer_pager_animate(int effects) {
+        final int ANIMATE = 8;
+        return (effects & ANIMATE) != 0;
+    }
+    static boolean port_drawer_pager_spring(int effects) {
+        final int SPRING = 16;
+        return (effects & SPRING) != 0;
+    }
+    static boolean port_drawer_pager_capture(int effects) {
+        final int CAPTURE = 1;
+        return (effects & CAPTURE) != 0;
+    }
+
+    // ControlPosition.java.update
+    static int port_drawer_edge_outline_alpha(int alpha) { return alpha / 2; }
+
+    // ControlPosition.java.pickColor
+    static boolean port_drawer_color_has_channel(int i) { return i < 3; }
+    static int port_drawer_color_progress(int color, int i) { return (color >> (16 - 8 * i)) & 255; }
+    static int port_drawer_color_track_tint(int i) { return -16777216 | (255 << (16 - 8 * i)); }
+
+    // ControlSettings.java.step
+    static boolean port_controls_setup_pending(int result) {
+        final int WANTED = 2;
+        return (result & WANTED) != 0;
+    }
+
+    // ControlSettings.java.permissions
+    static boolean port_controls_setup_enabled(int result) {
+        final int ENABLED = 1;
+        return (result & ENABLED) != 0;
+    }
+    static boolean port_controls_setup_granted(int result) {
+        final int GRANTED = 4;
+        return (result & GRANTED) != 0;
+    }
+
+    // ControlSettings.java.onDraw
+    static int port_controls_arrow_ink_word(boolean back) {
+        final int BACK_INK = 22;
+        final int NEXT_INK = 23;
+        return back ? BACK_INK : NEXT_INK;
+    }
+
+    // Customize.java.grid
+    static boolean port_prefs_more_choices(int i, int size) { return i < size; }
+
+    // Customize.java.choices
+    static boolean port_prefs_choice_editable(boolean active) { return !active; }
+
+    // Customize.java.ink
+    static int port_prefs_swatch_base(int key) {
+        final int SWATCHES = 59;
+        return SWATCHES + 3 * key;
+    }
+
+    // Customize.java.surfaces
+    static boolean port_prefs_finish_change(int i, int mode) { return i != mode; }
+
+    // Customize.java.widgets
+    static boolean port_prefs_clock_options(int slot) { return slot == 0; }
+
+    // FolderPages.java.closing
+    static boolean port_folder_dialog_closing(int windowState) {
+        final int CLOSING = 1;
+        return (windowState & CLOSING) != 0;
+    }
+
+    // FolderPages.java.showGap
+    static boolean port_folder_preview_more(int at, int words) { return at < words; }
+    static int port_folder_preview_index(int command) { return command & 63; }
+    static int port_folder_preview_mode(int command) { return command >>> 7; }
+    static int port_folder_preview_alpha(int command) { return (command >>> 6) & 1; }
+    static boolean port_folder_preview_keep(int mode) { return mode == 0; }
+    static boolean port_folder_preview_animate(int mode) { return mode != 1; }
+    static int port_folder_preview_delay(int mode) { return mode - 2; }
+
+    // FolderPages.java.transition
+    static boolean port_folder_label_finish(int label) {
+        final int RENAME = 4;
+        return label == RENAME;
+    }
+    static boolean port_folder_label_restore(int label) {
+        final int RESET_STRIP = 1024;
+        return label == RESET_STRIP;
+    }
+    static boolean port_folder_label_leave(int label) {
+        final int LEAVE = 2;
+        return label == LEAVE;
+    }
+    static boolean port_folder_apply_panel_opacity(int alpha) { return alpha >= 0; }
+    static boolean port_folder_apply_title_opacity(int title) { return title >= 0; }
+    static boolean port_folder_apply_scene_opacity(int background) { return background >= 0; }
+    static boolean port_folder_play_transition(int direction) { return direction >= 0; }
+    static boolean port_folder_expand_transition(int direction) { return direction != 0; }
+
+    // FolderPages.java.animateFolder
+    static boolean port_folder_replay_more(int at, int words) { return at < words; }
+    static int port_folder_replay_slot(int command) { return command & 15; }
+    static int port_folder_replay_collapsed(int command) { return (command >>> 4) & 63; }
+    static boolean port_folder_replay_fade(int collapsed) { return collapsed == 0; }
+    static int port_folder_replay_target(int command) { return command >>> 10; }
+
+    // FolderPages.java.fill
+    static boolean port_folder_grid_more_rows(int y, int rows) { return y < rows; }
+    static int port_folder_grid_height_index(int y) {
+        final int HEIGHTS = 14;
+        return HEIGHTS + y;
+    }
+    static boolean port_folder_grid_more_columns(int x, int columns) { return x < columns; }
+    static int port_folder_grid_width_index(int x) {
+        final int WIDTHS = 10;
+        return WIDTHS + x;
+    }
+
+    // FolderPages.java.dispatchTouchEvent
+    static boolean port_folder_touch_captured(int touch) {
+        final int CAPTURE = 1;
+        return (touch & CAPTURE) != 0;
+    }
+    static boolean port_folder_touch_forward(int touch) {
+        final int CONSUME = 2;
+        return (touch & CONSUME) == 0;
+    }
+    static boolean port_folder_touch_delete(int touch) {
+        final int REMOVE = 4;
+        return (touch & REMOVE) != 0;
+    }
+
+    // FolderPages.java.dispatchDraw
+    static int port_folder_draw_pose_index(int slot) {
+        final int POSE_STRIDE = 3;
+        return slot * POSE_STRIDE;
+    }
+    static int port_folder_badge_fill_opacity(int badgeAlpha) { return badgeAlpha >>> 8; }
+    static int port_folder_badge_line_opacity(int badgeAlpha) { return badgeAlpha & 255; }
+
+    // FolderPages.java.onTouch
+    static boolean port_folder_touch_start_timer(int touch) {
+        final int ARM = 8;
+        return (touch & ARM) != 0;
+    }
+    static boolean port_folder_touch_stop_timer(int touch) {
+        final int STOP = 16;
+        return (touch & STOP) != 0;
+    }
+
+    // Gallery.java.search
+    static boolean port_gallery_fold_resolved(int count) { return count != -2; }
+
+    // Gallery.java.searchPhotos
+    static boolean port_gallery_search_more_rows(int start, int total) { return start < total; }
+    static boolean port_gallery_search_failed(int count) { return count < 0; }
+    static int port_gallery_result_length(int used, int count) { return used + count; }
+    static int port_gallery_result_capacity(int total, int used, int count) {
+        return Math.min(total, Math.max(used + count, Math.max(16, used * 2)));
+    }
+
+    // Gallery.java.<init>
+    static int port_gallery_back_target(int index) { return index - 1; }
+    static boolean port_gallery_view_navigation(int photoCount) { return photoCount > 1; }
+
+    // Gallery.java.display
+    static int port_gallery_changed_slot_bit(int j) { return 1 << j; }
+
+    // GlassPane.java.<init>
+    static boolean port_coats_light_finish(int flags) {
+        final int LIGHT = 512;
+        return (flags & LIGHT) != 0;
+    }
+
+    // Home.java.dp
+    static int port_mainui_density_pixel(float v, float density) { return Math.round(v * density); }
+
+    // Home.java.shortcut
+    static int port_mainui_shortcut_id(int index) { return index * 3; }
+    static int port_mainui_shortcut_label(int index) { return index * 3 + 1; }
+    static int port_mainui_shortcut_style(int index) { return index * 3 + 2; }
+    static int port_mainui_shortcut_bit(int index) { return 1 << index; }
+
+    // Home.java.collect
+    static boolean port_mainui_original_artwork(int theme) { return theme == 0; }
+
+    // Home.java.defaults
+    static boolean port_mainui_google_folder(int index) { return index == -1; }
+    static boolean port_mainui_games_folder(int index) { return index == -2; }
+
+    // Home.java.save
+    static boolean port_mainui_store_order(boolean preserveOrder) { return !preserveOrder; }
+
+    // Home.java.title
+    static boolean port_mainui_bold_title(int size) { return size >= 19; }
+    static float port_mainui_title_tracking(int size) { return size >= 19 ? -0.015F : 0.008F; }
+
+    // Home.java.onDraw
+    static boolean port_mainui_live_period(int period) { return period > 0; }
+    static int port_mainui_lite_period(int period) { return Math.max(period, 60000); }
+    static boolean port_mainui_idle_period(int period) { return period == 0; }
+
+    // Home.java.menuRow
+    static boolean port_mainui_placed_folder(int pos) { return pos >= 0; }
+    static int port_mainui_ungroup_insert(int pos, int pinnedCount) {
+        return Math.max(pos + 1, pinnedCount);
+    }
+
+    // Home.java.group
+    static boolean port_mainui_option_selected(int i, int selected) { return i == selected; }
+
+    // Home.java.appearance
+    static int port_mainui_size_slot(int i) {
+        final int SIZES = 2;
+        return SIZES + i;
+    }
+    static int port_mainui_grid_slot(int i) {
+        final int GRIDS = 7;
+        return GRIDS + i;
+    }
+
+    // HomeOrder.java.restore
+    static boolean port_desk_restore_next(int i, int n) { return i < n; }
+    static boolean port_desk_restore_valid(int id, int n) { return id >= 0 && id < n; }
+    static boolean port_desk_restore_hidden_next(int i, int n) { return i < n; }
+    static boolean port_desk_restore_unsaved(boolean hasOrder) { return !hasOrder; }
+    static boolean port_desk_restore_loose(int index) { return index >= 0; }
+    static boolean port_desk_restore_member_next(int j, int count) { return j < count; }
+
+    // HomeSearch.java.buildSuggestions
+    static boolean port_find_suggestion_first(int first) { return first == 0; }
+    static int port_find_suggestion_height(int first, int pitch) { return first == 0 ? pitch : 0; }
+    static boolean port_find_suggestion_toggle(int first) { return first != 0; }
+    static boolean port_find_chip_next(int i, int count) { return i < count; }
+
+    // HomeSearch.java.results
+    static int port_find_result_word(int i) { return 4 + i; }
+    static boolean port_find_result_source(int flags) {
+        final int FIRST = 2;
+        return (flags & FIRST) != 0;
+    }
+    static boolean port_find_result_divider(int flags) {
+        final int DIVIDE = 4;
+        return (flags & DIVIDE) != 0;
+    }
+
+    // HomeSearch.java.append
+    static boolean port_find_result_static(int flags) {
+        final int ARRIVE = 1;
+        return (flags & ARRIVE) == 0;
+    }
+
+    // IconCache.java.queue
+    static int port_icon_request_mask(int i) { return 1 << i; }
+
+    // IconCache.java.flush
+    static boolean port_icon_hash_requested(int requested) { return requested != 0; }
+    static boolean port_icon_queue_nonempty(int count) { return count != 0; }
+
+    // IconCache.java.put
+    static boolean port_icon_standalone_slot(int i) {
+        final int BATCH = 12;
+        return i < BATCH;
+    }
+    static int port_icon_standalone_mask(int i) { return 1 << i; }
+    static int port_icon_application_identity(int i) { return 2 * i; }
+    static int port_icon_application_revision(int i) { return 2 * i + 1; }
+
+    // LibraryGlass.java.canSkip
+    static boolean port_cards_need_indices(int exposedIndices) { return exposedIndices < 0; }
+
+    // LibraryGlass.java.<init>
+    static int port_cards_opacity(float mix, boolean launcher) { return mix < 0 ? 0 : launcher ? 255 : 200; }
+    static boolean port_cards_inactive(int opacity) { return opacity == 0; }
+
+    // LibraryGlass.java.add
+    static int port_cards_fallback(int opacity, int color, int a) {
+        return opacity == 0 ? color : (color & 16777215) | (a << 24);
+    }
+
+    // LibraryGlass.java.onPreDraw
+    static boolean port_cards_soft_wallpaper(boolean launcher, boolean blurred) {
+        return launcher && blurred;
+    }
+    static boolean port_cards_unit_zoom(float zoom) { return zoom == 1; }
+
+    // LibraryGlass.java.onDraw
+    static boolean port_cards_empty_clip(int clipBottom, int clipTop) { return clipBottom <= clipTop; }
+    static boolean port_cards_invalid_scale(float scale) { return scale <= 0; }
+    static float port_cards_scroll_origin(int top, int shelfY) { return -(float)top - shelfY; }
+    static boolean port_cards_nonempty(int indices) { return indices > 0; }
+    static boolean port_cards_final_batch(int first) { return first == 0; }
+
+    // LibraryShelf.java.<init>
+    static int port_shelf_group_words(int count) {
+        final int GROUP_WORDS = 8;
+        return GROUP_WORDS * count;
+    }
+    static boolean port_shelf_bad_cell_capacity(int words) { return words < 0; }
+    static boolean port_shelf_build_group(int i, int count) { return i < count; }
+
+    // LibraryShelf.java.group
+    static boolean port_shelf_hidden_group(int cells) { return cells == 0; }
+    static boolean port_shelf_construct_cell(int i, int cells) { return i < cells; }
+    static boolean port_shelf_preview_quadrant(int i, int direct) { return i == direct; }
+    static boolean port_shelf_construct_mini(int j, int minis) { return j < minis; }
+    static int port_shelf_preview_x_index(int m) {
+        final int MINI_X = 4;
+        return m + MINI_X;
+    }
+    static int port_shelf_preview_y_index(int m) {
+        final int MINI_Y = 5;
+        return m + MINI_Y;
+    }
+    static int port_shelf_preview_app_index(int m) {
+        final int MINI_ITEM = 6;
+        return m + MINI_ITEM;
+    }
+    static int port_shelf_target_corner_index(int q) {
+        final int GLYPH_CORNER = 0;
+        return q + GLYPH_CORNER;
+    }
+    static int port_shelf_target_start_index(int q) {
+        final int PAD_START = 1;
+        return q + PAD_START;
+    }
+    static int port_shelf_target_top_index(int q) {
+        final int PAD_TOP = 2;
+        return q + PAD_TOP;
+    }
+    static int port_shelf_target_bottom_index(int q) {
+        final int PAD_BOTTOM = 3;
+        return q + PAD_BOTTOM;
+    }
+
+    // LibraryShelf.java.getView
+    static boolean port_shelf_bind_column(int x, int columns) { return x < columns; }
+
+    // LibraryShelf.java.onTextChanged
+    static int port_shelf_query_profile(boolean query) {
+        final int QUERY = 74;
+        final int BROWSE = 69;
+        return query ? QUERY : BROWSE;
+    }
+
+    // LibraryShelf.java.setList
+    static int port_shelf_list_profile(boolean list) {
+        final int QUERY = 74;
+        final int BROWSE = 69;
+        return list ? QUERY : BROWSE;
+    }
+    static boolean port_shelf_search_complete(float progress) { return progress >= 1; }
+
+    // LibraryShelf.java.scrollTarget
+    static boolean port_shelf_grid_owner(int target) {
+        final int GROUPS = 2;
+        return target == GROUPS;
+    }
+    static boolean port_shelf_list_owner(int target) {
+        final int LIST = 3;
+        return target == LIST;
+    }
+
+    // LibraryShelf.java.preview
+    static int port_shelf_pull_visibility(float opacity) {
+        final int VISIBLE = 0;
+        final int GONE = 8;
+        return opacity > 0 ? VISIBLE : GONE;
+    }
+    static float port_shelf_preview_complement(float opacity) { return 1 - opacity; }
+
+    // LibraryShelf.java.dispatchTouchEvent
+    static boolean port_shelf_track_drag(int actions) {
+        final int TRACK = -1;
+        return actions == TRACK;
+    }
+    static boolean port_shelf_dispatch_child(int actions) {
+        final int PASS = 0;
+        return actions <= PASS;
+    }
+    static boolean port_shelf_cancel_child(int actions) {
+        final int CANCEL_CHILD = 2;
+        return (actions & CANCEL_CHILD) != 0;
+    }
+    static boolean port_shelf_stop_rebound(int actions) {
+        final int CANCEL_CHILD = 2;
+        final int RELEASE = 16;
+        return (actions & (CANCEL_CHILD | RELEASE)) != 0;
+    }
+    static boolean port_shelf_apply_pull(int actions) {
+        final int TRANSLATE = 4;
+        return (actions & TRANSLATE) != 0;
+    }
+    static boolean port_shelf_start_rebound(int actions) {
+        final int SPRING = 32;
+        return (actions & SPRING) != 0;
+    }
+    static boolean port_shelf_focus_search(int actions) {
+        final int OPEN = 64;
+        return (actions & OPEN) != 0;
+    }
+    static boolean port_shelf_show_pull(int actions) {
+        final int PREVIEW = 8;
+        return (actions & PREVIEW) != 0;
+    }
+
+    // LibraryShelf.java.updateRows
+    static boolean port_shelf_layer_run(int run) { return run < 12; }
+    static int port_shelf_run_layer_type(int run) {
+        final int LAYER_TYPE_NONE = 0;
+        final int LAYER_TYPE_SOFTWARE = 1;
+        return run < 8 ? LAYER_TYPE_NONE : LAYER_TYPE_SOFTWARE;
+    }
+
+    // LibraryShelf.java.onMeasure
+    static float port_shelf_rail_scale(float step, int pitch) { return step / pitch; }
+
+    // LibraryShelf.java.onTouchEvent
+    static boolean port_shelf_reject_rail(int hit) {
+        final int RAIL_REJECT = -1;
+        return hit == RAIL_REJECT;
+    }
+    static boolean port_shelf_reset_rail(int hit) {
+        final int RAIL_RESET = -3;
+        return hit == RAIL_RESET;
+    }
+    static boolean port_shelf_select_rail(int hit) { return hit >= 0; }
+
+    // LiteFinish.java.coat
+    static int port_coats_hairline_width(float density) { return Math.max(1, Math.round(0.7F * density)); }
+    static int port_coats_hairline_color(boolean light) { return light ? -637534209 : -1814562049; }
+
+    // LockPanel.java.style
+    static int port_securityui_style_index(int pair, boolean state) { return pair + (state ? 1 : 0); }
+
+    // LockPanel.java.center
+    static boolean port_securityui_center_bold(int size) { return size >= 16; }
+
+    // LockPanel.java.filters
+    static boolean port_securityui_filter_more(int i) { return i < 2; }
+    static boolean port_securityui_filter_locked(int i) { return i == 0; }
+    static int port_securityui_filter_state_index(int i) {
+        final int FILTER = 145;
+        return FILTER + i;
+    }
+    static int port_securityui_filter_fill_index(int i) {
+        final int FILTER_FILL = 147;
+        return FILTER_FILL + i;
+    }
+    static boolean port_securityui_filter_change(boolean locked, boolean on) { return locked != on; }
+
+    // LockPanel.java.bind
+    static int port_securityui_row_header_index(int key) {
+        final int HEADER = 0;
+        return HEADER + key;
+    }
+    static int port_securityui_row_title_index(int key) {
+        final int TITLE = 32;
+        return TITLE + key;
+    }
+    static int port_securityui_row_gap_index(int key) {
+        final int GAP = 64;
+        return GAP + key;
+    }
+    static int port_securityui_row_profile_index(int key) {
+        final int PROFILE = 96;
+        return PROFILE + key;
+    }
+    static int port_securityui_row_divider_index(int key) {
+        final int DIVIDER = 128;
+        return DIVIDER + key;
+    }
+
+    // LockPanel.java.confirm
+    static boolean port_securityui_subject_numeric(int last) { return last < 0; }
+    static boolean port_securityui_subject_singular(int last) { return last == -1; }
+    static boolean port_securityui_subject_name(int last) { return last == 0; }
+    static boolean port_securityui_subject_three(int last) { return last == 2; }
+
+    // LockPanel.java.onDraw
+    static float port_securityui_mark_scale(boolean enlarge, float size) {
+        return enlarge ? size / 24 : Math.min(1, size / 24);
+    }
+
+    // LookPreview.java.onDraw
+    static float port_swatch_sky_top(int b, int w, int sh, int sw) {
+        return b - Math.max(b, (float)w * sh / sw);
+    }
+    static float port_swatch_margin(float d) { return 4 * d; }
+    static float port_swatch_radius(int b) { return b * 0.2F; }
+    static float port_swatch_right(int w, float m) { return w - m; }
+    static float port_swatch_bottom(int b, float m) { return b - m; }
+    static float port_swatch_inner_width(int w, float m) { return w - 2 * m; }
+    static float port_swatch_inner_height(int b, float m) { return b - 2 * m; }
+
+    // MiniTask.java.onResume
+    static boolean port_mini_resume_wait(int plan) {
+        final int WAIT = 0;
+        return plan == WAIT;
+    }
+    static boolean port_mini_resume_close(int plan) {
+        final int CLOSE = 64;
+        return plan == CLOSE;
+    }
+    static boolean port_mini_resume_open(int plan) {
+        final int OPEN = 32;
+        final int SETUP = 128;
+        return plan == OPEN || plan == SETUP;
+    }
+    static boolean port_mini_resume_setup(int plan) {
+        final int SETUP = 128;
+        return plan == SETUP;
+    }
+
+    // PanelHost.java.mount
+    static boolean port_panel_title_library(int type) {
+        final int LIBRARY = 1;
+        return type == LIBRARY;
+    }
+    static boolean port_panel_title_search(int type) {
+        final int SEARCH = 2;
+        return type == SEARCH;
+    }
+
+    // PanelHost.java.display
+    static boolean port_panel_vertical(int kind) {
+        final int SEARCH = 2;
+        return kind == SEARCH;
+    }
+
+    // PanelHost.java.updateBackdrop
+    static boolean port_panel_reveal_home(int frameFlags) {
+        final int REVEAL = 1024;
+        return (frameFlags & REVEAL) != 0;
+    }
+    static boolean port_panel_cover_home(int frameFlags) {
+        final int COVER = 512;
+        return (frameFlags & COVER) != 0;
+    }
+    static boolean port_panel_slide_layers(int frameFlags) {
+        final int SLIDING = 256;
+        return (frameFlags & SLIDING) != 0;
+    }
+
+    // PanelHost.java.settle
+    static boolean port_panel_closing(boolean open) { return !open; }
+    static boolean port_panel_immediate(int ms) { return ms <= 0; }
+
+    // PowerBudget.java.layersForCanvas
+    static boolean port_energy_canvas_blocked(boolean hot, boolean hidden) { return hot || hidden; }
+
+    // PowerBudget.java.select
+    static int port_energy_choice(int plan) { return plan & 7; }
+    static int port_energy_mode(int plan) { return (plan >> 3) & 7; }
+    static boolean port_energy_low(int plan) { return (plan & 64) != 0; }
+    static boolean port_energy_legacy(int plan) { return (plan & 128) != 0; }
+    static boolean port_energy_direct(int plan) { return (plan & 256) != 0; }
+
+    // PowerBudget.java.preloadScene
+    static boolean port_energy_preload(boolean lowRam, boolean hot, boolean hidden) {
+        return !lowRam && !hot && !hidden;
+    }
+
+    // PowerBudget.java.choose
+    static boolean port_energy_same_choice(int selected, int choice) { return selected == choice; }
+    static boolean port_energy_was_fast(int before) {
+        final int FAST = 4;
+        return before == FAST;
+    }
+    static boolean port_energy_was_full(int before) {
+        final int FULL = 1;
+        return before == FULL;
+    }
+
+    // PowerBudget.java.<init>
+    static boolean port_energy_tiny(int profile) { return (profile & 8) != 0; }
+    static int port_energy_automatic(int profile) { return profile & 7; }
+    static boolean port_energy_boot_valid(int boot) { return boot >= 0; }
+    static boolean port_energy_save_probe(boolean sameBoot, boolean direct, boolean autoLegacy) {
+        return !sameBoot && direct && !autoLegacy;
+    }
+
+    // PowerBudget.java.start
+    static boolean port_energy_thermal_eligible(boolean lowRam) { return !lowRam; }
+
+    // SettingsHub.java.navigation
+    static boolean port_prefs_functions_active(boolean home) { return !home; }
+
+    // SettingsHub.java.image
+    static int port_prefs_bitmap_index(boolean large) {
+        final int HERO_BITMAP = 16;
+        final int ICON_BITMAP = 17;
+        return large ? HERO_BITMAP : ICON_BITMAP;
+    }
+    static int port_prefs_radius_index(boolean large) {
+        final int HERO_RADIUS = 27;
+        final int ICON_RADIUS = 30;
+        return large ? HERO_RADIUS : ICON_RADIUS;
+    }
+
+    // SettingsHub.java.item
+    static boolean port_prefs_row_hero(int flags) {
+        final int HERO = 1;
+        return (flags & HERO) != 0;
+    }
+    static int port_prefs_edge_index(boolean hero) {
+        final int HERO_EDGE = 21;
+        final int ICON_EDGE = 22;
+        return hero ? HERO_EDGE : ICON_EDGE;
+    }
+    static int port_prefs_gap_index(boolean hero) {
+        final int HERO_GAP = 25;
+        final int ICON_GAP = 28;
+        return hero ? HERO_GAP : ICON_GAP;
+    }
+    static int port_prefs_title_index(boolean hero) {
+        final int HERO_TITLE = 26;
+        final int ICON_TITLE = 29;
+        return hero ? HERO_TITLE : ICON_TITLE;
+    }
+    static boolean port_prefs_row_badge(int flags) {
+        final int NEW_STYLE = 2;
+        return (flags & NEW_STYLE) != 0;
+    }
+
+    // SettingsHub.java.show
+    static boolean port_prefs_more_rows(int i, int count) { return i < 3 * count; }
+
+    // SettingsHub.java.bindEntry
+    static boolean port_prefs_row_ready(int flags) {
+        final int READY = 4;
+        return (flags & READY) != 0;
+    }
+
+    // SettingsPreview.java.play
+    static int port_miniature_page(int index) { return index / 7; }
+    static int port_miniature_property(int index) { return index % 7; }
+
+    // Surface.java.removeBadge
+    static float port_canvas_badge_radius(float w) { return w * 0.2F; }
+    static int port_canvas_badge_fill(float alpha) { return (int)(alpha * 243); }
+    static int port_canvas_badge_line(float alpha) { return (int)(alpha * 255); }
+    static float port_canvas_badge_width(float w) { return w * 0.03F; }
+    static float port_canvas_badge_left(float x, float radius) { return x - radius * 0.45F; }
+    static float port_canvas_badge_right(float x, float radius) { return x + radius * 0.45F; }
+
+    // Surface.java.<init>
+    static boolean port_canvas_valid_day(int i) { return i <= 31; }
+
+    // Surface.java.layoutScene
+    static boolean port_scene_tablet_motion(boolean tablet, boolean unfolded) { return tablet && !unfolded; }
+    static boolean port_scene_caption_bold(int weight) { return weight == 2; }
+    static boolean port_scene_caption_regular(int weight) { return weight == 1; }
+    static boolean port_scene_caption_optical(int weight) { return weight == 0; }
+    static int port_canvas_title_slot(int i) { return 17 + i; }
+    static boolean port_scene_layout_unchanged(boolean refresh) { return !refresh; }
+    static boolean port_scene_palette_match(int wallpaperType, int palette) {
+        return wallpaperType == palette;
+    }
+    static boolean port_scene_builtin_sky(int palette) { return palette >= 0; }
+    static boolean port_scene_cache_eligible(boolean first, boolean lite, int palette) {
+        return first && !lite && palette >= 0;
+    }
+    static float port_scene_cover_width(int width) { return (float)width; }
+    static float port_scene_cover_height(int height) { return (float)height; }
+    static float port_scene_cover_right(int width, float x) { return width - x; }
+    static float port_scene_cover_bottom(int height, float y) { return height - y; }
+
+    // Surface.java.pane
+    static int port_canvas_pane_data(int row) {
+        final int DATA = 9;
+        return row + DATA;
+    }
+    static boolean port_canvas_pane_visible(int mode) { return mode != 0; }
+
+    // Surface.java.originalPane
+    static boolean port_canvas_aero_mode(int mode) { return mode == 1; }
+    static boolean port_canvas_solid_mode(int mode) { return mode <= 3; }
+    static boolean port_canvas_frost_mode(int mode) { return mode == 3; }
+    static boolean port_canvas_glass_mode(int mode) { return mode >= 5; }
+    static boolean port_canvas_flat_ink(int op) {
+        final int FLAT = 32768;
+        return (op & FLAT) != 0;
+    }
+    static int port_canvas_border(int at) {
+        final int BORDER = 9;
+        return at + BORDER;
+    }
+
+    // Surface.java.clock
+    static int port_canvas_clock_y(int row) {
+        final int CY = 6;
+        return row + CY;
+    }
+    static boolean port_canvas_digital_mode(int mode) { return mode == -1; }
+
+    // Shared buffer offsets
+    static int port_offset_19(int index) { return index + 19; }
+    static int port_offset_20(int index) { return index + 20; }
+
+    // Surface.java.clock
+    static boolean port_canvas_bitmap_mode(int mode) { return mode >= 3; }
+
+    // Shared buffer offsets
+    static int port_offset_11(int index) { return index + 11; }
+
+    // Surface.java.clock
+    static boolean port_canvas_face_more(int i, int mode) { return i < mode; }
+    static boolean port_canvas_face_rect(int i) { return i != 1; }
+    static int port_canvas_face_angle(int i) {
+        final int META = 6112;
+        return META + 13 + i;
+    }
+
+    // Shared buffer offsets
+    static int port_offset_12(int index) { return index + 12; }
+
+    // Surface.java.clock
+    static boolean port_canvas_hand_more(int i, int hands) { return i < hands; }
+    static int port_canvas_hand_angle(int i) {
+        final int META = 6112;
+        return META + 10 + i;
+    }
+    static boolean port_canvas_hand_tail(int i) { return i == 2; }
+
+    // Surface.java.clockIcon
+    static float port_canvas_icon_center_x(float x, float w) { return x + w / 2; }
+    static int port_scene_icon_hour(int tick) {
+        final int HOUR = 0;
+        return tick + HOUR;
+    }
+    static int port_scene_icon_minute(int tick) {
+        final int SWEEP_MINUTE = 3;
+        return tick + SWEEP_MINUTE;
+    }
+    static int port_scene_icon_second(int tick) {
+        final int SECOND = 4;
+        return tick + SECOND;
+    }
+
+    // Surface.java.monthCell
+    static int port_canvas_cell_offset(int cell) {
+        final int MONTH_STRIDE = 3;
+        return cell * MONTH_STRIDE;
+    }
+
+    // Surface.java.buildMonth
+    static boolean port_canvas_heading(int i) { return i < 7; }
+    static boolean port_canvas_cell_more(int i, int count) { return i < count; }
+    static int port_canvas_day_number(int i) { return i - 6; }
+
+    // Surface.java.caption
+    static int port_canvas_caption_x(int row) {
+        final int LABEL_X = 7;
+        return row + LABEL_X;
+    }
+    static int port_canvas_caption_y(int row) {
+        final int LABEL_Y = 8;
+        return row + LABEL_Y;
+    }
+
+    // Surface.java.folderUnit
+    static float port_canvas_folder_unit(float folderScale, float width) { return folderScale * width; }
+
+    // Shared buffer offsets
+    static int port_offset_23(int index) { return index + 23; }
+
+    // Surface.java.drawApp
+    static int port_canvas_app_data(int row) {
+        final int DATA = 9;
+        return row + DATA;
+    }
+    static int port_canvas_app_opacity(int at) {
+        final int OPACITY = 13;
+        return at + OPACITY;
+    }
+
+    // Shared buffer offsets
+    static int port_offset_24(int index) { return index + 24; }
+    static int port_offset_25(int index) { return index + 25; }
+    static int port_offset_26(int index) { return index + 26; }
+    static int port_offset_27(int index) { return index + 27; }
+    static int port_offset_28(int index) { return index + 28; }
+
+    // Surface.java.drawApp
+    static int port_canvas_miniature_size(int at) {
+        final int TILE = 12;
+        return at + TILE;
+    }
+    static int port_canvas_miniature_x(int at, int k) {
+        final int FOLDER_COLUMNS = 4;
+        return at + FOLDER_COLUMNS + k % 3;
+    }
+    static int port_canvas_miniature_y(int at, int k) {
+        final int FOLDER_ROWS = 7;
+        return at + FOLDER_ROWS + k / 3;
+    }
+
+    // Surface.java.drawGlass
+    static boolean port_canvas_no_split(int offset) { return offset == 0; }
+    static int port_canvas_shift_crop(int offset) { return -offset; }
+
+    // Shared buffer offsets
+    static int port_offset_29(int index) { return index + 29; }
+
+    // Surface.java.widget
+    static int port_canvas_plate_data(int row) {
+        final int DATA = 9;
+        return row + DATA;
+    }
+    static boolean port_scene_plate_border(boolean replay, float border) { return !replay && border > 0; }
+    static boolean port_canvas_clock_mode(int mode) { return mode != 0; }
+
+    // Surface.java.drawTile
+    static int port_scene_tile_alpha(float alpha) {
+        final int OPAQUE = 3211263;
+        return alpha == 1 ? OPAQUE : (int)(255 * alpha) | Math.round(255 * alpha) << 8 | Math.round(48 * alpha) << 16;
+    }
+
+    // Surface.java.tile
+    static float port_canvas_tile_right(float x, float w) { return x + w; }
+    static float port_canvas_tile_bottom(float y, float w) { return y + w; }
+    static int port_scene_tick_offset(int tick) {
+        final int ANGLES = 5;
+        return tick * ANGLES;
+    }
+
+    // Surface.java.onDraw
+    static int port_scene_primitive_data(int row) {
+        final int DATA = 9;
+        return row + DATA;
+    }
+    static boolean port_canvas_focused(int op) {
+        final int FOCUS = 32;
+        return (op & FOCUS) != 0;
+    }
+    static int port_canvas_focus_rx(int at) {
+        final int SPOT_X = 10;
+        return at + SPOT_X;
+    }
+    static int port_canvas_focus_ry(int at) {
+        final int SPOT_Y = 11;
+        return at + SPOT_Y;
+    }
+    static int port_canvas_focus_cx(int row) {
+        final int CX = 5;
+        return row + CX;
+    }
+    static int port_canvas_focus_cy(int row) {
+        final int CY = 6;
+        return row + CY;
+    }
+
+    // Shared buffer offsets
+    static int port_offset_30(int index) { return index + 30; }
+    static int port_offset_31(int index) { return index + 31; }
+
+    // Surface.java.onDraw
+    static boolean port_scene_page_rotate(int transform) { return transform == 1; }
+    static boolean port_scene_page_flip(int transform) { return transform == 2; }
+    static boolean port_scene_page_scale(int transform) { return transform == 3; }
+    static int port_scene_dot_x(int row) {
+        final int CX = 5;
+        return row + CX;
+    }
+    static int port_scene_dot_y(int row) {
+        final int CY = 6;
+        return row + CY;
+    }
+
+    // Textures.java.get
+    static boolean port_coats_missing_tile(int type) { return type <= 0; }
+
+    // Textures.java.result
+    static boolean port_coats_oversized_texture(int dim) { return dim > 32768; }
+
+    // Weather.java.listCities
+    static int port_weather_city_value_capacity(int n) {
+        final int INPUTS = 166;
+        return n * INPUTS;
+    }
+    static int port_weather_city_time_capacity(int n) {
+        final int TIMES = 34;
+        return n * TIMES;
+    }
+
+    // Weather.java.render
+    static boolean port_weather_bind_hour_row(int hourIndex) {
+        final int HOURS = 24;
+        return hourIndex < HOURS;
+    }
+    static boolean port_weather_bind_day_row(int dayIndex) {
+        final int DAYS = 10;
+        return dayIndex < DAYS;
+    }
+
+    // Welcome.java.state
+    static int port_guide_row_offset(int page, int WORDS, int field) { return page * WORDS + field; }
+
+    // Welcome.java.onBackPressed
+    static boolean port_guide_can_return(int previous) { return previous >= 0; }
+
+    // Welcome.java.<init>
+    static boolean port_guide_at_end(int target) { return target < 0; }
+
+    // Welcome.java.select
+    static boolean port_guide_shows_controls(int flags) {
+        final int CONTROLS = 1;
+        return (flags & CONTROLS) != 0;
+    }
+    static boolean port_guide_default_home_note(int flags) {
+        final int HOME_NOTE = 2;
+        return (flags & HOME_NOTE) != 0;
+    }
+    static boolean port_guide_action_visible(int flags) {
+        final int ACTION = 4;
+        return (flags & ACTION) != 0;
+    }
+    static int port_guide_rail_slot(int i) {
+        final int RAIL = 5;
+        return RAIL + i;
+    }
+
+    // WidgetEditor.java.save
+    static boolean port_hosted_save_unchanged(int changed) { return changed == 0; }
+    static boolean port_hosted_save_slot(int changed, int i) { return (changed & (1 << i)) != 0; }
+
+    // WidgetSlots.java.verticalDrag
+    static boolean port_widget_vertical_drag(float dy, int slop, float dx) {
+        return Math.abs(dy) >= Math.max(slop, Math.abs(dx));
+    }
+
+    // WidgetSlots.java.change
+    static boolean port_hosted_move_row(int actions) {
+        final int EDIT = 1;
+        return (actions & EDIT) != 0;
+    }
+    static boolean port_hosted_show_row(int actions) {
+        final int SHOW = 2;
+        return (actions & SHOW) != 0;
+    }
+    static int port_hosted_enable_bit(int index) { return 1 << index; }
+    static boolean port_hosted_change_photo(int actions) {
+        final int CHANGE_PHOTO = 4;
+        return (actions & CHANGE_PHOTO) != 0;
+    }
+    static boolean port_hosted_configure_row(int actions) {
+        final int SETTINGS = 8;
+        return (actions & SETTINGS) != 0;
+    }
+    static boolean port_hosted_restore_row(int actions) {
+        final int RESTORE = 16;
+        return (actions & RESTORE) != 0;
+    }
+    static boolean port_hosted_remove_row(int actions) {
+        final int EDIT = 1;
+        return (actions & EDIT) != 0;
+    }
+
+    // WidgetSlots.java.slotTitle
+    static boolean port_hosted_title_empty(int actions) {
+        final int EMPTY = 32;
+        return (actions & EMPTY) != 0;
+    }
+    static boolean port_hosted_title_hidden(int actions) {
+        final int EDIT = 1;
+        return (actions & EDIT) == 0;
+    }
+
+    // WidgetSlots.java.publishSize
+    static int port_hosted_width_address(int index) { return index * 8; }
+    static int port_hosted_height_address(int index) { return index * 8 + 4; }
+
+    // WidgetSlots.java.finish
+    static boolean port_hosted_hide_slot(int dirty) { return (dirty & 65535) == 0; }
+    static int port_hosted_operand_base(int i) { return i == 0 ? 28 : 104; }
+    static int port_hosted_setters(int dirty) { return dirty & 32767; }
+    static boolean port_hosted_has_setters(int ops) { return ops != 0; }
+    static int port_hosted_setter_predecessor(int ops) { return ops - 1; }
+    static int port_hosted_operand_address(int base, int op) { return base + 4 * op; }
+
+    // ZeroPage.java.dispatch
+    static boolean port_feed_dispatch_more(int remaining) { return remaining != 0; }
+    static int port_feed_dispatch_command(int remaining) { return remaining & 15; }
+    static boolean port_feed_dispatch_handled(int ops) { return ops != 0; }
+
+    // ZeroPage.java.render
+    static boolean port_feed_render_animated(int effects) {
+        final int FADE_IN = 128;
+        return (effects & FADE_IN) != 0;
+    }
+    static boolean port_feed_render_new_line(int effects) {
+        final int WRAP = 256;
+        return (effects & WRAP) != 0;
+    }
+    static boolean port_feed_clock_alarms(int target) {
+        final int ALARMS = -1;
+        return target == ALARMS;
+    }
+    static boolean port_feed_clock_search(int target) {
+        final int SEARCH = -2;
+        return target == SEARCH;
+    }
+    static boolean port_feed_render_add(int effects) {
+        final int EMPTY = 512;
+        return (effects & EMPTY) != 0;
+    }
+
+    // ZeroPage.java.widget
+    static int port_feed_remove_event(boolean isClock) {
+        final int CLEAR_CLOCK = 9;
+        final int CLEAR_APPS = 8;
+        return isClock ? CLEAR_CLOCK : CLEAR_APPS;
+    }
+
+    // ZeroPage.java.suggestions
+    static boolean port_feed_search_suggestion(int count) { return count == 0; }
+
+    // Workspace.java.javaInput
+    static boolean port_legacy_input_library(int state) {
+        final int LIBRARY = 1;
+        return (state & LIBRARY) != 0;
+    }
+    static boolean port_legacy_input_text(int action) {
+        final int TEXT = -6;
+        return action == TEXT;
+    }
+    static int port_legacy_text_command(int state) {
+        final int RESETTING = 16;
+        final int SHOW = 8;
+        final int VERTICAL = 16;
+        return (state & RESETTING) != 0 ? 0 : SHOW | VERTICAL;
+    }
+    static boolean port_legacy_input_open_search(int action, boolean library) {
+        final int CENTER = -3;
+        return action == CENTER && !library;
+    }
+    static boolean port_legacy_input_unhandled_back(int action, int first, int state) {
+        final int BACK = -4;
+        final int LIBRARY = 1;
+        final int TYPED = 8;
+        final int FOCUSED = 4;
+        return action == BACK && first == 0 && (state & (LIBRARY | TYPED | FOCUSED)) == 0;
+    }
+    static boolean port_legacy_input_home(int action) {
+        final int HOME = -5;
+        final int BACK = -4;
+        final int CENTER = -3;
+        return action == HOME || action == BACK || action == CENTER;
+    }
+    static int port_legacy_home_command(boolean library, int state) {
+        final int SHOW = 8;
+        final int FOCUS_HOME = 512;
+        final int HIDE_IME = 64;
+        final int TYPED = 8;
+        final int CLEAR_TEXT = 128;
+        final int FOCUSED = 4;
+        final int CLEAR_FOCUS = 256;
+        return SHOW | FOCUS_HOME | (library ? HIDE_IME : 0) | ((state & TYPED) != 0 ? CLEAR_TEXT : 0) | ((state & FOCUSED) != 0 ? CLEAR_FOCUS : 0);
+    }
+    static boolean port_legacy_input_pointer(int action) {
+        final int PREV = -1;
+        final int NEXT = -2;
+        return action != PREV && action != NEXT;
+    }
+    static boolean port_legacy_input_cancelled(int state) {
+        final int CANCELLED = 2;
+        return (state & CANCELLED) != 0;
+    }
+    static boolean port_legacy_no_swipe(boolean swipe, boolean up) { return !swipe && !up; }
+    static int port_legacy_swipe_library(int flags) {
+        final int VERTICAL = 16;
+        return flags | VERTICAL;
+    }
+    static int port_legacy_turn_offset(int action, int first, int size) {
+        final int NEXT = -2;
+        return action == NEXT ? first + size : first - size;
+    }
+
+    // Workspace.java.javaGeometry
+    static boolean port_legacy_auto_columns(int requested) { return requested == 0; }
+    static int port_legacy_grid_capacity(int rows, int columns) { return rows * columns; }
+    static int port_legacy_cell_space(int height, int side) { return height - side; }
+
+    // Workspace.java.javaLayout
+    static int port_legacy_stage_layout(int state) {
+        final int STAGE = 16;
+        return state | STAGE;
+    }
+
+    // Workspace.java.javaFrame
+    static boolean port_legacy_frame_library(int state) {
+        final int LIBRARY = 1;
+        return (state & LIBRARY) != 0;
+    }
+    static boolean port_legacy_frame_empty(int count) { return count == 0; }
+    static int port_legacy_last_row(int count) { return count - 1; }
+    static int port_legacy_last_page(int total) { return total - 1; }
+    static int port_legacy_page_number(int current) { return current + 1; }
+    static boolean port_legacy_has_previous(int current) { return current > 0; }
+    static int port_legacy_row_height(boolean vertical, int libraryHeight, int height) {
+        return vertical ? libraryHeight : height;
+    }
+    static int port_legacy_row_top(boolean vertical, int libraryTop, int top) {
+        return vertical ? libraryTop : top;
+    }
+    static int port_legacy_label_shadow(boolean labels, int shadow) { return labels ? shadow : 0; }
+    static int port_legacy_label_shade(boolean labels) { return labels ? -1728053248 : 0; }
+    static boolean port_legacy_original_hint(int palette) { return palette == 0; }
+    static int port_legacy_glass_top(int palette) { return palette == 0 ? 1429034619 : 1157627903; }
+    static boolean port_legacy_original_glass_bottom(int palette) { return palette == 0; }
+    static int port_legacy_baked_backdrop(int palette) { return palette == 0 ? 1 : 0; }
+    static int port_legacy_scroll_enabled(boolean vertical) { return vertical ? 1 : 0; }
+
+    // Workspace.java.javaStyle
+    static boolean port_legacy_style_toggle(int action) { return action == 3; }
+    static int port_legacy_toggle_labels(boolean names) { return names ? 0 : 1; }
+    static boolean port_legacy_style_reset(int action) { return action == 4; }
+    static boolean port_legacy_style_missing_choice(int choice) { return choice < 0; }
+    static boolean port_legacy_style_palette_limit(int action) { return action == 0; }
+    static boolean port_legacy_style_palette(int action) { return action == 0; }
+    static boolean port_legacy_style_columns(int action) { return action == 1; }
+    static int port_legacy_style_column_value(int choice) { return choice == 0 ? 0 : choice + 2; }
+    static int port_legacy_style_scale(int action, int choice) {
+        return action == 2 ? 80 + choice * 10 : -1;
+    }
+
+    // Workspace.java.javaPixels
+    static int port_legacy_pixel_slot(int i) {
+        final int GAP = 8;
+        return GAP + i;
+    }
+
+    // Workspace.java.javaAttach
+    static int port_legacy_enable_animation(boolean animate) { return animate ? 1 : 0; }
+    static int port_legacy_attach_edge(int sizes) { return (sizes >> 8) & 255; }
+
+    // Workspace.java.original
+    static int port_legacy_original_index(int word) { return word & 65535; }
+
+    // Workspace.java.index
+    static boolean port_legacy_projection_outside(int i, int count) { return i < 0 || i >= count; }
+    static boolean port_legacy_projection_desktop(boolean search) { return !search; }
+    static int port_legacy_projection_slot(int i) { return 5 + i; }
+
+    // Workspace.java.search
+    static boolean port_legacy_search_failed(int n) { return n < 0; }
+
+    // Workspace.java.editKeys
+    static boolean port_legacy_check_dock_space(boolean remove) { return !remove; }
+    static boolean port_legacy_add_pin(boolean remove) { return !remove; }
+    static int port_legacy_pin_feedback(boolean library, boolean remove) {
+        final int REVEAL_DOCK = 32;
+        final int UNPINNED = 24;
+        final int PINNED = 16;
+        return !library ? REVEAL_DOCK : remove ? UNPINNED : PINNED;
+    }
+
+    // Workspace.java.toggle
+    static boolean port_legacy_has_pin_target(int target) { return target >= 0; }
+    static boolean port_legacy_remove_target(int target) { return target >= 0; }
+    static boolean port_legacy_pin_rejected(int feedback) { return feedback < 0; }
+    static boolean port_legacy_dock_full(int feedback) {
+        final int DOCK_FULL = 8;
+        return feedback == DOCK_FULL;
+    }
+
+    // Workspace.java.showPins
+    static boolean port_legacy_more_pins(int i, int count) { return i < count; }
+
+    // Workspace.java.getItem
+    static int port_legacy_adapter_row(int first, int i) { return first + i; }
 }

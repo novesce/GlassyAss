@@ -128,7 +128,18 @@ android_library() (
   for source in "$@"; do
     unit=${source#"$gcc_root"/}
     object="$objdir/${unit//\//_}.o"
-    "$cc" "${cpu[@]}" "${flags[@]}" -frandom-seed="$unit" -c "$source" -o "$object"
+    # Limit code growth in configuration, inventory and dispatch batches.
+    # Keep the bitmap, lens, motion and frame loops at -O3.
+    local_flags=()
+    name=${unit%.c}
+    case "${name%_jni}" in
+      native/calculator|native/catalog|native/control_edit|native/control_settings|\
+      native/custom|native/desk|native/feed|native/gallery|native/labels|native/lock|\
+      native/look|native/mini|native/mini_history|native/prefsmodel|native/preview|\
+      native/roles|native/routes|native/setting_plan|native/toggle|native/weather_plan)
+        local_flags=(-Os -ftree-vectorize) ;;
+    esac
+    "$cc" "${cpu[@]}" "${flags[@]}" "${local_flags[@]}" -frandom-seed="$unit" -c "$source" -o "$object"
     objects+=("$object")
   done
   # GNU BFD supports the GCC LTO plugin but lacks --icf. Finish GCC code

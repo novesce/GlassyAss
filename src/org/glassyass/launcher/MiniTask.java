@@ -99,11 +99,11 @@ public abstract class MiniTask extends Activity {
         }
     }
     // Matches mini_action. Android alone holds Home, Activity and Dialog references.
-    private static final int WAIT=0, OPEN=32, CLOSE=64, SETUP=128;
-    private static final int PARK=0, RELEASE=1, ATTACH=2, RESTORE=3, REOPEN=4;
-    private final boolean[] flags=new boolean[5];
+    private static final int PARK=0, RELEASE=1, ATTACH=2, RESTORE=3, REOPEN=4,
+        WAIT=5, CLOSE=6, OPEN=7, SETUP=8;
+    private final boolean[] flags=new boolean[9];
 
-    private int acquire(boolean resume) {
+    private boolean acquire(boolean resume) {
         Home h=live.get();
         boolean ready=h!=null && !h.isFinishing() && !h.isDestroyed() && !h.apps.isEmpty();
         int controls=-1;
@@ -111,7 +111,7 @@ public abstract class MiniTask extends Activity {
             ControlPosition.Entry entry=ControlPosition.entry(h.prefs);
             controls=entry==ControlPosition.Entry.DISABLED ? 0 : entry==ControlPosition.Entry.SETUP ? 1 : 2;
         }
-        int plan=Mini.taskTransition(ready,h==null || h.tool==null ? 0 : h.tool==this ? 1 : 2,
+        Mini.taskTransition(ready,h==null || h.tool==null ? 0 : h.tool==this ? 1 : 2,
             home==h,h==null?0:h.revision,revision,opened,
             parked==null ? 0 : parked.isShowing() ? 2 : 1,controls,flags);
         if (flags[PARK]) h.tool.park();
@@ -124,12 +124,11 @@ public abstract class MiniTask extends Activity {
             parked=null;
             if (flags[REOPEN]) opened=false;
         }
-        return plan;
+        return !flags[WAIT];
     }
     @Override protected void onResume() {
         super.onResume();
-        int plan=acquire(true);
-        if (plan==WAIT) {
+        if (!acquire(true)) {
             // A cold restore from Recents needs the launcher model first.
             waiting=new Intent(this,getClass());
             if (settingsPage!=null) waiting.putExtra("settingsPage",settingsPage);
@@ -138,14 +137,14 @@ public abstract class MiniTask extends Activity {
             finish();
             return;
         }
-        if (plan==CLOSE) {
+        if (flags[CLOSE]) {
             release();
             finishAndRemoveTask();
             return;
         }
-        if (plan==OPEN || plan==SETUP) {
+        if (flags[OPEN]) {
             opened=true;
-            if (plan==SETUP) ControlSettings.setup(home);
+            if (flags[SETUP]) ControlSettings.setup(home);
             else if (this instanceof Controls) home.controls();
             else if (this instanceof Settings) {
                 if (settingsPage==null) home.settings();
@@ -203,10 +202,10 @@ public abstract class MiniTask extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
-        if (acquire(false)!=WAIT) home.toolResult(code,result,data);
+        if (acquire(false)) home.toolResult(code,result,data);
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] result) {
         super.onRequestPermissionsResult(code,names,result);
-        if (acquire(false)!=WAIT) home.controlActions.permission(home,code,result);
+        if (acquire(false)) home.controlActions.permission(home,code,result);
     }
 }

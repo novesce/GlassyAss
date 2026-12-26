@@ -30,9 +30,9 @@ final class ControlSettings {
     private final int ink, background, fill, blue, rule;
     private final Words words;
     private static native void options(int[] out, float density, int screenWidth, boolean dark, int ink);
-    private static final int PLAIN=0, ICON=4, START=8, SYMBOL=9, VERTICAL=10, GAP=11,
-        NEXT=12, TRACK_W=13, TRACK_H=14, LINE=15, CHECK_SIZE=16, ACCENT=17,
-        RIPPLE=18, STROKE=19, HINT=20, NOTE=21, BACK_INK=22, NEXT_INK=23;
+    private static final int PLAIN=0, ICON=7, START=1, SYMBOL=14, NEXT=15, TRACK_W=16, TRACK_H=17,
+        LINE=18, CHECK_SIZE=19, ACCENT=20, RIPPLE=21, STROKE=22, HINT=23, NOTE=24,
+        ARROWS=25, TILES=27, STYLE_WORDS=41;
     private final int[] metrics;
     private Switches switches;
     private static final int MUTED = 0xff8b8b8b;
@@ -57,7 +57,7 @@ final class ControlSettings {
 
     ControlSettings(Home home) {
         h = home;
-        int[] theme = new int[24];
+        int[] theme = new int[STYLE_WORDS];
         dark = SettingsHub.readMode(h,theme);
         ink = theme[0];
         background = theme[1];
@@ -198,15 +198,16 @@ final class ControlSettings {
 
     private LinearLayout row(LinearLayout block, Icon icon, String name) {
         int i = icon == null ? PLAIN : ICON;
-        divider(block, metrics[i]);
+        divider(block, metrics[i++]);
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPaddingRelative(metrics[START], 0, metrics[i+1], 0);
-        row.setMinimumHeight(metrics[i+2]);
+        row.setPaddingRelative(metrics[i++], 0, metrics[i++], 0);
+        row.setMinimumHeight(metrics[i++]);
         if (icon != null)
             row.addView(new Mark(icon), metrics[SYMBOL], metrics[SYMBOL]);
         TextView label = text(name, 14, ink);
-        label.setPaddingRelative(metrics[i+3], metrics[VERTICAL], metrics[GAP], metrics[VERTICAL]);
+        int indent = metrics[i++], vertical = metrics[i++];
+        label.setPaddingRelative(indent, vertical, metrics[i], vertical);
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         block.addView(row, -1, -2);
         return row;
@@ -309,21 +310,20 @@ final class ControlSettings {
     }
 
     private static final int OPEN = 0, CHECK = 1, TOGGLE = 2;
-    private static final int ENABLED = 1, WANTED = 2, GRANTED = 4, PROMPT = 8;
-    private static native int setupStep(int event, boolean enable, boolean enabled,
-        boolean wanted, boolean granted);
+    private static final int ENABLED = 0, WANTED = 1, GRANTED = 2, PROMPT = 3;
+    private static native void setupStep(int event, boolean enable, boolean enabled,
+        boolean wanted, boolean granted, boolean[] state);
 
     private final class Setup {
         final boolean enable;
-        boolean wanted = h.prefs.getBoolean("cc_overlay", false);
+        final boolean[] state = {false, h.prefs.getBoolean("cc_overlay", false), false, false};
 
         Setup(boolean enable) { this.enable = enable; }
 
-        int step(int event) {
-            boolean granted = (wanted || event == TOGGLE) && Settings.canDrawOverlays(h);
-            int result = setupStep(event, enable, !enable && ControlPosition.enabled(h), wanted, granted);
-            wanted = (result & WANTED) != 0;
-            return result;
+        boolean[] step(int event) {
+            boolean granted = (state[WANTED] || event == TOGGLE) && Settings.canDrawOverlays(h);
+            setupStep(event, enable, !enable && ControlPosition.enabled(h), state[WANTED], granted, state);
+            return state;
         }
     }
 
@@ -333,7 +333,7 @@ final class ControlSettings {
     }
 
     private void permissions(Setup setup, boolean fromHome, int event) {
-        int initial = setup.step(event);
+        boolean enabled = setup.step(event)[ENABLED];
         TextView done = text("Done", 16, blue);
         done.setTypeface(h.art.bold);
         done.setGravity(Gravity.CENTER);
@@ -343,7 +343,7 @@ final class ControlSettings {
         TextView title = text("Permissions", 28, ink);
         heading(title);
         content.addView(title, -1, -2);
-        TextView caption = text(((initial & ENABLED) != 0 ? ControlPosition.hint(h)
+        TextView caption = text((enabled ? ControlPosition.hint(h)
             : "Turn on " + words.enable + " to use the edge swipe.") + " No permissions are needed on Home.", 15, ink);
         caption.setPadding(0, dp(6), 0, dp(20));
         content.addView(caption);
@@ -352,8 +352,8 @@ final class ControlSettings {
         restoreSetup = () -> permissions(setup, fromHome, CHECK);
         ArrayList<Runnable> checks = new ArrayList<>();
         access(group, "Display over other apps", "Swipe from the same edge inside other apps. Android may ask you to find GlassyAss in a list.",
-            () -> (setup.step(CHECK) & GRANTED) != 0, () -> {
-                if ((setup.step(TOGGLE) & PROMPT) != 0) {
+            () -> setup.step(CHECK)[GRANTED], () -> {
+                if (setup.step(TOGGLE)[PROMPT]) {
                     manage(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg),
                         new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
                 }
@@ -386,9 +386,9 @@ final class ControlSettings {
         });
         tap(done, () -> {
             if (h.controlSetup != owner || !owner.isShowing()) return;
-            int result = setup.step(CHECK);
-            h.prefs.edit().putBoolean("cc_enabled", (result & ENABLED) != 0)
-                .putBoolean("cc_overlay", (result & GRANTED) != 0)
+            boolean[] result = setup.step(CHECK);
+            h.prefs.edit().putBoolean("cc_enabled", result[ENABLED])
+                .putBoolean("cc_overlay", result[GRANTED])
                 .putBoolean("cc_setup_done", true).apply();
             h.panels.updateControlEdge();
             if (fromHome) h.controls();
@@ -718,7 +718,7 @@ final class ControlSettings {
     private final class Mark extends View {
         final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         final Icon icon;
-        private int program;
+        private int program, color;
         Mark(Icon icon) {
             super(h);
             this.icon = icon;
@@ -746,19 +746,12 @@ final class ControlSettings {
             p.setStrokeCap(Paint.Cap.ROUND);
             p.setStrokeJoin(Paint.Join.ROUND);
             program = ControlGlyphs.markProgram(icon.ordinal());
-            int top, bottom;
-            switch (icon) {
-            case BACKGROUND: top = 0xff52d7fb; bottom = 0xff12aeed; break;
-            case POSITION: top = 0xff76b5ff; bottom = 0xff375bef; break;
-            case EDITOR: top = 0xffffbd62; bottom = 0xffef9028; break;
-            case RECORD: top = 0xffef7364; bottom = 0xffeb4d3d; break;
-            case LANGUAGE: top = 0xff5e99f5; bottom = 0xff3377f6; break;
-            case START: top = bottom = 0xff007aff; break;
-            case VIBRATE: top = 0xff41dd43; bottom = 0xff24a126; break;
-            default: return;
-            }
+            int index = icon.ordinal();
+            color = index < 2 ? metrics[ARROWS+index] : icon == Icon.CHECK ? blue : Color.WHITE;
+            if (index < Icon.BACKGROUND.ordinal()) return;
+            int at = TILES + 2 * (index - Icon.BACKGROUND.ordinal());
             GradientDrawable tile = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{top, bottom});
+                new int[]{metrics[at], metrics[at+1]});
             tile.setCornerRadius(dp(7));
             setBackground(tile);
         }
@@ -767,12 +760,12 @@ final class ControlSettings {
             c.scale(getWidth()/30f, getHeight()/30f);
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(1.9f);
+            p.setColor(color); // EDITOR ends with the accent fill.
             if (icon == Icon.BACK || icon == Icon.NEXT) {
                 boolean back = icon == Icon.BACK;
                 if (back != (getLayoutDirection() == LAYOUT_DIRECTION_RTL))
                     c.scale(-1, 1, 15, 15);
-                p.setColor(metrics[back ? BACK_INK : NEXT_INK]);
-            } else p.setColor(icon == Icon.CHECK ? blue : Color.WHITE);
+            }
             ControlGlyphs.drawMark(c, p, program);
         }
     }

@@ -47,18 +47,15 @@ final class SettingsHub {
         PROMPT, CUSTOMIZE, GUIDE, DEFAULT, OPTIONS, CHANGE, HOME_STYLE, SCREEN_GRID, EFFECTS, HIDDEN,
         SHORTCUTS, LIBRARY, RENAME, COLORS, FIND, CONTROLS, LOCK, GLASS, RELEASES, MOTION, RELOAD, RESTORE
     }
-    private static final int HERO = 1, NEW_STYLE = 2, READY = 4;
+    private static final int NORMAL = 36, HERO = 42;
     private static native int planRows(int[] out, boolean home, boolean themed, boolean seen, int ready);
     private static native void planEffects(int[] out, int saved, int requested, float density);
     // One batch per dialog. Capture values needed by deferred callbacks locally.
     private static final int ROOT = 0, BACK_ANIMATIONS = 1, TOP = 2, BOTTOM = 3, SAVED = 4,
         NAV_PAD = 5, NAV_HEIGHT = 6, NAV_STROKE = 7, TITLE_INSET = 8, PIN = 9,
         EFFECT_WIDTH = 10, EFFECT_HEIGHT = 11, EFFECT_TOP = 12, EFFECT_BOTTOM = 13,
-        CHANGE_ICON = 14, CALCULATOR_SECOND = 15, HERO_BITMAP = 16, ICON_BITMAP = 17,
-        HERO_HEIGHT = 18, ICON_HEIGHT = 19, TEXT_HEIGHT = 20, HERO_EDGE = 21, ICON_EDGE = 22,
-        SIZE_RANGE = 23, SIZE_MIN = 24,
-        HERO_GAP = 25, HERO_TITLE = 26, HERO_RADIUS = 27, ICON_GAP = 28, ICON_TITLE = 29, ICON_RADIUS = 30,
-        ICON_INSET = 31, TEXT_INSET = 32, APP_PAD = 33, APP_GAP = 34, APP_HEIGHT = 35;
+        CHANGE_ICON = 14, CALCULATOR_SECOND = 15, TEXT_HEIGHT = 20, ICON_EDGE = 22,
+        SIZE_RANGE = 23, SIZE_MIN = 24, ICON_INSET = 31, TEXT_INSET = 32, APP_PAD = 33, APP_GAP = 34, APP_HEIGHT = 35;
     private static native int restorePage(int page, boolean themed, boolean profile);
     private static native void planPage(int[] out, int page, float density, boolean pinned,
         boolean functions, int settings, int tools, boolean themed);
@@ -100,7 +97,7 @@ final class SettingsHub {
         if (theme == null) {
             theme = new int[19];
             layout = new int[9];
-            plan = new int[APP_HEIGHT + 1];
+            plan = new int[HERO + 6];
         }
         dark = readMode(h, theme);
         ink = theme[0];
@@ -349,7 +346,7 @@ final class SettingsHub {
                 toolsPosition = y;
             updateTitle.run();
         });
-        // Page geometry has already been consumed. Only these three scratch
+        // Page geometry has already been consumed. Only these four scratch
         // words change when switching tabs, and callbacks capture the values.
         int[] tabPlan = plan;
         View.OnClickListener select = v -> {
@@ -358,11 +355,11 @@ final class SettingsHub {
             boolean home = v == main;
             planTab(tabPlan, home, position, toolsPosition);
             int restore = tabPlan[0], ltr = tabPlan[1], rtl = tabPlan[2];
-            functionsSelected = !home;
+            functionsSelected = tabPlan[3] != 0;
             h.fromFunctions = functionsSelected;
             compact.setText(home ? "Settings" : "Functions");
             main.setSelected(home);
-            tools.setSelected(!home);
+            tools.setSelected(functionsSelected);
             settings.setVisibility(home ? View.VISIBLE : View.GONE);
             functions.setVisibility(home ? View.GONE : View.VISIBLE);
             pages.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
@@ -439,7 +436,7 @@ final class SettingsHub {
         Home.Item app = icons.get(icon);
         Home.Tile art = app == null ? null : h.new Tile();
         if (art != null) art.item = app;
-        row.addView(art != null ? art : image(icon, true), plan[HERO_EDGE], plan[HERO_EDGE]);
+        row.addView(art != null ? art : image(icon, HERO), plan[HERO+1], plan[HERO+1]);
         LinearLayout labels = h.column();
         labels.setPaddingRelative(dp(8), 0, 0, 0);
         TextView name = text(title, 18, true);
@@ -558,7 +555,7 @@ final class SettingsHub {
         lp.setMarginStart(plan[icon ? ICON_INSET : TEXT_INSET]);
         block.addView(line, lp);
     }
-    private View image(String id, boolean large) {
+    private View image(String id, int style) {
         int res = h.getResources().getIdentifier("local_" + id, "drawable", h.getPackageName());
         if (res != 0) {
             ImageView img = new ImageView(h);
@@ -582,10 +579,10 @@ final class SettingsHub {
                     return tile;
                 }
         }
-        int edge = plan[large ? HERO_BITMAP : ICON_BITMAP];
+        int edge = plan[style+4];
         // Several menu rows use the same generated icon. Only share the
         // pixels within this construction pass, never the drawable or View.
-        android.util.ArrayMap<String, Bitmap> batch = large ? largeIcons : menuIcons;
+        android.util.ArrayMap<String, Bitmap> batch = style == HERO ? largeIcons : menuIcons;
         Bitmap bitmap = batch.get(id);
         if (bitmap == null) {
             bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
@@ -594,7 +591,7 @@ final class SettingsHub {
         ImageView glyph = new ImageView(h);
         GradientDrawable mask = new GradientDrawable();
         mask.setColor(Color.WHITE);
-        mask.setCornerRadius(plan[large ? HERO_RADIUS : ICON_RADIUS]);
+        mask.setCornerRadius(plan[style+5]);
         glyph.setBackground(mask);
         glyph.setClipToOutline(true);
         glyph.setImageBitmap(bitmap);
@@ -616,25 +613,25 @@ final class SettingsHub {
         paintMenu(images, names);
     }
     private void item(String title, String icon, Runnable action) {
-        item(title, icon, action, 0);
+        item(title, icon, action, NORMAL, false);
     }
-    private void item(String title, String icon, Runnable action, int flags) {
-        boolean hero = (flags & HERO) != 0;
+    private void item(String title, String icon, Runnable action, int style, boolean badgeVisible) {
+        boolean hero = style == HERO;
         divider(icon != null);
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(16), 0, dp(16), 0);
-        row.setMinimumHeight(plan[hero ? HERO_HEIGHT : icon == null ? TEXT_HEIGHT : ICON_HEIGHT]);
+        row.setMinimumHeight(plan[icon == null ? TEXT_HEIGHT : style]);
         row.setBackground(
             new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null, new ColorDrawable(Color.WHITE)));
         if (icon != null) {
-            int edge = plan[hero ? HERO_EDGE : ICON_EDGE];
-            row.addView(image(icon, hero), edge, edge);
-            row.addView(new Space(h), plan[hero ? HERO_GAP : ICON_GAP], 1);
+            int edge = plan[style+1];
+            row.addView(image(icon, style), edge, edge);
+            row.addView(new Space(h), plan[style+2], 1);
         }
         LinearLayout labels = h.column();
-        TextView name = text(title, plan[hero ? HERO_TITLE : ICON_TITLE], hero);
-        if ((flags & NEW_STYLE) != 0) {
+        TextView name = text(title, plan[style+3], hero);
+        if (badgeVisible) {
             LinearLayout line = new LinearLayout(h);
             line.setGravity(Gravity.CENTER_VERTICAL);
             line.addView(name);
@@ -705,10 +702,10 @@ final class SettingsHub {
             && Home.class.getName().equals(info.activityInfo.name);
     }
 
-    private void defaultPrompt(int flags) {
+    private void defaultPrompt(int style) {
         stack.addView(new Space(h), -1, dp(16));
         section(null);
-        item("Go To Launcher", "icon_logo_rounded", h::close, flags);
+        item("Go To Launcher", "icon_logo_rounded", h::close, style, false);
         stack.addView(new Space(h), -1, dp(24));
         section(null);
         TextView title = text("Set GlassyAss As Default", 16, true);
@@ -746,13 +743,14 @@ final class SettingsHub {
             int[] rows = new int[3 * entries.length];
             int count = planRows(rows, isDefaultHome(), h.themed, h.prefs.getBoolean("styleSeen", false),
                 Updates.state(h).getInt("ready", 0));
-            for (int i = 0; i < 3 * count; i += 3) {
-                switch (rows[i + 1]) {
+            for (int i = 0; count-- > 0;) {
+                Entry entry = entries[rows[i++]];
+                switch (rows[i++]) {
                 case 1: section("General"); break;
                 case 2: section("App Functions Settings"); break;
                 case 3: section("Launcher"); break;
                 }
-                bindEntry(entries[rows[i]], rows[i + 2]);
+                bindEntry(entry, rows[i++]);
             }
             // Both lists have been bound. Fill the shared bitmaps before the
             // first traversal and release the construction maps immediately.
@@ -771,15 +769,15 @@ final class SettingsHub {
         foot.setPadding(0, dp(24), 0, 0);
         stack.addView(foot);
     }
-    private void bindEntry(Entry entry, int flags) {
+    private void bindEntry(Entry entry, int style) {
         switch (entry) {
-        case PROMPT: defaultPrompt(flags); break;
+        case PROMPT: defaultPrompt(style); break;
         case CUSTOMIZE: item("Customize", "ic_appearance", () -> new Customize(h).show()); break;
-        case GUIDE: item("Beginner’s Guide", "icon_logo_rounded", () -> Welcome.show(h), flags); break;
+        case GUIDE: item("Beginner’s Guide", "icon_logo_rounded", () -> Welcome.show(h), style, false); break;
         case DEFAULT: item("Select Default Launcher", "ic_set_default", h::chooseDefault); break;
         case OPTIONS: item("General", "ic_settings_icon", this::general); break;
         case CHANGE: item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true)); break;
-        case HOME_STYLE: item("Homescreen Style", "ic_homescreen_style", this::style, flags); break;
+        case HOME_STYLE: item("Homescreen Style", "ic_homescreen_style", this::style, NORMAL, style != 0); break;
         case SCREEN_GRID: item("Screen Grid", "ic_green_grid", this::grid); break;
         case EFFECTS: item("Page Transition", "ic_page_transition", this::transitions); break;
         case HIDDEN: item("Hidden Apps", "ic_hidden_apps_settings", h.catalog::privatePanel); break;
@@ -792,7 +790,7 @@ final class SettingsHub {
         case LOCK: item("App Lock", "ic_app_lock", h.guard::panel); break;
         case GLASS: item("Liquid Ass", "ic_appearance", h.glass::panel); break;
         case RELEASES:
-            item((flags & READY) != 0 ? "Launcher updates · Ready" : "Launcher updates",
+            item(style != 0 ? "Launcher updates · Ready" : "Launcher updates",
                 "ic_force_reload_settings", this::updates);
             break;
         case MOTION: item("App Animations", "ic_app_animation_settings", this::animations); break;

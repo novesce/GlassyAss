@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include "ported.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -30,6 +31,44 @@ static inline int render_plan(int choice, int automatic, bool reported_low) {
         | (!choice && automatic == FAST ? RENDER_LEGACY : 0);
 }
 
+// The low nibble is the hardware recommendation. Only read BOOT_COUNT
+// when this selection can actually need the driver probe.
+enum { PROFILE_TINY = 8, PROFILE_LOW = 16, PROFILE_DRIVER = 32, PROFILE_BOOT = 64 };
+static inline bool power_probe_needed(int profile, int plan, bool same_boot) {
+    return (profile & PROFILE_DRIVER) && !same_boot && !port_energy_legacy(plan);
+}
+
+static inline int power_profile(int automatic, int heap, bool low, bool emulator, int selected) {
+    int profile = automatic | (low ? PROFILE_LOW : 0);
+    if (automatic == FAST || (heap > 0 && heap <= 64)) profile |= PROFILE_TINY;
+    if (automatic != FULL || emulator) profile |= PROFILE_DRIVER;
+    if (power_probe_needed(profile, render_plan(selected, automatic, low), false))
+        profile |= PROFILE_BOOT;
+    return profile;
+}
+
+// Zero denotes an unchanged selection. Compare the raw preference before
+// normalization so an invalid value is still repaired by the caller.
+enum { RENDER_SAVE = 512, RENDER_LAYOUT = 1024, RENDER_REFRESH = 2048 };
+static inline int power_selection(int profile, int selected, int previous) {
+    if (previous && port_energy_same_choice(selected, port_energy_choice(previous))) return 0;
+    int plan = render_plan(selected, port_energy_automatic(profile), profile & PROFILE_LOW);
+    int before = port_energy_mode(previous), mode = port_energy_mode(plan);
+    if (previous && mode != before && !port_energy_legacy(plan)) {
+        plan |= RENDER_LAYOUT;
+        if (mode == FAST || port_energy_was_fast(before) || (port_energy_tiny(profile) && (mode == FULL || port_energy_was_full(before))))
+            plan |= RENDER_REFRESH;
+    }
+    return plan;
+}
+
+static inline int power_driver(int plan, bool same_boot, bool software, int boot) {
+    bool legacy = port_energy_legacy(plan);
+    if (legacy || same_boot || software) plan |= RENDER_DIRECT;
+    if (port_energy_save_probe(same_boot, port_energy_direct(plan), legacy) && port_energy_boot_valid(boot)) plan |= RENDER_SAVE;
+    return plan;
+}
+
 static inline bool software_renderer(const char *id) {
     return id && (strcasestr(id, "swiftshader") || strcasestr(id, "llvmpipe") ||
                   strcasestr(id, "softpipe") || strcasestr(id, "software rasterizer"));
@@ -50,6 +89,19 @@ static inline int wallpaper_shift(int width, int height, bool tiny) {
 }
 
 enum resource_flag { LOW_MEMORY = 1, HOT = 2, OFFSCREEN = 4 };
+// Keep the UI gates local to each Home, separate from the worker flags.
+enum { POWER_CANVAS = 1, POWER_PRELOAD = 2, POWER_THERMAL = 4 };
+struct power_policy { unsigned flags; int permits; };
+static inline struct power_policy power_policy(int plan, bool hot, bool hidden, int api) {
+    bool low = port_energy_low(plan);
+    return (struct power_policy){
+        (low ? LOW_MEMORY : 0) | (hot ? HOT : 0) | (hidden ? OFFSCREEN : 0),
+        (port_energy_canvas_blocked(hot, hidden) ? 0 : POWER_CANVAS) |
+        (port_energy_preload(low, hot, hidden) ? POWER_PRELOAD : 0) |
+        (port_energy_thermal_eligible(low) && api >= 29 ? POWER_THERMAL : 0)
+    };
+}
+
 struct work_budget {
     unsigned spare, prefetch;
     bool parallel;

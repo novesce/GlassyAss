@@ -35,9 +35,9 @@ JNIEXPORT jlong JNICALL API(advanceFrame)(JNIEnv *env, jclass, jfloatArray out, 
     jfloat values[PREVIEW_FRAME], previous[PREVIEW_FRAME];
     (*env)->GetFloatArrayRegion(env, out, 0, PREVIEW_FRAME, previous);
     preview_frame(values, width, height, effect, progress);
-    unsigned mask = preview_changes(previous, values);
-    if (mask) (*env)->SetFloatArrayRegion(env, out, 0, PREVIEW_FRAME, values);
-    return preview_updates(mask);
+    uint64_t actions = preview_actions(previous, values);
+    if (actions) (*env)->SetFloatArrayRegion(env, out, 0, PREVIEW_FRAME, values);
+    return actions;
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_LookPreview_planScene(JNIEnv *env, jclass,
@@ -47,7 +47,14 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_LookPreview_planScene(JNIEnv 
     static_assert(offsetof(struct preview_scene, attrs) == META * sizeof(jint));
     static_assert(offsetof(struct preview_scene, coords) - offsetof(struct preview_scene, sky_top)
                   == BASE * sizeof(jfloat));
-    if (!attrs || !coords || !draft || !defaults || (*env)->GetArrayLength(env, draft) < LK_OFFSET ||
+    if (!attrs) {
+        jfloat backing[PV_CHIP];
+        preview_chip(backing, width, height, sky_w, sky_h, density);
+        if (coords && (*env)->GetArrayLength(env, coords) >= PV_CHIP)
+            (*env)->SetFloatArrayRegion(env, coords, 0, PV_CHIP, backing);
+        return 0;
+    }
+    if (!coords || !draft || !defaults || (*env)->GetArrayLength(env, draft) < LK_OFFSET ||
         (*env)->GetArrayLength(env, defaults) < COLORS ||
         (*env)->GetArrayLength(env, attrs) < META + PV_MAX * PV_ATTRS ||
         (*env)->GetArrayLength(env, coords) < BASE + PV_MAX * PV_COORDS) return 0;

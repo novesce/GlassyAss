@@ -79,18 +79,19 @@ static void display(int kind, float value, bool reduced, bool reset) {
     struct panel_frame f = panel_transform(kind, 873, host.progress, reduced);
     struct route_display v = route_display(&host, kind, f);
     assert((uint32_t)v.tint == (kind == 2 ? 0x99000000u : 0x66000000u));
-    float want[] = {host.kind, host.progress, f.panel_x, f.panel_y, f.home_x, f.scale,
-                    host.animation.open, host.animation.duration};
+    float want[] = {host.kind, host.progress, f.panel_x, f.panel_y, f.home_x, f.scale};
+    assert(v.closing == !host.animation.open && v.duration == host.animation.duration);
+    assert(v.immediate == (host.animation.duration <= 0));
+    assert(v.vertical == (kind == 2) && v.title == kind - 1);
     assert(!memcmp(want, v.frame, sizeof want));
     // Try both wallpaper states on the same retained frame.
     for (int sampled = 0; sampled < 2; ++sampled) {
-        int base = sampled ? 10 : 8;
-        int flags = (int)v.frame[base + 1];
+        struct route_backdrop layer = v.layer[sampled];
         bool covered = sampled && host.progress == 1;
-        assert(!!(flags & 256) == (host.progress > 0 && host.progress < 1));
-        assert(!!(flags & 512) == covered);
-        assert(!!(flags & 1024) == (host.progress < 1));
-        assert(v.frame[base] == (sampled && !covered ? 1 : f.home_alpha));
+        assert(layer.sliding == (host.progress > 0 && host.progress < 1));
+        assert(layer.covered == covered);
+        assert(layer.reveal == (host.progress < 1));
+        assert(layer.alpha == (sampled && !covered ? 1 : f.home_alpha));
     }
 }
 

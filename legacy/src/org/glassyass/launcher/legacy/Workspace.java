@@ -218,6 +218,8 @@ public class Workspace {
     }
 
     private void publishGeometry() {
+        changes = 0;
+        if (nativeReady) System.arraycopy(measured, 0, display, FRAME_WORDS, 8);
         display[TITLE] = -1; // Staged geometry has not updated the rail yet.
         ++geometryVersion;
         palette = measured[0];
@@ -233,7 +235,10 @@ public class Workspace {
             HEADER=6, TRAY=7, TITLE=8, EMPTY=9, REVEAL=10, HEIGHT=11, TOP=12,
             INK=13, SHADOW=14, SHADE=15, BACKGROUND=16, ACCENT=17, HINT=18,
             GLASS_TOP=19, GLASS_BOTTOM=20, BAKED=21, SCROLL=22, FRAME_WORDS=23;
-    private final int[] display = new int[FRAME_WORDS];
+    // One reusable frame. Cache the projected IDs of the first 8 x 7
+    // cells after the layout snapshot. Later rows still use Rows.index.
+    static final int LIVE_PAGE=64, ROW_START=FRAME_WORDS+8, LIVE_WORDS=ROW_START+56;
+    private final int[] display = new int[earlyCanvas ? FRAME_WORDS : LIVE_WORDS];
     static final int STEP_BACK=1, STEP_FORWARD=2, CAPTION=4, PLACEHOLDER=8, SCROLLBAR=16;
     private int changes;
     private static final String[] EMPTY_TEXT = {
@@ -555,10 +560,10 @@ public class Workspace {
             return last != null && text.startsWith(last) ? count : -1;
         }
         int page(int[] measured, int[] display, int offset, int state, int shadow, String query, String last) {
-            if (ids == null) state |= PACKED_SEARCH;
+            if (search && ids == null) state |= PACKED_SEARCH;
             int changes = legacyPage(measured, display, offset, count, state, shadow,
-                    batch.data, query, ids, previous(query, last));
-            if (changes >= 0) count = display[COUNT];
+                    batch.data, query, ids, query == null ? -1 : previous(query, last));
+            if (query != null && changes >= 0) count = display[COUNT];
             return changes;
         }
         boolean search(String text, String last) { return search(text, last, null); }
@@ -674,18 +679,20 @@ public class Workspace {
         grid.setAdapter(adapter);
         grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> parent, View view, int index, long id) {
-                launch(matches.get(first + index), view);
+                launch(item(index), view);
             }
         });
         grid.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
             public boolean onItemLongClick(AdapterView<?> parent, View view, int index, long id) {
-                int row = first + index;
-                if (matches == all) toggle(all.get(row), row);
-                else if (matches instanceof Rows) {
-                    int target = ((Rows<?>)matches).index(row);
-                    toggle(all.get(target), target);
-                } else {
-                    App app = matches.get(row);
+                int target = cachedId(index);
+                if (target < 0) {
+                    int row = first + index;
+                    if (matches == all) target = row;
+                    else if (matches instanceof Rows) target = ((Rows<?>)matches).index(row);
+                }
+                if (target >= 0) toggle(all.get(target), target);
+                else {
+                    App app = matches.get(first + index);
                     toggle(app, batch == null ? -1 : all.indexOf(app));
                 }
                 return true;
@@ -883,9 +890,10 @@ public class Workspace {
         int state = frameState(vertical), shadow = metrics[CELL_INSET];
         if (nativeReady) {
             try {
-                changes = query == null
-                        ? legacyPage(measured, display, offset, results.size(), state, shadow, null, null, null, -1)
-                        : indexedSearch.page(measured, display, offset, state, shadow, query, lastQuery);
+                state |= LIVE_PAGE;
+                changes = results instanceof Rows
+                        ? ((Rows<?>)results).page(null, display, offset, state, shadow, query, lastQuery)
+                        : legacyPage(null, display, offset, results.size(), state, shadow, null, null, null, -1);
                 if (changes >= 0) return results;
             } catch (UnsatisfiedLinkError stale) {
                 nativeReady = false;
@@ -1108,9 +1116,19 @@ public class Workspace {
         }
     }
 
+    // Low five bits select changed controls. Higher bits count cached IDs.
+    private int cachedId(int index) {
+        return index >= 0 && index < (changes >> 5) ? display[ROW_START + index] : -1;
+    }
+
+    private App item(int index) {
+        int id = cachedId(index);
+        return id >= 0 ? all.get(id) : matches.get(first + index);
+    }
+
     private final BaseAdapter adapter = new BaseAdapter() {
         public int getCount() { return display[COUNT]; }
-        public App getItem(int i) { return matches.get(first + i); }
+        public App getItem(int i) { return item(i); }
         public long getItemId(int i) { return i; }
         public View getView(int index, View old, ViewGroup parent) {
             Cell cell = old == null ? new Cell(false, -1) : (Cell)old;

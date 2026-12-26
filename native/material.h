@@ -21,6 +21,11 @@ enum coating_op {
 typedef struct { int32_t color[MAT_COUNT]; float dim[MAT_FLOATS]; } Material;
 bool material_compile(const int32_t *restrict p,float density,Material *restrict plan);
 
+// Lower the ordered commands to Canvas layer masks, in place, before publication.
+// MAT_FLAGS becomes the fill ramp's exclusive end and optional clay stops bit.
+enum { MAT_CLAY_STOPS = 256 };
+void material_canvas(int32_t plan[static MAT_COUNT]);
+
 // Appended to a live gradient's dimensions on a size change. The corner
 // radius can animate independently, so it isn't part of the shader cache.
 enum {

@@ -73,24 +73,6 @@ static void identify(void) {
     dlclose(egl);
 }
 
-static bool check_driver(int automatic, bool virtual_device) {
-#if defined(__x86_64__) || defined(__i386__)
-    virtual_device = true;
-#endif
-    return automatic != FULL || virtual_device;
-}
-
-JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_PowerBudget_probeNeeded(
-        JNIEnv *, jclass, jint automatic, jboolean emulator, jint selected) {
-    return !(render_plan(selected, automatic, false) & RENDER_LEGACY) &&
-        check_driver(automatic, emulator);
-}
-
-JNIEXPORT jint JNICALL Java_org_glassyass_launcher_PowerBudget_softwarePlan(
-        JNIEnv *, jclass, jint selected, jint automatic, jboolean low) {
-    return render_plan(selected, automatic, low) | RENDER_DIRECT;
-}
-
 // Software ViewGroup fades leave large free layers in Bionic's allocator.
 // Return only unused pages, off the display thread, once per cooldown.
 // Android 8 devices don't export this option. Never change global decay.
@@ -110,12 +92,13 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_PanelHost_releaseLayers(JNIEn
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_PowerBudget_renderPlan(
-        JNIEnv *env, jclass cls, jint selected, jint automatic, jboolean low, jboolean virtual_device) {
-    int plan = render_plan(selected, automatic, low);
-    if (plan & RENDER_LEGACY) return plan | RENDER_DIRECT;
-    if (check_driver(automatic, virtual_device)) {
+        JNIEnv *, jclass, jint profile, jint selected, jint previous, jboolean same_boot, jint boot) {
+    int plan = power_selection(profile, selected, previous);
+    if (!plan) return 0;
+    bool raster = false;
+    if (power_probe_needed(profile, plan, same_boot)) {
         pthread_once(&once, identify);
-        if (software) plan |= RENDER_DIRECT;
+        raster = software;
     }
-    return plan;
+    return power_driver(plan, same_boot, raster, boot);
 }

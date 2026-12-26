@@ -104,7 +104,7 @@ int find_chip(struct find_history *h, const struct find_grid *g, int width) {
 
 int find_chips(const struct find_grid *g, int *widths, int count) {
     struct find_history history = {};
-    for (int i = 0; i < count; ++i) {
+    for (int i = 0; port_find_chip_next(i, count); ++i) {
         int gap = find_chip(&history, g, widths[i]);
         if (gap < 0) return i;
         widths[i] = gap;
@@ -146,4 +146,31 @@ struct find_arrival find_arrival(int position, float fraction) {
     float t = u * u * (1.5f * u + .5f) + 1;
     float alpha = fminf(1, fmaxf(0, (t - .3f) / .7f));
     return (struct find_arrival){alpha, 50 * (t - 1), 50 * (position % 5)};
+}
+
+// Resolve the initial frame in the same batch as identity changes. The title
+// is child zero, followed by the cells. Dividers form a contiguous prefix.
+void find_bind(int *out, struct find_display *previous, const int *ids,
+               int first, int total, bool expanded, bool reduced) {
+    find_rows(out, previous, ids, first, total, expanded);
+    out[FIND_SOURCE] = -1;
+    out[FIND_DIVIDERS] = 0;
+    for (int i = -1; i < out[FIND_COUNT]; ++i) {
+        int at = port_find_result_word(i), flags = out[at];
+        if (port_find_result_source(flags)) out[FIND_SOURCE] = i;
+        if (port_find_result_divider(flags)) ++out[FIND_DIVIDERS];
+        out[at] = reduced || port_find_result_static(flags) ? -1 : find_arrival(i + 1, 0).delay_ms;
+    }
+}
+
+void find_suggestions(int *out, int first_count, int total, int pitch) {
+    int rows = total > first_count ? 2 : total > 0;
+    out[0] = rows;
+    int at = 1;
+    for (int r = 0; r < rows; ++r) {
+        int first = r ? first_count : 0;
+        out[at++] = port_find_suggestion_first(first) ? first_count : total;
+        out[at++] = port_find_suggestion_height(first, pitch);
+        out[at++] = port_find_suggestion_toggle(first);
+    }
 }

@@ -37,11 +37,18 @@ void library_profile(struct library_screen s, bool legacy, bool night, int32_t o
 enum { LIB_ROW_START, LIB_DIRECT, LIB_MINIS, LIB_CELLS, LIB_OFFSETS,
        LIB_GROUP_WORDS = LIB_OFFSETS + LIB_QUADS };
 int library_groups(int32_t *groups, int count, int columns);
+// Borrow the measured rectangle stream until the first layout. Each group
+// receives its first cell or LIB_END. Each cell links to the next and has
+// a quadrant, then a direct glyph or a run of (x, y, app) previews.
+void library_cells(int32_t *icons, int32_t *groups, int count, const int32_t *profile);
 
 // Overwrite measured label widths with unscaled baselines, after two
 // horizontal origins. Return the intrinsic width including the gutter.
 enum { LIB_RAIL_LTR, LIB_RAIL_RTL, LIB_BASELINES };
 int library_rail(float *rail, int count, int pitch, int ascent, int gutter);
+// Negative rejects the gesture. Otherwise the low word is the next haptic
+// anchor and the high word requests selection of that anchor.
+int64_t library_rail_action(int hit, int last);
 
 enum { LIB_CLEAR_X, LIB_CLEAR_Y, LIB_RADIUS, LIB_STROKE, LIB_X0, LIB_Y0, LIB_X1, LIB_Y1,
        LIB_CLEAR_WORDS };
@@ -65,6 +72,18 @@ void library_category_plan(int32_t *plan, struct library_category c, int count);
 void library_captions(float *widths, int columns, int width, float density);
 int library_category_top(int screen, int inset, int available, int height);
 
+// Only nonempty runs cross to the UI. Each run is (first, end, layer).
+struct shelf_update;
+enum { LIB_BAND_HEADER = 5, LIB_BAND_WORDS = LIB_BAND_HEADER + 4 * 3 };
+int library_layers(int32_t *out, const struct shelf_update *update);
+
+struct shelf_search;
+enum { LIB_SEARCH_WORDS = 5 };
+void library_search(float *out, const struct shelf_search *frame, float progress);
+
+struct sections_rail;
+void library_index(float *out, const struct sections_rail *rail, int pitch, int count);
+
 // The first ten words are the direct buffer's Canvas frame. The inclusive
 // top interval allows integer scroll hits without a JNI call. Invalidate it
 // on any other change to the viewport, origins or Canvas mode.
@@ -75,6 +94,7 @@ struct library_viewport {
     int32_t dx, dy, width, height;
     int32_t min_top, max_top;
     int32_t storage[LIB_STORAGE]; // Layout only, retained across paint frames.
+    int32_t exposed; // First batch only. -1 if no visibility mask was applied.
     int64_t min_dx, max_dx, key;
     int32_t left[LIB_COLUMNS], columns, side;
     int32_t min_dy, max_dy;

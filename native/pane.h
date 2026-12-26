@@ -12,6 +12,7 @@ struct pane_style {
     uint32_t fill;
     float radius;
     int right, bottom;
+    bool light;
 };
 struct pane_style pane_style(uint32_t color, uint32_t wallpaper, float radius, float depth,
                              bool rim, bool source, bool folder, bool nav, int scrim,
@@ -44,3 +45,10 @@ struct rim_sample {
     float radius, density;
 };
 struct rim_sample pane_rim(int w, int h, float radius, float density, bool moving);
+
+// The two static Aero gradients share a density-dependent stroke.
+enum { AERO_STOPS = 10, AERO_STROKE = 3 };
+struct aero_palette {
+    int32_t sky[AERO_STOPS], pearl[AERO_STOPS], stroke[AERO_STROKE];
+};
+struct aero_palette pane_aero(float density);

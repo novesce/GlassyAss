@@ -19,6 +19,8 @@ bool catalog_search_pack(void *buffer, size_t bytes, const struct catalog_text *
 // Four consecutive vectors: sorted keys, discovered keys, preference scopes
 // and ICU headings. Fill only the identity columns of sections.h.
 bool catalog_inventory(int32_t *rows, size_t words, const struct catalog_text *columns, int count);
+// Expand the five scan fields staged at the tail of the existing rows.
+bool catalog_snapshot(int32_t *rows, size_t words, const struct catalog_text *columns, int count);
 // Each label points to its first occurrence. Return the matching target, -1
 // for none or -2 on failure.
 int catalog_labels(int32_t *rows, size_t words, const struct catalog_text *names, int count,

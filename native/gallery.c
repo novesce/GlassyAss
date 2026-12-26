@@ -67,6 +67,18 @@ int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
     return count;
 }
 
+int gallery_append(int total,int rows,int count,int capacity,int cursor[SEARCH_FIELDS]) {
+    int base=cursor[SEARCH_BASE], used=cursor[SEARCH_USED];
+    if (base<0 || !port_gallery_search_more_rows(base,total) || rows<=0 || rows>total-base ||
+        used<0 || used>base || used>capacity || count>rows) return -1;
+    cursor[SEARCH_FOLD]=!port_gallery_fold_resolved(count);
+    if (cursor[SEARCH_FOLD]) return capacity;
+    if (port_gallery_search_failed(count)) return -1;
+    cursor[SEARCH_BASE]=base+rows;
+    cursor[SEARCH_USED]=port_gallery_result_length(used,count);
+    return cursor[SEARCH_USED]>capacity ? port_gallery_result_capacity(total,used,count) : capacity;
+}
+
 void gallery_layout(float density, int sdk, int out[GALLERY_LAYOUT]) {
     // Round each product separately, as in Gallery.dp. The preview cap is
     // already in pixels and applies even on high-density displays.
@@ -219,6 +231,10 @@ bool gallery_view(int total, int width_dp, int current, int target, bool widget,
     int *p=view->plan, n=p[STRIP_COUNT], start=p[STRIP_START];
     int prior[STRIP_FIELDS];
     bool rebind=!gallery_strip(total,width_dp,-1,current,prior) || prior[STRIP_START]!=start;
+    p[STRIP_BACK]=port_gallery_back_target(target);
+    p[STRIP_FORWARD]=port_offset_1(target);
+    p[STRIP_NAV]=port_gallery_view_navigation(total);
+    p[STRIP_END]=STRIP_SLOTS;
     p[STRIP_DIRTY]=0;
     p[STRIP_SELECTED]=target-start;
     for (int i=0; i<n; ++i) {
@@ -228,7 +244,9 @@ bool gallery_view(int total, int width_dp, int current, int target, bool widget,
         p[port_gallery_strip_position(i)]=position;
         view->alpha[i]=selected ? 1.f : .74f;
         view->scale[i]=selected ? 1.f : .83f;
+        if (p[STRIP_DIRTY]&port_gallery_changed_slot_bit(i)) p[p[STRIP_END]++]=i;
     }
+    for (int i=n;i<STRIP_MAX;i++) p[STRIP_POSITIONS+i]=-1;
     if (widget) snprintf(view->title,sizeof view->title,"Photos");
     else snprintf(view->title,sizeof view->title,"%d of %d",target+1,total);
     return true;

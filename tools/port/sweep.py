@@ -17,6 +17,9 @@ PLANS = {
     "size": ["-Os"],
     "smallest": ["-Oz"],
     "speed": ["-O3"],
+    "release-host": ["-O3", "-flto", "-fvect-cost-model=dynamic", "-fipa-pta",
+                     "-fno-semantic-interposition", "-ffunction-sections", "-fdata-sections",
+                     "-Wl,--gc-sections"],
     "vector": ["-O3", "-fvect-cost-model=dynamic", "-flto", "-march=native"],
     "small-vector": ["-Os", "-ftree-vectorize", "-flto", "-march=native"],
 }
@@ -32,10 +35,11 @@ def main():
     sizes = {}
     binaries = out / "bin"
     binaries.mkdir(exist_ok=True)
+    includes = [out / "include"] if (out / "include").is_dir() else [out, out / "native"]
     for name, flags in PLANS.items():
         target = binaries / name
         subprocess.run(["gcc", "-std=gnu23", "-ffp-contract=off", "-fno-math-errno",
-                        "-I", HERE, "-I", out / "include", *flags, HERE / "measure.c", "-lm", "-o", target], check=True)
+                        "-I", HERE, *(f"-I{path}" for path in includes), *flags, HERE / "measure.c", "-lm", "-o", target], check=True)
         sizes[name] = int(subprocess.check_output(["size", target], text=True).splitlines()[1].split()[0])
     # Reverse order across rounds to spread out CPU frequency and thermal drift.
     for order in (list(PLANS), list(reversed(PLANS))):

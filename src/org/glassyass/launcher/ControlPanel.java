@@ -36,8 +36,8 @@ final class ControlPanel {
         int height, int slop, boolean pressed, boolean sound, boolean expanded);
     private static native int[] presets();
     private static native int pagerBytes();
-    private static native void pagerInit(ByteBuffer state, int width, int height, int slop, float density);
-    private static native int pagerStep(ByteBuffer state, int event, float x, float y, int value, boolean reduced);
+    private static native long pagerInit(ByteBuffer state, int width, int height, int slop, float density);
+    private static native long pagerStep(ByteBuffer state, int event, float x, float y, int value, boolean reduced);
 
     private final Home h;
     private final AudioManager audio;
@@ -230,7 +230,7 @@ final class ControlPanel {
             connections(pager.pages[2]);
         }
         if (!landscape) root.addView(pager.rail, new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.CENTER_VERTICAL));
-        pager.display(true);
+        pager.apply(pager.initial);
         update(true);
     }
 
@@ -651,23 +651,27 @@ final class ControlPanel {
 
     // Load control_presets once, after native initialization. SeekBar progress
     // is bounded to 0..100 even for accessibility and keyboard input.
-    private static final class Presets {
-        static final int LIGHT_INK=101, AUDIO_INK=102, RAIL=103;
+    static final class Presets {
+        static final int LIGHT_INK=101, AUDIO_INK=102, RAIL_START=139,
+            PREVIEW_WORDS=142, PREVIEW_ICONS=145, PREVIEW_ACCESS=148, PREVIEW_LABEL=151,
+            HEADER_SIZE=154, HEADER_COLOR=156;
         static final int[] values=presets();
     }
+    private static final int PAGE_COUNT=3;
     static void selectPage(LinearLayout rail, View[] pages, int index) {
         int[] values=Presets.values;
-        for (int i=0, at=Presets.RAIL+12*index; i<3; ++i, at+=4) {
+        int at=values[Presets.RAIL_START+index];
+        for (int i=0; i<PAGE_COUNT; ++i) {
             if (rail!=null) {
                 View dot=rail.getChildAt(i);
-                dot.setSelected(values[at+2]!=0);
-                dot.setAlpha(Float.intBitsToFloat(values[at]));
-                float scale=Float.intBitsToFloat(values[at+1]);
+                dot.setSelected(values[at++]!=0);
+                dot.setAlpha(Float.intBitsToFloat(values[at++]));
+                float scale=Float.intBitsToFloat(values[at++]);
                 dot.setScaleX(scale);
                 dot.setScaleY(scale);
-            }
-            if (pages!=null && pages[i]!=null)
-                pages[i].setImportantForAccessibility(values[at+3]);
+            } else at+=3;
+            int access=values[at++];
+            if (pages!=null && pages[i]!=null) pages[i].setImportantForAccessibility(access);
         }
     }
 
@@ -677,8 +681,8 @@ final class ControlPanel {
         final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         final ControlGlyphs mark;
         final int slop = ViewConfiguration.get(h).getScaledTouchSlop();
-        private static final int HOLD=-1, PRESS=1, RELEASE=2, WAIT=4, CLEAR=8,
-            SET=16, APPLY=32, CLICK=64, LONG=128;
+        private static final int HOLD=-1, PRESS=1, WAIT=2, CLEAR=3, SET=4,
+            APPLY=5, CLICK=6, LONG=7, RELEASE=8;
         final ByteBuffer drag=ByteBuffer.allocateDirect(16).order(ByteOrder.nativeOrder());
         Meter(boolean sound) {
             super(ControlPanel.this.h);
@@ -726,18 +730,20 @@ final class ControlPanel {
         }
         final Runnable hold=() -> step(HOLD,0);
         private void step(int action, float y) {
-            int effects=meterStep(drag,action,y,getProgress(),getHeight(),slop,isPressed(),sound,expanded!=null);
-            if((effects & PRESS)!=0) {
+            int ops=meterStep(drag,action,y,getProgress(),getHeight(),slop,isPressed(),sound,expanded!=null);
+            for (; ops!=0; ops>>>=4) switch (ops & 15) {
+            case PRESS:
                 getParent().requestDisallowInterceptTouchEvent(true);
                 setPressed(true);
+                break;
+            case WAIT: postDelayed(hold,ViewConfiguration.getLongPressTimeout()); break;
+            case CLEAR: removeCallbacks(hold); break;
+            case SET: setProgress(drag.getInt(0)); break;
+            case APPLY: apply(drag.getInt(0)); break;
+            case CLICK: performClick(); break;
+            case LONG: performLongClick(); break;
+            case RELEASE: setPressed(false); break;
             }
-            if((effects & WAIT)!=0) postDelayed(hold,ViewConfiguration.getLongPressTimeout());
-            if((effects & CLEAR)!=0) removeCallbacks(hold);
-            if((effects & SET)!=0) setProgress(drag.getInt(0));
-            if((effects & APPLY)!=0) apply(drag.getInt(0));
-            if((effects & CLICK)!=0) performClick();
-            if((effects & LONG)!=0) performLongClick();
-            if((effects & RELEASE)!=0) setPressed(false);
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
             step(e.getActionMasked(),e.getRawY());
@@ -769,21 +775,22 @@ final class ControlPanel {
     }
 
     private final class Pager extends FrameLayout {
-        final FrameLayout[] pages=new FrameLayout[3];
+        final FrameLayout[] pages=new FrameLayout[PAGE_COUNT];
         final LinearLayout rail=landscape ? null : h.column();
         // Events, effects and native-order frame offsets match control_layout.h.
         private static final int DOWN=0, PROBE=1, ABANDON=2, MOVE=3, UP=4, CANCEL=5, GO=6, FRAME=7;
-        private static final int CAPTURE=1, DISPLAY=2, SELECT=4, ANIMATE=8, SPRING=16, DISMISS=32;
-        private static final int VISIBLE_MASK=12, SELECTED=16, DURATION=20, TRACKING=24;
+        private static final int CAPTURE=4, SHOW=8, HIDE=12, TIMELINE=16, STOP=20,
+            SELECT=24, ANIMATE=28, SPRING=32, SHIFT=36, DISMISS=40;
+        private static final int SELECTED=16, DURATION=20, TRACKING=24;
         final int max=ViewConfiguration.get(h).getScaledMaximumFlingVelocity();
         private VelocityTracker velocity;
-        private static final int MOVED=80, TOGGLED=84;
+        final long initial;
         private final ByteBuffer state=dialog==null ? null :
             ByteBuffer.allocateDirect(pagerBytes()).order(ByteOrder.nativeOrder());
         ValueAnimator animation;
         Pager() {
             super(ControlPanel.this.h);
-            if(state!=null) pagerInit(state,width,height,ViewConfiguration.get(h).getScaledPagingTouchSlop(),h.density);
+            initial=state==null ? 0 : pagerInit(state,width,height,ViewConfiguration.get(h).getScaledPagingTouchSlop(),h.density);
             String[] icons={"favorites","page_music","page_network"};
             String[] names={"Favorites","Now Playing","Connectivity"};
             setClipChildren(false);
@@ -803,18 +810,6 @@ final class ControlPanel {
             selectPage(rail,pages,state==null ? 0 : selected());
         }
         int selected() { return state.getInt(SELECTED); }
-        void display(boolean initial) {
-            if(state==null) return;
-            int mask=state.getInt(VISIBLE_MASK);
-            int moved=initial ? mask : state.getInt(MOVED);
-            int toggled=initial ? 7 : state.getInt(TOGGLED);
-            for(int i=0;i<pages.length;i++){
-                int bit=1<<i;
-                if((moved & bit)!=0) pages[i].setTranslationY(state.getFloat(i*4));
-                if((toggled & bit)!=0) pages[i].setVisibility((mask & bit)!=0 ? VISIBLE : INVISIBLE);
-            }
-            if((toggled & mask & 2)!=0 && snapshot.getInt(PENDING)!=0) timeline.run();
-        }
         void stop() {
             if(animation!=null) animation.cancel();
             if(velocity!=null) {
@@ -824,23 +819,32 @@ final class ControlPanel {
         }
         void go(int n) { step(GO,0,0,n); }
         private boolean step(int event, float x, float y, int value) {
-            int effects=pagerStep(state,event,x,y,value,h.reduced);
-            if((effects & DISMISS)!=0) {
-                dialog.cancel();
-                return false;
+            return apply(pagerStep(state,event,x,y,value,h.reduced));
+        }
+        private boolean apply(long ops) {
+            for (; ops!=0; ops>>>=6) {
+                int i=(int)ops & 3;
+                switch ((int)ops & 60) {
+                case DISMISS: dialog.cancel(); return false;
+                case STOP: if (animation!=null) animation.cancel(); break;
+                case SELECT: selectPage(rail,pages,selected()); break;
+                case SHIFT: pages[i].setTranslationY(state.getFloat(i*4)); break;
+                case SHOW: pages[i].setVisibility(VISIBLE); break;
+                case HIDE: pages[i].setVisibility(INVISIBLE); break;
+                case TIMELINE: if (snapshot.getInt(PENDING)!=0) timeline.run(); break;
+                case ANIMATE: animatePage(new LinearInterpolator()); break;
+                case SPRING: animatePage(new PathInterpolator(.16f,.545f,.455f,1)); break;
+                case CAPTURE: return true;
+                }
             }
-            if((effects & (CAPTURE|SELECT))!=0 && animation!=null) animation.cancel();
-            if((effects & SELECT)!=0) selectPage(rail,pages,selected());
-            if((effects & DISPLAY)!=0) display(false);
-            if((effects & ANIMATE)!=0) {
-                animation=ValueAnimator.ofFloat(0,1);
-                animation.setDuration(state.getInt(DURATION));
-                animation.setInterpolator((effects & SPRING)!=0
-                    ? new PathInterpolator(.16f,.545f,.455f,1) : new LinearInterpolator());
-                animation.addUpdateListener(a -> step(FRAME,a.getAnimatedFraction(),0,0));
-                animation.start();
-            }
-            return (effects & CAPTURE)!=0;
+            return false;
+        }
+        private void animatePage(android.animation.TimeInterpolator curve) {
+            animation=ValueAnimator.ofFloat(0,1);
+            animation.setDuration(state.getInt(DURATION));
+            animation.setInterpolator(curve);
+            animation.addUpdateListener(a -> step(FRAME,a.getAnimatedFraction(),0,0));
+            animation.start();
         }
         @Override public boolean onInterceptTouchEvent(MotionEvent e) {
             if(state==null) return false;

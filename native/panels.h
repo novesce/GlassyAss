@@ -49,7 +49,10 @@ struct panel_surface {
 enum panel_event { PANEL_DOWN, PANEL_SWITCH, PANEL_MOVE, PANEL_UP, PANEL_DIRECT,
                    PANEL_FRAME, PANEL_REST, PANEL_RESET, PANEL_CANCEL };
 enum panel_action { PANEL_PASS, PANEL_BLOCK, PANEL_RESUME, PANEL_CAPTURE, PANEL_DRAW, PANEL_SETTLE,
-                    PANEL_CONTROL, PANEL_SHORTCUT_UP, PANEL_SHORTCUT_DOWN };
+                    PANEL_CONTROL, PANEL_SHORTCUT_UP, PANEL_SHORTCUT_DOWN, PANEL_WIDGET };
+// Before a panel owns the pointer, a vertical gesture can belong
+// exclusively to the touched RemoteViews child.
+bool panel_widget_drag(float dx, float dy, int slop);
 struct panel_input {
     enum panel_event event;
     float x, y;

@@ -3,6 +3,7 @@ package org.glassyass.launcher;
 
 import android.graphics.*;
 import android.view.View;
+import org.glassyass.launcher.ControlPanel.Presets;
 
 // Read-only previews. Drawing the fixed controls keeps system actions out of editing.
 final class ControlEditorPreview extends View {
@@ -17,6 +18,7 @@ final class ControlEditorPreview extends View {
     // Each drawing occurrence owns its bounds. Music has two volume glyphs.
     private final ControlGlyphs[] icons;
     private final Home h;
+    static final String[] DESCRIPTIONS = {"Controls", "Music preview", "Network preview"};
     private final int page;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -26,10 +28,12 @@ final class ControlEditorPreview extends View {
         this.page = page;
         // Capacities for controls, music and network. The native packing
         // test covers all three, including both volume occurrences.
-        commands = new int[page == 0 ? 195 : page == 1 ? 130 : 202];
-        icons = new ControlGlyphs[page == 0 ? 12 : 6];
-        setImportantForAccessibility(page == 0 ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_YES);
-        if (page != 0) setContentDescription(page == 1 ? "Music preview" : "Network preview");
+        int[] values = Presets.values;
+        commands = new int[values[Presets.PREVIEW_WORDS+page]];
+        icons = new ControlGlyphs[values[Presets.PREVIEW_ICONS+page]];
+        setImportantForAccessibility(values[Presets.PREVIEW_ACCESS+page]);
+        int label = values[Presets.PREVIEW_LABEL+page];
+        if (label != 0) setContentDescription(DESCRIPTIONS[label]);
         else if (grid != null) prepare(plan(commands,grid,0,0,0,h.density));
     }
 

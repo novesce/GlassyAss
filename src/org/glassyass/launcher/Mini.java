@@ -17,7 +17,10 @@ final class Mini {
     static native void keypad(int w, int h, float density, int[] out);
     static native void keypadPlan(int w, int h, float density, int[] out, float[] sizes);
     static native byte[] historyBuffer(byte[][] saved);
-    static native int keyChanges(byte[] state, byte[] history, char key, String[] face);
+    static native int bindKey(byte[] state, byte[] history, char key, String[] face, boolean[] flags);
+    static int keyChanges(byte[] state, byte[] history, char key, String[] face) {
+        return bindKey(state,history,key,face,null);
+    }
     static native String calculate(byte[] state, byte[] history, char key, String[] face);
     static native String recall(byte[] history, int index, byte[] state, String[] face);
     static native String[] historyRows(byte[] history, byte[][] states);
@@ -34,8 +37,11 @@ final class Mini {
         return photoGesture(state,event,a,b,value,width,height,-1);
     }
     static native String forecast(float[] data, boolean fahrenheit, int[] result);
-    static native String[] weatherReport(double[] source, boolean fahrenheit, long fetched, long now,
-                                         int[] result);
+    static native String[] readForecast(double[] source,boolean fahrenheit,long fetched,long now,
+                                        int[] result,String[] times);
+    static String[] weatherReport(double[] source,boolean fahrenheit,long fetched,long now,int[] result) {
+        return readForecast(source,fahrenheit,fetched,now,result,null);
+    }
     static native boolean weatherUnits(double[] source, boolean fahrenheit, long fetched, long now,
                                         int[] result, String[] labels);
     static native int[] cityOrder(long[] ids, long selected, int removeAt);

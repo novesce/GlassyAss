@@ -52,6 +52,8 @@ public final class Gallery extends Activity {
     static native String selectPhoto(int count,int widthDp,int current,int target,boolean widget,
                                      int[] strip,float[] style,float[] viewport);
     static native int searchBlock(String text,int[] ends,String needle,int base,boolean folded,int[] matches);
+    static native int[] scanBlock(String text,int[] ends,String needle,int total,boolean folded,
+                                  int[] matches,int[] cursor);
     private int mode, zoom, album;
     private int[] groups, subset;
     private String query="";
@@ -467,18 +469,29 @@ public final class Gallery extends Activity {
             if (folded==null) {
                 int count=searchBlock(text,ends,needle,base,false,matches);
                 if (count!=-2) return count;
-                StringBuilder out=new StringBuilder(text.length());
-                offsets=ends;
-                int start=0;
-                for (int i=0;i<ends.length;i++) if (ends[i]>=0) {
-                    out.append(text.substring(start,ends[i]).toLowerCase(java.util.Locale.ROOT));
-                    if (out.length()!=ends[i] && offsets==ends) offsets=ends.clone();
-                    if (offsets!=ends) offsets[i]=out.length();
-                    start=ends[i];
-                }
-                folded=text.contentEquals(out)?text:out.toString();
+                fold();
             }
             return searchBlock(folded,offsets,needle,base,true,matches);
+        }
+        private void fold() {
+            StringBuilder out=new StringBuilder(text.length());
+            offsets=ends;
+            int start=0;
+            for (int i=0;i<ends.length;i++) if (ends[i]>=0) {
+                out.append(text.substring(start,ends[i]).toLowerCase(java.util.Locale.ROOT));
+                if (out.length()!=ends[i] && offsets==ends) offsets=ends.clone();
+                if (offsets!=ends) offsets[i]=out.length();
+                start=ends[i];
+            }
+            folded=text.contentEquals(out)?text:out.toString();
+        }
+        int[] append(String needle,int total,int[] matches,int[] cursor) {
+            if (folded==null) {
+                matches=scanBlock(text,ends,needle,total,false,matches,cursor);
+                if (matches==null || cursor[2]==0) return matches;
+                fold();
+            }
+            return scanBlock(folded,offsets,needle,total,true,matches,cursor);
         }
     }
 
@@ -638,25 +651,20 @@ public final class Gallery extends Activity {
     }
 
     private void searchPhotos(int request,Library source,String needle) {
-        int[] batch=new int[BLOCK];
-        int total=source.ids.length, used=0;
+        int[] cursor=new int[3]; // Next provider row, used slots, ROOT fallback.
         int[] matches=new int[0];
-        for (int start=0;start<total;start+=BLOCK) {
+        for (Names block:source.names) {
             if (request!=searchId) return;
-            int count=source.names[start/BLOCK].search(needle,start,batch);
-            if (count<0) {
+            matches=block.append(needle,source.ids.length,matches,cursor);
+            if (matches==null) {
                 main.post(() -> {
                     if (request==searchId) message("Can’t load photos","Try again.","Search",this::search);
                 });
                 return;
             }
-            if (used+count>matches.length) matches=java.util.Arrays.copyOf(matches,
-                Math.min(total,Math.max(used+count,Math.max(16,used*2))));
-            System.arraycopy(batch,0,matches,used,count);
-            used+=count;
         }
         int[] result=matches;
-        int size=used;
+        int size=cursor[1];
         main.post(() -> {
             if (request!=searchId || isFinishing()) return;
             subset=result;
@@ -835,9 +843,11 @@ public final class Gallery extends Activity {
         final TextView status = label("", 16, Color.LTGRAY, false);
         final int widthDp = getResources().getConfiguration().screenWidthDp;
         // gallery_view: count, start, arrows, changed mask, selected slot, positions.
-        final int[] window=new int[6+5];
+        static final int BACK_TARGET=11, NEXT_TARGET=12, NAV=13, END=14, CHANGES=15;
+        final int[] window=new int[CHANGES+5];
         final float[] style=new float[5+5]; // Per-cell alpha, then scale.
         String counter;
+        final boolean widget=widgetSlot>=0;
         final Cell[] strip;
         final Button previous, next, zoom;
         final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -854,7 +864,7 @@ public final class Gallery extends Activity {
 
         Viewer(int position) {
             super(Gallery.this);
-            counter=selectPhoto(photoCount,widthDp,index,position,widgetSlot>=0,window,style,viewport);
+            counter=selectPhoto(photoCount,widthDp,index,position,widget,window,style,viewport);
             strip=new Cell[window[0]];
             FrameLayout frame = new FrameLayout(Gallery.this);
             frame.setBackgroundColor(Color.BLACK);
@@ -862,7 +872,7 @@ public final class Gallery extends Activity {
             frame.addView(status);
             frame.addView(controls);
             Mini.insets(dialog.getWindow(), controls, false);
-            addControl(arrow(false, GLASS, widgetSlot >= 0 ? "Back to Home" : "Back to Gallery",
+            addControl(arrow(false, GLASS, widget ? "Back to Home" : "Back to Gallery",
                 dialog::dismiss), Gravity.TOP | Gravity.START);
             zoom = button("2×", GLASS, () -> toggleZoom(getWidth() / 2f, getHeight() / 2f));
             addControl(zoom, Gravity.TOP | Gravity.END);
@@ -878,24 +888,26 @@ public final class Gallery extends Activity {
             heading.addView(date);
             heading.addView(count);
             addControl(heading, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            LinearLayout nav = new LinearLayout(Gallery.this);
-            nav.setGravity(Gravity.CENTER);
-            nav.setBackground(rounded(GLASS, 32));
-            nav.setMinimumHeight(dp(54));
-            previous = arrow(false, Color.TRANSPARENT, "Previous photo", () -> go(index - 1));
-            next = arrow(true, Color.TRANSPARENT, "Next photo", () -> go(index + 1));
-            nav.addView(previous,dp(48),dp(48));
-            for (int i = 0; i < strip.length; i++) {
-                final int slot = i;
-                Cell cell = strip[i] = new Cell();
-                cell.setBackground(rounded(0xff333336, 5));
-                cell.setClipToOutline(true);
-                cell.setOnClickListener(v -> go(window[6+slot]));
-                // Shrink thumbnails inside the inset-safe width before clipping either arrow.
-                nav.addView(cell, new LinearLayout.LayoutParams(dp(36),dp(36),1));
-            }
-            nav.addView(next,dp(48),dp(48));
-            if (photoCount > 1) addControl(nav, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            if (window[NAV]!=0) {
+                LinearLayout nav = new LinearLayout(Gallery.this);
+                nav.setGravity(Gravity.CENTER);
+                nav.setBackground(rounded(GLASS, 32));
+                nav.setMinimumHeight(dp(54));
+                previous = arrow(false, Color.TRANSPARENT, "Previous photo", () -> go(window[BACK_TARGET]));
+                next = arrow(true, Color.TRANSPARENT, "Next photo", () -> go(window[NEXT_TARGET]));
+                nav.addView(previous,dp(48),dp(48));
+                for (int i = 0; i < strip.length; i++) {
+                    final int slot = i;
+                    Cell cell = strip[i] = new Cell();
+                    cell.setBackground(rounded(0xff333336, 5));
+                    cell.setClipToOutline(true);
+                    cell.setOnClickListener(v -> go(window[6+slot]));
+                    // Shrink thumbnails inside the inset-safe width before clipping either arrow.
+                    nav.addView(cell, new LinearLayout.LayoutParams(dp(36),dp(36),1));
+                }
+                nav.addView(next,dp(48),dp(48));
+                addControl(nav, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            } else previous=next=null;
             dialog.setContentView(frame);
             dialog.setOnDismissListener(d -> {
                 if (pending != null) worker.removeCallbacks(pending);
@@ -903,7 +915,7 @@ public final class Gallery extends Activity {
                 for (Cell cell : strip) cell.clear();
                 if (viewer != this) return;
                 viewer = null;
-                if (widgetSlot >= 0) {
+                if (widget) {
                     finish();
                     return;
                 }
@@ -960,7 +972,7 @@ public final class Gallery extends Activity {
 
         void go(int i) {
             if (viewer!=this) return;
-            String title=selectPhoto(photoCount,widthDp,index,i,widgetSlot>=0,window,style,viewport);
+            String title=selectPhoto(photoCount,widthDp,index,i,widget,window,style,viewport);
             if (title==null) return;
             counter=title;
             display(i);
@@ -971,15 +983,17 @@ public final class Gallery extends Activity {
             index = i;
             dirty=true;
             int item = row(i);
-            long taken = widgetSlot>=0 ? 0 : library.dates[item];
+            long taken = widget ? 0 : library.dates[item];
             date.setText(taken > 0 ? DateUtils.formatDateTime(Gallery.this, taken,
                 DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_YEAR | DateUtils.FORMAT_ABBREV_MONTH) : "");
             date.setVisibility(taken > 0 ? VISIBLE : GONE);
             count.setText(counter);
-            previous.setVisibility(window[2]!=0 ? VISIBLE : INVISIBLE);
-            next.setVisibility(window[3]!=0 ? VISIBLE : INVISIBLE);
+            if (window[NAV]!=0) {
+                previous.setVisibility(window[2]!=0 ? VISIBLE : INVISIBLE);
+                next.setVisibility(window[3]!=0 ? VISIBLE : INVISIBLE);
+            }
             zoom.setText("2×");
-            bitmap = widgetSlot>=0 ? null : thumbs.get(library.ids[item]);
+            bitmap = widget ? null : thumbs.get(library.ids[item]);
             status.setText(bitmap == null ? "Loading…" : "");
             invalidate();
             pending = load(item, false, b -> {
@@ -989,8 +1003,8 @@ public final class Gallery extends Activity {
                 status.setText(b == null ? "Photo unavailable" : "");
                 invalidate();
             });
-            for (int j=0;j<strip.length;j++) {
-                if ((window[4] & (1<<j))==0) continue;
+            for (int at=CHANGES;at<window[END];at++) {
+                int j=window[at];
                 Cell cell=strip[j];
                 int position=window[6+j];
                 cell.bind(row(position),position);

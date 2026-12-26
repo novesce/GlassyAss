@@ -43,10 +43,10 @@ JNIEXPORT void JNICALL API(openLayout)(JNIEnv *env, jclass, jobject buffer, jint
         density, width, height, left, top, right, bottom, cell_w, cell_h,
         smallest_dp, width_dp, landscape, hinge});
     *d = (struct folder_drag){.grid = layout.grid};
-    jint plan[FL_WORDS];
+    jint plan[FL_CAPACITY];
     folder_open_plan(&layout, density, dark, initial, plan);
-    plan[FL_GAP_WORDS] = plan[FL_GAP_WORDS] / FG_STRIDE * FG_PACKED;
-    (*env)->SetIntArrayRegion(env, out, 0, FL_WORDS, plan);
+    int words = folder_bind_grid(&layout.grid, plan);
+    (*env)->SetIntArrayRegion(env, out, 0, words, plan);
 }
 
 JNIEXPORT jint JNICALL API(iconSide)(JNIEnv *env, jclass, jobject buffer,
@@ -103,7 +103,7 @@ JNIEXPORT jboolean JNICALL API(closeTap)(JNIEnv *, jclass, jfloat x, jfloat y, j
 JNIEXPORT jint JNICALL API(cellTouch)(JNIEnv *, jclass, jint action, jfloat x, jfloat y,
         jint width, jint height, jint slop, jboolean captured, jboolean editing, jboolean closing,
         jboolean dragging, jboolean renaming, jfloat left, jfloat top, jint icon) {
-    return folder_touch((struct folder_cell){width, height, slop, captured, editing, closing,
+    return folder_touch_plan((struct folder_cell){width, height, slop, captured, editing, closing,
                         dragging, renaming, left, top, icon}, action, x, y);
 }
 
@@ -114,18 +114,15 @@ JNIEXPORT jint JNICALL API(cellAction)(JNIEnv *, jclass, jint request, jboolean 
                         attached, focused, paging, editing, editable});
 }
 
-static jint write_edit(JNIEnv *env, jintArray geometry, const struct folder_grid *grid, jint icon,
-        jfloatArray out, jint first, jint count, jint seed, jlong elapsed) {
-    if (count <= 0 || count > 16) return 0;
-    jfloat poses[16 * (3 + FB_STRIDE)];
+JNIEXPORT jint JNICALL API(editFrame)(JNIEnv *env, jclass, jintArray geometry, jfloatArray out,
+        jint first, jint count, jint seed, jlong elapsed) {
+    if (count <= 0 || count > FA_CELLS) return 0;
+    jfloat poses[FA_CELLS * (3 + FB_STRIDE)];
     for (int i = 0; i < count; ++i)
         edit_pose((first + i) ^ seed, false, elapsed, poses + i * 3);
     int words = count * 3;
-    if (grid) {
-        folder_edit_grid(grid, count, icon, poses + words);
-        words += count * FB_STRIDE;
-    } else if (geometry) {
-        jint sizes[16 * 3];
+    if (geometry) {
+        jint sizes[FA_CELLS * 3];
         (*env)->GetIntArrayRegion(env, geometry, 0, words, sizes);
         if ((*env)->ExceptionCheck(env)) return 0;
         folder_edit_layout(count, sizes, poses + words);
@@ -135,17 +132,17 @@ static jint write_edit(JNIEnv *env, jintArray geometry, const struct folder_grid
     return folder_badge_alpha(elapsed);
 }
 
-JNIEXPORT jint JNICALL API(editFrame)(JNIEnv *env, jclass, jintArray geometry, jfloatArray out,
-        jint first, jint count, jint seed, jlong elapsed) {
-    return write_edit(env, geometry, nullptr, 0, out, first, count, seed, elapsed);
-}
-
 // Supply the fixed grid only on the first sample after changing pages.
-JNIEXPORT jint JNICALL API(pageFrame)(JNIEnv *env, jclass, jobject buffer, jfloatArray out,
+JNIEXPORT void JNICALL API(pageFrame)(JNIEnv *env, jclass, jobject buffer, jfloatArray out,
         jint first, jint count, jint icon, jint seed, jlong elapsed) {
     struct folder_drag *d = buffer ? state(env, buffer) : nullptr;
-    if (buffer && (!d || count > d->grid.size)) return 0;
-    return write_edit(env, nullptr, d ? &d->grid : nullptr, icon, out, first, count, seed, elapsed);
+    if (count <= 0 || count > FA_CELLS || (buffer && (!d || count > d->grid.size))) return;
+    jfloat poses[FD_WORDS];
+    if (d) memset(poses, 0, FD_BADGE * sizeof(float));
+    int words = folder_draw_plan(d ? &d->grid : nullptr, count, icon, elapsed, poses);
+    for (int i = 0; i < count; ++i)
+        edit_pose((first + i) ^ seed, false, elapsed, poses + FD_POSES + i * 3);
+    (*env)->SetFloatArrayRegion(env, out, 0, words, poses);
 }
 
 JNIEXPORT void JNICALL API(snap)(JNIEnv *env, jclass, jobject buffer, jintArray out,
@@ -157,22 +154,22 @@ JNIEXPORT void JNICALL API(snap)(JNIEnv *env, jclass, jobject buffer, jintArray 
     (*env)->SetIntArrayRegion(env, out, 0, 2, result);
 }
 
-JNIEXPORT jint JNICALL API(motionPlan)(JNIEnv *env, jclass, jintArray geometry,
+JNIEXPORT void JNICALL API(motionPlan)(JNIEnv *env, jclass, jintArray geometry,
         jfloatArray out, jint width, jint height, jint grid_top, jint home_x, jint home_y,
         jint panel_x, jint panel_y, jfloat left, jfloat top, jfloat source_width,
-        jfloat source_height, jfloat tx, jfloat ty, jfloat unit, jboolean open, jint count) {
-    if (!geometry || !out || count < 0 || count > FA_CELLS) return 0;
+        jfloat source_height, jfloat tx, jfloat ty, jfloat unit, jboolean open, jint count, jboolean reset) {
+    if (!geometry || !out || count < 0 || count > FA_CELLS) return;
     struct folder_panel panel = {width, height, grid_top, home_x, home_y,
         panel_x, panel_y, left, top, source_width, source_height, tx, ty, unit};
     jint data[FA_MEASUREMENTS];
     int inputs = count <= FOLDER_MINIS ? count * 6 : FA_WIDTHS + count - FOLDER_MINIS;
     (*env)->GetIntArrayRegion(env, geometry, 0, inputs, data);
-    if ((*env)->ExceptionCheck(env)) return 0;
+    if ((*env)->ExceptionCheck(env)) return;
     jfloat result[FA_CAPACITY];
     int n = folder_motion_plan(panel, data, count, open, result);
-    n = folder_pack_motion(result, n);
-    (*env)->SetFloatArrayRegion(env, out, 0, n, result);
-    return n;
+    jfloat play[FA_UI_WORDS];
+    n = folder_playback(result, folder_pack_motion(result, n), reset, play);
+    (*env)->SetFloatArrayRegion(env, out, 0, n, play);
 }
 
 JNIEXPORT jfloat JNICALL API(radius)(JNIEnv *, jclass, jfloat small, jfloat large,
@@ -223,8 +220,7 @@ JNIEXPORT jint JNICALL API(gapPlan)(JNIEnv *env, jclass, jobject buffer, jintArr
     struct folder_drag *d = state(env, buffer);
     if (!d || current < 0 || current >= d->grid.pages) return 0;
     jint plan[FG_WORDS];
-    int n = folder_gap(&d->grid, current, origin, gap, target, animate, reduced, laid_out, plan);
-    n = folder_pack_gap(plan, n);
+    int n = folder_gap_plan(&d->grid, current, origin, gap, target, animate, reduced, laid_out, plan);
     if (n) (*env)->SetIntArrayRegion(env, out, 0, n, plan);
     return n;
 }
@@ -232,10 +228,10 @@ JNIEXPORT jint JNICALL API(gapPlan)(JNIEnv *env, jclass, jobject buffer, jintArr
 JNIEXPORT void JNICALL API(windowStep)(JNIEnv *env, jclass, jintArray out, jint state_bits, jint event,
         jboolean current, jboolean attached, jboolean finishing, jboolean editing, jboolean dragging,
         jboolean measured, jboolean source, jboolean reduced, jboolean transparent, jboolean settling) {
-    jint plan[FW_PLAN];
-    folder_transition(state_bits, event, (struct folder_window){
+    jint plan[FW_UI_WORDS];
+    folder_window_plan(state_bits, event, (struct folder_window){
         current, attached, finishing, editing, dragging, measured, source, reduced, transparent, settling}, plan);
-    (*env)->SetIntArrayRegion(env, out, 0, FW_PLAN, plan);
+    (*env)->SetIntArrayRegion(env, out, 0, FW_UI_WORDS, plan);
 }
 
 JNIEXPORT jlong JNICALL API(memberEdit)(JNIEnv *, jclass, jint slot, jint slots, jint pins,

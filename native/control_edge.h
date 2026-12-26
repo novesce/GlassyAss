@@ -8,6 +8,10 @@ void cc_edge(int *box, int width, int height, int side, int thickness, int lengt
 void cc_limit_overlay(int *box, int side, int depth);
 int cc_direction(int side, float dx, float dy, int slop);
 int cc_alpha(int percent);
+// Absolute Canvas bounds, radius, then the hit Rect. Return both paint alphas.
+int cc_edge_frame(int out[EDGE_SIZE], int left, int top, int w, int h, int side,
+                  int thickness, int length, int offset, int dp, int opacity, int depth);
+void cc_color_channels(int out[6], int color);
 
 // Two shared frames followed by the four grips in display order.
 struct cc_diagrams {

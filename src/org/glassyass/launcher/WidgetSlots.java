@@ -40,12 +40,13 @@ final class WidgetSlots extends FrameLayout {
     private static native int filterChanges(String labels, int[] index, int count, String query,
         boolean narrowing, int offset);
     private static final int LOAD_PHOTO = 1, LOAD_PROVIDER = 2, RETRY = 3, MISSING = 4;
-    private static final int EDIT = 1, SHOW = 2, CHANGE_PHOTO = 4, SETTINGS = 8, RESTORE = 16, EMPTY = 32;
+    // Main-thread scratch for menu rows or the three frame style words.
+    private final int[] slotPlan = new int[10];
     private static final int UNHANDLED = 0, CONSUME = 1, ABANDON = 2, FIRST_PHOTO = 4, SECOND_PHOTO = 5;
     private static final int REJECT = 0, PROMPT = 1;
     private static native int inventory(int[] owned, int left, int right, int pending);
     private static native int restoreAction(int slot, int id, boolean active, boolean failed, int present);
-    private static native int menu(int slot, int mask, int id, boolean active, boolean configure, int features);
+    private static native int menu(int slot, int mask, int id, boolean active, boolean configure, int features, int[] rows);
     private static native boolean pickable(int category, int features);
     private static native int providers(int[] pairs);
     private static native int route(int code, boolean ok, int pending, int slot, int allocated);
@@ -53,7 +54,6 @@ final class WidgetSlots extends FrameLayout {
         boolean configure, int features, int sdk);
     private static native float appearance(int mode, int curve, int inset, float density, int[] out);
     private static native long contentSize(int width, int height, int inset);
-    private final int[] frameStyle = new int[3];
     private int picking = -1, allocated = -1, pending;
     private ComponentName requested;
     private MotionEvent widgetDown;
@@ -161,19 +161,11 @@ final class WidgetSlots extends FrameLayout {
                 home.edit(true);
             });
     }
-    private void clearDown() {
+    void clearDown() {
         if (widgetDown != null) widgetDown.recycle();
         widgetDown = null;
     }
-    static boolean verticalDrag(float dx, float dy, int slop) {
-        return Math.abs(dy) >= Math.max(slop, Math.abs(dx));
-    }
-    boolean keepScroll(MotionEvent e, int slop) {
-        if (widgetDown == null || !verticalDrag(e.getX() - widgetDown.getX(),
-                e.getY() - widgetDown.getY(), slop)) return false;
-        clearDown(); // A later diagonal move must not start paging either.
-        return true;
-    }
+    MotionEvent pendingDown() { return widgetDown; }
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
         // A widget provider must never receive a tap on its edit badge.
         int action = e.getActionMasked();
@@ -238,49 +230,51 @@ final class WidgetSlots extends FrameLayout {
         LinearLayout box = home.column();
         AppWidgetProviderInfo info = ids[index] > 0 && active(index)
             ? children[index].provider.getAppWidgetInfo() : null;
-        int actions = menu(index, mask(), ids[index], active(index), info != null && info.configure != null,
-            features(info));
-        home.header(box, slotTitle(index, actions), null, null);
-        if ((actions & EDIT) != 0)
-            row(box, "Move or resize", () -> WidgetEditor.open(home, index));
-        else if ((actions & SHOW) != 0)
-            row(box, "Show " + label(index), () -> {
+        int end = menu(index, mask(), ids[index], active(index), info != null && info.configure != null,
+            features(info), slotPlan);
+        home.header(box, plannedTitle(index), null, null);
+        int bit = slotPlan[2];
+        for (int at = 3; at < end; ++at) {
+            switch (slotPlan[at]) {
+            case 0: row(box, "Move or resize", () -> WidgetEditor.open(home, index)); break;
+            case 1: row(box, "Show " + label(index), () -> {
                 home.close();
-                replace(index, children[index], mask() | (1 << index));
-            });
-        row(box, "Customize widget", () -> new Customize(home).widget(index));
-        row(box, (actions & CHANGE_PHOTO) != 0 ? "Change Photo" : "Choose a photo", () -> choosePhoto(index));
-        row(box, "Choose installed widget", () -> pick(index));
-        if ((actions & SETTINGS) != 0)
-            row(box, "Configure " + label(index), () -> {
+                replace(index, children[index], mask() | bit);
+            }); break;
+            case 2: row(box, "Customize widget", () -> new Customize(home).widget(index)); break;
+            case 3: case 4:
+                row(box, slotPlan[at] == 3 ? "Change Photo" : "Choose a photo", () -> choosePhoto(index));
+                break;
+            case 5: row(box, "Choose installed widget", () -> pick(index)); break;
+            case 6: row(box, "Configure " + label(index), () -> {
                 home.close();
                 try {
                     host.startAppWidgetConfigureActivityForResult(home, ids[index], 0, RECONFIGURE, null);
                 } catch (RuntimeException e) {
                     message("Cannot configure that widget");
                 }
-            });
-        if ((actions & RESTORE) != 0)
-            row(box, "Restore " + BUILTIN[index], () -> {
+            }); break;
+            case 7: row(box, "Restore " + BUILTIN[index], () -> {
                 home.close();
-                replace(index, null, mask() | (1 << index));
-            });
-        if ((actions & EDIT) != 0)
-            row(box, "Remove " + label(index), () -> confirmRemoval(index));
+                replace(index, null, mask() | bit);
+            }); break;
+            case 8: row(box, "Remove " + label(index), () -> confirmRemoval(index)); break;
+            }
+        }
         sheet(box, false);
     }
     void addWidget() {
         pick(-1);
     }
     String slotTitle(int index) {
-        return slotTitle(index, menu(index, mask(), ids[index], active(index), false, 0));
+        menu(index, mask(), ids[index], active(index), false, 0, slotPlan);
+        return plannedTitle(index);
     }
-    private String slotTitle(int index, int actions) {
-        String name = (actions & EMPTY) != 0 ? "Empty"
-            : label(index) + ((actions & EDIT) == 0 ? " (hidden)" : "");
+    private String plannedTitle(int index) {
+        String name = slotPlan[0] == 2 ? "Empty" : label(index) + (slotPlan[0] == 1 ? " (hidden)" : "");
         // After a move or swap the slot number no longer implies a side.
         boolean moved = home.prefs.contains("widgetCells0") || home.prefs.contains("widgetCells1");
-        return (moved ? "Slot " + (index + 1) : SIDE[index]) + "   ·   " + name;
+        return (moved ? "Slot " + slotPlan[1] : SIDE[index]) + "   ·   " + name;
     }
     private void choosePhoto(int index) {
         versions[index]++;
@@ -700,11 +694,11 @@ final class WidgetSlots extends FrameLayout {
             styled=home.look;
             int area = Look.LEFT + index;
             corners = appearance(styled.get(area, Look.MODE), styled.get(area, Look.CURVE),
-                styled.v[Look.FRAME], home.density, frameStyle);
-            inset = frameStyle[1];
-            int p = frameStyle[2];
+                styled.v[Look.FRAME], home.density, slotPlan);
+            inset = slotPlan[1];
+            int p = slotPlan[2];
             setPadding(p, p, p, p);
-            setBackground(frameStyle[0] != 0
+            setBackground(slotPlan[0] != 0
                 ? new Coating(home, styled, area).over(home.rounded(0x44282939, 24), home.dp(24)) : null);
             widget.invalidateOutline();
         }
@@ -716,8 +710,7 @@ final class WidgetSlots extends FrameLayout {
                 setLayoutParams(lp);
             }
         }
-        void publishSize(int index) {
-            int dw = frames.getInt(index * 8), dh = frames.getInt(index * 8 + 4);
+        void publishSize(int dw, int dh) {
             // Padding is zero here. updateAppWidgetSize would subtract system padding
             // from the grid's already exact content bounds a second time.
             Bundle options = new Bundle();
@@ -731,7 +724,7 @@ final class WidgetSlots extends FrameLayout {
         }
     }
     // widget_host starts with two content sizes, then accessibility and focus.
-    // Cached operands follow at byte 28 with a 76-byte stride.
+    // Native commands address cached operands by byte offset.
     private static final int ACCESSIBILITY_OFFSET = 16, FOCUS_OFFSET = 20;
     private static final int PROVIDER = 1, FRESH = 2, RETRY_SIZE = 4;
     private static native int hostBytes();
@@ -760,37 +753,36 @@ final class WidgetSlots extends FrameLayout {
     // Finish before dispatchDraw reaches the hosted siblings of Surface.
     // Never call into JNI for each widget or replay idle View setters.
     void finish() {
-        int dirty = 0;
-        boolean editing = shown != 0 && home.panels.editing();
-        if (shown != 0) {
+        int at = -1;
+        boolean editing = false;
+        if (pendingPlan != null) {
+            editing = home.panels.editing();
             if (frames == null)
                 frames = ByteBuffer.allocateDirect(hostBytes()).order(ByteOrder.nativeOrder());
             Slot a = children[0], b = children[1];
-            dirty = frameChanges(frames, pendingPlan, shown, previous, home.surface.widgetPreview != null, editing,
+            at = frameChanges(frames, pendingPlan, shown, previous, home.surface.widgetPreview != null, editing,
                 a == null ? 0 : a.state,
                 a == null ? 0 : a.at, a == null ? 0 : a.pose, a == null ? 0 : a.inset,
                 a == null ? 0 : a.x, a == null ? 0 : a.y,
                 b == null ? 0 : b.state,
                 b == null ? 0 : b.at, b == null ? 0 : b.pose, b == null ? 0 : b.inset,
                 b == null ? 0 : b.x, b == null ? 0 : b.y);
-        }
-        for (int i = 0; i < children.length; i++, dirty >>>= 16) {
-            Slot v = children[i];
+            pendingPlan = null;
+            if (at == 0) return;
+        } else if (previous == 0) return;
+        for (Slot v : children) {
+            int op = at < 0 ? -1 : frames.get(at++);
             if (v == null) continue;
-            if ((dirty & 0xffff) == 0) {
+            if (op == -1) {
                 if (v.getVisibility() != INVISIBLE) v.setVisibility(INVISIBLE);
                 continue;
             }
             v.state &= PROVIDER;
-            int base = i == 0 ? 28 : 104;
-            // The high bit marks a shown slot. Each lower bit addresses
-            // the arguments for one setter group, already in replay order.
-            for (int ops = dirty & 0x7fff; ops != 0; ops &= ops - 1) {
-                int op = Integer.numberOfTrailingZeros(ops);
-                frames.position(base + 4 * op);
+            for (; op >= 0; op = frames.get(at++)) {
+                if (op != 2 && op != 3) frames.position(Byte.toUnsignedInt(frames.get(at++)));
                 switch (op) {
                 case 0: v.size((int)frames.getFloat(), (int)frames.getFloat()); break;
-                case 2: v.publishSize(i); break;
+                case 2: v.publishSize(frames.getInt(frames.get(at++)), frames.getInt(frames.get(at++))); break;
                 case 3: v.editMode(editing); break;
                 case 4:
                     v.widget.setTranslationX(frames.getFloat());
@@ -811,6 +803,5 @@ final class WidgetSlots extends FrameLayout {
             }
             if (v.getVisibility() != VISIBLE) v.setVisibility(VISIBLE);
         }
-        pendingPlan = null;
     }
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gnu23.h"
+#include "ported.h"
 #include "roles.h"
 #include "home.h"
 #include <stdlib.h>
@@ -245,6 +246,38 @@ bool role_preload(const struct role_info *app) {
     return app->placement.rank < ROLE_UNRANKED || app->role < ROLE_OTHER;
 }
 
+struct role_columns role_columns(int index) {
+    return (struct role_columns){port_mainui_shortcut_id(index), port_mainui_shortcut_label(index), port_mainui_shortcut_style(index)};
+}
+
+static int pulse(int period, bool lite) {
+    if (port_mainui_live_period(period) && lite) period = port_mainui_lite_period(period);
+    return port_mainui_idle_period(period) ? 0 : period == 60000 ? ROLE_MINUTES : ROLE_SECONDS;
+}
+
+void role_fields(const struct role_info *rows, int count, int shortcuts, int mask, int *out) {
+    for (int i = 0; i < count; ++i) {
+        const struct role_info *app = &rows[i];
+        int shortcut = i - (count - shortcuts);
+        int flags = role_preload(app) ? ROLE_PRELOAD : 0;
+        if (shortcut >= 0 && (mask & port_mainui_shortcut_bit(shortcut))) flags |= ROLE_INCLUDED;
+        flags |= pulse(app->period, false) | (pulse(app->period, true) << ROLE_LITE_SHIFT);
+        int offset = i * ROLE_FIELDS;
+        out[offset] = app->placement.style;
+        out[port_offset_1(offset)] = flags;
+        out[port_offset_2(offset)] = port_mainui_original_artwork(app->theme) ? ORIGINAL : app->placement.style;
+        out[offset + 3] = app->theme;
+    }
+}
+
+void role_folders(int *plan, int size) {
+    for (int i = 2 + plan[0] + plan[1]; i < size; ++i) {
+        int index = plan[i];
+        if (port_mainui_google_folder(index)) plan[i] = plan[2];
+        else if (port_mainui_games_folder(index)) plan[i] = plan[2 + plan[0]];
+    }
+}
+
 int roles_choose(struct role_info *apps, int count, bool themed) {
     bool present[STYLE_COUNT] = {false};
     int winner[STYLE_COUNT] = {};
@@ -264,7 +297,7 @@ int roles_choose(struct role_info *apps, int count, bool themed) {
     for (int i = 0; i < role_shortcut_count; ++i) {
         const struct role_shortcut *entry = &role_shortcuts[i];
         if (entry->policy == ALWAYS || (entry->policy == FALLBACK && !present[entry->icon]))
-            mask |= 1 << i;
+            mask |= port_mainui_shortcut_bit(i);
     }
     return mask;
 }

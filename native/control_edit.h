@@ -45,6 +45,9 @@ struct control_catalog {
     const uint16_t *text;
     int32_t *matches;
 };
+// Byte offsets within one direct buffer shared by packing and all queries.
+struct control_catalog_layout { int ends, text, length; };
+bool control_catalog_layout(struct control_catalog_layout *out, int count, int64_t bytes);
 int control_filter(struct control_catalog c, const uint16_t *query, int length,
                    const int32_t *order, int used);
 int control_packages(struct control_catalog c, const uint16_t *self, int length);

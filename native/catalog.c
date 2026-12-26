@@ -102,7 +102,7 @@ bool catalog_inventory(int32_t *rows, size_t words, const struct catalog_text *c
     if (n < 0 || words > INT32_MAX || words != (uint64_t)n * SEC_APP_WORDS) return false;
     if (!n) return true;
     if (!rows || !columns) return false;
-    for (int i = 0; i < 4 * n; ++i)
+    for (int i = 0; i < port_inventory_column_count(n); ++i)
         if (!valid(columns[i])) return false;
     struct table table = {.keys = columns};
     if (!create(&table, n)) return false;
@@ -116,10 +116,29 @@ bool catalog_inventory(int32_t *rows, size_t words, const struct catalog_text *c
         }
         rows[i * SEC_APP_WORDS + SEC_SCAN] = index;
     }
-    representatives(&table, columns + 2 * n, n, rows + SEC_SCOPE, SEC_APP_WORDS);
-    representatives(&table, columns + 3 * n, n, rows + SEC_BUCKET, SEC_APP_WORDS);
+    representatives(&table, columns + port_inventory_scope_cell(n, 0), n, rows + SEC_SCOPE, SEC_APP_WORDS);
+    representatives(&table, columns + port_inventory_heading_cell(n, 0), n, rows + SEC_BUCKET, SEC_APP_WORDS);
     free(table.slots);
     return true;
+}
+
+bool catalog_snapshot(int32_t *rows, size_t words, const struct catalog_text *columns, int n) {
+    if (n < 0 || words > INT32_MAX || words != (uint64_t)n * SEC_APP_WORDS || (words && !rows))
+        return false;
+    if (!n) return true;
+    // Source and destination meet on the last row. Read all five fields
+    // before writing it, including both halves of the signed install time.
+    const int32_t *src = rows + words - 5 * n;
+    for (int i = 0; port_inventory_scan_next(i, n); ++i, src += 5) {
+        int at = port_inventory_app_word(i), flags = port_inventory_own_flag(src[0]) | src[1];
+        int category = src[2], low = src[3], high = src[4];
+        rows[at] = flags;
+        rows[port_inventory_auto_word(at)] = category;
+        rows[port_inventory_install_low(at)] = low;
+        rows[port_inventory_install_high(at)] = high;
+        rows[at + SEC_SELECTED] = 0;
+    }
+    return catalog_inventory(rows, words, columns, n) && sections_prepare(rows, words);
 }
 
 int catalog_labels(int32_t *rows, size_t words, const struct catalog_text *names, int n,

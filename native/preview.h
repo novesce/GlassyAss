@@ -17,7 +17,7 @@ enum preview_text {
     PV_TWELVE, PV_TIME, PV_DAYS, PV_16, PV_17, PV_18, PV_CLOCK, PV_CALENDAR,
     PV_SETTINGS, PV_APPEARANCE, PV_EDIT, PV_SEARCH
 };
-enum { PV_MAX = 8, PV_ATTRS = 3, PV_COORDS = 5 };
+enum { PV_MAX = 8, PV_ATTRS = 3, PV_COORDS = 5, PV_CHIP = 7 };
 struct preview_scene {
     int32_t wash, shadow, bold;
     int32_t attrs[PV_MAX][PV_ATTRS];
@@ -30,12 +30,16 @@ struct preview_sample {
     bool lite;
 };
 struct preview_theme { int32_t panel, card, ink; };
+// Swatches share the first seven geometry fields with the main preview.
+void preview_chip(float *out, int width, int height, int sky_width, int sky_height, float density);
 bool preview_settings(int area, int key);
 int preview_look(struct preview_scene *out, struct preview_sample sample,
                  const int32_t *look, const int32_t *defaults, struct preview_theme theme);
 
 // Two sets of seven View properties. The first callback must also restore
 // inactive properties (including explicit top-left pivots) after a replay.
+// One 32-bit list of one-based property IDs per page, first page low.
+uint64_t preview_actions(const float *before, const float *after);
 unsigned preview_changes(const float *before, const float *after);
 
 // Low nibble first, one-based indices into the unchanged transform buffer.

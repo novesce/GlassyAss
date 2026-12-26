@@ -63,12 +63,13 @@ public final class Weather extends Activity {
     private static final int PX=DIVIDER+1, HOUR_FIELDS=4, DAY_FIELDS=6,
         HOUR_ROWS=PX+125, DAY_ROWS=HOUR_ROWS+HOURS*HOUR_FIELDS;
     static final int LAYOUT_SIZE=DAY_ROWS+DAYS*DAY_FIELDS;
-    private final int[] sizes=new int[LAYOUT_SIZE];
+    // Per city count, the value and time offsets also give the total
+    // storage for that many cities. The last slot reserves the sky mask.
+    private static final int CITIES_MAX=8, CITY_FIELDS=3;
+    private final int[] sizes=new int[LAYOUT_SIZE+(CITIES_MAX+1)*CITY_FIELDS];
 
     static native void rowSizes(float density,int[] sizes);
     static native String[] citySummaries(String[] times,double[] values,boolean unit,int[] skies);
-
-    private static native boolean localTimes(String[] times,double[] values);
     private static native void rangeBands(int[] plan,int width,int height,int inset,float[] bounds);
 
     private int dp(int n) { return sizes[PX+n]; }
@@ -123,7 +124,7 @@ public final class Weather extends Activity {
         fahrenheit=prefs.getBoolean("fahrenheit",false);
         try {
             JSONArray list=new JSONArray(prefs.getString("cities","[]"));
-            for (int i=0;i<list.length() && saved.size()<8;i++) saved.add(list.getJSONObject(i));
+            for (int i=0;i<list.length() && saved.size()<CITIES_MAX;i++) saved.add(list.getJSONObject(i));
         } catch (JSONException ignored) {}
         FrameLayout canvas=new FrameLayout(this);
         canvas.setBackgroundColor(Color.BLACK);
@@ -239,17 +240,19 @@ public final class Weather extends Activity {
     private void listCities() {
         results.removeAllViews();
         if (saved.isEmpty()) notice("Choose a city to see its forecast. Searches and the selected city’s coordinates go to Open-Meteo. Your GPS location stays private.");
-        int n=saved.size();
-        if (n>0) {
-            double[] values=new double[n*INPUTS];
-            String[] times=new String[n*TIMES], local=new String[n];
-            int[] kinds=new int[n+1]; // Sky per city, then the combined paint mask.
-            for (int i=0;i<n;i++) {
+        else {
+            int n=saved.size();
+            int end=LAYOUT_SIZE+n*CITY_FIELDS;
+            double[] values=new double[sizes[end]];
+            String[] times=new String[sizes[end+1]], local=new String[n];
+            int[] kinds=new int[sizes[end+2]];
+            for (int i=0,at=LAYOUT_SIZE;at<end;i++,at+=CITY_FIELDS) {
+                int offset=sizes[at+1];
                 try {
                     JSONObject json=new JSONObject(prefs.getString(key(saved.get(i)),""));
                     json.getLong("fetched"); // Same cache validity requirement as a full forecast.
-                    local[i]=unpack(json,values,times,i);
-                } catch (JSONException ignored) { times[i*TIMES]=null; }
+                    local[i]=unpack(json,values,times,sizes[at],offset);
+                } catch (JSONException ignored) { times[offset]=null; }
             }
             String[] cards=citySummaries(times,values,fahrenheit,kinds);
             paint(skies,kinds[n],360,125,true);
@@ -406,11 +409,10 @@ public final class Weather extends Activity {
             }
         });
     }
-    private static String unpack(JSONObject json,double[] values,String[] local,int city) throws JSONException {
+    private static String unpack(JSONObject json,double[] values,String[] local,int k,int offset) throws JSONException {
         JSONObject current=json.getJSONObject("current"), hour=json.getJSONObject("hourly"),
             daily=json.getJSONObject("daily");
         String time=current.getString("time").replace('T',' ');
-        int k=city*INPUTS, offset=city*TIMES;
         values[k++]=current.getDouble("temperature_2m");
         values[k++]=current.getDouble("apparent_temperature");
         values[k++]=current.getInt("weather_code");
@@ -452,10 +454,9 @@ public final class Weather extends Activity {
         void read(JSONObject json,boolean fahrenheit) throws JSONException {
             fetched=json.getLong("fetched");
             String[] local=new String[TIMES];
-            time=unpack(json,values,local,0);
-            if (!localTimes(local,values)) throw new JSONException("Invalid forecast time");
+            time=unpack(json,values,local,0,0);
             unit=fahrenheit;
-            labels=Mini.weatherReport(values,unit,fetched,System.currentTimeMillis(),plan);
+            labels=Mini.readForecast(values,unit,fetched,System.currentTimeMillis(),plan,local);
             if (labels==null) throw new JSONException("Missing temperatures");
         }
         TextView units;
@@ -544,7 +545,7 @@ public final class Weather extends Activity {
         strip.setHorizontalScrollBarEnabled(false);
         LinearLayout cells=row();
         int at=HOUR_ROWS;
-        for (int hourIndex=0;hourIndex<HOURS;hourIndex++) {
+        while (at<DAY_ROWS) {
             LinearLayout cell=Mini.column(this);
             cell.setGravity(Gravity.CENTER);
             cell.addView(text(f.labels[sizes[at++]],14,WHITE,true));
@@ -559,7 +560,7 @@ public final class Weather extends Activity {
         hour.addView(strip);
         LinearLayout daily=card(page,"10-DAY FORECAST");
         Bands bands=new Bands(p);
-        for (int dayIndex=0;dayIndex<DAYS;dayIndex++) {
+        while (at<LAYOUT_SIZE) {
             divider(daily);
             LinearLayout line=row();
             TextView dow=text(f.labels[sizes[at++]],18,WHITE,true);

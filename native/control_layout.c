@@ -4,6 +4,7 @@
 #include "launcher_math.h"
 #include "ported.h"
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 
 struct control_grid control_grid(int width, int height, bool tablet, int count) {
@@ -231,6 +232,20 @@ int control_meter_step(struct control_meter *m, int event, float y, int progress
     }
 }
 
+// Prepend in reverse callback order. The result lives in a register
+// even across nested events (performLongClick can replace the meter).
+uint32_t control_meter_actions(int effects) {
+    uint32_t ops = port_drawer_meter_release(effects) ? CM_RELEASE : 0;
+    if (port_drawer_meter_long_click(effects)) ops = ops << 4 | CM_LONG;
+    if (port_drawer_meter_click(effects)) ops = ops << 4 | CM_CLICK;
+    if (port_drawer_meter_apply(effects)) ops = ops << 4 | CM_APPLY;
+    if (port_drawer_meter_set(effects)) ops = ops << 4 | CM_SET;
+    if (port_drawer_meter_clear(effects)) ops = ops << 4 | CM_CLEAR;
+    if (port_drawer_meter_wait(effects)) ops = ops << 4 | CM_WAIT;
+    if (port_drawer_meter_press(effects)) ops = ops << 4 | CM_PRESS;
+    return ops;
+}
+
 int control_timeout(int seconds) {
     static constexpr int limits[] = {20, 40, 70, 150, 350, 650};
     static constexpr int times[] = {15, 30, 60, 120, 300, 600, 1800};
@@ -272,12 +287,38 @@ void control_presets(struct control_presets *out) {
     for (int level = 0; level <= 100; ++level) out->brightness[level] = port_control_brightness(level);
     out->ink[0] = port_control_slider_tint(false);
     out->ink[1] = port_control_slider_tint(true);
-    for (int page = 0; page < 3; ++page) {
+    for (int save=0; save<=1; ++save) {
+        out->header_size[save] = port_drawer_header_text_size(save);
+        out->header_color[save] = port_drawer_header_fill(save);
+    }
+    for (int page = 0; port_drawer_editor_has_indicator(page); ++page) {
+        out->rail_start[page] = offsetof(struct control_presets,rail)/4 + port_drawer_rail_page_offset(page);
+        out->preview_words[page] = port_drawer_preview_command_words(page);
+        out->preview_icons[page] = port_drawer_preview_icon_count(page);
+        out->preview_access[page] = port_drawer_preview_accessibility(page);
+        out->preview_label[page] = port_drawer_preview_has_label(page) ? (port_drawer_preview_music_label(page) ? 1 : 2) : 0;
         for (int i = 0; port_control_has_page(i); ++i) {
             out->rail[page][i].alpha = port_control_dot_alpha(i, page);
             out->rail[page][i].scale = port_control_dot_scale(i, page);
             out->rail[page][i].selected = port_control_selected(i, page);
             out->rail[page][i].accessibility = port_control_page_accessibility(i, page);
+        }
+    }
+}
+
+// Arrange rail records in Android setter order for a single forward read.
+void control_preset_words(int32_t out[CC_PRESET_WORDS]) {
+    struct control_presets p;
+    static_assert(offsetof(struct control_presets,rail)==103*4 &&
+                  offsetof(struct control_presets,rail_start)==139*4 && CC_PRESET_WORDS==158);
+    control_presets(&p);
+    memcpy(out,&p,sizeof p);
+    for (int page=0; page<3; ++page) {
+        for (int i=0, at=p.rail_start[page]; port_drawer_rail_has_dot(i); ++i, at+=4) {
+            int alpha=out[at], scale=out[port_offset_1(at)], selected=out[port_offset_2(at)];
+            out[at]=selected;
+            out[at+1]=alpha;
+            out[at+2]=scale;
         }
     }
 }
@@ -379,6 +420,24 @@ int control_pager_step(struct control_pager *p, enum control_event event, float 
     default:
         return 0;
     }
+}
+
+uint64_t control_page_actions(const struct control_pager *p, int effects, bool initial) {
+    if (port_drawer_pager_dismiss(effects)) return CP_DISMISS;
+    uint64_t ops = port_drawer_pager_capture(effects) ? CP_CAPTURE : 0;
+    if (port_drawer_pager_animate(effects)) ops = ops << 6 | (port_drawer_pager_spring(effects) ? CP_SPRING : CP_ANIMATE);
+    if (port_drawer_pager_display(effects)) {
+        int mask = p->visible, moved = initial ? mask : p->moved, toggled = initial ? 7 : p->toggled;
+        if (port_drawer_timeline_revealed(toggled,mask)) ops = ops << 6 | CP_TIMELINE;
+        for (int i=2; i>=0; --i) {
+            int bit = port_drawer_page_bit(i);
+            if (port_drawer_page_toggled(toggled,bit)) ops = ops << 6 | (CP_SHOW + port_drawer_page_visibility(mask,bit) + i);
+            if (port_drawer_page_moved(moved,bit)) ops = ops << 6 | (CP_MOVE_PAGE + i);
+        }
+    }
+    if (port_drawer_pager_select(effects)) ops = ops << 6 | CP_SELECT;
+    if (port_drawer_pager_cancel_animation(effects)) ops = ops << 6 | CP_CANCEL;
+    return ops;
 }
 
 static struct zero_span widget_span(int columns, int cell, int row, int pad) {

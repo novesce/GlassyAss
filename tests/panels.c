@@ -325,6 +325,12 @@ static void shortcuts(void) {
 }
 
 int main(void) {
+    assert(panel_widget_drag(0, 70, 22));
+    assert(panel_widget_drag(12, -22, 22));
+    assert(!panel_widget_drag(0, 21, 22));
+    assert(!panel_widget_drag(80, 38, 22));
+    assert(panel_widget_drag(-38, 38, 22));
+    assert(!panel_widget_drag(NAN, 38, 22));
     shortcuts();
     routing();
     history();

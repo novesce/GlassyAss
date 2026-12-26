@@ -41,9 +41,9 @@ final class GlassPane extends GradientDrawable
     // This backing never becomes a shader or enters a RenderNode.
     // native/pane.h. Live navigation has one worker at a time. Its packet
     // can be reused once finished() has acknowledged the previous frame.
-    private static final int FIXED = 32, PANEL = 64, SHADED = 128, FROST = 256, LIGHT = 512;
+    private static final int FIXED = 32, PANEL = 64, SHADED = 128, FROST = 256;
     private final int flags;
-    private static native void planStyle(int[] out, int color, int wallpaper, float radius, float depth,
+    private static native boolean planStyle(int[] out, int color, int wallpaper, float radius, float depth,
         boolean rim, boolean source, boolean folder, boolean nav, int scrim, boolean cell, int x, int y, int size);
     private static final int PAD = 21, DENSITY = 23, BACKING = 24, POST_BLUR = 25,
         ALPHA = 26, TINT = 27, BITMAP_W = 28, BITMAP_H = 29, CAPTURE_FILL = 30,
@@ -104,7 +104,7 @@ final class GlassPane extends GradientDrawable
         this.depth = depth;
         boolean launcher = h.glass.launcher(), folder = area == Look.FOLDERS;
         int[] style = h.glass.paneStyle;
-        planStyle(style,color,LauncherRim.wallpaper(h),r,depth,launcher,source!=null,folder,nav,scrim,area<0,x,y,size);
+        boolean light = planStyle(style,color,LauncherRim.wallpaper(h),r,depth,launcher,source!=null,folder,nav,scrim,area<0,x,y,size);
         flags = style[0];
         fill = style[1];
         radius = Float.intBitsToFloat(style[2]);
@@ -112,7 +112,7 @@ final class GlassPane extends GradientDrawable
         rim = launcher ? new LauncherRim(folder) : null;
         face = launcher ? new RectF() : null;
         setColor(fill);
-        if (h.aero()) LiteFinish.coat(this, (flags & LIGHT) != 0, h.density);
+        if (h.aero()) LiteFinish.coat(this, light, h.density);
         setCornerRadius(radius);
         boolean listen = !h.lite() && v != h.surface;
         boolean attached = listen && v.isAttachedToWindow();

@@ -68,6 +68,32 @@ void cc_limit_overlay(int *r, int side, int depth) {
     r[hit] = narrow;
 }
 
+int cc_edge_frame(int out[EDGE_SIZE], int left, int top, int w, int h, int side,
+                  int thickness, int length, int offset, int dp, int opacity, int depth) {
+    int r[EDGE_SIZE];
+    cc_edge(r,w,h,side,thickness,length,offset,dp);
+    if (depth > 0) cc_limit_overlay(r,side,depth);
+    // Absolute coordinates wrap as Java ints before conversion to Canvas floats.
+    out[0] = (uint32_t)left + r[EDGE_X];
+    out[1] = (uint32_t)top + r[EDGE_Y];
+    out[2] = (uint32_t)out[0] + r[EDGE_W];
+    out[3] = (uint32_t)out[1] + r[EDGE_H];
+    out[4] = r[EDGE_RADIUS];
+    out[5] = (uint32_t)left + r[EDGE_HIT_X];
+    out[6] = (uint32_t)top + r[EDGE_HIT_Y];
+    out[7] = (uint32_t)out[5] + r[EDGE_HIT_W];
+    out[8] = (uint32_t)out[6] + r[EDGE_HIT_H];
+    int alpha = cc_alpha(opacity);
+    return alpha | (port_drawer_edge_outline_alpha(alpha) << 8);
+}
+
+void cc_color_channels(int out[6], int color) {
+    for (int i=0; port_drawer_color_has_channel(i); ++i) {
+        *out++ = port_drawer_color_progress(color,i);
+        *out++ = port_drawer_color_track_tint(i);
+    }
+}
+
 // Decide once after Android's gesture slop. Reject outward or perpendicular
 // starts so a normal page turn or search keeps its original DOWN event.
 int cc_direction(int side, float dx, float dy, int slop) {

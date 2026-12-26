@@ -13,15 +13,34 @@ static float pixel(float x) {
     return (float)floor((double)x + .5);
 }
 
-void dial_minute(int hour, int minute, float out[DIAL_MINUTE]) {
+static inline void hands(int hour, int minute, int s, float *out) {
     float h = hour + minute / 60.f;
-    for (int s = 0; s < 60; ++s, out += DIAL_ANGLES) {
-        out[0] = h * 30;
-        out[1] = minute * 6;
-        out[2] = (h + s / 3600.f) * 30;
-        out[3] = minute * 6 + s * .1f;
-        out[4] = s * 6;
+    out[0] = h * 30;
+    out[1] = minute * 6;
+    out[2] = (h + s / 3600.f) * 30;
+    out[3] = minute * 6 + s * .1f;
+    out[4] = s * 6;
+}
+
+void dial_tick(int time, int second, float out[DIAL_ANGLES]) {
+    hands(time / 60, time % 60, second, out);
+}
+
+void dial_minute(int hour, int minute, float out[DIAL_MINUTE]) {
+    for (int s = 0; s < 60; ++s)
+        hands(hour, minute, s, out + port_surface_clock_tick(s));
+}
+
+int dial_icon_minute(int hour, int minute, float out[DIAL_ICON]) {
+    float angles[DIAL_MINUTE];
+    dial_minute(hour, minute, angles);
+    out[0] = angles[port_scene_icon_hour(0)];
+    for (int s = 0; s < 60; ++s) {
+        int tick = port_scene_tick_offset(s);
+        out[1 + s] = angles[port_scene_icon_minute(tick)];
+        out[61 + s] = angles[port_scene_icon_second(tick)];
     }
+    return hour * 60 + minute;
 }
 
 static float fit(float measured, float size, float limit) {
@@ -32,7 +51,7 @@ void dial_date(float weekday, float day, float month, int offset, int today, flo
     out[0] = fit(weekday, 38, 208);
     out[1] = fit(day, 166, 222);
     out[2] = fit(month, 36, 402);
-    for (int i = 1; i <= 31; ++i)
+    for (int i = 1; port_canvas_valid_day(i); ++i)
         out[2 + i] = i == today ? 2 : (i - 1 + offset) % 7 >= 5;
 }
 
@@ -97,7 +116,8 @@ static unsigned app_plan(const struct dial_view *v, const struct command *c, flo
         c->slot >= (v->controls >> DOCK_SHIFT)) op |= DRAW_TITLE;
     // Bitmap alpha truncates, rim and placeholder alpha round. Pack all
     // three in one exactly representable word, shared by folder children.
-    p->app.opacity = port_surface_tile_opacity(c->alpha < 1 ? fmaxf(0, c->alpha) : 1);
+    int at = port_canvas_app_data(0);
+    p->words[port_canvas_app_opacity(at)] = port_surface_tile_opacity(c->alpha < 1 ? fmaxf(0, c->alpha) : 1);
     if (c->alpha < 1) op |= DRAW_DIMMED;
     p->app.spot_x = .24f * w;
     p->app.spot_y = .24f * c->h;
@@ -107,11 +127,16 @@ static unsigned app_plan(const struct dial_view *v, const struct command *c, flo
         y += inset;
         w -= 2 * inset;
     }
-    p->app.x = x;
-    p->app.y = y;
-    p->app.size = w;
-    p->caption_x = x + w * .5f;
-    p->caption_y = y + w + v->baseline;
+    // Finish the retained-page operands here, while x is still page-local.
+    // The presentation pass can now skip an entire cached grid in one step.
+    p->words[at] = x;
+    p->words[port_offset_1(at)] = y;
+    p->words[port_offset_2(at)] = w;
+    p->words[port_offset_23(0)] = c->slot;
+    p->words[port_offset_27(0)] = port_canvas_tile_right(x, w);
+    p->words[port_offset_28(0)] = port_canvas_tile_bottom(y, w);
+    p->words[port_canvas_caption_x(0)] = port_canvas_icon_center_x(x, w);
+    p->words[port_canvas_caption_y(0)] = port_canvas_tile_bottom(y, w) + v->baseline;
     // The ordinary icon path consumes no miniature geometry. If the
     // optional folder map is missing, always prepare the complete row.
     bool known = v->folders && c->slot >= 0 && c->slot < v->item_count;
@@ -119,17 +144,21 @@ static unsigned app_plan(const struct dial_view *v, const struct command *c, flo
     if (!c->flags && !folder && (v->controls & EDIT_BADGES)) op |= DRAW_BADGE;
     if (known && !folder) return op;
     if ((v->controls & FOLDER_LENS) && v->glass_width && placed && c->alpha == 1 &&
-        x >= 0 && x + w <= v->width)
+        x >= 0 && x + w <= v->width) {
         op |= DRAW_FOLDER_GLASS;
-    p->app.radius = w * .25f;
-    float unit = v->folder_unit * w;
+        p->words[port_offset_24(0)] = port_surface_folder_left(x);
+        p->words[port_offset_25(0)] = port_surface_folder_top(y);
+        p->words[port_offset_26(0)] = port_surface_folder_size(w);
+    }
+    p->words[port_offset_3(at)] = w * .25f;
+    float unit = port_canvas_folder_unit(v->folder_unit, w);
     float tile = (w - .20f * unit) / 3;
     float cell = tile + unit * .025f;
     for (int i = 0; i < 3; ++i) {
-        p->app.columns[i] = x + unit * .075f + i * cell;
-        p->app.rows[i] = y + unit * .075f + i * cell;
+        p->words[port_canvas_miniature_x(at, i)] = x + unit * .075f + i * cell;
+        p->words[port_canvas_miniature_y(at, 3 * i)] = y + unit * .075f + i * cell;
     }
-    p->app.tile = tile;
+    p->words[port_canvas_miniature_size(at)] = tile;
     return op;
 }
 
@@ -226,6 +255,11 @@ bool dial_frame(const struct dial_view *v, const struct command *scene, int coun
     const struct command *page = nullptr;
     int run_end = 0;
     float offset = 0;
+    int badge = 0;
+    if (v->controls & EDIT_BADGES) {
+        float alpha = v->elapsed < 0 ? 1 : gp_fmax(0, gp_fmin(1, (v->elapsed - 50) / 150.f));
+        badge = port_canvas_badge_fill(alpha) | (port_canvas_badge_line(alpha) << 8);
+    }
     for (int i = 0; i < count; ++i) {
         const struct command *c = scene + i;
         struct dial_row *p = rows + i;
@@ -266,6 +300,7 @@ bool dial_frame(const struct dial_view *v, const struct command *scene, int coun
             edit_pose((int)c->slot ^ v->seed, widget, v->elapsed, p->pose);
         if (kind == ICON) {
             op = app_plan(v, c, i < run_end ? pixel(x - offset) : x, p);
+            if (op & DRAW_BADGE) p->words[port_offset_31(0)] = badge;
         } else if (widget) {
             widget_plan(v, c, page, p);
             int slot = kind - CLOCK;

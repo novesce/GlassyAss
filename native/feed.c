@@ -2,6 +2,7 @@
 #include "feed.h"
 #include "launcher_math.h"
 #include "ported.h"
+#include <string.h>
 
 unsigned feed_step(struct feed *s, enum feed_event event, bool reduced) {
     unsigned effects = FEED_RENDER;
@@ -100,4 +101,38 @@ unsigned feed_commands(unsigned effects, struct feed_plan *p) {
     if (immediate) ops = ops << 4 | FEED_CMD_CANCEL;
     if (port_feed_hide_picker(effects)) ops = ops << 4 | FEED_CMD_HIDE;
     return ops;
+}
+
+bool feed_dispatch(struct feed_render_plan *p, unsigned ops, int flags) {
+    int n = 0;
+    for (unsigned remaining = ops; port_feed_dispatch_more(remaining); remaining >>= 4) {
+        int cmd = port_feed_dispatch_command(remaining);
+        // The animated render is distinct from the deferred fade-out callback.
+        p->commands[n++] = cmd == FEED_CMD_RENDER && port_feed_render_animated(flags) ? FEED_CMD_RENDER_ANIMATED : cmd;
+    }
+    if (n < 8) p->commands[n] = 0;
+    return port_feed_dispatch_handled(ops);
+}
+
+static int metric(const void *layout, int offset) {
+    int value;
+    memcpy(&value, (const uint8_t *)layout + offset, sizeof value);
+    return value;
+}
+
+void feed_render_plan(struct feed_render_plan *p, const void *layout, int span,
+                      struct feed_tiles tiles, int flags) {
+    p->inner = metric(layout, port_offset_4(span));
+    p->clock_inner = metric(layout, port_offset_4(64));
+    p->pitch = metric(layout, port_offset_8(span));
+    p->tile_height = metric(layout, port_offset_12(span));
+    p->positions = port_offset_20(span);
+    p->end = p->positions + 8 * tiles.count;
+    p->apps_event = port_feed_remove_event(false);
+    p->clock_event = port_feed_remove_event(true);
+    p->wrap = port_feed_render_new_line(flags);
+    p->empty = port_feed_render_add(flags);
+    int target = tiles.clock_target;
+    p->clock_action = port_feed_clock_alarms(target) ? FC_ALARMS : port_feed_clock_search(target) ? FC_SEARCH : FC_APP;
+    p->search = port_feed_search_suggestion(tiles.count);
 }

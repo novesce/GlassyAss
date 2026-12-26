@@ -52,6 +52,15 @@ struct custom_picker custom_picker(const float *hsv, int channel, int progress) 
     return p;
 }
 
+uint64_t custom_picker_updates(const struct custom_picker *p) {
+    uint64_t list = port_prefs_picker_value_changed(p->changed) ? 5 : 0;
+    if (port_prefs_picker_sat_changed(p->changed)) list = (list << 12) | 4;
+    for (int i = 2; i >= 0; --i)
+        if (port_prefs_picker_channel_changed(p->changed, i))
+            list = (list << 12) | ((unsigned)p->progress[i] << 3) | (unsigned)(i+1);
+    return list;
+}
+
 struct custom_layout custom_layout(int width, int height, int insets, float d, float font_scale) {
     bool pinned = height - insets >= (int)roundf(490 * d);
     return (struct custom_layout){
@@ -62,7 +71,7 @@ struct custom_layout custom_layout(int width, int height, int insets, float d, f
     };
 }
 
-bool custom_grid(int32_t *cells, int size, int columns, int selected, int sample_base) {
+static bool grid_cells(int32_t *cells, int size, int columns, int selected, int sample_base, bool finishes) {
     static_assert((int)CUSTOM_CELLS == LK_IMAGE && LK_IMAGE > (int)LK_CLAY && LK_IMAGE >= LK_PRESETS);
     if (!cells || size < 1 || size > CUSTOM_CELLS || columns < 1 || columns > CUSTOM_CELLS)
         return false;
@@ -74,9 +83,14 @@ bool custom_grid(int32_t *cells, int size, int columns, int selected, int sample
         cells[port_offset_1(at)] = i == size - 1 ? port_customize_gap(columns, column + 1) : 0;
         cells[port_offset_2(at)] = active;
         cells[port_offset_3(at)] = tiles ? port_customize_tile_color(i, selected) : port_customize_color(active);
-        cells[port_offset_4(at)] = tiles ? port_customize_index(sample_base, i) : -1;
+        cells[port_offset_4(at)] = tiles && (!finishes || port_prefs_finish_change(i, selected))
+            ? port_customize_index(sample_base, i) : -1;
     }
     return true;
+}
+
+bool custom_grid(int32_t *cells, int size, int columns, int selected, int sample_base) {
+    return grid_cells(cells, size, columns, selected, sample_base, false);
 }
 
 struct custom_panel custom_panel(const int32_t *draft, unsigned area, int flags, int overrides) {
@@ -177,6 +191,73 @@ int custom_swatches(struct custom_swatch *out, const int32_t *v, const int32_t *
             add_ink(out, &n, v, defaults, LK_INK);
             if (flags & LK_SHADOW_COLOR) add_ink(out, &n, v, defaults, LK_SHADE);
         }
+        break;
+    }
+    return n;
+}
+
+// Append complete grids in binding order. Plain choices carry the edit
+// value (or -1 to ignore reselection) in place of a thumbnail index.
+static int append_grid(int32_t *out, int size, int columns, int selected, int base, bool transition) {
+    if (!grid_cells(out, size, columns, selected, base, base == 0)) return 0;
+    if (base < 0) {
+        for (int i = 0; port_prefs_more_choices(i, size); ++i, out += CUSTOM_CELL_WORDS)
+            out[4] = port_prefs_choice_editable(out[2]) ? (transition ? port_offset_1(i) : i) : -1;
+    }
+    return size * CUSTOM_CELL_WORDS;
+}
+
+int custom_page(int32_t *out, const int32_t *v, const struct custom_panel *p,
+                const struct custom_swatch *rows, int count, int page, int columns,
+                int flags, int slot, bool active, int *first_grid) {
+    enum { PANEL = 4 + 5 * CUSTOM_SLIDERS, FINISHES = LK_CLAY + 1 };
+    static_assert(sizeof(*p) == PANEL * sizeof(*out));
+    static_assert(PANEL + 3 * LK_STRIDE + (FINISHES + LK_IMAGE) * CUSTOM_CELL_WORDS <= CUSTOM_PAGE_WORDS);
+    static_assert(PANEL + 3 * LK_DIAL + 12 * CUSTOM_CELL_WORDS <= CUSTOM_PAGE_WORDS);
+    if (columns != 2 && columns != 3) return 0;
+    int n = 0;
+    if (page != LK_MOTION) {
+        int keys = page == LK_MATERIALS ? LK_STRIDE : LK_DIAL;
+        n = port_prefs_swatch_base(keys);
+        __builtin_memcpy(out, p, sizeof *p);
+        __builtin_memset(out + PANEL, 0, (n - PANEL) * sizeof *out);
+        for (int i = 0; i < count; ++i) {
+            struct custom_swatch s = rows[i];
+            if ((unsigned)s.key >= (unsigned)keys) return 0;
+            int at = port_prefs_swatch_base(s.key);
+            out[at] = s.value;
+            out[port_offset_1(at)] = s.op;
+            out[port_offset_2(at)] = s.reset;
+        }
+    }
+    *first_grid = n;
+    switch (page) {
+    case LK_MATERIALS:
+        n += append_grid(out+n, FINISHES, columns, p->mode, 0, false);
+        if (flags & LK_PALETTE)
+            n += append_grid(out+n, LK_IMAGE, columns, p->pattern, FINISHES, false);
+        break;
+    case LK_WIDGETS:
+        n += append_grid(out+n, 2, 2, slot, -1, false);
+        if (!active && port_prefs_clock_options(slot)) {
+            n += append_grid(out+n, 3, columns, v[LK_DIAL], -1, false);
+            if (flags & LK_CLOCK_FACE) n += append_grid(out+n, 2, 2, v[LK_SECONDS], -1, false);
+        }
+        n += append_grid(out+n, 2, 2, v[LK_CAPTIONS], -1, false);
+        break;
+    case LK_ICONS:
+        n += append_grid(out+n, 3, columns, v[LK_ICON_MODE], -1, false);
+        n += append_grid(out+n, 2, 2, v[LK_LABELS], -1, false);
+        if (flags & LK_ICON_NAMES) {
+            n += append_grid(out+n, 3, columns, v[LK_WEIGHT], -1, false);
+            n += append_grid(out+n, 4, columns, v[LK_SHADOW], -1, false);
+        }
+        break;
+    case LK_MOTION:
+        n += append_grid(out+n, 7, columns, v[LK_UP], -1, false);
+        n += append_grid(out+n, 7, columns, v[LK_DOWN], -1, false);
+        n += append_grid(out+n, 5, columns, (int32_t)((uint32_t)v[LK_TRANSITION] - 1), -1, true);
+        n += append_grid(out+n, 2, 2, v[LK_REDUCED], -1, false);
         break;
     }
     return n;

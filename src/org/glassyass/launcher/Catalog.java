@@ -380,9 +380,9 @@ final class Catalog {
     }
     // Match sections.h. Only immutable scan data is cached. Read visibility
     // and assignments afresh for every sheet, including after a hide or edit.
-    private static final int INTERNAL = 1, LIBRARY = 2, PICKS = 4, CONCEALED = 8;
+    private static final int LIBRARY = 2, PICKS = 4, CONCEALED = 8;
     private static final int APP = 8, LABEL = 5;
-    private static final int AUTOMATIC = 1, SCOPE = 3, LOW = 5, HIGH = 6, SELECTED = 7;
+    private static final int AUTOMATIC = 1, SCOPE = 3, SELECTED = 7;
     private static native boolean identify(int[] rows, String[] columns);
     private static native int[] sectionPlan(int[] data, int apps, String[] names, String target,
         int mode, boolean hidden, int suggestions);
@@ -400,20 +400,21 @@ final class Catalog {
             if (discovery.length != n) throw new IllegalStateException("Inconsistent scan");
             String[] columns = new String[4 * n];
             System.arraycopy(discovery, 0, columns, n, n);
+            // Stage five scalar fields at the end of the eight-word rows.
+            int scope = n + n, heading = scope + n, field = rows.length - 5 * n;
             for (int i = 0; i < n; i++) {
                 Item app = h.apps.get(i);
                 String type = app.component.getClassName();
                 boolean own = internal(app);
                 if (own) shortcuts.put(app.key, i);
                 columns[i] = app.key;
-                columns[2 * n + i] = own ? app.key : app.component.getPackageName();
-                columns[3 * n + i] = app.section == null ? "#" : app.section;
-                int at = i * APP;
-                rows[at] = (own ? INTERNAL : 0) | ("Library".equals(type) ? LIBRARY : 0)
-                    | ("GamePicks".equals(type) ? PICKS : 0);
-                rows[at + AUTOMATIC] = app.category;
-                rows[at + LOW] = (int)app.installed;
-                rows[at + HIGH] = (int)(app.installed >>> 32);
+                columns[scope++] = own ? app.key : app.component.getPackageName();
+                columns[heading++] = app.section == null ? "#" : app.section;
+                rows[field++] = own ? 1 : 0;
+                rows[field++] = ("Library".equals(type) ? LIBRARY : 0) | ("GamePicks".equals(type) ? PICKS : 0);
+                rows[field++] = app.category;
+                rows[field++] = (int)app.installed;
+                rows[field++] = (int)(app.installed >>> 32);
             }
             if (!identify(rows, columns)) throw new IllegalStateException("Invalid catalog keys");
             // Activities sharing a preference scope also share its Java key.

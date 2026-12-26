@@ -15,6 +15,11 @@ enum { GALLERY_BLOCK=512, GALLERY_NEEDS_ROOT=-2 };
 int gallery_search(const uint16_t *text, int units, const int *ends, int rows,
                    const uint16_t *query, int length, int base, bool folded, int *matches);
 
+// Append a block directly to the result. The cursor tracks the next absolute
+// row, number of matches, and whether this block needs Android's ROOT fold.
+enum { SEARCH_BASE, SEARCH_USED, SEARCH_FOLD, SEARCH_FIELDS };
+int gallery_append(int total,int rows,int count,int capacity,int cursor[SEARCH_FIELDS]);
+
 // Activity-wide pixels indexed by whole dp through 84. The wider notice
 // and both image request sizes follow, then the platform decode choices.
 enum { GALLERY_NOTE_WIDTH=85, GALLERY_TILE, GALLERY_PREVIEW,
@@ -58,9 +63,10 @@ bool gallery_strip(int total, int width_dp, int current, int target, int out[STR
 // A slide updates selection on two cells, or rebinds the whole strip if its
 // origin moves. The selected row and every cell position refer to the subset.
 enum { STRIP_MAX=5, STRIP_DIRTY=STRIP_FIELDS, STRIP_SELECTED, STRIP_POSITIONS,
-       STRIP_PLAN=STRIP_POSITIONS+STRIP_MAX, STRIP_TITLE=32 };
+       STRIP_PLAN=STRIP_POSITIONS+STRIP_MAX, STRIP_BACK=STRIP_PLAN, STRIP_FORWARD,
+       STRIP_NAV, STRIP_END, STRIP_SLOTS, STRIP_VIEW=STRIP_SLOTS+STRIP_MAX, STRIP_TITLE=32 };
 struct gallery_view {
-    int plan[STRIP_PLAN];
+    int plan[STRIP_VIEW];
     float alpha[STRIP_MAX], scale[STRIP_MAX];
     char title[STRIP_TITLE];
 };

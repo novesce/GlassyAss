@@ -5,17 +5,17 @@
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlSettings_options(
         JNIEnv *env, jclass, jintArray out, jfloat density, jint width, jboolean dark, jint ink) {
-    struct control_style style = control_style(density,width,dark,ink);
-    jint words[24];
-    static_assert(sizeof words == sizeof style);
-    memcpy(words, &style, sizeof words);
-    (*env)->SetIntArrayRegion(env, out, 0, 24, words);
+    jint words[CONTROL_STYLE_WORDS];
+    control_style_words(words,density,width,dark,ink);
+    (*env)->SetIntArrayRegion(env, out, 0, CONTROL_STYLE_WORDS, words);
 }
 
-JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlSettings_setupStep(
-        JNIEnv *, jclass, jint event, jboolean enable, jboolean enabled,
-        jboolean wanted, jboolean granted) {
-    return control_setup(event, enable, enabled, wanted, granted);
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlSettings_setupStep(
+        JNIEnv *env, jclass, jint event, jboolean enable, jboolean enabled,
+        jboolean wanted, jboolean granted, jbooleanArray state) {
+    jboolean values[4];
+    control_setup_state(values,event,enable,enabled,wanted,granted);
+    (*env)->SetBooleanArrayRegion(env,state,0,4,values);
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlSettings_switchFrame(

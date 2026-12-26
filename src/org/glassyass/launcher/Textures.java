@@ -18,11 +18,11 @@ final class Textures {
     private final Bitmap[] tiles=new Bitmap[Look.IMAGE];
     final SparseArray<Bitmap> images=new SparseArray<>();
     private IntConsumer waiting;
+    private static native int sampleSize(int width,int height);
     private static native int[] tile(int id,int side);
 
     Bitmap get(int type, int photo) {
         if (type==Look.IMAGE) return images.get(photo);
-        if (type<=0 || type>=tiles.length) return null;
         if (tiles[type]==null)
             tiles[type]=Bitmap.createBitmap(tile(type,64),64,64,Bitmap.Config.ARGB_8888);
         return tiles[type];
@@ -117,10 +117,9 @@ final class Textures {
                 BitmapFactory.Options o=new BitmapFactory.Options();
                 o.inJustDecodeBounds=true;
                 BitmapFactory.decodeFile(input.getPath(),o);
-                int dim=Math.max(o.outWidth,o.outHeight);
-                if (o.outWidth<=0 || o.outHeight<=0 || dim>32768) throw new IOException();
-                o.inJustDecodeBounds=false; o.inSampleSize=1;
-                while (dim/o.inSampleSize>384) o.inSampleSize*=2;
+                o.inSampleSize=sampleSize(o.outWidth,o.outHeight);
+                if (o.inSampleSize==0) throw new IOException();
+                o.inJustDecodeBounds=false;
                 Bitmap image=BitmapFactory.decodeFile(input.getPath(),o);
                 if (image==null) throw new IOException();
                 float scale=Math.min(1,192f/Math.max(image.getWidth(),image.getHeight()));

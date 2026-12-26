@@ -21,17 +21,21 @@ final class PanelHost extends FrameLayout {
     // detectors and returns the complete transform when a frame is due.
     private static final int DOWN = 0, SWITCH = 1, MOVE = 2, UP = 3, DIRECT = 4, FRAME = 5, REST = 6,
         RESET = 7, CANCEL = 8;
-    private static final int BLOCK = 1, RESUME = 2, CAPTURE = 3, DRAW = 4, SETTLE = 5, CONTROL = 6;
+    private static final int BLOCK = 1, RESUME = 2, CAPTURE = 3, DRAW = 4, SETTLE = 5, CONTROL = 6, WIDGET = 9;
     static final int SEARCH_TINT = 0x99000000;
     private static final int KIND = 0, PROGRESS = 1, PANEL_X = 2, PANEL_Y = 3,
-        HOME_X = 4, SCALE = 5, OPEN = 6, DURATION = 7, SCRIM = 8, SAMPLED = 10;
-    private static final int TINT_BYTES = 12 * Float.BYTES;
+        HOME_X = 4, SCALE = 5;
+    // Byte offsets in route_display after the six Canvas transform values.
+    private static final int DURATION = 24, CLOSING = 28, IMMEDIATE = 29, VERTICAL = 30, TITLE = 31,
+        SCRIM = 32, SAMPLED = 40, TINT_BYTES = 48;
+    private static final int REVEAL = 4, COVER = 5, SLIDING = 6;
+    private static final String[] TITLES = {"App Library", "Search", "Widgets"};
     private static native int stateBytes();
     private static native int panelStep(ByteBuffer state, long home, int event, int slop,
-        int target, boolean veto, float x, float y, long ms, boolean reduced, boolean editing, int up, int down);
+        int target, boolean veto, float x, float y, long ms, boolean reduced, boolean editing, int up, int down,
+        float widgetDx, float widgetDy);
     private static native int bottomInset(int kind, int navigation, int ime);
     private static native int backAction(boolean editing, int kind, boolean text);
-    private static final int SLIDING = 256, COVER = 512, REVEAL = 1024;
     private static final int BACK_PASS = 0, BACK_EDIT = 1, BACK_CLEAR = 2;
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes()).order(java.nio.ByteOrder.nativeOrder());
     private float frame(int index) { return state.getFloat(index * Float.BYTES); }
@@ -225,9 +229,7 @@ final class PanelHost extends FrameLayout {
         panel.setFocusableInTouchMode(true);
         panel.setClickable(true);
         if (Build.VERSION.SDK_INT >= 28)
-            panel.setAccessibilityPaneTitle(type == LIBRARY ? "App Library"
-                    : type == SEARCH                        ? "Search"
-                                                            : "Widgets");
+            panel.setAccessibilityPaneTitle(TITLES[state.get(TITLE)]);
         pad();
         if (type == LIBRARY)
             shelf = h.populateLibrary(panel);
@@ -263,7 +265,7 @@ final class PanelHost extends FrameLayout {
     }
     private int step(int event, float x, float y, long ms, int target, boolean veto) {
         return panelStep(state, h.ptr, event, slop, target, veto, x, y, ms, h.reduced,
-            editBar != null, h.look.v[Look.UP], h.look.v[Look.DOWN]);
+            editBar != null, h.look.v[Look.UP], h.look.v[Look.DOWN], 0, 0);
     }
     private void step(int event) {
         step(event, 0, 0, 0, 0, false);
@@ -271,7 +273,7 @@ final class PanelHost extends FrameLayout {
     private void display() {
         panel.setTranslationX(frame(PANEL_X));
         h.slots.setTranslationX(frame(HOME_X));
-        if (kind == SEARCH)
+        if (state.get(VERTICAL) != 0)
             panel.setTranslationY(frame(PANEL_Y));
         h.slots.setScaleX(frame(SCALE));
         h.slots.setScaleY(frame(SCALE));
@@ -283,16 +285,15 @@ final class PanelHost extends FrameLayout {
         // A wallpaper can arrive or be trimmed while the panel is stationary.
         boolean sampled = h.fast() || (blur && (h.aero() ? h.surface.wallpaper : h.surface.softened) != null);
         int base = sampled ? SAMPLED : SCRIM;
-        int frameFlags = (int)frame(base + 1);
-        if (h.slots.getAlpha() == 0 && (frameFlags & REVEAL) != 0)
+        if (h.slots.getAlpha() == 0 && state.get(base + REVEAL) != 0)
             h.surface.invalidate();
         // The full-screen scrim follows the playhead. With a wallpaper
         // sample it covers Home by itself, so avoid fading the icons twice.
         backdrop.setAlpha(value);
-        boolean covered = (frameFlags & COVER) != 0;
-        h.slots.setAlpha(frame(base));
+        boolean covered = state.get(base + COVER) != 0;
+        h.slots.setAlpha(state.getFloat(base));
         if (shelf != null) {
-            shelf.sliding((frameFlags & SLIDING) != 0, panel.getTranslationX());
+            shelf.sliding(state.get(base + SLIDING) != 0, panel.getTranslationX());
             shelf.backdrop(covered, changed);
         }
         if (covered != obscured) {
@@ -357,19 +358,17 @@ final class PanelHost extends FrameLayout {
     }
     private void settle() {
         stop();
-        boolean open = frame(OPEN) != 0;
-        int ms = (int) frame(DURATION);
-        closing = !open;
+        closing = state.get(CLOSING) != 0;
         if (closing) {
             searchShown = false;
             hideKeyboard();
         }
-        if (h.reduced || ms <= 0) {
-            finish(open);
+        if (h.reduced || state.get(IMMEDIATE) != 0) {
+            finish(!closing);
             return;
         }
         animating = true;
-        animation.setDuration(ms);
+        animation.setDuration(state.getInt(DURATION));
         animation.start();
     }
     // Show the real shelf or search page behind the guide. Keep the
@@ -533,11 +532,16 @@ final class PanelHost extends FrameLayout {
             } else if (action == MotionEvent.ACTION_MOVE && i >= 0) {
                 // Search runs before child dispatch. Yield the entire stream
                 // once a vertical drag starts inside an actual widget view.
-                if (!captured && panel == null && h.slots.keepScroll(e, slop)) {
+                MotionEvent down = captured || panel != null ? null : h.slots.pendingDown();
+                int result = panelStep(state, h.ptr, MOVE, slop, down == null ? 0 : 1, false,
+                    e.getX(i), e.getY(i), e.getEventTime(), h.reduced, editBar != null,
+                    h.look.v[Look.UP], h.look.v[Look.DOWN],
+                    down == null ? 0 : e.getX() - down.getX(), down == null ? 0 : e.getY() - down.getY());
+                if (result == WIDGET) {
+                    h.slots.clearDown();
                     pointer = -1;
                     return super.dispatchTouchEvent(e);
                 }
-                int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), 0, false);
                 if (result < 0) {
                     pointer = -1;
                     if (result == -SETTLE) {

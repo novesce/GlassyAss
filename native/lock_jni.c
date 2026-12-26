@@ -7,14 +7,10 @@
 #define PANEL(f) Java_org_glassyass_launcher_LockPanel_##f
 
 JNIEXPORT jintArray JNICALL PANEL(layoutPlan)(JNIEnv *env, jclass, jfloat density,
-        jboolean dark, jint card, jint ink, jint line, jbyteArray sections, jobjectArray profiles) {
-    jint values[LOCK_LAYOUT_WORDS];
-    jbyte columns[LOCK_BIND_BYTES];
+        jboolean dark, jint card, jint ink, jint line, jobjectArray profiles) {
+    jint values[LOCK_LAYOUT_SIZE];
     float corners[4][8];
-    lock_layout(values, density, dark, card, ink, line);
-    lock_bindings(values, columns, corners);
-    (*env)->SetByteArrayRegion(env, sections, 0, LOCK_BIND_BYTES, columns);
-    if ((*env)->ExceptionCheck(env)) return nullptr;
+    lock_panel(values, corners, density, dark, card, ink, line);
     for (int i = 0; i < 4; ++i) {
         jfloatArray row = (*env)->GetObjectArrayElement(env, profiles, i);
         if (!row) return nullptr;
@@ -22,11 +18,19 @@ JNIEXPORT jintArray JNICALL PANEL(layoutPlan)(JNIEnv *env, jclass, jfloat densit
         if ((*env)->ExceptionCheck(env)) return nullptr;
     }
     jintArray plan = (*env)->NewIntArray(env, LOCK_LAYOUT_SIZE);
-    if (plan) (*env)->SetIntArrayRegion(env, plan, 0, LOCK_CORNERS, values);
+    if (plan) (*env)->SetIntArrayRegion(env, plan, 0, LOCK_LAYOUT_SIZE, values);
     return plan;
 }
 
-JNIEXPORT jbyteArray JNICALL PANEL(markPlan)(JNIEnv *env, jclass, jfloatArray table) {
+JNIEXPORT jbyteArray JNICALL PANEL(markPlan)(JNIEnv *env, jclass, jfloatArray table, jobjectArray bindings) {
+    jbyte columns[LOCK_SHARED_BYTES];
+    lock_shared(columns);
+    for (int i = 0; i < LOCK_SHARED_BYTES / LOCK_ROW_STYLES; ++i) {
+        jbyteArray col = (*env)->GetObjectArrayElement(env, bindings, i);
+        if (!col) return nullptr;
+        (*env)->SetByteArrayRegion(env, col, 0, LOCK_ROW_STYLES, columns + i * LOCK_ROW_STYLES);
+        if ((*env)->ExceptionCheck(env)) return nullptr;
+    }
     jbyte code[LOCK_DRAW_WORDS];
     float palette[LOCK_PALETTE] = {};
     int n = lock_glyphs(code, palette);
@@ -49,15 +53,15 @@ JNIEXPORT void JNICALL PANEL(rowPlan)(JNIEnv *env, jclass, jbyteArray plan,
     if (layout) {
         jint values[LOCK_LAYOUT_SIZE];
         lock_summary(values, n, locked, line);
-        (*env)->SetIntArrayRegion(env, layout, LOCK_SUMMARY, LOCK_LAYOUT_SIZE - LOCK_SUMMARY,
+        (*env)->SetIntArrayRegion(env, layout, LOCK_SUMMARY, LOCK_SCALE - LOCK_SUMMARY,
                                   values + LOCK_SUMMARY);
         if ((*env)->ExceptionCheck(env)) return;
     }
-    if (!plan || count <= 0 || count > (*env)->GetArrayLength(env, plan) - LOCK_BIND_BYTES ||
+    if (!plan || count <= 0 || count > (*env)->GetArrayLength(env, plan) ||
             split < 0 || split > count) return;
     jbyte *rows = (*env)->GetPrimitiveArrayCritical(env, plan, NULL);
     if (rows) {
-        lock_rows(rows + LOCK_BIND_BYTES, count, split, picker);
+        lock_rows(rows, count, split, picker);
         (*env)->ReleasePrimitiveArrayCritical(env, plan, rows, 0);
     }
 }

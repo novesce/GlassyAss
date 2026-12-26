@@ -14,22 +14,18 @@ final class ControlCatalog {
 
     ControlCatalog(int count, IntFunction<String> name) {
         this.count = count;
-        StringBuilder text = new StringBuilder();
-        int[] ends = new int[count];
+        String[] labels = new String[count];
+        int length = 0;
         for (int i = 0; i < count; i++) {
-            text.append(name.apply(i));
-            ends[i] = text.length();
+            labels[i] = String.valueOf(name.apply(i));
+            length = Math.addExact(length, labels[i].length());
         }
-        // Output indices, exclusive label ends, then unmodified UTF-16 units.
-        int bytes = Math.addExact(Math.multiplyExact(8, count), Math.multiplyExact(2, text.length()));
+        int bytes = Math.addExact(Math.multiplyExact(8, count), Math.multiplyExact(2, length));
         data = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
-        data.position(count * 4);
-        data.asIntBuffer().put(ends);
-        data.position(count * 8);
-        data.asCharBuffer().append(text);
-        data.rewind();
+        if (!pack(data, labels)) throw new IllegalStateException("Invalid control catalog");
     }
 
+    private static native boolean pack(ByteBuffer data, String[] labels);
     private static native int scan(ByteBuffer data, int count, String needle, int[] order, int used);
 
     private static final int[] NO_EXCLUSIONS = {};

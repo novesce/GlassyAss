@@ -300,6 +300,47 @@ int folder_pack_motion(float *motion, int words) {
     return n;
 }
 
+// Unroll transform reads once. Android consumes the values in setter order,
+// without chasing offsets or interpreting the packed command on each tile.
+static void reset_pose(const float *src, int offset, float *out) {
+    out[0] = src[offset];
+    out[1] = src[port_offset_1(offset)];
+    out[2] = src[port_offset_2(offset)];
+    out[3] = src[port_offset_3(offset)];
+}
+
+static void target_pose(const float *src, int offset, float *out) {
+    out[0] = src[offset];
+    out[1] = src[port_offset_1(offset)];
+    out[2] = src[port_offset_2(offset)];
+    out[3] = src[port_offset_3(offset)];
+}
+
+int folder_playback(const float *motion, int words, bool reset, float out[FA_UI_WORDS]) {
+    out[0] = motion[FA_RADIUS];
+    memcpy(out + 1, motion + FA_ALPHA, 6 * sizeof(float));
+    reset_pose(motion, FA_PANEL, out + FA_UI_PANEL);
+    target_pose(motion, motion[FA_PANEL_TARGET], out + FA_UI_TARGET);
+    int n = FA_UI_TILES;
+    // The planner emits slots in rank order, so fades always form a suffix.
+    int at = FA_COMMANDS;
+    for (; port_folder_replay_more(at, words); ++at) {
+        int command = motion[at], collapsed = port_folder_replay_collapsed(command);
+        if (port_folder_replay_fade(collapsed)) break;
+        out[n++] = port_folder_replay_slot(command);
+        if (reset) {
+            reset_pose(motion, collapsed, out + n);
+            n += 4;
+        }
+        target_pose(motion, port_folder_replay_target(command), out + n);
+        n += 4;
+    }
+    out[n++] = -1;
+    for (; port_folder_replay_more(at, words); ++at) out[n++] = port_folder_replay_slot(motion[at]);
+    out[n++] = -1;
+    return n;
+}
+
 struct folder_frame folder_frame(float small, float large, float initial, bool open, float fraction) {
     float t = initial + ((open ? 1.f : 0.f) - initial) * fraction;
     return (struct folder_frame){small + (large - small) * t, ga_round(255.f * t)};
@@ -346,6 +387,13 @@ int folder_touch(struct folder_cell c, int action, float x, float y) {
     return 0;
 }
 
+int folder_touch_plan(struct folder_cell c, int action, float x, float y) {
+    int touch = folder_touch(c, action, x, y);
+    if (port_folder_touch_forward(touch))
+        return port_folder_touch_start_timer(touch) ? FC_START_TIMER : port_folder_touch_stop_timer(touch) ? FC_STOP_TIMER : FC_PASS;
+    return port_folder_touch_delete(touch) ? FC_DELETE : port_folder_touch_captured(touch) ? FC_TAKE : FC_EAT;
+}
+
 enum folder_response folder_input(enum folder_request request, struct folder_input in) {
     if (in.closing || in.dragging) return FC_IGNORE;
     // The timer cancels Android's pending click first. The resulting long
@@ -384,6 +432,47 @@ int folder_badge_alpha(int64_t elapsed) {
     float alpha = elapsed < 0 || elapsed >= 200 ? 1 : elapsed <= 50 ? 0 : (elapsed - 50) / 150.f;
     // Paint.setAlpha truncates both positive products independently.
     return ((int)(alpha * 243) << 8) | (int)(alpha * 255);
+}
+
+int folder_bind_grid(const struct folder_grid *g, int32_t layout[FL_CAPACITY]) {
+    // Each row begins with its height. A negative size ends the row or grid.
+    int n = FL_GRID, slot = 0;
+    for (int y = 0; port_folder_grid_more_rows(y, g->rows); ++y) {
+        layout[n++] = layout[port_folder_grid_height_index(y)];
+        for (int x = 0; port_folder_grid_more_columns(x, g->columns); ++x, ++slot) {
+            layout[n++] = layout[port_folder_grid_width_index(x)];
+            layout[n++] = FD_POSES + port_folder_draw_pose_index(slot);
+            layout[n++] = FD_PIVOTS + 2 * slot;
+        }
+        layout[n++] = -1;
+    }
+    layout[n++] = -1;
+    layout[FL_POSE_WORDS] = FD_PIVOTS + 2 * g->size;
+    return n;
+}
+
+int folder_draw_plan(const struct folder_grid *grid, int count, int icon, int64_t elapsed,
+                     float draw[FD_WORDS]) {
+    int alpha = folder_badge_alpha(elapsed);
+    draw[FD_FILL] = port_folder_badge_fill_opacity(alpha);
+    draw[FD_LINE] = port_folder_badge_line_opacity(alpha);
+    if (!grid) return FD_POSES + port_folder_draw_pose_index(count);
+    // All populated cells share the same icon size. The icon's translated
+    // position is still read from the live View after its children draw.
+    int widths[4], heights[4];
+    cell_sizes(grid, widths, heights);
+    float badge[FB_STRIDE];
+    edit_cell(0, 0, icon, badge);
+    draw[FD_BADGE] = badge[port_offset_2(0)];
+    draw[FD_BADGE + 1] = badge[port_offset_3(0)];
+    draw[FD_BADGE + 2] = badge[port_offset_5(0)];
+    draw[FD_BADGE + 3] = badge[port_offset_4(0)];
+    int n = FD_PIVOTS;
+    for (int i = 0; i < count; ++i) {
+        draw[n++] = widths[i % grid->columns] * .5f;
+        draw[n++] = heights[i / grid->columns] * .5f;
+    }
+    return n;
 }
 
 void folder_start(struct folder_drag *d, int count, int page, int origin) {
@@ -595,15 +684,40 @@ int folder_gap(const struct folder_grid *g, int current, int origin, int gap, in
 
 // The low six bits identify one of 48 cells. Preserve both signed pixel
 // offsets in full. Delay codes 0 and 1 mean keep and place respectively.
+static int gap_command(int index, int alpha, int delay) {
+    int code = port_folder_gap_keep(delay) ? 0 : port_folder_gap_animated(delay) ? delay + 2 : 1;
+    return index | (alpha << 6) | (code << 7);
+}
+
 int folder_pack_gap(int32_t *gap, int words) {
     int n = 0;
     for (int at = 0; port_folder_gap_has_cell(at, words); at += FG_STRIDE) {
         int delay = gap[port_offset_4(at)];
-        int code = port_folder_gap_keep(delay) ? 0 : port_folder_gap_animated(delay) ? delay + 2 : 1;
-        int command = gap[at] | (gap[port_offset_3(at)] << 6) | (code << 7);
-        gap[n++] = command;
+        gap[n++] = gap_command(gap[at], gap[port_offset_3(at)], delay);
         gap[n++] = gap[port_offset_1(at)];
         gap[n++] = gap[port_offset_2(at)];
+    }
+    return n;
+}
+
+// Keep and place have distinct sentinels. An animation carries its exact
+// delay. A keep has no coordinates and leaves the running animator alone.
+int folder_gap_plan(const struct folder_grid *g, int current, int origin, int gap, int target,
+                    bool animate, bool reduced, unsigned laid_out, int32_t out[FG_WORDS]) {
+    int words = folder_gap(g, current, origin, gap, target, animate, reduced, laid_out, out);
+    int n = 0;
+    for (int at = 0; port_folder_preview_more(at, words); at += FG_STRIDE) {
+        int command = gap_command(out[at], out[at + FG_ALPHA], out[at + FG_DELAY]);
+        int mode = port_folder_preview_mode(command), dx = out[at + FG_X], dy = out[at + FG_Y];
+        out[n++] = port_folder_preview_index(command);
+        out[n++] = port_folder_preview_alpha(command);
+        if (port_folder_preview_keep(mode)) {
+            out[n++] = FG_KEEP;
+            continue;
+        }
+        out[n++] = port_folder_preview_animate(mode) ? port_folder_preview_delay(mode) : FG_PLACE;
+        out[n++] = dx;
+        out[n++] = dy;
     }
     return n;
 }
@@ -694,6 +808,26 @@ void folder_transition(int state, enum folder_window_event event, struct folder_
     out[FW_SNAP_NOW] = !instant && port_folder_snap_now(effects);
     out[FW_DIRECTION] = instant ? -1 : open;
     out[FW_START_SMALL] = port_folder_reset_pose(effects);
+}
+
+void folder_window_plan(int state, enum folder_window_event event, struct folder_window w,
+                        int32_t out[FW_UI_WORDS]) {
+    int32_t p[FW_PLAN];
+    folder_transition(state, event, w, p);
+    int label = p[FW_LABEL], direction = p[FW_DIRECTION];
+    out[FW_UI_STATE] = p[FW_STATE];
+    out[FW_UI_CLOSING] = port_folder_dialog_closing(p[FW_STATE]);
+    out[FW_UI_LABEL] = port_folder_label_finish(label) ? FW_FINISH_NAME : port_folder_label_restore(label) ? FW_RESTORE_LABEL :
+                       port_folder_label_leave(label) ? FW_EXIT_LABEL : FW_NONE;
+    out[FW_UI_ACTION] = port_folder_play_transition(direction) ? (port_folder_expand_transition(direction) ? FW_EXPAND : FW_SHRINK) :
+        port_folder_apply_title_opacity(p[FW_NAME_ALPHA]) && port_folder_apply_scene_opacity(p[FW_BACKDROP_ALPHA]) ? FW_SET_ALPHA :
+        port_folder_apply_panel_opacity(p[FW_PANEL_ALPHA]) ? FW_HIDE_PANEL : FW_IDLE;
+    out[FW_UI_ALPHA] = p[FW_PANEL_ALPHA];
+    out[FW_UI_TITLE] = p[FW_NAME_ALPHA];
+    out[FW_UI_BACKGROUND] = p[FW_BACKDROP_ALPHA];
+    out[FW_UI_DISMISS] = p[FW_DISMISS_NOW];
+    out[FW_UI_SNAP] = p[FW_SNAP_NOW];
+    out[FW_UI_RESET] = p[FW_START_SMALL];
 }
 
 struct folder_edit folder_member_edit(int slot, int slots, int pins, int members,

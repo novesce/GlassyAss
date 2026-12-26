@@ -4,12 +4,13 @@
 # header used by the launcher agrees with their integer and float results.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-cpu=0 write=0
+cpu=0 write=0 sweep=0
 for arg in "$@"; do
     case "$arg" in
         --cpu-only) cpu=1 ;;
         --write) write=1 ;;
-        *) echo "Usage: $0 [--cpu-only] [--write]" >&2; exit 2 ;;
+        --sweep) sweep=1 ;;
+        *) echo "Usage: $0 [--cpu-only] [--write] [--sweep]" >&2; exit 2 ;;
     esac
 done
 mkdir -p build
@@ -39,4 +40,14 @@ fi
 if ((write)); then
     cp "$out/candidates.h" native/ported.h
     cp "$out/legacy/native/legacy_kernels.h" legacy/native/
+fi
+
+if ((sweep)); then
+    # Measure the exact production helpers including Legacy, independently of
+    # the as-yet-unreviewed Java expressions scanned by migrate.sh.
+    options=()
+    if ((cpu)); then options+=(--cpu-only); fi
+    python3 -B tools/port/sweep.py "$out" "${options[@]}"
+    mkdir -p build/gnu23-port
+    mv "$out/sweep.json" build/gnu23-port/reviewed-sweep.json
 fi

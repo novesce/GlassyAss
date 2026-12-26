@@ -57,7 +57,9 @@ public final class Home extends Activity {
 
     static final class Item {
         final String key, original, style;
-        final int livePeriod;
+        // role_fields packs normal and low-power subscriptions into one word.
+        private static final int FLAGS = 1, ARTWORK = 2, PRELOAD = 1, INCLUDED = 2;
+        final int flags;
         final boolean preload;
         final long placement;
         String name, filter, section;
@@ -81,8 +83,9 @@ public final class Home extends Activity {
             this.name = original = name;
             int offset = row * Artwork.Roles.FIELDS;
             style = roles == null ? "" : roles.style(row);
-            preload = roles != null && roles.fields[offset + 1] != 0;
-            livePeriod = roles == null ? 0 : roles.fields[offset + 2];
+            flags = roles == null ? 0 : roles.fields[offset + FLAGS];
+            preload = (flags & PRELOAD) != 0;
+            miniDefault = (flags & INCLUDED) != 0;
             placement = roles == null ? 0 : roles.placement[row];
             this.filter = fold(name);
             this.component = activity;
@@ -167,7 +170,7 @@ public final class Home extends Activity {
         regular.setTextSize(14);
         regular.setTextColor(0xffd2f7ff);
         regular.setGravity(Gravity.CENTER);
-        regular.setPadding(dp(12), 0, dp(6), 0);
+        regular.setPadding(controls[12], 0, controls[6], 0);
         regular.setFocusable(true);
         regular.setOnClickListener(v -> powerBudget.regular(this));
         legacy.attach(R.drawable.pinned_glass, R.drawable.legacy_sky, R.layout.viewport,
@@ -313,6 +316,10 @@ public final class Home extends Activity {
             }
         }
     };
+    // home_controls indexes integral dp directly, then title faces and tracking.
+    private static final int TITLE_FACES = 76, LAST_SIZE = 35, TRACKING = 112;
+    private static native int[] controlsPlan(float density);
+    private int[] controls;
     int dp(float v) {
         return Math.round(v * density);
     }
@@ -384,6 +391,7 @@ public final class Home extends Activity {
     public void onCreate(Bundle state) {
         super.onCreate(state);
         density = getResources().getDisplayMetrics().density;
+        controls = controlsPlan(density);
         prefs = getSharedPreferences("home", MODE_PRIVATE);
         migrateBundledIcons();
         look = Look.read(prefs.getString("look", null));
@@ -630,9 +638,9 @@ public final class Home extends Activity {
     private static native int[] roleLayout(long[] placement, boolean[] games, int columns, int dock);
 
     private void shortcut(IconCache cache, ArrayList<Item> list, Artwork.Roles roles,
-        int index, int row, int edge, boolean usePack, Map<String, ?> settings) {
+        int cursor, int row, int edge, boolean usePack, Map<String, ?> settings) {
         String[] data = Artwork.Roles.shortcuts;
-        String id = data[index * 3], name = data[index * 3 + 1], key = data[index * 3 + 2];
+        String id = data[cursor++], name = data[cursor++], key = data[cursor];
         ComponentName cn = new ComponentName(getPackageName(), id);
         String defaultIcon = key;
         key = Artwork.chosenIcon(settings, cn.flattenToString(), key, usePack);
@@ -644,7 +652,6 @@ public final class Home extends Activity {
         Item shortcut = new Item(cn, name, icon, null, roles, row);
         shortcut.miniIcon = defaultIcon;
         shortcut.mini = true;
-        shortcut.miniDefault = (roles.include & (1 << index)) != 0;
         list.add(shortcut);
     }
     // Home, folders and search refer to the same item. Editing a built-in
@@ -816,9 +823,8 @@ public final class Home extends Activity {
                     label = info.packageName;
                 }
             }
-            int theme = roles.theme(row);
-            String type = theme == 0 ? "" : roles.style(row);
-            if (theme == Artwork.Roles.PHOTOS)
+            String type = Artwork.Roles.styles[roles.fields[row * Artwork.Roles.FIELDS + Item.ARTWORK]];
+            if (roles.theme(row) == Artwork.Roles.PHOTOS)
                 label = "Photos";
             Item entry = new Item(key, label, null, null, roles, row);
             type = Artwork.chosenIcon(settings, entry.key, type, usePack);
@@ -835,8 +841,9 @@ public final class Home extends Activity {
         if (snapshot > 0 && version == revision)
             writeLabels(directory.getPath(), snapshot, labels);
         int hits = result.size() - pending.size();
-        for (int i = 0; i < Artwork.Roles.shortcuts.length / 3; i++)
-            shortcut(cache, result, roles, i, visible.size() + i, edge, usePack, settings);
+        row = visible.size();
+        for (int cursor = 0; cursor < Artwork.Roles.shortcuts.length; cursor += 3)
+            shortcut(cache, result, roles, cursor, row++, edge, usePack, settings);
         for (Item item : result) {
             Object custom = settings.get("name." + item.key);
             if (custom instanceof String) {
@@ -1030,18 +1037,17 @@ public final class Home extends Activity {
         // Two member counts, their indices, then the final page order.
         int[] plan = roleLayout(placement, games, surface.gridColumns, dockCapacity());
         int cursor = 2;
-        ArrayList<Item> google = new ArrayList<>(plan[0]), picks = new ArrayList<>(plan[1]);
-        for (int i = 0; i < plan[0]; i++) google.add(rest.get(plan[cursor++]));
-        for (int i = 0; i < plan[1]; i++) picks.add(rest.get(plan[cursor++]));
-        while (cursor < plan.length) {
-            int index = plan[cursor++];
-            if (index == -1)
-                items.add(new Item(null, "Google", null, google));
-            else if (index == -2)
-                items.add(new Item(null, "Games", null, picks));
-            else
-                items.add(rest.get(index));
+        for (int group = 0; group < 2; ++group) {
+            int count = plan[group];
+            if (count == 0) continue;
+            // The scratch list is private to defaults. Reuse the first
+            // member's slot for the folder after collecting its children.
+            int first = plan[cursor];
+            ArrayList<Item> members = new ArrayList<>(count);
+            for (int i = 0; i < count; ++i) members.add(rest.get(plan[cursor++]));
+            rest.set(first, new Item(null, group == 0 ? "Google" : "Games", null, members));
         }
+        while (cursor < plan.length) items.add(rest.get(plan[cursor++]));
     }
     void restoreLayout() {
         new AlertDialog.Builder(owner())
@@ -1079,38 +1085,57 @@ public final class Home extends Activity {
     void save() {
         save(false, pinnedCount);
     }
+    private static native void savePlan(int count, int pins, boolean preserve, int position,
+        int members, int[] out);
+    private static final int INSERT_AT = 0, SAVED_PINS = 1, WRITE_ORDER = 2;
+    private final int[] editPlan = new int[3];
     void save(boolean preserveOrder, int pins) {
+        save(preserveOrder, pins, -1, null);
+    }
+    private void save(boolean preserveOrder, int pins, int position, ArrayList<Item> expand) {
+        savePlan(items.size(), pins, preserveOrder, position, expand == null ? 0 : expand.size(), editPlan);
+        if (expand != null) {
+            items.set(position, expand.get(0));
+            items.addAll(editPlan[INSERT_AT], expand.subList(1, expand.size()));
+        }
         // Every workspace edit, including folder changes, passes through save.
         // A fresh identity invalidates detached apps and replaced folders in O(1).
         slotOwner = new Object();
-        JSONArray order = preserveOrder ? null : new JSONArray();
+        // Stream into Android's JSON writer instead of retaining a second
+        // tree of folder objects and member arrays until the edit commits.
+        JSONStringer order = editPlan[WRITE_ORDER] == 0 ? null : new JSONStringer();
         try {
+            if (order != null) order.array();
             for (int slot = 0; slot < items.size(); slot++) {
                 Item app = items.get(slot);
                 app.slotOwner = slotOwner;
                 app.slot = slot;
                 if (!app.folder()) {
-                    if (!preserveOrder) order.put(app.key);
+                    if (order != null) order.value(app.key);
                     continue;
                 }
-                JSONArray children = preserveOrder ? null : new JSONArray();
+                if (order != null) {
+                    order.object();
+                    if (app.name != null) order.key("name").value(app.name);
+                    order.key("apps").array();
+                }
                 for (int i = 0; i < app.members.size(); i++) {
                     Item child = app.members.get(i);
                     child.slotOwner = slotOwner;
                     child.slot = slot;
-                    if (!preserveOrder) children.put(child.key);
+                    if (order != null) order.value(child.key);
                 }
-                if (!preserveOrder)
-                    order.put(new JSONObject().put("name", app.name).put("apps", children));
+                if (order != null) order.endArray().endObject();
             }
+            if (order != null) order.endArray();
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
         SharedPreferences.Editor editor = prefs.edit().putStringSet("hidden", new HashSet<>(hidden));
-        pins = Math.min(pins, items.size());
+        pins = editPlan[SAVED_PINS];
         pinnedCount = pins;
         dockPins(ptr, pins);
-        if (!preserveOrder)
+        if (order != null)
             editor.putString("order", order.toString()).putInt("dockPins", pins);
         editor.apply();
         surface.layoutScene(false);
@@ -1354,16 +1379,17 @@ public final class Home extends Activity {
         t.setText(s);
         t.setTextSize(size);
         t.setTextColor(INK);
-        t.setTypeface(size >= 19 ? art.bold : art.font);
-        t.setLetterSpacing(size >= 19 ? -.015f : .008f);
+        int face = controls[TITLE_FACES + Math.max(0, Math.min(LAST_SIZE, size))];
+        t.setTypeface(face != 0 ? art.bold : art.font);
+        t.setLetterSpacing(Float.intBitsToFloat(controls[TRACKING + face]));
         t.setGravity(Gravity.CENTER_VERTICAL);
         return t;
     }
     TextView button(String s, Runnable run) {
         TextView b = title(s, 15);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(10), 0, dp(10), 0);
-        b.setMinHeight(dp(46));
+        b.setPadding(controls[10], 0, controls[10], 0);
+        b.setMinHeight(controls[46]);
         b.setBackground(new RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x337effeb), rounded(0x13ffffff, 15), null));
         if (run != null)
@@ -1383,9 +1409,9 @@ public final class Home extends Activity {
     TextView row(LinearLayout box, String s, Runnable run) {
         TextView v = button(s, run);
         v.setGravity(Gravity.CENTER_VERTICAL);
-        v.setPadding(dp(16), 0, dp(16), 0);
+        v.setPadding(controls[16], 0, controls[16], 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(6);
+        lp.topMargin = controls[6];
         box.addView(v, lp);
         return v;
     }
@@ -1398,11 +1424,11 @@ public final class Home extends Activity {
         bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
         if (label != null) {
             bar.addView(button(label, action));
-            bar.addView(new Space(this), dp(5), 1);
+            bar.addView(new Space(this), controls[5], 1);
         }
         bar.addView(button("Done", this::close));
         box.addView(bar);
-        bar.setPadding(0, 0, 0, dp(10));
+        bar.setPadding(0, 0, 0, controls[10]);
     }
     // launch_shell.h. The last two words are refreshed in place on inset changes.
     private static final int SHEET_W = 0, SHEET_H = 1, SHEET_RADIUS = 2, SHEET_STROKE = 3,
@@ -1483,8 +1509,8 @@ public final class Home extends Activity {
         e.setHintTextColor(DIM);
         e.setTextSize(16);
         e.setTextColor(INK);
-        e.setPadding(dp(14), dp(8), dp(14), dp(8));
-        e.setMinHeight(dp(48));
+        e.setPadding(controls[14], controls[8], controls[14], controls[8]);
+        e.setMinHeight(controls[48]);
         e.setBackground(rounded(0x20000000, 16));
         return e;
     }
@@ -1542,6 +1568,7 @@ public final class Home extends Activity {
     }
     private final TilePulse seconds = new TilePulse(1000), minutes = new TilePulse(60000);
 
+    private final TilePulse[] pulses = {null, seconds, minutes};
     private long shelfDown, shelfTick;
     boolean beginShelfContact(long down) {
         shelfDown = down;
@@ -1587,9 +1614,8 @@ public final class Home extends Activity {
             if (item.image == null)
                 waiting.add(this);
             surface.drawTile(c, item, 0, 0, getWidth(), 1);
-            int period = item.live && isShown() && hasWindowFocus() ? item.livePeriod : 0;
-            if (period > 0 && lite()) period = Math.max(period, 60000);
-            subscribe(period == 0 ? null : period == minutes.period ? minutes : seconds);
+            subscribe(item.live && (item.flags & 12) != 0 && isShown() && hasWindowFocus()
+                ? pulses[(item.flags >>> (lite() ? 4 : 2)) & 3] : null);
         }
     }
     final class Library extends BaseAdapter {
@@ -1611,7 +1637,7 @@ public final class Home extends Activity {
             if (rows != (forceRows || !q.isEmpty())) {
                 rows = forceRows || !q.isEmpty();
                 grid.setNumColumns(rows ? 1 : GridView.AUTO_FIT);
-                grid.setVerticalSpacing(rows ? 0 : dp(8));
+                grid.setVerticalSpacing(rows ? 0 : controls[8]);
                 grid.setSelection(0);
             }
             // Browsing the shelf needs only the ordered app references.
@@ -1675,11 +1701,11 @@ public final class Home extends Activity {
         });
         FrameLayout body = new FrameLayout(this);
         grid.setNumColumns(GridView.AUTO_FIT);
-        grid.setColumnWidth(dp(75));
+        grid.setColumnWidth(controls[75]);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        grid.setVerticalSpacing(dp(8));
+        grid.setVerticalSpacing(controls[8]);
         grid.setClipToPadding(false);
-        grid.setPadding(0, dp(14), 0, dp(12));
+        grid.setPadding(0, controls[14], 0, controls[12]);
         grid.setOnItemClickListener((p, v, i, id) -> list.select(i, !e.getText().toString().trim().isEmpty(), v));
         grid.setOnItemLongClickListener((p, v, i, id) -> {
             menu(list.getItem(i));
@@ -1758,7 +1784,7 @@ public final class Home extends Activity {
         scroll.addView(box);
         outer.addView(scroll);
         sheet(outer, false, null);
-        outer.setBackground(GlassPane.wallpaper(this, outer, 0xc3202028, dp(30), .2f));
+        outer.setBackground(GlassPane.wallpaper(this, outer, 0xc3202028, controls[30], .2f));
     }
 
     private void menuRow(LinearLayout box, Item it, Item folder, int pos, int action) {
@@ -1771,7 +1797,7 @@ public final class Home extends Activity {
             box.addView(rename);
             row(box, "Rename", () -> {
                 String name = rename.getText().toString().trim();
-                if (!name.isEmpty() && pos >= 0)
+                if (!name.isEmpty()) // itemMenu only emits this row for a placed folder.
                     items.set(pos, new Item(null, name, null, it.members));
                 save();
                 close();
@@ -1787,9 +1813,7 @@ public final class Home extends Activity {
             row(box, "Ungroup apps", () -> {
                 if (homeSlot(it) != pos) return;
                 // Keep the other pins in place when expanding a dock folder.
-                items.set(pos, it.members.get(0));
-                items.addAll(Math.max(pos + 1, pinnedCount), it.members.subList(1, it.members.size()));
-                save();
+                save(false, pinnedCount, pos, it.members);
                 close();
             });
             break;
@@ -1885,22 +1909,27 @@ public final class Home extends Activity {
     }
     void group(LinearLayout box, String label, String[] options, int selected,
         java.util.function.IntConsumer choose) {
+        group(box, label, options, selected, null, choose);
+    }
+    private void group(LinearLayout box, String label, String[] options, int first, int[] values,
+        java.util.function.IntConsumer choose) {
         TextView caption = title(label, 14);
         caption.setTextColor(DIM);
-        caption.setPadding(dp(2), dp(15), 0, dp(8));
+        caption.setPadding(controls[2], controls[15], 0, controls[8]);
         box.addView(caption);
         LinearLayout bar = new LinearLayout(this);
         for (int i = 0; i < options.length; i++) {
-            int index = i;
+            int value = values == null ? i : values[first + i];
+            int index = value < 0 ? ~value : value;
             TextView choice = button(options[i], () -> choose.accept(index));
             choice.setTextSize(14);
-            choice.setPadding(dp(2), 0, dp(2), 0);
-            if (i == selected) {
+            choice.setPadding(controls[2], 0, controls[2], 0);
+            if (values == null ? i == first : value < 0) {
                 choice.setBackground(rounded(0xffa5f3e4, 16));
                 choice.setTextColor(0xff14293b);
             }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-            lp.leftMargin = lp.rightMargin = dp(2);
+            lp.leftMargin = lp.rightMargin = controls[2];
             bar.addView(choice, lp);
         }
         box.addView(bar);
@@ -1910,7 +1939,7 @@ public final class Home extends Activity {
         s.setTypeface(art.font);
         s.setText(text);
         s.setTextColor(INK);
-        s.setMinHeight(dp(52));
+        s.setMinHeight(controls[52]);
         s.setTextSize(15);
         s.setChecked(state);
         s.setOnCheckedChangeListener((view, value) -> {
@@ -1966,7 +1995,8 @@ public final class Home extends Activity {
             safe(new Intent(this,MiniTask.Settings.class));
         }
     }
-    private static final int SIZE_SELECTION = 0, GRID_SELECTION = 1, SIZES = 2, GRIDS = 7;
+    private static native void optionRows(int[] appearance, int palette, int[] rows);
+    private final int[] optionValues = new int[14];
     private static native int[] appearancePlan(int percent, int columns);
 
     void appearance() {
@@ -1975,7 +2005,8 @@ public final class Home extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
         sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        group(box, "Wallpaper", new String[] {"Tide", "Dusk", "Jade", "Iris", "Night"}, palette, i -> {
+        optionRows(appearancePlan(percent, columns), palette, optionValues);
+        group(box, "Wallpaper", new String[] {"Tide", "Dusk", "Jade", "Iris", "Night"}, 0, optionValues, i -> {
             palette = i;
             applyOptions();
         });
@@ -1993,15 +2024,14 @@ public final class Home extends Activity {
             }
         });
         row(box, "Liquid Ass    ›", glass::panel);
-        int[] choices = appearancePlan(percent, columns);
-        group(box, "Icon size", new String[] {"80%", "90%", "100%", "110%", "120%"}, choices[SIZE_SELECTION], i -> {
-            percent = choices[SIZES + i];
+        group(box, "Icon size", new String[] {"80%", "90%", "100%", "110%", "120%"}, 5, optionValues, i -> {
+            percent = i;
             applyOptions();
         });
         toggle(box, "Original icon pack", "icons", prefs.getBoolean("icons", true));
         group(
-            box, "Home columns", new String[] {"Auto", "4", "5", "6"}, choices[GRID_SELECTION], i -> {
-                columns = choices[GRIDS + i];
+            box, "Home columns", new String[] {"Auto", "4", "5", "6"}, 10, optionValues, i -> {
+                columns = i;
                 applyOptions();
             });
         toggle(box, "Clock and calendar", "widgets", widgets);

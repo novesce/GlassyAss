@@ -356,7 +356,7 @@ final class Artwork {
         ScrollView scroll = new ScrollView(h);
         scroll.addView(grid);
         outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        int edge = Math.min(h.dp(96), (h.surface.getWidth() - h.dp(64)) / 4);
+        int edge = Math.max(32, Math.min(h.dp(96), (h.surface.getWidth() - h.dp(64)) / 4));
         for (int i = 1; i < names.length - 1; i++) {
             String name = names[i];
             ImageView icon = new ImageView(h);
@@ -366,11 +366,11 @@ final class Artwork {
                 h.prefs.edit().putString("icon." + item.key, name).apply();
                 h.iconChanged(item);
             });
-            grid.addView(icon, Math.max(32, edge), Math.max(32, edge));
+            grid.addView(icon, edge, edge);
             h.icons.execute(() -> {
                 if (Thread.currentThread().isInterrupted())
                     return;
-                Bitmap image = render(name, h.getDrawable(R.drawable.launcher), Math.max(32, edge));
+                Bitmap image = render(name, h.getDrawable(R.drawable.launcher), edge);
                 h.ui.post(() -> {
                     if (h.ptr != 0)
                         icon.setImageBitmap(image);

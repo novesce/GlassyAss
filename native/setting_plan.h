@@ -18,7 +18,7 @@ struct setting_page_plan {
 };
 struct setting_page_plan setting_page_plan(int page, float density, bool pinned,
                                            bool functions, int settings_y, int tools_y);
-struct setting_tab { int scroll, ltr, rtl; };
+struct setting_tab { int scroll, ltr, rtl, functions; };
 struct setting_tab setting_tab(bool home, int settings_y, int tools_y);
 
 // Welcome binds one immutable row per title. A missing neighbor dismisses
@@ -29,6 +29,8 @@ struct setting_guide_page {
     int32_t rail[SET_GUIDE_PAGES];
 };
 void setting_guide(struct setting_guide_page *pages, bool is_home, int library, int search);
+enum { SET_GUIDE_WORDS = 5 + SET_GUIDE_PAGES, SET_GUIDE_BOUND = SET_GUIDE_WORDS + 4 };
+void setting_guide_bindings(int32_t *out, const struct setting_guide_page *pages);
 
 // Values shared by Settings and Functions. The two icon actions always
 // appear together and moving Calculator keeps both columns in order.
@@ -92,3 +94,10 @@ struct setting_effects {
     int first, joint, last;
 };
 struct setting_effects setting_effects(int saved, int requested, float density);
+
+
+// Append two contiguous item styles to the legacy page metrics. Row
+// bindings address a style directly, including fallback bitmap dimensions.
+enum { SET_NORMAL_STYLE = 36, SET_HERO_STYLE = 42, SET_PAGE_WORDS = 48 };
+void setting_styles(int32_t *data);
+void setting_bindings(int32_t *out, const struct setting_row *rows, int count);

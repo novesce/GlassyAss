@@ -11,7 +11,11 @@ struct shared_panel {
     int side;
     struct panel_host host;
 };
-static_assert(offsetof(struct route_display, tint) == 12 * 4, "PanelHost frame layout");
+static_assert(offsetof(struct route_display, duration) == 24);
+static_assert(offsetof(struct route_display, closing) == 28);
+static_assert(sizeof(struct route_backdrop) == 8);
+static_assert(offsetof(struct route_display, layer) == 32);
+static_assert(offsetof(struct route_display, tint) == 48);
 
 #define HOST(f) Java_org_glassyass_launcher_PanelHost_##f
 #define SWIPE(f) Java_org_glassyass_launcher_Swipe_##f
@@ -29,11 +33,16 @@ JNIEXPORT jint JNICALL HOST(stateBytes)(JNIEnv *, jclass) {
 
 JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass, jobject buffer, jlong ptr,
         jint event, jint slop, jint target, jboolean veto, jfloat x, jfloat y, jlong ms, jboolean reduced,
-        jboolean editing, jint up, jint down) {
+        jboolean editing, jint up, jint down, jfloat dx, jfloat dy) {
     struct shared_panel *shared = state(env, buffer, sizeof *shared);
     if (!shared)
         return PANEL_BLOCK;
-    if (port_panel_move(event)) target = route_shortcuts(editing, up, down);
+    if (port_panel_move(event)) {
+        // MOVE has no navigation target. A nonzero value means that dx
+        // and dy are relative to an actual hosted widget's DOWN event.
+        if (target && panel_widget_drag(dx, dy, slop)) return PANEL_WIDGET;
+        target = route_shortcuts(editing, up, down);
+    }
     struct panel_host *p = &shared->host;
     struct home *h = (struct home *)(intptr_t)ptr;
     struct panel_surface s = {.edges = -1};

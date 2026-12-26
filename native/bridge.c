@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "trace_scope.h"
+#include "ported.h"
 #include "glass/mobile.h"
 #include "power.h"
 #include "home.h"
@@ -24,11 +25,15 @@
 #define API(f) Java_org_glassyass_launcher_Home_##f
 #define STATE ((struct home *)(intptr_t)ptr)
 #define POWER(f) Java_org_glassyass_launcher_PowerBudget_##f
-JNIEXPORT jint JNICALL POWER(detect)(JNIEnv *env, jclass cls, jboolean low, jint heap, jint api) {
+JNIEXPORT jint JNICALL POWER(detect)(JNIEnv *, jclass, jboolean low, jint heap, jint api,
+                                    jboolean emulator, jint selected) {
     struct sysinfo ram;
     uint64_t bytes = sysinfo(&ram) == 0 ? (uint64_t)ram.totalram * ram.mem_unit : 0;
     int mode = automatic_mode(low, bytes, sysconf(_SC_NPROCESSORS_CONF), heap, api);
-    return mode | (mode == FAST || (heap > 0 && heap <= 64) ? 8 : 0);
+#if defined(__x86_64__) || defined(__i386__)
+    emulator = true;
+#endif
+    return power_profile(mode, heap, low, emulator, selected);
 }
 
 JNIEXPORT jint JNICALL POWER(shift)(JNIEnv *env, jclass cls, jint w, jint h, jboolean tiny) {
@@ -38,13 +43,13 @@ JNIEXPORT jint JNICALL POWER(shift)(JNIEnv *env, jclass cls, jint w, jint h, jbo
 // Only on panel setup or a trim request, never in the scroll loop.
 JNIEXPORT jint JNICALL POWER(canvasPlan)(JNIEnv *env, jclass cls, jlong heap, jlong available,
                                          jint width, jint height, jint span, jint pitch,
-                                         jboolean trimming, jboolean solid) {
+                                         jboolean trimming, jint plan) {
     struct sysinfo ram;
     if (heap <= 0 || available <= 0 || sysinfo(&ram) != 0) return 0;
     uint64_t total = (uint64_t)ram.totalram * ram.mem_unit;
     uint64_t free_ram = (uint64_t)ram.freeram * ram.mem_unit;
     long page = sysconf(_SC_PAGESIZE);
-    if (solid)
+    if (port_energy_mode(plan) == FAST)
         return solid_layers(total, free_ram, heap, available, page, width, height, span, pitch);
     if (trimming)
         return retained_canvas(total, free_ram, heap, available, page, width, height);
@@ -64,12 +69,12 @@ JNIEXPORT jboolean JNICALL POWER(batchWorker)(JNIEnv *env, jclass cls, jboolean 
     return JNI_FALSE;
 }
 
-JNIEXPORT void JNICALL Java_org_glassyass_launcher_PowerBudget_configure(
-        JNIEnv *env, jclass cls, jboolean low_ram, jboolean thermal, jboolean hidden) {
-    unsigned flags = (low_ram ? LOW_MEMORY : 0) |
-                     (thermal ? HOT : 0) | (hidden ? OFFSCREEN : 0);
-    atomic_store_explicit(&render_flags, flags, memory_order_relaxed);
-    if (low_ram || hidden) scratch_trim();
+JNIEXPORT jint JNICALL POWER(configure)(JNIEnv *, jclass, jint plan, jboolean hot,
+                                       jboolean hidden, jint api) {
+    struct power_policy policy = power_policy(plan, hot, hidden, api);
+    atomic_store_explicit(&render_flags, policy.flags, memory_order_relaxed);
+    if (policy.flags & (LOW_MEMORY | OFFSCREEN)) scratch_trim();
+    return policy.permits;
 }
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Surface_sceneIdle(JNIEnv *env, jclass cl) {
     scratch_idle();
@@ -501,12 +506,12 @@ JNIEXPORT jboolean JNICALL API(iconRim)(JNIEnv *env, jclass cl, jobject output, 
 }
 
 JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_LibraryGlass_material(
-    JNIEnv *env, jclass cl, jintArray settings, jint fill) {
+    JNIEnv *env, jclass cl, jintArray settings, jboolean night) {
     if (!settings || (*env)->GetArrayLength(env, settings) != 19)
         return nullptr;
     jint p[19];
     (*env)->GetIntArrayRegion(env, settings, 0, 19, p);
-    struct library_mix m = library_mix(p, (uint32_t)fill);
+    struct library_mix m = library_mix(p, (uint32_t)port_shelf_card_fill(night));
     jint values[] = {m.blur, (jint)m.tint, m.alpha};
     jintArray result = (*env)->NewIntArray(env, 3);
     if (result)

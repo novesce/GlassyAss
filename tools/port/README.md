@@ -40,6 +40,12 @@ The normal check regenerates into a temporary directory and fails on any
 header drift in either target. The host JNI suite runs the CPU check in CI. Android only
 builds native plans and the Java platform adapters.
 
+Run `bash tools/port/review.sh --sweep` to benchmark the pinned functions.
+Read `build/gnu23-port/reviewed-sweep.json` for code sizes and ten CPU times
+per profile. The release-host profile uses the main optimizer flags with
+a host ABI. Android builds keep frame and image processing at `-O3` while
+compiling selected setup and dispatch units with `-Os -ftree-vectorize`.
+
 ## Finding new candidates
 
 The scanner resolves types with javac, using both Android resource namespaces.
@@ -65,6 +71,23 @@ fragment inside a callback is a candidate with explicit scalar inputs.
 Its owning Android object, control flow and side effects stay in Java.
 Even a complete return expression still needs its calling convention.
 
+## Comparing scans
+
+Keep the first scan directory before changing the source. Record reviewed
+bindings in a tab-separated file with columns `kernel` and `function`,
+using the first scan's IDs and the permanent helper names. After the next
+scan, run this command at the repository root.
+
+```sh
+python3 tools/port/map.py before build/gnu23-port bindings.tsv mapping.tsv
+```
+
+The map rejects a binding unless the candidate and generated helper match
+after renaming parameters and a production source references the helper.
+References may include fallback paths. The Java column pairs exact matches
+by filename, method, inputs and expression in occurrence order, starting
+with unbound candidates. Rewrites and removals both leave that column empty.
+
 ## What counts as evidence
 
 Each expression gets 16,384 inputs including integer limits, float bit
@@ -73,7 +96,7 @@ canonical NaN representation. The verifier streams up to 256 rows at once.
 The harness checks every timed output too. A failed comparison stops the run.
 The original `bash tools/port.sh` still checks the reviewed math in native/.
 
-The six host profiles use the same synthetic workload. Timings exclude disk
+The seven host profiles use the same synthetic workload. Timings exclude disk
 reads and result checks. They do not include Android dispatch or JNI.
 Host-specific flags and generated candidates never enter an APK automatically.
 Keep small operations together in an existing batch before testing on Android.

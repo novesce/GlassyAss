@@ -10,12 +10,11 @@ final class Coating {
     // native/material.h. Compile once per style, never per draw or scroll.
     private static final int STYLE=0, BASE=1, SECOND=2, ALPHA=3, ROTATION=4,
         TILE=5, PHOTO_ID=6, DYE=7, PATTERN_ALPHA=8, BORDER=9, BORDER_ALPHA=10,
-        PIXELS=11, STOPS=12, FILL=13, GLOSS_RAMP=18, GLOSS_ALPHA=22,
-        BEVEL=23, BEVEL_ALPHA=24, FLAGS=27, OPS=28, OPS_TEXTURED=29;
-    private static final int BASE_LAYER=1, LINES_LAYER=2, PATTERN_LAYER=3, GLOSS_LAYER=4,
-        BEVEL_LAYER=5, BORDER_LAYER=6;
+        PIXELS=11, FILL=13, GLOSS_RAMP=18, GLOSS_ALPHA=22,
+        BEVEL=23, BEVEL_ALPHA=24, RAMP=27, PLAIN=28, TEXTURED=29;
+    private static final int BASE_LAYER=2, LINES_LAYER=4, PATTERN_LAYER=8, GLOSS_LAYER=16,
+        BEVEL_LAYER=32, BORDER_LAYER=64, CLAY_RAMP=256;
     private static final int X=0, Y=1, SCALE=2, RADIUS=3, WIDTH=4, LINE=5, STEP=6, STOP=7;
-    private static final int HIGHLIGHT=1, RAISED=2;
     private static final float[] CLAY_STOPS={0,.55f,1};
     private static final int WORDS=30, GRADIENT_DIMS=12, BEVEL_DIMS=22;
     // Only clay needs room for bevel width and three inset rects.
@@ -28,7 +27,8 @@ final class Coating {
     private Shader fill, texture, gloss, pattern, bevel;
     private ColorFilter pigment;
     private final Textures textures;
-    private float width, height;
+    private float width, height, half;
+    private int layers;
     Coating(Home h,Look look, int area) {
         plan=new int[WORDS];
         dim=new float[look.get(area,MODE)==CLAY?BEVEL_DIMS:GRADIENT_DIMS];
@@ -66,19 +66,22 @@ final class Coating {
     boolean replaces() { return plan[STYLE]!=GLASS && plan[STYLE]!=ORIGINAL; }
     private void prepare(float w,float h) {
         width=w; height=h;
-        int mode=plan[STYLE], count=plan[STOPS];
+        half=Math.min(w,h)*.5f;
+        int mode=plan[STYLE], ramp=plan[RAMP];
+        Bitmap sample=pattern==null && plan[TILE]!=0 ? textures.get(plan[TILE],plan[PHOTO_ID]) : null;
+        layers=plan[pattern==null && sample==null ? PLAIN : TEXTURED];
+        if (layers==0) return;
         Shader.TileMode clamp=Shader.TileMode.CLAMP;
-        if (count!=0) {
-            int[] colors=java.util.Arrays.copyOfRange(plan,FILL,FILL+count);
+        if (ramp!=0 && (layers&BASE_LAYER)!=0) {
+            int[] colors=java.util.Arrays.copyOfRange(plan,FILL,ramp&255);
             layoutGradient(dim,mode,w,h,dim[X],dim[Y],dim[STEP]);
-            fill=new LinearGradient(dim[X0],dim[Y0],dim[X1],dim[Y1],colors,mode==CLAY?CLAY_STOPS:null,clamp);
+            fill=new LinearGradient(dim[X0],dim[Y0],dim[X1],dim[Y1],colors,(ramp&CLAY_RAMP)!=0?CLAY_STOPS:null,clamp);
         }
-        if ((plan[FLAGS]&RAISED)!=0)
+        if ((layers&BEVEL_LAYER)!=0)
             bevel=new LinearGradient(0,0,0,h,plan[BEVEL],0x83000000,clamp);
-        if ((plan[FLAGS]&HIGHLIGHT)!=0)
+        if ((layers&GLOSS_LAYER)!=0)
             gloss=new LinearGradient(0,0,0,h,java.util.Arrays.copyOfRange(plan,GLOSS_RAMP,GLOSS_RAMP+4),
                 new float[]{0,.46f,dim[STOP],1},clamp);
-        Bitmap sample=pattern==null ? textures.get(plan[TILE],plan[PHOTO_ID]) : null;
         if (sample!=null) {
             pattern=new BitmapShader(sample,Shader.TileMode.REPEAT,Shader.TileMode.REPEAT);
             Matrix transform=new Matrix();
@@ -90,7 +93,7 @@ final class Coating {
                 ? new LightingColorFilter(plan[DYE],0)
                 : new PorterDuffColorFilter(plan[DYE],PorterDuff.Mode.SRC_IN);
         }
-        if (texture==null && plan[PIXELS]>0) {
+        if (texture==null && (layers&LINES_LAYER)!=0) {
             Bitmap tile=textures.lines(mode,plan[PIXELS],plan[SECOND],dim[LINE],dim[X],dim[Y]);
             texture=new BitmapShader(tile,Shader.TileMode.REPEAT,Shader.TileMode.REPEAT);
             Matrix tilt=new Matrix();
@@ -99,60 +102,58 @@ final class Coating {
         }
     }
     void draw(Canvas c,float left,float top,float w,float h,float radius) {
-        if ((plan[OPS]|plan[OPS_TEXTURED])==0 || w<=0 || h<=0) return;
-        if (w!=width || h!=height) prepare(w,h);
-        int ops=plan[pattern==null ? OPS : OPS_TEXTURED];
-        if (ops==0) return;
+        if (w!=width || h!=height) {
+            if ((plan[PLAIN]|plan[TEXTURED])==0 || w<=0 || h<=0) return;
+            prepare(w,h);
+        }
+        if (layers==0) return;
         c.save();
         c.translate(left,top);
-        float half=Math.min(w,h)*.5f;
         float r=Math.min(half,radius*dim[RADIUS]);
         paint.setStyle(Paint.Style.FILL);
-        for (;ops!=0;ops>>>=4) {
-            int op=ops&15;
-            switch (op) {
-            case BASE_LAYER:
-                paint.setShader(fill);
-                paint.setColor(plan[BASE]);
-                paint.setAlpha(plan[ALPHA]);
-                break;
-            case LINES_LAYER:
-                paint.setShader(texture);
-                break;
-            case PATTERN_LAYER:
-                paint.setShader(pattern);
-                paint.setColorFilter(pigment);
-                paint.setAlpha(plan[PATTERN_ALPHA]);
-                break;
-            case GLOSS_LAYER:
-                paint.setShader(gloss);
-                paint.setAlpha(plan[GLOSS_ALPHA]);
-                break;
-            case BEVEL_LAYER:
-                paint.setShader(bevel);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(dim[BEVEL_WIDTH]);
-                for (int i=0, at=INSETS;i<3;i++,at+=3) {
-                    float pad=dim[at];
-                    paint.setAlpha(plan[BEVEL_ALPHA+i]);
-                    float corner=Math.max(0,r-pad);
-                    c.drawRoundRect(pad,pad,dim[at+1],dim[at+2],corner,corner,paint);
-                }
-                continue;
-            case BORDER_LAYER:
-                float stroke=Math.min(dim[WIDTH],half);
-                float inset=stroke/2;
-                paint.setShader(null);
-                paint.setColor(plan[BORDER]);
-                paint.setAlpha(plan[BORDER_ALPHA]);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(stroke);
-                float corner=Math.max(0,r-inset);
-                c.drawRoundRect(inset,inset,w-inset,h-inset,corner,corner,paint);
-                continue;
-            }
+        if ((layers&BASE_LAYER)!=0) {
+            paint.setShader(fill);
+            paint.setColor(plan[BASE]);
+            paint.setAlpha(plan[ALPHA]);
             c.drawRoundRect(0,0,w,h,r,r,paint);
-            if (op==PATTERN_LAYER) paint.setColorFilter(null);
+        }
+        if ((layers&LINES_LAYER)!=0) {
+            paint.setShader(texture);
+            c.drawRoundRect(0,0,w,h,r,r,paint);
+        }
+        if ((layers&PATTERN_LAYER)!=0) {
+            paint.setShader(pattern);
+            paint.setColorFilter(pigment);
+            paint.setAlpha(plan[PATTERN_ALPHA]);
+            c.drawRoundRect(0,0,w,h,r,r,paint);
+            paint.setColorFilter(null);
+        }
+        if ((layers&GLOSS_LAYER)!=0) {
+            paint.setShader(gloss);
+            paint.setAlpha(plan[GLOSS_ALPHA]);
+            c.drawRoundRect(0,0,w,h,r,r,paint);
+        }
+        if ((layers&BEVEL_LAYER)!=0) {
+            paint.setShader(bevel);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dim[BEVEL_WIDTH]);
+            for (int i=0, at=INSETS;i<3;i++,at+=3) {
+                float pad=dim[at];
+                paint.setAlpha(plan[BEVEL_ALPHA+i]);
+                float corner=Math.max(0,r-pad);
+                c.drawRoundRect(pad,pad,dim[at+1],dim[at+2],corner,corner,paint);
+            }
+        }
+        if ((layers&BORDER_LAYER)!=0) {
+            float stroke=Math.min(dim[WIDTH],half);
+            float inset=stroke/2;
+            paint.setShader(null);
+            paint.setColor(plan[BORDER]);
+            paint.setAlpha(plan[BORDER_ALPHA]);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(stroke);
+            float corner=Math.max(0,r-inset);
+            c.drawRoundRect(inset,inset,w-inset,h-inset,corner,corner,paint);
         }
         paint.setShader(null);
         c.restore();

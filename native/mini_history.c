@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "mini_history.h"
 #include "gnu23.h"
+#include "ported.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -33,6 +34,15 @@ int mini_changes(const struct calculator *before, const struct calculator *after
         changes|=MINI_VALUE;
     if (!before || before->entering!=after->entering) changes|=MINI_CLEAR;
     return changes;
+}
+
+bool mini_bind(int changes, uint8_t flags[BIND_FIELDS]) {
+    if (port_calculator_invalid_changes(changes)) return false;
+    flags[BIND_EXPRESSION]=port_calculator_bind_expression(changes);
+    flags[BIND_VALUE]=port_calculator_bind_value(changes);
+    flags[BIND_CLEAR]=port_calculator_bind_clear(changes);
+    flags[BIND_ALL_CLEAR]=port_calculator_bind_all_clear(changes);
+    return true;
 }
 
 static uint16_t glyph(char ch) {

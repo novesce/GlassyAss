@@ -140,3 +140,13 @@ struct icon_fit {
     bool fill;
 };
 struct icon_fit icon_fit(const uint8_t *rgba, int stride, int size);
+
+// Common Home controls, computed once per activity at its display density.
+enum { HOME_DP = 76, HOME_TITLE = 36, HOME_TRACKING = HOME_DP + HOME_TITLE,
+       HOME_CONTROLS = HOME_TRACKING + 2, HOME_OPTIONS = 14 };
+void home_controls(float density, int *out);
+void home_options(const int *appearance, int palette, int *out);
+// A regular save has position -1. Expanding a folder uses the live pin
+// count before clamping it to the size of the edited workspace.
+enum { HOME_INSERT, HOME_PINS, HOME_WRITE, HOME_SAVE_WORDS };
+void home_save(int count, int pins, bool preserve, int position, int members, int *out);

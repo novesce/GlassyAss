@@ -674,9 +674,6 @@ GA_PORT_INLINE int32_t port_dial_number_y(int32_t v_index) {
 GA_PORT_INLINE float port_dial_text_size(bool v_icon, float v_scale) {
     return ((v_icon ? 0x1.1cac08p-3f : 0x1.c28f5cp-3f) * v_scale);
 }
-GA_PORT_INLINE bool port_is_weekday_index(int32_t v_i) {
-    return (v_i < 7);
-}
 GA_PORT_INLINE int32_t port_weekday_x(int32_t v_i) {
     return ((int32_t)((uint32_t)(2) * (uint32_t)(v_i)));
 }
@@ -685,9 +682,6 @@ GA_PORT_INLINE int32_t port_weekday_y(int32_t v_i) {
 }
 GA_PORT_INLINE int32_t port_weekday_color(int32_t v_i, int32_t v_weekend, int32_t v_ink) {
     return ((v_i >= 5) ? v_weekend : v_ink);
-}
-GA_PORT_INLINE bool port_is_month_day(int32_t v_i, int32_t v_monthDays) {
-    return (v_i <= v_monthDays);
 }
 GA_PORT_INLINE int32_t port_date_label(int32_t v_i) {
     return ((int32_t)((uint32_t)(2) + (uint32_t)(v_i)));
@@ -1817,9 +1811,6 @@ GA_PORT_INLINE bool port_mini_resume_panel(int32_t v_plan) {
 GA_PORT_INLINE bool port_mini_setup_controls(int32_t v_plan) {
     return ((v_plan & ((int32_t)128)) != 0);
 }
-GA_PORT_INLINE int32_t port_panel_backdrop_offset(bool v_sampled) {
-    return (v_sampled ? ((int32_t)10) : ((int32_t)8));
-}
 GA_PORT_INLINE bool port_panel_shortcut_move(int32_t v_result) {
     return ((v_result == ((int32_t)7)) || (v_result == ((int32_t)8)));
 }
@@ -1940,9 +1931,6 @@ GA_PORT_INLINE float port_surface_sky_right(float v_skyLeft, float v_skyExtra, i
 GA_PORT_INLINE float port_surface_sky_bottom(int32_t v_height, float v_extra) {
     return (v_height + v_extra);
 }
-GA_PORT_INLINE bool port_surface_retained_more(int32_t v_i, int32_t v_start, int32_t v_count) {
-    return (v_i < ((int32_t)((uint32_t)(v_start) + (uint32_t)(v_count))));
-}
 GA_PORT_INLINE int32_t port_surface_retained_row(int32_t v_i) {
     return ((int32_t)((uint32_t)(v_i) * (uint32_t)(((int32_t)32))));
 }
@@ -2015,12 +2003,6 @@ GA_PORT_INLINE bool port_surface_pane_launcher(int32_t v_op) {
 GA_PORT_INLINE bool port_surface_pane_clip(bool v_launcher, int32_t v_op) {
     return (v_launcher || ((v_op & ((int32_t)16384)) != 0));
 }
-GA_PORT_INLINE bool port_surface_pane_flat(int32_t v_op) {
-    return ((v_op & ((int32_t)32768)) != 0);
-}
-GA_PORT_INLINE int32_t port_surface_pane_border(int32_t v_at) {
-    return ((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)9))));
-}
 GA_PORT_INLINE int32_t port_surface_pane_rim(bool v_flat) {
     return (v_flat ? 536870911 : 1090519039);
 }
@@ -2029,9 +2011,6 @@ GA_PORT_INLINE float port_surface_pane_inset_x(float v_border) {
 }
 GA_PORT_INLINE float port_surface_pane_inset_y(float v_border) {
     return (v_border * 0x1.0p-1f);
-}
-GA_PORT_INLINE int32_t port_surface_clock_data(int32_t v_row) {
-    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)9))));
 }
 GA_PORT_INLINE int32_t port_surface_clock_tick(int32_t v_second) {
     return ((int32_t)((uint32_t)(v_second) * (uint32_t)(((int32_t)5))));
@@ -2047,12 +2026,6 @@ GA_PORT_INLINE bool port_surface_clock_bitmap(int32_t v_op) {
 }
 GA_PORT_INLINE int32_t port_surface_clock_layers(int32_t v_op) {
     return (((v_op & ((int32_t)256)) == 0) ? 3 : 4);
-}
-GA_PORT_INLINE bool port_surface_clock_more(int32_t v_i, int32_t v_layers) {
-    return (v_i < v_layers);
-}
-GA_PORT_INLINE bool port_surface_clock_full_size(int32_t v_i) {
-    return (v_i < 2);
 }
 GA_PORT_INLINE int32_t port_surface_clock_inset(int32_t v_at, int32_t v_i) {
     return ((int32_t)((uint32_t)(v_at) + (uint32_t)(((v_i == 2) ? ((int32_t)19) : ((int32_t)20)))));
@@ -2096,12 +2069,6 @@ GA_PORT_INLINE float port_surface_month_right(float v_x, float v_w) {
 GA_PORT_INLINE float port_surface_month_bottom(float v_y, float v_h) {
     return (v_y + v_h);
 }
-GA_PORT_INLINE int32_t port_surface_app_data(int32_t v_row) {
-    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)9))));
-}
-GA_PORT_INLINE bool port_surface_folder_lens(int32_t v_op) {
-    return ((v_op & ((int32_t)4096)) != 0);
-}
 GA_PORT_INLINE int32_t port_surface_folder_left(float v_x) {
     return gp_round(v_x);
 }
@@ -2110,12 +2077,6 @@ GA_PORT_INLINE int32_t port_surface_folder_top(float v_y) {
 }
 GA_PORT_INLINE int32_t port_surface_folder_size(float v_w) {
     return gp_round(v_w);
-}
-GA_PORT_INLINE float port_surface_folder_right(float v_x, float v_w) {
-    return (v_x + v_w);
-}
-GA_PORT_INLINE float port_surface_folder_bottom(float v_y, float v_w) {
-    return (v_y + v_w);
 }
 GA_PORT_INLINE bool port_surface_empty_replay(int32_t v_end) {
     return (v_end == 0);
@@ -2200,9 +2161,6 @@ GA_PORT_INLINE bool port_surface_frame_retained(int32_t v_kind) {
 }
 GA_PORT_INLINE bool port_surface_frame_app(int32_t v_kind) {
     return (v_kind == 1);
-}
-GA_PORT_INLINE bool port_surface_frame_focus(int32_t v_op) {
-    return ((v_op & ((int32_t)32)) != 0);
 }
 GA_PORT_INLINE bool port_surface_page_start(int32_t v_kind) {
     return (v_kind == 8);
@@ -2404,4 +2362,1183 @@ GA_PORT_INLINE bool port_feed_wrap_clock(int32_t v_effects) {
 }
 GA_PORT_INLINE bool port_feed_empty_row(int32_t v_effects) {
     return ((v_effects & ((int32_t)256)) != 0);
+}
+GA_PORT_INLINE bool port_calculator_invalid_changes(int32_t v_changes) {
+    return (v_changes < 0);
+}
+GA_PORT_INLINE bool port_calculator_bind_expression(int32_t v_changes) {
+    return ((v_changes & ((int32_t)1)) != 0);
+}
+GA_PORT_INLINE bool port_calculator_bind_value(int32_t v_changes) {
+    return ((v_changes & ((int32_t)2)) != 0);
+}
+GA_PORT_INLINE bool port_calculator_bind_clear(int32_t v_changes) {
+    return ((v_changes & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE bool port_calculator_bind_all_clear(int32_t v_changes) {
+    return ((v_changes & ((int32_t)8)) != 0);
+}
+GA_PORT_INLINE int32_t port_inventory_column_count(int32_t v_n) {
+    return ((int32_t)((uint32_t)(4) * (uint32_t)(v_n)));
+}
+GA_PORT_INLINE bool port_inventory_scan_next(int32_t v_i, int32_t v_n) {
+    return (v_i < v_n);
+}
+GA_PORT_INLINE int32_t port_inventory_scope_cell(int32_t v_n, int32_t v_i) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(2) * (uint32_t)(v_n)))) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE int32_t port_inventory_heading_cell(int32_t v_n, int32_t v_i) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(3) * (uint32_t)(v_n)))) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE int32_t port_inventory_app_word(int32_t v_i) {
+    return ((int32_t)((uint32_t)(v_i) * (uint32_t)(((int32_t)8))));
+}
+GA_PORT_INLINE int32_t port_inventory_own_flag(bool v_own) {
+    return (v_own ? ((int32_t)1) : 0);
+}
+GA_PORT_INLINE int32_t port_inventory_auto_word(int32_t v_at) {
+    return ((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)1))));
+}
+GA_PORT_INLINE int32_t port_inventory_install_low(int32_t v_at) {
+    return ((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)5))));
+}
+GA_PORT_INLINE int32_t port_inventory_install_high(int32_t v_at) {
+    return ((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)6))));
+}
+GA_PORT_INLINE bool port_coats_has_fill(int32_t v_count) {
+    return (v_count != 0);
+}
+GA_PORT_INLINE int32_t port_coats_fill_end(int32_t v_count) {
+    return ((int32_t)((uint32_t)(((int32_t)13)) + (uint32_t)(v_count)));
+}
+GA_PORT_INLINE bool port_coats_clay_ramp(int32_t v_mode) {
+    return (v_mode == ((int32_t)12));
+}
+GA_PORT_INLINE bool port_coats_more_layers(int32_t v_ops) {
+    return (v_ops != 0);
+}
+GA_PORT_INLINE int32_t port_coats_next_layer(int32_t v_ops) {
+    return (v_ops & 15);
+}
+GA_PORT_INLINE bool port_coats_pattern_layer(int32_t v_op) {
+    return (v_op == ((int32_t)3));
+}
+GA_PORT_INLINE bool port_prefs_picker_channel_changed(int32_t v_changes, int32_t v_i) {
+    return ((v_changes & ((int32_t)((uint32_t)(1) << ((v_i) & 31)))) != 0);
+}
+GA_PORT_INLINE bool port_prefs_picker_sat_changed(int32_t v_changes) {
+    return ((v_changes & ((int32_t)8)) != 0);
+}
+GA_PORT_INLINE bool port_prefs_picker_value_changed(int32_t v_changes) {
+    return ((v_changes & ((int32_t)16)) != 0);
+}
+GA_PORT_INLINE int32_t port_controls_preview_slot(int32_t v_i) {
+    return ((int32_t)((uint32_t)(7) + (uint32_t)(((int32_t)((uint32_t)(6) * (uint32_t)(v_i))))));
+}
+GA_PORT_INLINE bool port_controls_catalog_more(int32_t v_i, int32_t v_count) {
+    return (v_i < v_count);
+}
+GA_PORT_INLINE int32_t port_controls_catalog_ends_offset(int32_t v_count) {
+    return ((int32_t)((uint32_t)(v_count) * (uint32_t)(4)));
+}
+GA_PORT_INLINE int32_t port_controls_catalog_text_offset(int32_t v_count) {
+    return ((int32_t)((uint32_t)(v_count) * (uint32_t)(8)));
+}
+GA_PORT_INLINE bool port_drawer_editor_has_indicator(int32_t v_i) {
+    return (v_i < 3);
+}
+GA_PORT_INLINE int32_t port_drawer_header_text_size(bool v_save) {
+    return (v_save ? 22 : 32);
+}
+GA_PORT_INLINE int32_t port_drawer_header_fill(bool v_save) {
+    return (v_save ? -16745729 : 1090519039);
+}
+GA_PORT_INLINE int32_t port_drawer_preview_command_words(int32_t v_page) {
+    return ((v_page == 0) ? 195 : ((v_page == 1) ? 130 : 202));
+}
+GA_PORT_INLINE int32_t port_drawer_preview_icon_count(int32_t v_page) {
+    return ((v_page == 0) ? 12 : 6);
+}
+GA_PORT_INLINE int32_t port_drawer_preview_accessibility(int32_t v_page) {
+    return ((v_page == 0) ? ((int32_t)2) : ((int32_t)1));
+}
+GA_PORT_INLINE bool port_drawer_preview_has_label(int32_t v_page) {
+    return (v_page != 0);
+}
+GA_PORT_INLINE bool port_drawer_preview_music_label(int32_t v_page) {
+    return (v_page == 1);
+}
+GA_PORT_INLINE int32_t port_drawer_rail_page_offset(int32_t v_index) {
+    return ((int32_t)((uint32_t)(12) * (uint32_t)(v_index)));
+}
+GA_PORT_INLINE bool port_drawer_rail_has_dot(int32_t v_i) {
+    return (v_i < 3);
+}
+GA_PORT_INLINE bool port_drawer_meter_press(int32_t v_effects) {
+    return ((v_effects & ((int32_t)1)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_meter_wait(int32_t v_effects) {
+    return ((v_effects & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_meter_clear(int32_t v_effects) {
+    return ((v_effects & ((int32_t)8)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_meter_set(int32_t v_effects) {
+    return ((v_effects & ((int32_t)16)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_meter_apply(int32_t v_effects) {
+    return ((v_effects & ((int32_t)32)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_meter_click(int32_t v_effects) {
+    return ((v_effects & ((int32_t)64)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_meter_long_click(int32_t v_effects) {
+    return ((v_effects & ((int32_t)128)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_meter_release(int32_t v_effects) {
+    return ((v_effects & ((int32_t)2)) != 0);
+}
+GA_PORT_INLINE int32_t port_drawer_page_bit(int32_t v_i) {
+    return ((int32_t)((uint32_t)(1) << ((v_i) & 31)));
+}
+GA_PORT_INLINE bool port_drawer_page_moved(int32_t v_moved, int32_t v_bit) {
+    return ((v_moved & v_bit) != 0);
+}
+GA_PORT_INLINE bool port_drawer_page_toggled(int32_t v_toggled, int32_t v_bit) {
+    return ((v_toggled & v_bit) != 0);
+}
+GA_PORT_INLINE int32_t port_drawer_page_visibility(int32_t v_mask, int32_t v_bit) {
+    return (((v_mask & v_bit) != 0) ? ((int32_t)0) : ((int32_t)4));
+}
+GA_PORT_INLINE bool port_drawer_timeline_revealed(int32_t v_toggled, int32_t v_mask) {
+    return (((v_toggled & v_mask) & 2) != 0);
+}
+GA_PORT_INLINE bool port_drawer_pager_dismiss(int32_t v_effects) {
+    return ((v_effects & ((int32_t)32)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_pager_cancel_animation(int32_t v_effects) {
+    return ((v_effects & (((int32_t)1) | ((int32_t)4))) != 0);
+}
+GA_PORT_INLINE bool port_drawer_pager_select(int32_t v_effects) {
+    return ((v_effects & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_pager_display(int32_t v_effects) {
+    return ((v_effects & ((int32_t)2)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_pager_animate(int32_t v_effects) {
+    return ((v_effects & ((int32_t)8)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_pager_spring(int32_t v_effects) {
+    return ((v_effects & ((int32_t)16)) != 0);
+}
+GA_PORT_INLINE bool port_drawer_pager_capture(int32_t v_effects) {
+    return ((v_effects & ((int32_t)1)) != 0);
+}
+GA_PORT_INLINE int32_t port_drawer_edge_outline_alpha(int32_t v_alpha) {
+    return (v_alpha / 2);
+}
+GA_PORT_INLINE bool port_drawer_color_has_channel(int32_t v_i) {
+    return (v_i < 3);
+}
+GA_PORT_INLINE int32_t port_drawer_color_progress(int32_t v_color, int32_t v_i) {
+    return (((int32_t)((int32_t)(v_color) >> ((((int32_t)((uint32_t)(16) - (uint32_t)(((int32_t)((uint32_t)(8) * (uint32_t)(v_i))))))) & 31))) & 255);
+}
+GA_PORT_INLINE int32_t port_drawer_color_track_tint(int32_t v_i) {
+    return (-16777216 | ((int32_t)((uint32_t)(255) << ((((int32_t)((uint32_t)(16) - (uint32_t)(((int32_t)((uint32_t)(8) * (uint32_t)(v_i))))))) & 31))));
+}
+GA_PORT_INLINE bool port_controls_setup_pending(int32_t v_result) {
+    return ((v_result & ((int32_t)2)) != 0);
+}
+GA_PORT_INLINE bool port_controls_setup_enabled(int32_t v_result) {
+    return ((v_result & ((int32_t)1)) != 0);
+}
+GA_PORT_INLINE bool port_controls_setup_granted(int32_t v_result) {
+    return ((v_result & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE int32_t port_controls_arrow_ink_word(bool v_back) {
+    return (v_back ? ((int32_t)22) : ((int32_t)23));
+}
+GA_PORT_INLINE bool port_prefs_more_choices(int32_t v_i, int32_t v_size) {
+    return (v_i < v_size);
+}
+GA_PORT_INLINE bool port_prefs_choice_editable(bool v_active) {
+    return (!(v_active));
+}
+GA_PORT_INLINE int32_t port_prefs_swatch_base(int32_t v_key) {
+    return ((int32_t)((uint32_t)(((int32_t)59)) + (uint32_t)(((int32_t)((uint32_t)(3) * (uint32_t)(v_key))))));
+}
+GA_PORT_INLINE bool port_prefs_finish_change(int32_t v_i, int32_t v_mode) {
+    return (v_i != v_mode);
+}
+GA_PORT_INLINE bool port_prefs_clock_options(int32_t v_slot) {
+    return (v_slot == 0);
+}
+GA_PORT_INLINE bool port_folder_dialog_closing(int32_t v_windowState) {
+    return ((v_windowState & ((int32_t)1)) != 0);
+}
+GA_PORT_INLINE bool port_folder_preview_more(int32_t v_at, int32_t v_words) {
+    return (v_at < v_words);
+}
+GA_PORT_INLINE int32_t port_folder_preview_index(int32_t v_command) {
+    return (v_command & 63);
+}
+GA_PORT_INLINE int32_t port_folder_preview_mode(int32_t v_command) {
+    return ((int32_t)((uint32_t)(v_command) >> ((7) & 31)));
+}
+GA_PORT_INLINE int32_t port_folder_preview_alpha(int32_t v_command) {
+    return (((int32_t)((uint32_t)(v_command) >> ((6) & 31))) & 1);
+}
+GA_PORT_INLINE bool port_folder_preview_keep(int32_t v_mode) {
+    return (v_mode == 0);
+}
+GA_PORT_INLINE bool port_folder_preview_animate(int32_t v_mode) {
+    return (v_mode != 1);
+}
+GA_PORT_INLINE int32_t port_folder_preview_delay(int32_t v_mode) {
+    return ((int32_t)((uint32_t)(v_mode) - (uint32_t)(2)));
+}
+GA_PORT_INLINE bool port_folder_label_finish(int32_t v_label) {
+    return (v_label == ((int32_t)4));
+}
+GA_PORT_INLINE bool port_folder_label_restore(int32_t v_label) {
+    return (v_label == ((int32_t)1024));
+}
+GA_PORT_INLINE bool port_folder_label_leave(int32_t v_label) {
+    return (v_label == ((int32_t)2));
+}
+GA_PORT_INLINE bool port_folder_apply_panel_opacity(int32_t v_alpha) {
+    return (v_alpha >= 0);
+}
+GA_PORT_INLINE bool port_folder_apply_title_opacity(int32_t v_title) {
+    return (v_title >= 0);
+}
+GA_PORT_INLINE bool port_folder_apply_scene_opacity(int32_t v_background) {
+    return (v_background >= 0);
+}
+GA_PORT_INLINE bool port_folder_play_transition(int32_t v_direction) {
+    return (v_direction >= 0);
+}
+GA_PORT_INLINE bool port_folder_expand_transition(int32_t v_direction) {
+    return (v_direction != 0);
+}
+GA_PORT_INLINE bool port_folder_replay_more(int32_t v_at, int32_t v_words) {
+    return (v_at < v_words);
+}
+GA_PORT_INLINE int32_t port_folder_replay_slot(int32_t v_command) {
+    return (v_command & 15);
+}
+GA_PORT_INLINE int32_t port_folder_replay_collapsed(int32_t v_command) {
+    return (((int32_t)((uint32_t)(v_command) >> ((4) & 31))) & 63);
+}
+GA_PORT_INLINE bool port_folder_replay_fade(int32_t v_collapsed) {
+    return (v_collapsed == 0);
+}
+GA_PORT_INLINE int32_t port_folder_replay_target(int32_t v_command) {
+    return ((int32_t)((uint32_t)(v_command) >> ((10) & 31)));
+}
+GA_PORT_INLINE bool port_folder_grid_more_rows(int32_t v_y, int32_t v_rows) {
+    return (v_y < v_rows);
+}
+GA_PORT_INLINE int32_t port_folder_grid_height_index(int32_t v_y) {
+    return ((int32_t)((uint32_t)(((int32_t)14)) + (uint32_t)(v_y)));
+}
+GA_PORT_INLINE bool port_folder_grid_more_columns(int32_t v_x, int32_t v_columns) {
+    return (v_x < v_columns);
+}
+GA_PORT_INLINE int32_t port_folder_grid_width_index(int32_t v_x) {
+    return ((int32_t)((uint32_t)(((int32_t)10)) + (uint32_t)(v_x)));
+}
+GA_PORT_INLINE bool port_folder_touch_captured(int32_t v_touch) {
+    return ((v_touch & ((int32_t)1)) != 0);
+}
+GA_PORT_INLINE bool port_folder_touch_forward(int32_t v_touch) {
+    return ((v_touch & ((int32_t)2)) == 0);
+}
+GA_PORT_INLINE bool port_folder_touch_delete(int32_t v_touch) {
+    return ((v_touch & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE int32_t port_folder_draw_pose_index(int32_t v_slot) {
+    return ((int32_t)((uint32_t)(v_slot) * (uint32_t)(((int32_t)3))));
+}
+GA_PORT_INLINE int32_t port_folder_badge_fill_opacity(int32_t v_badgeAlpha) {
+    return ((int32_t)((uint32_t)(v_badgeAlpha) >> ((8) & 31)));
+}
+GA_PORT_INLINE int32_t port_folder_badge_line_opacity(int32_t v_badgeAlpha) {
+    return (v_badgeAlpha & 255);
+}
+GA_PORT_INLINE bool port_folder_touch_start_timer(int32_t v_touch) {
+    return ((v_touch & ((int32_t)8)) != 0);
+}
+GA_PORT_INLINE bool port_folder_touch_stop_timer(int32_t v_touch) {
+    return ((v_touch & ((int32_t)16)) != 0);
+}
+GA_PORT_INLINE bool port_gallery_fold_resolved(int32_t v_count) {
+    return (v_count != -2);
+}
+GA_PORT_INLINE bool port_gallery_search_more_rows(int32_t v_start, int32_t v_total) {
+    return (v_start < v_total);
+}
+GA_PORT_INLINE bool port_gallery_search_failed(int32_t v_count) {
+    return (v_count < 0);
+}
+GA_PORT_INLINE int32_t port_gallery_result_length(int32_t v_used, int32_t v_count) {
+    return ((int32_t)((uint32_t)(v_used) + (uint32_t)(v_count)));
+}
+GA_PORT_INLINE int32_t port_gallery_result_capacity(int32_t v_total, int32_t v_used, int32_t v_count) {
+    return gp_min(v_total, gp_max(((int32_t)((uint32_t)(v_used) + (uint32_t)(v_count))), gp_max(16, ((int32_t)((uint32_t)(v_used) * (uint32_t)(2))))));
+}
+GA_PORT_INLINE int32_t port_gallery_back_target(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) - (uint32_t)(1)));
+}
+GA_PORT_INLINE bool port_gallery_view_navigation(int32_t v_photoCount) {
+    return (v_photoCount > 1);
+}
+GA_PORT_INLINE int32_t port_gallery_changed_slot_bit(int32_t v_j) {
+    return ((int32_t)((uint32_t)(1) << ((v_j) & 31)));
+}
+GA_PORT_INLINE bool port_coats_light_finish(int32_t v_flags) {
+    return ((v_flags & ((int32_t)512)) != 0);
+}
+GA_PORT_INLINE int32_t port_mainui_density_pixel(float v_v, float v_density) {
+    return gp_round((v_v * v_density));
+}
+GA_PORT_INLINE int32_t port_mainui_shortcut_id(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) * (uint32_t)(3)));
+}
+GA_PORT_INLINE int32_t port_mainui_shortcut_label(int32_t v_index) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(v_index) * (uint32_t)(3)))) + (uint32_t)(1)));
+}
+GA_PORT_INLINE int32_t port_mainui_shortcut_style(int32_t v_index) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(v_index) * (uint32_t)(3)))) + (uint32_t)(2)));
+}
+GA_PORT_INLINE int32_t port_mainui_shortcut_bit(int32_t v_index) {
+    return ((int32_t)((uint32_t)(1) << ((v_index) & 31)));
+}
+GA_PORT_INLINE bool port_mainui_original_artwork(int32_t v_theme) {
+    return (v_theme == 0);
+}
+GA_PORT_INLINE bool port_mainui_google_folder(int32_t v_index) {
+    return (v_index == -1);
+}
+GA_PORT_INLINE bool port_mainui_games_folder(int32_t v_index) {
+    return (v_index == -2);
+}
+GA_PORT_INLINE bool port_mainui_store_order(bool v_preserveOrder) {
+    return (!(v_preserveOrder));
+}
+GA_PORT_INLINE bool port_mainui_bold_title(int32_t v_size) {
+    return (v_size >= 19);
+}
+GA_PORT_INLINE float port_mainui_title_tracking(int32_t v_size) {
+    return ((v_size >= 19) ? (-(0x1.eb851ep-7f)) : 0x1.0624dep-7f);
+}
+GA_PORT_INLINE bool port_mainui_live_period(int32_t v_period) {
+    return (v_period > 0);
+}
+GA_PORT_INLINE int32_t port_mainui_lite_period(int32_t v_period) {
+    return gp_max(v_period, 60000);
+}
+GA_PORT_INLINE bool port_mainui_idle_period(int32_t v_period) {
+    return (v_period == 0);
+}
+GA_PORT_INLINE bool port_mainui_placed_folder(int32_t v_pos) {
+    return (v_pos >= 0);
+}
+GA_PORT_INLINE int32_t port_mainui_ungroup_insert(int32_t v_pos, int32_t v_pinnedCount) {
+    return gp_max(((int32_t)((uint32_t)(v_pos) + (uint32_t)(1))), v_pinnedCount);
+}
+GA_PORT_INLINE bool port_mainui_option_selected(int32_t v_i, int32_t v_selected) {
+    return (v_i == v_selected);
+}
+GA_PORT_INLINE int32_t port_mainui_size_slot(int32_t v_i) {
+    return ((int32_t)((uint32_t)(((int32_t)2)) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE int32_t port_mainui_grid_slot(int32_t v_i) {
+    return ((int32_t)((uint32_t)(((int32_t)7)) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE bool port_desk_restore_next(int32_t v_i, int32_t v_n) {
+    return (v_i < v_n);
+}
+GA_PORT_INLINE bool port_desk_restore_valid(int32_t v_id, int32_t v_n) {
+    return ((v_id >= 0) && (v_id < v_n));
+}
+GA_PORT_INLINE bool port_desk_restore_hidden_next(int32_t v_i, int32_t v_n) {
+    return (v_i < v_n);
+}
+GA_PORT_INLINE bool port_desk_restore_unsaved(bool v_hasOrder) {
+    return (!(v_hasOrder));
+}
+GA_PORT_INLINE bool port_desk_restore_loose(int32_t v_index) {
+    return (v_index >= 0);
+}
+GA_PORT_INLINE bool port_desk_restore_member_next(int32_t v_j, int32_t v_count) {
+    return (v_j < v_count);
+}
+GA_PORT_INLINE bool port_find_suggestion_first(int32_t v_first) {
+    return (v_first == 0);
+}
+GA_PORT_INLINE int32_t port_find_suggestion_height(int32_t v_first, int32_t v_pitch) {
+    return ((v_first == 0) ? v_pitch : 0);
+}
+GA_PORT_INLINE bool port_find_suggestion_toggle(int32_t v_first) {
+    return (v_first != 0);
+}
+GA_PORT_INLINE bool port_find_chip_next(int32_t v_i, int32_t v_count) {
+    return (v_i < v_count);
+}
+GA_PORT_INLINE int32_t port_find_result_word(int32_t v_i) {
+    return ((int32_t)((uint32_t)(4) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE bool port_find_result_source(int32_t v_flags) {
+    return ((v_flags & ((int32_t)2)) != 0);
+}
+GA_PORT_INLINE bool port_find_result_divider(int32_t v_flags) {
+    return ((v_flags & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE bool port_find_result_static(int32_t v_flags) {
+    return ((v_flags & ((int32_t)1)) == 0);
+}
+GA_PORT_INLINE int32_t port_icon_request_mask(int32_t v_i) {
+    return ((int32_t)((uint32_t)(1) << ((v_i) & 31)));
+}
+GA_PORT_INLINE bool port_icon_hash_requested(int32_t v_requested) {
+    return (v_requested != 0);
+}
+GA_PORT_INLINE bool port_icon_queue_nonempty(int32_t v_count) {
+    return (v_count != 0);
+}
+GA_PORT_INLINE bool port_icon_standalone_slot(int32_t v_i) {
+    return (v_i < ((int32_t)12));
+}
+GA_PORT_INLINE int32_t port_icon_standalone_mask(int32_t v_i) {
+    return ((int32_t)((uint32_t)(1) << ((v_i) & 31)));
+}
+GA_PORT_INLINE int32_t port_icon_application_identity(int32_t v_i) {
+    return ((int32_t)((uint32_t)(2) * (uint32_t)(v_i)));
+}
+GA_PORT_INLINE int32_t port_icon_application_revision(int32_t v_i) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(2) * (uint32_t)(v_i)))) + (uint32_t)(1)));
+}
+GA_PORT_INLINE bool port_cards_need_indices(int32_t v_exposedIndices) {
+    return (v_exposedIndices < 0);
+}
+GA_PORT_INLINE int32_t port_cards_opacity(float v_mix, bool v_launcher) {
+    return ((v_mix < 0) ? 0 : (v_launcher ? 255 : 200));
+}
+GA_PORT_INLINE bool port_cards_inactive(int32_t v_opacity) {
+    return (v_opacity == 0);
+}
+GA_PORT_INLINE int32_t port_cards_fallback(int32_t v_opacity, int32_t v_color, int32_t v_a) {
+    return ((v_opacity == 0) ? v_color : ((v_color & 16777215) | ((int32_t)((uint32_t)(v_a) << ((24) & 31)))));
+}
+GA_PORT_INLINE bool port_cards_soft_wallpaper(bool v_launcher, bool v_blurred) {
+    return (v_launcher && v_blurred);
+}
+GA_PORT_INLINE bool port_cards_unit_zoom(float v_zoom) {
+    return (v_zoom == 1);
+}
+GA_PORT_INLINE bool port_cards_empty_clip(int32_t v_clipBottom, int32_t v_clipTop) {
+    return (v_clipBottom <= v_clipTop);
+}
+GA_PORT_INLINE bool port_cards_invalid_scale(float v_scale) {
+    return (v_scale <= 0);
+}
+GA_PORT_INLINE float port_cards_scroll_origin(int32_t v_top, int32_t v_shelfY) {
+    return ((-(((float)(v_top)))) - v_shelfY);
+}
+GA_PORT_INLINE bool port_cards_nonempty(int32_t v_indices) {
+    return (v_indices > 0);
+}
+GA_PORT_INLINE bool port_cards_final_batch(int32_t v_first) {
+    return (v_first == 0);
+}
+GA_PORT_INLINE int32_t port_shelf_group_words(int32_t v_count) {
+    return ((int32_t)((uint32_t)(((int32_t)8)) * (uint32_t)(v_count)));
+}
+GA_PORT_INLINE bool port_shelf_bad_cell_capacity(int32_t v_words) {
+    return (v_words < 0);
+}
+GA_PORT_INLINE bool port_shelf_build_group(int32_t v_i, int32_t v_count) {
+    return (v_i < v_count);
+}
+GA_PORT_INLINE bool port_shelf_hidden_group(int32_t v_cells) {
+    return (v_cells == 0);
+}
+GA_PORT_INLINE bool port_shelf_construct_cell(int32_t v_i, int32_t v_cells) {
+    return (v_i < v_cells);
+}
+GA_PORT_INLINE bool port_shelf_preview_quadrant(int32_t v_i, int32_t v_direct) {
+    return (v_i == v_direct);
+}
+GA_PORT_INLINE bool port_shelf_construct_mini(int32_t v_j, int32_t v_minis) {
+    return (v_j < v_minis);
+}
+GA_PORT_INLINE int32_t port_shelf_preview_x_index(int32_t v_m) {
+    return ((int32_t)((uint32_t)(v_m) + (uint32_t)(((int32_t)4))));
+}
+GA_PORT_INLINE int32_t port_shelf_preview_y_index(int32_t v_m) {
+    return ((int32_t)((uint32_t)(v_m) + (uint32_t)(((int32_t)5))));
+}
+GA_PORT_INLINE int32_t port_shelf_preview_app_index(int32_t v_m) {
+    return ((int32_t)((uint32_t)(v_m) + (uint32_t)(((int32_t)6))));
+}
+GA_PORT_INLINE int32_t port_shelf_target_corner_index(int32_t v_q) {
+    return ((int32_t)((uint32_t)(v_q) + (uint32_t)(((int32_t)0))));
+}
+GA_PORT_INLINE int32_t port_shelf_target_start_index(int32_t v_q) {
+    return ((int32_t)((uint32_t)(v_q) + (uint32_t)(((int32_t)1))));
+}
+GA_PORT_INLINE int32_t port_shelf_target_top_index(int32_t v_q) {
+    return ((int32_t)((uint32_t)(v_q) + (uint32_t)(((int32_t)2))));
+}
+GA_PORT_INLINE int32_t port_shelf_target_bottom_index(int32_t v_q) {
+    return ((int32_t)((uint32_t)(v_q) + (uint32_t)(((int32_t)3))));
+}
+GA_PORT_INLINE bool port_shelf_bind_column(int32_t v_x, int32_t v_columns) {
+    return (v_x < v_columns);
+}
+GA_PORT_INLINE int32_t port_shelf_query_profile(bool v_query) {
+    return (v_query ? ((int32_t)74) : ((int32_t)69));
+}
+GA_PORT_INLINE int32_t port_shelf_list_profile(bool v_list) {
+    return (v_list ? ((int32_t)74) : ((int32_t)69));
+}
+GA_PORT_INLINE bool port_shelf_search_complete(float v_progress) {
+    return (v_progress >= 1);
+}
+GA_PORT_INLINE bool port_shelf_grid_owner(int32_t v_target) {
+    return (v_target == ((int32_t)2));
+}
+GA_PORT_INLINE bool port_shelf_list_owner(int32_t v_target) {
+    return (v_target == ((int32_t)3));
+}
+GA_PORT_INLINE int32_t port_shelf_pull_visibility(float v_opacity) {
+    return ((v_opacity > 0) ? ((int32_t)0) : ((int32_t)8));
+}
+GA_PORT_INLINE float port_shelf_preview_complement(float v_opacity) {
+    return (1 - v_opacity);
+}
+GA_PORT_INLINE bool port_shelf_track_drag(int32_t v_actions) {
+    return (v_actions == ((int32_t)-1));
+}
+GA_PORT_INLINE bool port_shelf_dispatch_child(int32_t v_actions) {
+    return (v_actions <= ((int32_t)0));
+}
+GA_PORT_INLINE bool port_shelf_cancel_child(int32_t v_actions) {
+    return ((v_actions & ((int32_t)2)) != 0);
+}
+GA_PORT_INLINE bool port_shelf_stop_rebound(int32_t v_actions) {
+    return ((v_actions & (((int32_t)2) | ((int32_t)16))) != 0);
+}
+GA_PORT_INLINE bool port_shelf_apply_pull(int32_t v_actions) {
+    return ((v_actions & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE bool port_shelf_start_rebound(int32_t v_actions) {
+    return ((v_actions & ((int32_t)32)) != 0);
+}
+GA_PORT_INLINE bool port_shelf_focus_search(int32_t v_actions) {
+    return ((v_actions & ((int32_t)64)) != 0);
+}
+GA_PORT_INLINE bool port_shelf_show_pull(int32_t v_actions) {
+    return ((v_actions & ((int32_t)8)) != 0);
+}
+GA_PORT_INLINE bool port_shelf_layer_run(int32_t v_run) {
+    return (v_run < 12);
+}
+GA_PORT_INLINE int32_t port_shelf_run_layer_type(int32_t v_run) {
+    return ((v_run < 8) ? ((int32_t)0) : ((int32_t)1));
+}
+GA_PORT_INLINE float port_shelf_rail_scale(float v_step, int32_t v_pitch) {
+    return (v_step / v_pitch);
+}
+GA_PORT_INLINE bool port_shelf_reject_rail(int32_t v_hit) {
+    return (v_hit == ((int32_t)-1));
+}
+GA_PORT_INLINE bool port_shelf_reset_rail(int32_t v_hit) {
+    return (v_hit == ((int32_t)-3));
+}
+GA_PORT_INLINE bool port_shelf_select_rail(int32_t v_hit) {
+    return (v_hit >= 0);
+}
+GA_PORT_INLINE int32_t port_coats_hairline_width(float v_density) {
+    return gp_max(1, gp_round((0x1.666666p-1f * v_density)));
+}
+GA_PORT_INLINE int32_t port_coats_hairline_color(bool v_light) {
+    return (v_light ? -637534209 : -1814562049);
+}
+GA_PORT_INLINE int32_t port_securityui_style_index(int32_t v_pair, bool v_state) {
+    return ((int32_t)((uint32_t)(v_pair) + (uint32_t)((v_state ? 1 : 0))));
+}
+GA_PORT_INLINE bool port_securityui_center_bold(int32_t v_size) {
+    return (v_size >= 16);
+}
+GA_PORT_INLINE bool port_securityui_filter_more(int32_t v_i) {
+    return (v_i < 2);
+}
+GA_PORT_INLINE bool port_securityui_filter_locked(int32_t v_i) {
+    return (v_i == 0);
+}
+GA_PORT_INLINE int32_t port_securityui_filter_state_index(int32_t v_i) {
+    return ((int32_t)((uint32_t)(((int32_t)145)) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE int32_t port_securityui_filter_fill_index(int32_t v_i) {
+    return ((int32_t)((uint32_t)(((int32_t)147)) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE bool port_securityui_filter_change(bool v_locked, bool v_on) {
+    return (v_locked != v_on);
+}
+GA_PORT_INLINE int32_t port_securityui_row_header_index(int32_t v_key) {
+    return ((int32_t)((uint32_t)(((int32_t)0)) + (uint32_t)(v_key)));
+}
+GA_PORT_INLINE int32_t port_securityui_row_title_index(int32_t v_key) {
+    return ((int32_t)((uint32_t)(((int32_t)32)) + (uint32_t)(v_key)));
+}
+GA_PORT_INLINE int32_t port_securityui_row_gap_index(int32_t v_key) {
+    return ((int32_t)((uint32_t)(((int32_t)64)) + (uint32_t)(v_key)));
+}
+GA_PORT_INLINE int32_t port_securityui_row_profile_index(int32_t v_key) {
+    return ((int32_t)((uint32_t)(((int32_t)96)) + (uint32_t)(v_key)));
+}
+GA_PORT_INLINE int32_t port_securityui_row_divider_index(int32_t v_key) {
+    return ((int32_t)((uint32_t)(((int32_t)128)) + (uint32_t)(v_key)));
+}
+GA_PORT_INLINE bool port_securityui_subject_numeric(int32_t v_last) {
+    return (v_last < 0);
+}
+GA_PORT_INLINE bool port_securityui_subject_singular(int32_t v_last) {
+    return (v_last == -1);
+}
+GA_PORT_INLINE bool port_securityui_subject_name(int32_t v_last) {
+    return (v_last == 0);
+}
+GA_PORT_INLINE bool port_securityui_subject_three(int32_t v_last) {
+    return (v_last == 2);
+}
+GA_PORT_INLINE float port_securityui_mark_scale(bool v_enlarge, float v_size) {
+    return (v_enlarge ? (v_size / 24) : gp_fmin(1, (v_size / 24)));
+}
+GA_PORT_INLINE float port_swatch_sky_top(int32_t v_b, int32_t v_w, int32_t v_sh, int32_t v_sw) {
+    return (v_b - gp_fmax(v_b, ((((float)(v_w)) * v_sh) / v_sw)));
+}
+GA_PORT_INLINE float port_swatch_margin(float v_d) {
+    return (4 * v_d);
+}
+GA_PORT_INLINE float port_swatch_radius(int32_t v_b) {
+    return (v_b * 0x1.99999ap-3f);
+}
+GA_PORT_INLINE float port_swatch_right(int32_t v_w, float v_m) {
+    return (v_w - v_m);
+}
+GA_PORT_INLINE float port_swatch_bottom(int32_t v_b, float v_m) {
+    return (v_b - v_m);
+}
+GA_PORT_INLINE float port_swatch_inner_width(int32_t v_w, float v_m) {
+    return (v_w - (2 * v_m));
+}
+GA_PORT_INLINE float port_swatch_inner_height(int32_t v_b, float v_m) {
+    return (v_b - (2 * v_m));
+}
+GA_PORT_INLINE bool port_mini_resume_wait(int32_t v_plan) {
+    return (v_plan == ((int32_t)0));
+}
+GA_PORT_INLINE bool port_mini_resume_close(int32_t v_plan) {
+    return (v_plan == ((int32_t)64));
+}
+GA_PORT_INLINE bool port_mini_resume_open(int32_t v_plan) {
+    return ((v_plan == ((int32_t)32)) || (v_plan == ((int32_t)128)));
+}
+GA_PORT_INLINE bool port_mini_resume_setup(int32_t v_plan) {
+    return (v_plan == ((int32_t)128));
+}
+GA_PORT_INLINE bool port_panel_title_library(int32_t v_type) {
+    return (v_type == ((int32_t)1));
+}
+GA_PORT_INLINE bool port_panel_title_search(int32_t v_type) {
+    return (v_type == ((int32_t)2));
+}
+GA_PORT_INLINE bool port_panel_vertical(int32_t v_kind) {
+    return (v_kind == ((int32_t)2));
+}
+GA_PORT_INLINE bool port_panel_reveal_home(int32_t v_frameFlags) {
+    return ((v_frameFlags & ((int32_t)1024)) != 0);
+}
+GA_PORT_INLINE bool port_panel_cover_home(int32_t v_frameFlags) {
+    return ((v_frameFlags & ((int32_t)512)) != 0);
+}
+GA_PORT_INLINE bool port_panel_slide_layers(int32_t v_frameFlags) {
+    return ((v_frameFlags & ((int32_t)256)) != 0);
+}
+GA_PORT_INLINE bool port_panel_closing(bool v_open) {
+    return (!(v_open));
+}
+GA_PORT_INLINE bool port_panel_immediate(int32_t v_ms) {
+    return (v_ms <= 0);
+}
+GA_PORT_INLINE bool port_energy_canvas_blocked(bool v_hot, bool v_hidden) {
+    return (v_hot || v_hidden);
+}
+GA_PORT_INLINE int32_t port_energy_choice(int32_t v_plan) {
+    return (v_plan & 7);
+}
+GA_PORT_INLINE int32_t port_energy_mode(int32_t v_plan) {
+    return (((int32_t)((int32_t)(v_plan) >> ((3) & 31))) & 7);
+}
+GA_PORT_INLINE bool port_energy_low(int32_t v_plan) {
+    return ((v_plan & 64) != 0);
+}
+GA_PORT_INLINE bool port_energy_legacy(int32_t v_plan) {
+    return ((v_plan & 128) != 0);
+}
+GA_PORT_INLINE bool port_energy_direct(int32_t v_plan) {
+    return ((v_plan & 256) != 0);
+}
+GA_PORT_INLINE bool port_energy_preload(bool v_lowRam, bool v_hot, bool v_hidden) {
+    return (((!(v_lowRam)) && (!(v_hot))) && (!(v_hidden)));
+}
+GA_PORT_INLINE bool port_energy_same_choice(int32_t v_selected, int32_t v_choice) {
+    return (v_selected == v_choice);
+}
+GA_PORT_INLINE bool port_energy_was_fast(int32_t v_before) {
+    return (v_before == ((int32_t)4));
+}
+GA_PORT_INLINE bool port_energy_was_full(int32_t v_before) {
+    return (v_before == ((int32_t)1));
+}
+GA_PORT_INLINE bool port_energy_tiny(int32_t v_profile) {
+    return ((v_profile & 8) != 0);
+}
+GA_PORT_INLINE int32_t port_energy_automatic(int32_t v_profile) {
+    return (v_profile & 7);
+}
+GA_PORT_INLINE bool port_energy_boot_valid(int32_t v_boot) {
+    return (v_boot >= 0);
+}
+GA_PORT_INLINE bool port_energy_save_probe(bool v_sameBoot, bool v_direct, bool v_autoLegacy) {
+    return (((!(v_sameBoot)) && v_direct) && (!(v_autoLegacy)));
+}
+GA_PORT_INLINE bool port_energy_thermal_eligible(bool v_lowRam) {
+    return (!(v_lowRam));
+}
+GA_PORT_INLINE bool port_prefs_functions_active(bool v_home) {
+    return (!(v_home));
+}
+GA_PORT_INLINE int32_t port_prefs_bitmap_index(bool v_large) {
+    return (v_large ? ((int32_t)16) : ((int32_t)17));
+}
+GA_PORT_INLINE int32_t port_prefs_radius_index(bool v_large) {
+    return (v_large ? ((int32_t)27) : ((int32_t)30));
+}
+GA_PORT_INLINE bool port_prefs_row_hero(int32_t v_flags) {
+    return ((v_flags & ((int32_t)1)) != 0);
+}
+GA_PORT_INLINE int32_t port_prefs_edge_index(bool v_hero) {
+    return (v_hero ? ((int32_t)21) : ((int32_t)22));
+}
+GA_PORT_INLINE int32_t port_prefs_gap_index(bool v_hero) {
+    return (v_hero ? ((int32_t)25) : ((int32_t)28));
+}
+GA_PORT_INLINE int32_t port_prefs_title_index(bool v_hero) {
+    return (v_hero ? ((int32_t)26) : ((int32_t)29));
+}
+GA_PORT_INLINE bool port_prefs_row_badge(int32_t v_flags) {
+    return ((v_flags & ((int32_t)2)) != 0);
+}
+GA_PORT_INLINE bool port_prefs_more_rows(int32_t v_i, int32_t v_count) {
+    return (v_i < ((int32_t)((uint32_t)(3) * (uint32_t)(v_count))));
+}
+GA_PORT_INLINE bool port_prefs_row_ready(int32_t v_flags) {
+    return ((v_flags & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE int32_t port_miniature_page(int32_t v_index) {
+    return (v_index / 7);
+}
+GA_PORT_INLINE int32_t port_miniature_property(int32_t v_index) {
+    return (v_index % 7);
+}
+GA_PORT_INLINE float port_canvas_badge_radius(float v_w) {
+    return (v_w * 0x1.99999ap-3f);
+}
+GA_PORT_INLINE int32_t port_canvas_badge_fill(float v_alpha) {
+    return gp_cast((v_alpha * 243));
+}
+GA_PORT_INLINE int32_t port_canvas_badge_line(float v_alpha) {
+    return gp_cast((v_alpha * 255));
+}
+GA_PORT_INLINE float port_canvas_badge_width(float v_w) {
+    return (v_w * 0x1.eb851ep-6f);
+}
+GA_PORT_INLINE float port_canvas_badge_left(float v_x, float v_radius) {
+    return (v_x - (v_radius * 0x1.ccccccp-2f));
+}
+GA_PORT_INLINE float port_canvas_badge_right(float v_x, float v_radius) {
+    return (v_x + (v_radius * 0x1.ccccccp-2f));
+}
+GA_PORT_INLINE bool port_canvas_valid_day(int32_t v_i) {
+    return (v_i <= 31);
+}
+GA_PORT_INLINE bool port_scene_tablet_motion(bool v_tablet, bool v_unfolded) {
+    return (v_tablet && (!(v_unfolded)));
+}
+GA_PORT_INLINE bool port_scene_caption_bold(int32_t v_weight) {
+    return (v_weight == 2);
+}
+GA_PORT_INLINE bool port_scene_caption_regular(int32_t v_weight) {
+    return (v_weight == 1);
+}
+GA_PORT_INLINE bool port_scene_caption_optical(int32_t v_weight) {
+    return (v_weight == 0);
+}
+GA_PORT_INLINE int32_t port_canvas_title_slot(int32_t v_i) {
+    return ((int32_t)((uint32_t)(17) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE bool port_scene_layout_unchanged(bool v_refresh) {
+    return (!(v_refresh));
+}
+GA_PORT_INLINE bool port_scene_palette_match(int32_t v_wallpaperType, int32_t v_palette) {
+    return (v_wallpaperType == v_palette);
+}
+GA_PORT_INLINE bool port_scene_builtin_sky(int32_t v_palette) {
+    return (v_palette >= 0);
+}
+GA_PORT_INLINE bool port_scene_cache_eligible(bool v_first, bool v_lite, int32_t v_palette) {
+    return ((v_first && (!(v_lite))) && (v_palette >= 0));
+}
+GA_PORT_INLINE float port_scene_cover_width(int32_t v_width) {
+    return ((float)(v_width));
+}
+GA_PORT_INLINE float port_scene_cover_height(int32_t v_height) {
+    return ((float)(v_height));
+}
+GA_PORT_INLINE float port_scene_cover_right(int32_t v_width, float v_x) {
+    return (v_width - v_x);
+}
+GA_PORT_INLINE float port_scene_cover_bottom(int32_t v_height, float v_y) {
+    return (v_height - v_y);
+}
+GA_PORT_INLINE int32_t port_canvas_pane_data(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)9))));
+}
+GA_PORT_INLINE bool port_canvas_pane_visible(int32_t v_mode) {
+    return (v_mode != 0);
+}
+GA_PORT_INLINE bool port_canvas_aero_mode(int32_t v_mode) {
+    return (v_mode == 1);
+}
+GA_PORT_INLINE bool port_canvas_solid_mode(int32_t v_mode) {
+    return (v_mode <= 3);
+}
+GA_PORT_INLINE bool port_canvas_frost_mode(int32_t v_mode) {
+    return (v_mode == 3);
+}
+GA_PORT_INLINE bool port_canvas_glass_mode(int32_t v_mode) {
+    return (v_mode >= 5);
+}
+GA_PORT_INLINE bool port_canvas_flat_ink(int32_t v_op) {
+    return ((v_op & ((int32_t)32768)) != 0);
+}
+GA_PORT_INLINE int32_t port_canvas_border(int32_t v_at) {
+    return ((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)9))));
+}
+GA_PORT_INLINE int32_t port_canvas_clock_y(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)6))));
+}
+GA_PORT_INLINE bool port_canvas_digital_mode(int32_t v_mode) {
+    return (v_mode == -1);
+}
+GA_PORT_INLINE int32_t port_offset_19(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(19)));
+}
+GA_PORT_INLINE int32_t port_offset_20(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(20)));
+}
+GA_PORT_INLINE bool port_canvas_bitmap_mode(int32_t v_mode) {
+    return (v_mode >= 3);
+}
+GA_PORT_INLINE int32_t port_offset_11(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(11)));
+}
+GA_PORT_INLINE bool port_canvas_face_more(int32_t v_i, int32_t v_mode) {
+    return (v_i < v_mode);
+}
+GA_PORT_INLINE bool port_canvas_face_rect(int32_t v_i) {
+    return (v_i != 1);
+}
+GA_PORT_INLINE int32_t port_canvas_face_angle(int32_t v_i) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(((int32_t)6112)) + (uint32_t)(13)))) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE int32_t port_offset_12(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(12)));
+}
+GA_PORT_INLINE bool port_canvas_hand_more(int32_t v_i, int32_t v_hands) {
+    return (v_i < v_hands);
+}
+GA_PORT_INLINE int32_t port_canvas_hand_angle(int32_t v_i) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(((int32_t)6112)) + (uint32_t)(10)))) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE bool port_canvas_hand_tail(int32_t v_i) {
+    return (v_i == 2);
+}
+GA_PORT_INLINE float port_canvas_icon_center_x(float v_x, float v_w) {
+    return (v_x + (v_w / 2));
+}
+GA_PORT_INLINE int32_t port_scene_icon_hour(int32_t v_tick) {
+    return ((int32_t)((uint32_t)(v_tick) + (uint32_t)(((int32_t)0))));
+}
+GA_PORT_INLINE int32_t port_scene_icon_minute(int32_t v_tick) {
+    return ((int32_t)((uint32_t)(v_tick) + (uint32_t)(((int32_t)3))));
+}
+GA_PORT_INLINE int32_t port_scene_icon_second(int32_t v_tick) {
+    return ((int32_t)((uint32_t)(v_tick) + (uint32_t)(((int32_t)4))));
+}
+GA_PORT_INLINE int32_t port_canvas_cell_offset(int32_t v_cell) {
+    return ((int32_t)((uint32_t)(v_cell) * (uint32_t)(((int32_t)3))));
+}
+GA_PORT_INLINE bool port_canvas_heading(int32_t v_i) {
+    return (v_i < 7);
+}
+GA_PORT_INLINE bool port_canvas_cell_more(int32_t v_i, int32_t v_count) {
+    return (v_i < v_count);
+}
+GA_PORT_INLINE int32_t port_canvas_day_number(int32_t v_i) {
+    return ((int32_t)((uint32_t)(v_i) - (uint32_t)(6)));
+}
+GA_PORT_INLINE int32_t port_canvas_caption_x(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)7))));
+}
+GA_PORT_INLINE int32_t port_canvas_caption_y(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)8))));
+}
+GA_PORT_INLINE float port_canvas_folder_unit(float v_folderScale, float v_width) {
+    return (v_folderScale * v_width);
+}
+GA_PORT_INLINE int32_t port_offset_23(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(23)));
+}
+GA_PORT_INLINE int32_t port_canvas_app_data(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)9))));
+}
+GA_PORT_INLINE int32_t port_canvas_app_opacity(int32_t v_at) {
+    return ((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)13))));
+}
+GA_PORT_INLINE int32_t port_offset_24(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(24)));
+}
+GA_PORT_INLINE int32_t port_offset_25(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(25)));
+}
+GA_PORT_INLINE int32_t port_offset_26(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(26)));
+}
+GA_PORT_INLINE int32_t port_offset_27(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(27)));
+}
+GA_PORT_INLINE int32_t port_offset_28(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(28)));
+}
+GA_PORT_INLINE int32_t port_canvas_miniature_size(int32_t v_at) {
+    return ((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)12))));
+}
+GA_PORT_INLINE int32_t port_canvas_miniature_x(int32_t v_at, int32_t v_k) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)4))))) + (uint32_t)((v_k % 3))));
+}
+GA_PORT_INLINE int32_t port_canvas_miniature_y(int32_t v_at, int32_t v_k) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)7))))) + (uint32_t)((v_k / 3))));
+}
+GA_PORT_INLINE bool port_canvas_no_split(int32_t v_offset) {
+    return (v_offset == 0);
+}
+GA_PORT_INLINE int32_t port_canvas_shift_crop(int32_t v_offset) {
+    return ((int32_t)(0u - (uint32_t)(v_offset)));
+}
+GA_PORT_INLINE int32_t port_offset_29(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(29)));
+}
+GA_PORT_INLINE int32_t port_canvas_plate_data(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)9))));
+}
+GA_PORT_INLINE bool port_scene_plate_border(bool v_replay, float v_border) {
+    return ((!(v_replay)) && (v_border > 0));
+}
+GA_PORT_INLINE bool port_canvas_clock_mode(int32_t v_mode) {
+    return (v_mode != 0);
+}
+GA_PORT_INLINE int32_t port_scene_tile_alpha(float v_alpha) {
+    return ((v_alpha == 1) ? ((int32_t)3211263) : ((gp_cast((255 * v_alpha)) | ((int32_t)((uint32_t)(gp_round((255 * v_alpha))) << ((8) & 31)))) | ((int32_t)((uint32_t)(gp_round((48 * v_alpha))) << ((16) & 31)))));
+}
+GA_PORT_INLINE float port_canvas_tile_right(float v_x, float v_w) {
+    return (v_x + v_w);
+}
+GA_PORT_INLINE float port_canvas_tile_bottom(float v_y, float v_w) {
+    return (v_y + v_w);
+}
+GA_PORT_INLINE int32_t port_scene_tick_offset(int32_t v_tick) {
+    return ((int32_t)((uint32_t)(v_tick) * (uint32_t)(((int32_t)5))));
+}
+GA_PORT_INLINE int32_t port_scene_primitive_data(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)9))));
+}
+GA_PORT_INLINE bool port_canvas_focused(int32_t v_op) {
+    return ((v_op & ((int32_t)32)) != 0);
+}
+GA_PORT_INLINE int32_t port_canvas_focus_rx(int32_t v_at) {
+    return ((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)10))));
+}
+GA_PORT_INLINE int32_t port_canvas_focus_ry(int32_t v_at) {
+    return ((int32_t)((uint32_t)(v_at) + (uint32_t)(((int32_t)11))));
+}
+GA_PORT_INLINE int32_t port_canvas_focus_cx(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)5))));
+}
+GA_PORT_INLINE int32_t port_canvas_focus_cy(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)6))));
+}
+GA_PORT_INLINE int32_t port_offset_30(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(30)));
+}
+GA_PORT_INLINE int32_t port_offset_31(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) + (uint32_t)(31)));
+}
+GA_PORT_INLINE bool port_scene_page_rotate(int32_t v_transform) {
+    return (v_transform == 1);
+}
+GA_PORT_INLINE bool port_scene_page_flip(int32_t v_transform) {
+    return (v_transform == 2);
+}
+GA_PORT_INLINE bool port_scene_page_scale(int32_t v_transform) {
+    return (v_transform == 3);
+}
+GA_PORT_INLINE int32_t port_scene_dot_x(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)5))));
+}
+GA_PORT_INLINE int32_t port_scene_dot_y(int32_t v_row) {
+    return ((int32_t)((uint32_t)(v_row) + (uint32_t)(((int32_t)6))));
+}
+GA_PORT_INLINE bool port_coats_missing_tile(int32_t v_type) {
+    return (v_type <= 0);
+}
+GA_PORT_INLINE bool port_coats_oversized_texture(int32_t v_dim) {
+    return (v_dim > 32768);
+}
+GA_PORT_INLINE int32_t port_weather_city_value_capacity(int32_t v_n) {
+    return ((int32_t)((uint32_t)(v_n) * (uint32_t)(((int32_t)166))));
+}
+GA_PORT_INLINE int32_t port_weather_city_time_capacity(int32_t v_n) {
+    return ((int32_t)((uint32_t)(v_n) * (uint32_t)(((int32_t)34))));
+}
+GA_PORT_INLINE bool port_weather_bind_hour_row(int32_t v_hourIndex) {
+    return (v_hourIndex < ((int32_t)24));
+}
+GA_PORT_INLINE bool port_weather_bind_day_row(int32_t v_dayIndex) {
+    return (v_dayIndex < ((int32_t)10));
+}
+GA_PORT_INLINE int32_t port_guide_row_offset(int32_t v_page, int32_t v_WORDS, int32_t v_field) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(v_page) * (uint32_t)(v_WORDS)))) + (uint32_t)(v_field)));
+}
+GA_PORT_INLINE bool port_guide_can_return(int32_t v_previous) {
+    return (v_previous >= 0);
+}
+GA_PORT_INLINE bool port_guide_at_end(int32_t v_target) {
+    return (v_target < 0);
+}
+GA_PORT_INLINE bool port_guide_shows_controls(int32_t v_flags) {
+    return ((v_flags & ((int32_t)1)) != 0);
+}
+GA_PORT_INLINE bool port_guide_default_home_note(int32_t v_flags) {
+    return ((v_flags & ((int32_t)2)) != 0);
+}
+GA_PORT_INLINE bool port_guide_action_visible(int32_t v_flags) {
+    return ((v_flags & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE int32_t port_guide_rail_slot(int32_t v_i) {
+    return ((int32_t)((uint32_t)(((int32_t)5)) + (uint32_t)(v_i)));
+}
+GA_PORT_INLINE bool port_hosted_save_unchanged(int32_t v_changed) {
+    return (v_changed == 0);
+}
+GA_PORT_INLINE bool port_hosted_save_slot(int32_t v_changed, int32_t v_i) {
+    return ((v_changed & ((int32_t)((uint32_t)(1) << ((v_i) & 31)))) != 0);
+}
+GA_PORT_INLINE bool port_widget_vertical_drag(float v_dy, int32_t v_slop, float v_dx) {
+    return (fabsf(v_dy) >= gp_fmax(v_slop, fabsf(v_dx)));
+}
+GA_PORT_INLINE bool port_hosted_move_row(int32_t v_actions) {
+    return ((v_actions & ((int32_t)1)) != 0);
+}
+GA_PORT_INLINE bool port_hosted_show_row(int32_t v_actions) {
+    return ((v_actions & ((int32_t)2)) != 0);
+}
+GA_PORT_INLINE int32_t port_hosted_enable_bit(int32_t v_index) {
+    return ((int32_t)((uint32_t)(1) << ((v_index) & 31)));
+}
+GA_PORT_INLINE bool port_hosted_change_photo(int32_t v_actions) {
+    return ((v_actions & ((int32_t)4)) != 0);
+}
+GA_PORT_INLINE bool port_hosted_configure_row(int32_t v_actions) {
+    return ((v_actions & ((int32_t)8)) != 0);
+}
+GA_PORT_INLINE bool port_hosted_restore_row(int32_t v_actions) {
+    return ((v_actions & ((int32_t)16)) != 0);
+}
+GA_PORT_INLINE bool port_hosted_remove_row(int32_t v_actions) {
+    return ((v_actions & ((int32_t)1)) != 0);
+}
+GA_PORT_INLINE bool port_hosted_title_empty(int32_t v_actions) {
+    return ((v_actions & ((int32_t)32)) != 0);
+}
+GA_PORT_INLINE bool port_hosted_title_hidden(int32_t v_actions) {
+    return ((v_actions & ((int32_t)1)) == 0);
+}
+GA_PORT_INLINE int32_t port_hosted_width_address(int32_t v_index) {
+    return ((int32_t)((uint32_t)(v_index) * (uint32_t)(8)));
+}
+GA_PORT_INLINE int32_t port_hosted_height_address(int32_t v_index) {
+    return ((int32_t)((uint32_t)(((int32_t)((uint32_t)(v_index) * (uint32_t)(8)))) + (uint32_t)(4)));
+}
+GA_PORT_INLINE bool port_hosted_hide_slot(int32_t v_dirty) {
+    return ((v_dirty & 65535) == 0);
+}
+GA_PORT_INLINE int32_t port_hosted_operand_base(int32_t v_i) {
+    return ((v_i == 0) ? 28 : 104);
+}
+GA_PORT_INLINE int32_t port_hosted_setters(int32_t v_dirty) {
+    return (v_dirty & 32767);
+}
+GA_PORT_INLINE bool port_hosted_has_setters(int32_t v_ops) {
+    return (v_ops != 0);
+}
+GA_PORT_INLINE int32_t port_hosted_setter_predecessor(int32_t v_ops) {
+    return ((int32_t)((uint32_t)(v_ops) - (uint32_t)(1)));
+}
+GA_PORT_INLINE int32_t port_hosted_operand_address(int32_t v_base, int32_t v_op) {
+    return ((int32_t)((uint32_t)(v_base) + (uint32_t)(((int32_t)((uint32_t)(4) * (uint32_t)(v_op))))));
+}
+GA_PORT_INLINE bool port_feed_dispatch_more(int32_t v_remaining) {
+    return (v_remaining != 0);
+}
+GA_PORT_INLINE int32_t port_feed_dispatch_command(int32_t v_remaining) {
+    return (v_remaining & 15);
+}
+GA_PORT_INLINE bool port_feed_dispatch_handled(int32_t v_ops) {
+    return (v_ops != 0);
+}
+GA_PORT_INLINE bool port_feed_render_animated(int32_t v_effects) {
+    return ((v_effects & ((int32_t)128)) != 0);
+}
+GA_PORT_INLINE bool port_feed_render_new_line(int32_t v_effects) {
+    return ((v_effects & ((int32_t)256)) != 0);
+}
+GA_PORT_INLINE bool port_feed_clock_alarms(int32_t v_target) {
+    return (v_target == ((int32_t)-1));
+}
+GA_PORT_INLINE bool port_feed_clock_search(int32_t v_target) {
+    return (v_target == ((int32_t)-2));
+}
+GA_PORT_INLINE bool port_feed_render_add(int32_t v_effects) {
+    return ((v_effects & ((int32_t)512)) != 0);
+}
+GA_PORT_INLINE int32_t port_feed_remove_event(bool v_isClock) {
+    return (v_isClock ? ((int32_t)9) : ((int32_t)8));
+}
+GA_PORT_INLINE bool port_feed_search_suggestion(int32_t v_count) {
+    return (v_count == 0);
 }

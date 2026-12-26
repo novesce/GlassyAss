@@ -124,12 +124,11 @@ final class ControlBackground {
         int[] grid = previewPlan(ids.length, h.surface.getHeight(), h.density);
         ControlEditorPreview controls = new ControlEditorPreview(h,0,grid);
         android.graphics.drawable.Drawable[] symbols = new android.graphics.drawable.Drawable[ids.length];
-        for (int i=0;i<ids.length;i++) {
+        for (int i=0, at=7;i<ids.length;i++, at+=2) {
             Bitmap app = ControlEditor.icon(h,ids[i]);
             symbols[i] = app == null ? new ControlGlyphs(h,ids[i])
                 : new android.graphics.drawable.BitmapDrawable(h.getResources(),app);
-            int at = 7 + 6*i;
-            symbols[i].setBounds(grid[at++],grid[at++],grid[at++],grid[at]);
+            symbols[i].setBounds(grid[at++],grid[at++],grid[at++],grid[at++]);
         }
         View sample = new View(h) {
             final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -141,9 +140,9 @@ final class ControlBackground {
                 ink.setColor(0x40ffffff);
                 int at = 11;
                 for (android.graphics.drawable.Drawable symbol : symbols) {
-                    canvas.drawCircle(grid[at],grid[at+1],9,ink);
+                    canvas.drawCircle(grid[at++],grid[at++],9,ink);
                     symbol.draw(canvas);
-                    at += 6;
+                    at += 4;
                 }
                 canvas.restore();
             }

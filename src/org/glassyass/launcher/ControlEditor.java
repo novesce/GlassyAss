@@ -12,6 +12,7 @@ import android.view.animation.TranslateAnimation;
 import android.widget.*;
 import java.util.*;
 import org.json.*;
+import org.glassyass.launcher.ControlPanel.Presets;
 
 final class ControlEditor {
     private static final String PREF = "arr_control";
@@ -152,13 +153,12 @@ final class ControlEditor {
         h.controlBackground.attach(root);
         root.addView(pages, -1, -1);
         String[] symbols = {"favorites", "music", "network"};
-        String[] descriptions = {"Controls", "Music preview", "Network preview"};
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < symbols.length; i++) {
             int target = i;
             ImageView dot = glyph(h, symbols[i]);
             int pad = h.dp(9);
             dot.setPadding(pad, h.dp(15), pad, h.dp(15));
-            dot.setContentDescription(descriptions[i]);
+            dot.setContentDescription(ControlEditorPreview.DESCRIPTIONS[i]);
             dot.setOnClickListener(v -> page(target));
             indicators.addView(dot, h.dp(31), h.dp(44));
         }
@@ -188,9 +188,10 @@ final class ControlEditor {
         return v;
     }
     private void headerButton(FrameLayout root, String symbol, String description, boolean save, Runnable run) {
-        TextView button = text(symbol, save ? 22 : 32);
+        int index = save ? 1 : 0;
+        TextView button = text(symbol, Presets.values[Presets.HEADER_SIZE+index]);
         button.setIncludeFontPadding(false);
-        button.setBackground(h.rounded(save ? 0xff007aff : 0x40ffffff, 32));
+        button.setBackground(h.rounded(Presets.values[Presets.HEADER_COLOR+index], 32));
         button.setContentDescription(description);
         button.setOnClickListener(v -> run.run());
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(h.dp(40), h.dp(40),

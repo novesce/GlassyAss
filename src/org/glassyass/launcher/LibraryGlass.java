@@ -15,8 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 // frame. The shelf can move by scrolling, translation or a panel animation.
 // The cards share both the CPU-generated optics mesh and the source textures.
 final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreDrawListener {
-    static int fill(boolean night) { return night ? 0xab333333 : 0x6dfafafa; }
-    static native int[] material(int[] settings, int fill);
+    static native int[] material(int[] settings, boolean night);
 
     // One recipe per immutable wallpaper generation. The GNU23 material
     // plan and Android filtering/blending order stay identical to the
@@ -69,11 +68,12 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
 
     // Layout-only byte offsets following the Canvas frame in library_viewport.
     private static final int FLOATS = 40, INDICES = 44, SLOTS = 48, BOX_BYTES = 52, MASK_BYTES = 56;
+    private static final int EXPOSED = 60;
     static native long slideLayers(int w, int h, int span, int pitch, int count, int scroll,
         int padding, float shift, int covered, int height, boolean visible);
     private static native int meshBytes();
-    private static native float mesh(ByteBuffer state, int side, float radius, float density,
-        int[] settings);
+    private static native long mesh(ByteBuffer state, int side, float radius, float density,
+        int[] settings, int color, int strength, boolean launcher);
     private static native long batch(ByteBuffer state, IntBuffer positions, int first,
         int dx, int dy, int width, int height, float[] vertices, float[] coords, short[] faces);
     private static native int frameBytes();
@@ -83,7 +83,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private static native long paintFrame(ByteBuffer frame, ByteBuffer mesh, IntBuffer positions,
         float[] vertices, float[] coords, short[] faces, int width, int height,
         int bitmapWidth, int bitmapHeight, int left, int top, int x, int y, int clipTop, int clipBottom,
-        float zoom, float subpixel, float shift);
+        float zoom, float subpixel, float shift, ByteBuffer coverage);
     private final ByteBuffer state, frame;
     private final int[] origin, location;
     private float[] vertices, coords;
@@ -114,8 +114,6 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     }
 
     private boolean canSkip() {
-        if (!covered || scale != 1 || subpixelX != 0 || shiftY != 0 || !shelf.steady() ||
-                home.surface.iconFilter != null) return false;
         if (exposedIndices < 0) exposedIndices = exposed(state, masks, faces);
         if (exposedIndices < 0) return false;
         // The native batch reports only cards where a face was removed.
@@ -150,10 +148,10 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private int width, height, generation = -1;
     private Bitmap source;
     private boolean fused;
-    private int fallbackFill;
+    private final int fallbackFill;
     private final Coating finish;
 
-    LibraryGlass(Home h, LibraryShelf v, int size, int groups) {
+    LibraryGlass(Home h, LibraryShelf v, int size, int groups, int color) {
         super(h);
         setOrientation(VERTICAL);
         setWillNotDraw(false);
@@ -167,14 +165,15 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         // drivers when Home draws into the window directly.
         legacy = Build.VERSION.SDK_INT < 29 && (h.powerBudget.direct || h.surface.isHardwareAccelerated());
         int[] style = h.glass.snapshot();
-        blurred = style[2] > 0;
         ByteBuffer meshState = style[0] <= 0 || style[1] <= 0 || (finish != null && finish.replaces())
             ? null : ByteBuffer.allocateDirect(meshBytes());
-        float mix = meshState == null ? -1 : mesh(meshState, size, radius, h.density, style);
-        opacity = mix < 0 ? 0 : launcher ? 255 : 200;
-        state = opacity == 0 ? null : meshState;
-        frame = opacity == 0 ? null : ByteBuffer.allocateDirect(frameBytes()).order(ByteOrder.nativeOrder());
-        if (opacity == 0) {
+        long plan = meshState == null ? 0 : mesh(meshState, size, radius, h.density, style, color,
+            h.glass.values[13], launcher);
+        opacity = (int) plan & 255;
+        blurred = (plan & 256) != 0;
+        fallbackFill = plan == 0 ? color : (int) (plan >>> 32);
+        if (plan == 0) {
+            state = frame = null;
             setWillNotDraw(true);
             origin = location = null;
             matrix = null;
@@ -183,6 +182,8 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             rect = null;
             return;
         }
+        state = meshState;
+        frame = ByteBuffer.allocateDirect(frameBytes()).order(ByteOrder.nativeOrder());
         Texture texture = h.surface.libraryBackdrop;
         if (!launcher && texture != null && texture.ready == null && !h.optics.isShutdown())
             h.optics.execute(texture);
@@ -199,7 +200,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
 
     // The mesh and coating stay in place even at rest. Swapping each card
     // to an asynchronous bitmap after a fling changed its tone independently.
-    void add(View card, int color) {
+    void add(View card) {
         if (home.fast() && finish == null) {
             card.setBackground(home.rounded(Surface.FAST_CARD, 14));
             return;
@@ -217,8 +218,6 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
                 if (finish!=null) finish.draw(canvas,face.left,face.top,face.width(),face.height(),radius);
             }
         } : new GradientDrawable();
-        int a = Math.min(245, Color.alpha(color) * home.glass.values[13] / 45);
-        fallbackFill = opacity == 0 ? color : (color & 0xffffff) | (a << 24);
         pane.setColor(fallbackFill);
         if (home.fast()) pane.setColor(Surface.FAST_CARD);
         pane.setCornerRadius(radius);
@@ -376,7 +375,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     // changes. Coordinates stay in stack space, so the moving shader matrix
     // updates once and a new batch is needed only when a mesh band enters or leaves.
     @Override protected void onDraw(Canvas canvas) {
-        if (source == null || vertices == null || clipBottom <= clipTop || scale <= 0)
+        if (source == null || vertices == null)
             return;
         // A fling can advance after pre-draw. Cull in the actual scroll
         // viewport, while the shader stays registered to the full backdrop.
@@ -384,6 +383,8 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         boolean flat = legacy || (Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated());
         // The native plan includes the interval of integer stack tops
         // with identical geometry. Inside it only the shader origin moves.
+        boolean eligible = covered && !flat && !canvas.isHardwareAccelerated() &&
+            scale == 1 && subpixelX == 0 && shiftY == 0 && shelf.steady() && home.surface.iconFilter == null;
         long result;
         float ty;
         if (top >= minTop && top <= maxTop && left == batchLeft && flat == batchFlat) {
@@ -392,7 +393,11 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         } else {
             result = paintFrame(frame, state, positions, vertices, flat ? null : coords, faces,
                 width, height, source.getWidth(), source.getHeight(), left, top, shelfX, shelfY,
-                clipTop, clipBottom, scale, subpixelX, shiftY);
+                clipTop, clipBottom, scale, subpixelX, shiftY, eligible ? masks : null);
+            if (result == 0) {
+                invalidateInterval();
+                return;
+            }
             float scaleX = frame.getFloat(0), scaleY = frame.getFloat(4), offset = frame.getFloat(8);
             if (sx != scaleX || sy != scaleY || tx != offset) previousY = Float.NaN;
             sx = scaleX;
@@ -404,7 +409,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             batchLeft = left;
             batchFlat = flat;
             retained = result;
-            exposedIndices = -1;
+            exposedIndices = frame.getInt(EXPOSED);
         }
         if (previousY != ty) {
             matrix.setScale(sx, sy);
@@ -413,7 +418,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             previousY = ty;
         }
         // Only the index order can change here. No vertex edits or Bitmap locks.
-        boolean skip = !flat && !canvas.isHardwareAccelerated() && (result >>> 32) == 0 && canSkip();
+        boolean skip = eligible && (result >>> 32) == 0 && canSkip();
         for (;;) {
             int floats = (int) result & 0xffff, indices = (int) (result >>> 16) & 0xffff;
             if (flat) {

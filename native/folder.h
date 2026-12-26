@@ -267,4 +267,32 @@ struct shortcut_frame { float alpha; struct folder_rect clip; };
 struct shortcut_frame shortcut_frame(int width, int height, int x, int y,
                                      float start, float target, float fraction);
 
+// Android redraws cells separately. Store immutable bindings with the grid,
+// and copy only the two alphas and changing translations/rotations per tick.
+enum { FD_FILL, FD_LINE, FD_POSES, FD_BADGE = FD_POSES + 3 * FA_CELLS,
+       FD_PIVOTS = FD_BADGE + 4, FD_WORDS = FD_PIVOTS + 2 * FA_CELLS,
+       FL_GRID = FL_WORDS, FL_CAPACITY = FL_GRID + 4 * (2 + 4 * 3) + 1 };
+int folder_bind_grid(const struct folder_grid *g, int32_t layout[FL_CAPACITY]);
+int folder_draw_plan(const struct folder_grid *grid, int count, int icon, int64_t elapsed,
+                     float draw[FD_WORDS]);
+
+// Each transition has at most one label effect and one panel effect.
+enum { FW_NONE, FW_FINISH_NAME, FW_RESTORE_LABEL, FW_EXIT_LABEL };
+enum { FW_IDLE, FW_HIDE_PANEL, FW_SET_ALPHA, FW_EXPAND, FW_SHRINK };
+enum { FW_UI_STATE, FW_UI_CLOSING, FW_UI_LABEL, FW_UI_ACTION, FW_UI_ALPHA,
+       FW_UI_TITLE, FW_UI_BACKGROUND, FW_UI_DISMISS, FW_UI_SNAP, FW_UI_RESET, FW_UI_WORDS };
+void folder_window_plan(int state, enum folder_window_event event, struct folder_window w,
+                        int32_t out[FW_UI_WORDS]);
+enum { FG_KEEP = -2, FG_PLACE = -1 };
+int folder_gap_plan(const struct folder_grid *grid, int current, int origin, int gap, int target,
+                    bool animate, bool reduced, unsigned laid_out, int32_t out[FG_WORDS]);
+
+// Ordered animator arguments, followed by two terminated slot lists.
+// Only the first nine slots can carry reset and target transforms.
+enum { FA_UI_PANEL = 7, FA_UI_TARGET = 11, FA_UI_TILES = 15,
+       FA_UI_WORDS = FA_UI_TILES + FA_CELLS + 8 * FOLDER_MINIS + 2 };
+int folder_playback(const float *motion, int words, bool reset, float out[FA_UI_WORDS]);
+enum { FC_PASS, FC_START_TIMER, FC_STOP_TIMER, FC_TAKE, FC_EAT, FC_DELETE };
+int folder_touch_plan(struct folder_cell c, int action, float x, float y);
+
 #endif

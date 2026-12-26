@@ -71,20 +71,28 @@ JNIEXPORT jint JNICALL API(chipPlan)(JNIEnv *env, jclass, jobject buffer, jintAr
     return count;
 }
 
+JNIEXPORT void JNICALL API(suggestionPlan)(JNIEnv *env, jclass, jintArray out, jint available,
+        jint columns, jint pitch) {
+    struct route_list p = route_suggestions(available, columns);
+    jint plan[FIND_SUGGEST_WORDS] = {};
+    find_suggestions(plan, p.first, p.total, pitch);
+    (*env)->SetIntArrayRegion(env, out, 0, FIND_SUGGEST_WORDS, plan);
+}
+
 JNIEXPORT jint JNICALL API(resultPlan)(JNIEnv *env, jclass, jobject buffer, jintArray out,
-        jintArray indices, jint available, jboolean expanded, jboolean previous,
+        jintArray indices, jint available, jboolean expanded, jboolean previous, jboolean reduced,
         jint width, jint padding, jfloat text_width) {
     struct find_state *s = state(env, buffer);
-    if (!s || !indices || !out || (*env)->GetArrayLength(env, out) < FIND_WORDS ||
+    if (!s || !indices || !out || (*env)->GetArrayLength(env, out) < FIND_BIND_WORDS ||
         (unsigned)available > FIND_RESULTS || (*env)->GetArrayLength(env, indices) < available)
         return -1;
     struct route_list rows = route_results(available);
     jint ids[FIND_RESULTS];
     (*env)->GetIntArrayRegion(env, indices, 0, available, ids);
     if (!previous) s->display.count = 0;
-    jint plan[FIND_WORDS];
-    find_rows(plan, &s->display, ids, rows.first, rows.total, expanded);
-    (*env)->SetIntArrayRegion(env, out, 0, FIND_CELLS + plan[FIND_COUNT], plan);
+    jint plan[FIND_BIND_WORDS] = {};
+    find_bind(plan, &s->display, ids, rows.first, rows.total, expanded, reduced);
+    (*env)->SetIntArrayRegion(env, out, 0, FIND_BIND_WORDS, plan);
     return find_hit(&s->grid, width, padding, text_width);
 }
 
@@ -96,10 +104,8 @@ JNIEXPORT jint JNICALL API(pull)(JNIEnv *env, jclass, jobject buffer, jint actio
         .x = x, .y = y, .can_up = up, .can_down = down, .focused = focused, .has_text = has_text});
 }
 
-JNIEXPORT jint JNICALL API(arrivalFrame)(JNIEnv *env, jclass, jfloatArray out,
-        jint position, jfloat fraction) {
-    struct find_arrival a = find_arrival(position, fraction);
+JNIEXPORT void JNICALL API(arrivalFrame)(JNIEnv *env, jclass, jfloatArray out, jfloat fraction) {
+    struct find_arrival a = find_arrival(0, fraction);
     jfloat frame[] = {a.alpha, a.translation};
     (*env)->SetFloatArrayRegion(env, out, 0, 2, frame);
-    return a.delay_ms;
 }

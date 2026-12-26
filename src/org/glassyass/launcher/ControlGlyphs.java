@@ -101,15 +101,21 @@ final class ControlGlyphs extends Drawable {
     @Override public int getAlpha() { return p.getAlpha(); }
     @Override public void setColorFilter(ColorFilter filter) { p.setColorFilter(filter); invalidateSelf(); }
     @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    // Play/pause can swap without another bounds change. Size both layers
+    // here so the draw path only has to replay the selected artwork.
+    @Override protected void onBoundsChange(Rect b) {
+        if (artwork == null && alt == null) return;
+        int side = Math.min(b.width(),b.height());
+        int x = b.centerX() - side/2, y = b.centerY() - side/2;
+        if (artwork != null) artwork.setBounds(x,y,x+side,y+side);
+        if (alt != null) alt.setBounds(x,y,x+side,y+side);
+    }
     @Override public void draw(Canvas c) {
-        Rect b = getBounds();
         if (artwork != null) {
-            int side = Math.min(b.width(),b.height());
-            int x = b.centerX() - side/2, y = b.centerY() - side/2;
-            artwork.setBounds(x,y,x+side,y+side);
             artwork.draw(c);
             return;
         }
+        Rect b = getBounds();
         float unit = Math.min(b.width(),b.height()) / 24f;
         c.save();
         c.translate(b.exactCenterX(), b.exactCenterY());

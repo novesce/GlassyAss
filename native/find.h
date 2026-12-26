@@ -58,6 +58,13 @@ enum { FIND_ARRIVE = 1, FIND_FIRST = 2, FIND_DIVIDER = 4 };
 void find_rows(int *out, struct find_display *previous, const int *ids,
                int first, int total, bool expanded);
 
+// The bind plan replaces flags with delays, -1 for stationary rows.
+enum { FIND_SOURCE = FIND_WORDS, FIND_DIVIDERS, FIND_BIND_WORDS };
+void find_bind(int *out, struct find_display *previous, const int *ids,
+               int first, int total, bool expanded, bool reduced);
+enum { FIND_SUGGEST_WORDS = 7 };
+void find_suggestions(int *out, int first_count, int total, int pitch);
+
 struct find_arrival {
     float alpha, translation;
     int delay_ms;

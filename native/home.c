@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "home.h"
+#include "launch_shell.h"
+#include "ported.h"
 #include "launcher_math.h"
 #include <math.h>
 #include <stdlib.h>
@@ -933,4 +935,36 @@ int render(struct home *s, struct command *c, int64_t t) {
         emit(c, &n, ICON, i, r, 1, 1);
     }
     return n;
+}
+
+void home_controls(float density, int *out) {
+    for (int v = 0; v < HOME_DP; ++v) out[v] = port_mainui_density_pixel(v, density);
+    for (int size = 0; size < HOME_TITLE; ++size) {
+        int bold = port_mainui_bold_title(size);
+        out[HOME_DP + size] = bold;
+        out[HOME_TRACKING + bold] = gp_bits(port_mainui_title_tracking(size));
+    }
+}
+
+// The three groups share a single dialog buffer. Complement the chosen
+// value so Auto (zero) can carry a selection without a second array.
+void home_options(const int *appearance, int palette, int *out) {
+    static_assert(LA_SIZES == 2 && LA_GRIDS == 7 && LA_COUNT == 11);
+    for (int i = 0; i < 5; ++i) {
+        out[i] = port_mainui_option_selected(i, palette) ? ~i : i;
+        int size = appearance[port_mainui_size_slot(i)];
+        out[5 + i] = port_mainui_option_selected(i, appearance[LA_SIZE]) ? ~size : size;
+    }
+    for (int i = 0; i < 4; ++i) {
+        int columns = appearance[port_mainui_grid_slot(i)];
+        out[10 + i] = port_mainui_option_selected(i, appearance[LA_COLUMNS]) ? ~columns : columns;
+    }
+}
+
+void home_save(int count, int pins, bool preserve, int position, int members, int *out) {
+    bool expand = port_mainui_placed_folder(position);
+    int size = expand ? (int)((unsigned)count + members - 1u) : count;
+    out[HOME_INSERT] = expand ? port_mainui_ungroup_insert(position, pins) : -1;
+    out[HOME_PINS] = pins < size ? pins : size;
+    out[HOME_WRITE] = port_mainui_store_order(preserve);
 }

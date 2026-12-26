@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "panels.h"
+#include "ported.h"
 #include <math.h>
+
+bool panel_widget_drag(float dx, float dy, int slop) {
+    return port_widget_vertical_drag(dy, slop, dx);
+}
+
 static float unit(float p) { return fmaxf(0, fminf(1, p)); }
 static float along(int kind, float x, float y) {
     return kind == PANEL_SEARCH ? y : kind == PANEL_LIBRARY ? -x : x;

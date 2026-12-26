@@ -85,3 +85,18 @@ check_plan mini_batch native/{mini,gallery,weather_plan}.c
 check_plan settings_batch native/{custom,look,preview,setting_plan,home,panels,indicator}.c
 check_plan icons_batch native/{catalog,sections,find,icon_cache}.c
 check_plan lock_batch native/{lock_plan,lock_controls,control_edge,control_edit,indicator,toggle}.c
+check_plan canvas_batch native/{surface_plan,dialplan,widgets}.c
+check_plan drawer_batch native/control_{layout,edge}.c
+check_plan folder_batch native/folder.c
+check_plan hosted_batch native/{widgets,feed}.c
+check_plan shelf_batch native/library.c
+check_plan coats_batch native/{look,material,pane}.c
+check_plan prefs_batch native/{custom,setting_plan}.c
+check_plan inventory_batch native/{catalog,sections,desk,find}.c
+check_plan mainui_batch native/{roles,workspace,home,launch_shell,panels,indicator}.c
+check_plan securityui_batch native/{lock_plan,indicator}.c
+check_plan energy_batch
+check_plan scene_batch native/{surface_plan,dialplan,widgets}.c
+check_plan controls_batch native/{control_settings,control_edit,control_edge,lock_controls}.c
+check_plan samples_batch native/{preview,setting_plan,home,panels,indicator}.c
+check_plan taps_batch native/{shelf,sections,library,home,panels,indicator}.c

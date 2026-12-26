@@ -82,17 +82,44 @@ JNIEXPORT jint JNICALL API(navigate)(JNIEnv *, jclass, jint page, jint request,
     return control_navigate(page, request, down, y, density, reduced);
 }
 
+// Copy each label straight into its final UTF-16 span. No concatenation,
+// terminators, or modified UTF-8 conversion (labels may contain NUL).
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_ControlCatalog_pack(
+        JNIEnv *env, jclass, jobject buffer, jobjectArray labels) {
+    if (!buffer || !labels) return false;
+    int count = (*env)->GetArrayLength(env, labels);
+    struct control_catalog_layout layout;
+    if (!control_catalog_layout(&layout,count,(*env)->GetDirectBufferCapacity(env,buffer))) return false;
+    if (!count) return !layout.length;
+    unsigned char *data = (*env)->GetDirectBufferAddress(env,buffer);
+    if (!data || (uintptr_t)data % alignof(jint)) return false;
+    jint *ends = (jint *)(data+layout.ends);
+    jchar *text = (jchar *)(data+layout.text);
+    int at = 0;
+    for (int i=0; port_controls_catalog_more(i,count); ++i) {
+        jstring label = (*env)->GetObjectArrayElement(env,labels,i);
+        if (!label) return false;
+        int n = (*env)->GetStringLength(env,label);
+        if (n > layout.length-at) return false;
+        if (n) (*env)->GetStringRegion(env,label,0,n,text+at);
+        (*env)->DeleteLocalRef(env,label);
+        if ((*env)->ExceptionCheck(env)) return false;
+        ends[i] = at += n;
+    }
+    return at == layout.length;
+}
+
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlCatalog_scan(
         JNIEnv *env, jclass, jobject buffer, jint count, jstring needle, jintArray order, jint used) {
-    if (!buffer || !needle || count < 0 || used < 0 || used > CONTROL_SLOTS) return -1;
-    jlong bytes = (*env)->GetDirectBufferCapacity(env, buffer);
-    if (bytes < 8LL*count || bytes > INT32_MAX || bytes%2) return -1;
+    if (!buffer || !needle || used < 0 || used > CONTROL_SLOTS) return -1;
+    struct control_catalog_layout layout;
+    if (!control_catalog_layout(&layout,count,(*env)->GetDirectBufferCapacity(env,buffer))) return -1;
     if (!count) return 0;
-    jint *data = (*env)->GetDirectBufferAddress(env, buffer);
+    unsigned char *data = (*env)->GetDirectBufferAddress(env, buffer);
     if (!data || (uintptr_t)data % alignof(jint)) return -1;
     struct control_catalog catalog = {
-        .count = count, .length = (int)(bytes/2) - 4*count,
-        .matches = data, .ends = data+count, .text = (const uint16_t *)(data+2*count)
+        .count = count, .length = layout.length, .matches = (jint *)data,
+        .ends = (jint *)(data+layout.ends), .text = (jchar *)(data+layout.text)
     };
     jint slots[CONTROL_SLOTS];
     if (used) {

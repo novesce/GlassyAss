@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gallery.h"
 #include <jni.h>
+#include <string.h>
 #define MINI(name) Java_org_glassyass_launcher_Mini_##name
 
 JNIEXPORT jint JNICALL MINI(photoMatches)(JNIEnv *env, jclass, jcharArray names, jint units,
@@ -54,12 +55,8 @@ JNIEXPORT void JNICALL GALLERY(layoutPlan)(JNIEnv *env, jclass, jfloat density, 
     (*env)->SetIntArrayRegion(env,out,0,n,plan);
 }
 
-JNIEXPORT jint JNICALL GALLERY(searchBlock)(JNIEnv *env, jclass, jstring block, jintArray bounds,
-        jstring needle, jint base, jboolean folded, jintArray matches) {
-    if (!block || !bounds || !needle || !matches) return -1;
-    int n=(*env)->GetArrayLength(env,bounds);
-    if (n%2 || n>2*GALLERY_BLOCK || (*env)->GetArrayLength(env,matches)<n/2) return -1;
-    jint ends[2*GALLERY_BLOCK];
+static int search_block(JNIEnv *env,jstring block,jintArray bounds,jstring needle,
+                        int base,bool folded,int n,int *ends) {
     (*env)->GetIntArrayRegion(env,bounds,0,n,ends);
     int units=(*env)->GetStringLength(env,block), length=(*env)->GetStringLength(env,needle);
     const jchar *query=(*env)->GetStringChars(env,needle,nullptr);
@@ -71,6 +68,51 @@ JNIEXPORT jint JNICALL GALLERY(searchBlock)(JNIEnv *env, jclass, jstring block, 
         (*env)->ReleaseStringChars(env,block,text);
     }
     (*env)->ReleaseStringChars(env,needle,query);
+    return count;
+}
+
+// Grow only when the new matches overflow the current Java result.
+JNIEXPORT jintArray JNICALL GALLERY(scanBlock)(JNIEnv *env,jclass,jstring block,jintArray bounds,
+        jstring needle,jint total,jboolean folded,jintArray matches,jintArray progress) {
+    if (!block || !bounds || !needle || !matches || !progress ||
+        (*env)->GetArrayLength(env,progress)!=SEARCH_FIELDS) return nullptr;
+    int n=(*env)->GetArrayLength(env,bounds), capacity=(*env)->GetArrayLength(env,matches);
+    if (n%2 || n>2*GALLERY_BLOCK) return nullptr;
+    jint cursor[SEARCH_FIELDS], ends[2*GALLERY_BLOCK];
+    (*env)->GetIntArrayRegion(env,progress,0,SEARCH_FIELDS,cursor);
+    int used=cursor[SEARCH_USED];
+    int count=search_block(env,block,bounds,needle,cursor[SEARCH_BASE],folded,n,ends);
+    int size=gallery_append(total,n/2,count,capacity,cursor);
+    if (size<0) return nullptr;
+    if (size>capacity) {
+        jintArray larger=(*env)->NewIntArray(env,size);
+        if (!larger) return nullptr;
+        if (used) {
+            // Pin only for the bulk copy, never while allocating the result.
+            jint *old=(*env)->GetPrimitiveArrayCritical(env,matches,nullptr);
+            if (!old) return nullptr;
+            jint *dest=(*env)->GetPrimitiveArrayCritical(env,larger,nullptr);
+            if (dest) {
+                memcpy(dest,old,(size_t)used*sizeof *old);
+                (*env)->ReleasePrimitiveArrayCritical(env,larger,dest,0);
+            }
+            (*env)->ReleasePrimitiveArrayCritical(env,matches,old,JNI_ABORT);
+            if (!dest) return nullptr;
+        }
+        matches=larger;
+    }
+    if (count>0) (*env)->SetIntArrayRegion(env,matches,used,count,ends);
+    (*env)->SetIntArrayRegion(env,progress,0,SEARCH_FIELDS,cursor);
+    return matches;
+}
+
+JNIEXPORT jint JNICALL GALLERY(searchBlock)(JNIEnv *env,jclass,jstring block,jintArray bounds,
+        jstring needle,jint base,jboolean folded,jintArray matches) {
+    if (!block || !bounds || !needle || !matches) return -1;
+    int n=(*env)->GetArrayLength(env,bounds);
+    if (n%2 || n>2*GALLERY_BLOCK || (*env)->GetArrayLength(env,matches)<n/2) return -1;
+    jint ends[2*GALLERY_BLOCK];
+    int count=search_block(env,block,bounds,needle,base,folded,n,ends);
     if (count>0) (*env)->SetIntArrayRegion(env,matches,0,count,ends);
     return count;
 }
@@ -102,14 +144,16 @@ JNIEXPORT jstring JNICALL GALLERY(selectPhoto)(JNIEnv *env, jclass, jint total, 
         jint current, jint target, jboolean widget, jintArray strip, jfloatArray style,
         jfloatArray viewport) {
     struct gallery_view view;
-    if (!strip || !style || !viewport || (*env)->GetArrayLength(env,strip)!=STRIP_PLAN ||
+    int fields=strip ? (*env)->GetArrayLength(env,strip) : 0;
+    if (!style || !viewport || (fields!=STRIP_PLAN && fields!=STRIP_VIEW) ||
         (*env)->GetArrayLength(env,style)!=2*STRIP_MAX ||
         (*env)->GetArrayLength(env,viewport)!=PHOTO_STATE ||
         !gallery_view(total,width,current,target,widget,&view)) return nullptr;
     jstring title=(*env)->NewStringUTF(env,view.title);
     if (!title) return nullptr;
     int n=view.plan[STRIP_COUNT];
-    (*env)->SetIntArrayRegion(env,strip,0,STRIP_POSITIONS+n,view.plan);
+    int length=fields==STRIP_PLAN ? STRIP_POSITIONS+n : view.plan[STRIP_END];
+    (*env)->SetIntArrayRegion(env,strip,0,length,view.plan);
     if (n) {
         (*env)->SetFloatArrayRegion(env,style,0,n,view.alpha);
         (*env)->SetFloatArrayRegion(env,style,STRIP_MAX,n,view.scale);

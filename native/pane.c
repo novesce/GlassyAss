@@ -16,7 +16,8 @@ struct pane_style pane_style(uint32_t color, uint32_t wallpaper, float radius, f
         (port_pane_has_scrim(scrim) && rim ? PANE_SHADED : 0) | (port_pane_frost(depth) ? PANE_FROST : 0) |
         (light ? PANE_LIGHT : 0);
     return (struct pane_style){flags,fill,cell ? port_pane_cell_radius(size) : radius,
-                               cell ? port_pane_cell_right(x,size) : 0,cell ? port_pane_cell_bottom(y,size) : 0};
+                               cell ? port_pane_cell_right(x,size) : 0,cell ? port_pane_cell_bottom(y,size) : 0,
+                               port_coats_light_finish(flags)};
 }
 
 // Android Math.round(float) resolves the half after the multiplication
@@ -73,4 +74,14 @@ struct rim_sample pane_rim(int w, int h, float radius, float density, bool movin
     float k = (float)fmin(1., sqrt((moving ? 150000. : 350000.) / w / h));
     return (struct rim_sample){port_rim_width(w, k), port_rim_height(h, k),
                                port_rim_radius(radius, k), port_rim_density(density, k)};
+}
+
+struct aero_palette pane_aero(float density) {
+    return (struct aero_palette){
+        .sky = {0xb5e5fcff, 0x918adcf9, 0x8661c2f5, 0x8646a8e1, 0x81358dca,
+                0xb20c5088, 0xb013609e, 0x9c117ab6, 0x8934cfe0, 0xa88effef},
+        .pearl = {0xfaffffff, 0xf2ecfbff, 0xf0ddf5ff, 0xf0d0efff, 0xf0c6eaff,
+                  0xf09ed6fa, 0xf0a8ddfb, 0xf0b3e6ff, 0xf0c3f6ff, 0xf0e5fffe},
+        .stroke = {port_coats_hairline_width(density), port_coats_hairline_color(false), port_coats_hairline_color(true)}
+    };
 }

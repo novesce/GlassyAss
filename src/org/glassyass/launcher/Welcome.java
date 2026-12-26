@@ -30,14 +30,14 @@ final class Welcome {
     private final View[] progress = new View[TITLES.length];
     // One plan for this dialog. The role is a snapshot, while the control
     // position and its hint must still be read when entering that page.
-    private static final int PREVIOUS = 0, NEXT = 1, PANEL = 2, FLAGS = 3, NUMBER = 4, RAIL = 5;
-    private static final int CONTROLS = 1, HOME_NOTE = 2, ACTION = 4;
-    private static final int WORDS = RAIL + TITLES.length;
+    private static final int PREVIOUS = 0, NEXT = 1, PANEL = 2, CONTROLS = 3, NUMBER = 4, RAIL = 5;
+    private static final int PAGE = RAIL + TITLES.length, HOME_NOTE = PAGE + 1, ACTION = PAGE + 2,
+        SKIP = PAGE + 3, WORDS = PAGE + 4;
     private final int[] guide = new int[WORDS * TITLES.length];
     private static native void planGuide(int[] out, boolean isHome, int library, int search);
-    private int state(int field) { return guide[page * WORDS + field]; }
+    private int state(int field) { return guide[row + field]; }
     private View controls;
-    private int page;
+    private int row;
 
     static void show(Home h) {
         h.close();
@@ -159,7 +159,7 @@ final class Welcome {
         box.addView(rail, -2, h.dp(24));
         action = button("");
         action.setOnClickListener(v -> {
-            boolean setup = (state(FLAGS) & CONTROLS) != 0;
+            boolean setup = state(CONTROLS) == View.VISIBLE;
             dialog.dismiss();
             if (setup) ControlSettings.setup(h);
             else h.chooseDefault();
@@ -189,28 +189,28 @@ final class Welcome {
         select(0);
     }
 
-    private void select(int index) {
-        if (index < 0 || index >= TITLES.length) return;
-        page = index;
-        int flags = state(FLAGS);
-        boolean last = state(NEXT) < 0, setup = (flags & CONTROLS) != 0;
+    private void select(int offset) {
+        if (offset < 0 || offset >= guide.length) return;
+        row = offset;
+        int page = state(PAGE);
+        boolean setup = state(CONTROLS) == View.VISIBLE;
         h.panels.preview(state(PANEL));
         if (setup && controls == null) {
             controls = new ControlPanel(h).preview();
             root.addView(controls, 0, new FrameLayout.LayoutParams(-1, -1));
         }
-        if (controls != null) controls.setVisibility(setup ? View.VISIBLE : View.GONE);
+        if (controls != null) controls.setVisibility(state(CONTROLS));
         title.setText(TITLES[page]);
         title.setContentDescription(TITLES[page] + ", " + state(NUMBER) + " of " + TITLES.length);
         if (setup && ControlPosition.enabled(h)) note.setText(ControlPosition.hint(h));
-        else note.setText((flags & HOME_NOTE) != 0
+        else note.setText(state(HOME_NOTE) != 0
             ? "GlassyAss is your Home app. Find this guide again in Settings Launcher." : NOTES[page]);
-        action.setVisibility((flags & ACTION) != 0 ? View.VISIBLE : View.GONE);
+        action.setVisibility(state(ACTION));
         action.setText(setup ? "Set up Control Center" : "Set as default");
-        next.setText(last ? "Done" : "Continue");
-        skip.setVisibility(last ? View.INVISIBLE : View.VISIBLE);
-        for (int i = 0; i < progress.length; ++i)
-            progress[i].setBackground(h.rounded(state(RAIL + i), 2));
+        next.setText(state(SKIP) == View.INVISIBLE ? "Done" : "Continue");
+        skip.setVisibility(state(SKIP));
+        int at = row + RAIL;
+        for (View dot : progress) dot.setBackground(h.rounded(guide[at++], 2));
         scroll.post(() -> scroll.scrollTo(0, 0));
         if (!h.reduced) {
             title.setAlpha(.25f);

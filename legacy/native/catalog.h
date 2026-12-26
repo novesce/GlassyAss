@@ -20,10 +20,10 @@ typedef struct {
 } LegacyCatalog;
 
 static unsigned legacy_original(const LegacyCatalog *c, unsigned i) {
-    return c->n <= 65536 ? c->order[i] & 0xffffu : c->order[i];
+    return c->n <= 65536 ? (unsigned)port_legacy_original_index(c->order[i]) : c->order[i];
 }
 
-static bool legacy_catalog(LegacyCatalog *c, unsigned *data, unsigned bytes, bool sorted) {
+static bool legacy_storage(LegacyCatalog *c, unsigned *data, unsigned bytes) {
     if (!data || ((uintptr_t)data & 3u) || bytes < 28 || bytes > INT32_MAX || (bytes & 1u)) return false;
     unsigned n = data[0];
     if (n > (bytes - 28) / 16) return false;
@@ -36,6 +36,12 @@ static bool legacy_catalog(LegacyCatalog *c, unsigned *data, unsigned bytes, boo
     unsigned units = c->offsets[2 * n];
     if (c->offsets[0] || units > INT32_MAX / 2 || (unsigned)port_legacy_catalog_bytes(header, units) != bytes)
         return false;
+    return true;
+}
+
+static bool legacy_catalog(LegacyCatalog *c, unsigned *data, unsigned bytes, bool sorted) {
+    if (!legacy_storage(c, data, bytes)) return false;
+    unsigned n = c->n;
     for (unsigned i = 0; i < n; ++i) {
         if (c->offsets[2 * i] >= c->offsets[2 * i + 1] ||
             c->offsets[2 * i + 1] > c->offsets[2 * i + 2] ||

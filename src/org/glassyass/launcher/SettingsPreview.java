@@ -161,12 +161,7 @@ final class SettingsPreview extends FrameLayout {
                             length = layoutTiles(tiles, getWidth(), getHeight(), columns, mask);
                         }
                     }
-                    for (int j = 0; j < length; j += 5) {
-                        if (style)
-                            paint.setColor(palette[2 + j / 5]);
-                        canvas.drawRoundRect(tiles[j], tiles[j+1], tiles[j+2], tiles[j+3],
-                            tiles[j+4], tiles[j+4], paint);
-                    }
+                    drawTiles(canvas, tiles, length, 2);
                     if (style) {
                         float unit = tiles[length];
                         canvas.translate(0, tiles[length + 1]);
@@ -180,17 +175,21 @@ final class SettingsPreview extends FrameLayout {
                             canvas.drawRoundRect(1, 0, 23, 5, 2, 2, paint);
                             paint.setStyle(Paint.Style.FILL);
                         }
-                        for (int i = 0; i < dock.length; i += 5) {
-                            paint.setColor(palette[4 + i/5]);
-                            canvas.drawRoundRect(dock[i], dock[i+1], dock[i+2], dock[i+3],
-                                dock[i+4], dock[i+4], paint);
-                        }
+                        drawTiles(canvas, dock, dock.length, 4);
                     }
                 }
             }, new LayoutParams(-1, -1, Gravity.CENTER));
         }
         if (transitions)
             getChildAt(1).setVisibility(INVISIBLE);
+    }
+
+    private void drawTiles(Canvas canvas, float[] rects, int end, int color) {
+        for (int j = 0; j < end;) {
+            if (style) paint.setColor(palette[color++]);
+            float x = rects[j++], y = rects[j++], right = rects[j++], bottom = rects[j++], r = rects[j++];
+            canvas.drawRoundRect(x, y, right, bottom, r, r, paint);
+        }
     }
 
     void card(boolean homeStyle, boolean first) {
@@ -230,7 +229,8 @@ final class SettingsPreview extends FrameLayout {
             motion.cancel();
         if (h.reduced || !isAttachedToWindow() || getWidth() == 0)
             return;
-        getChildAt(1).setVisibility(VISIBLE);
+        View first = getChildAt(0), second = getChildAt(1);
+        second.setVisibility(VISIBLE);
         motion = ValueAnimator.ofFloat(0, 1);
         motion.setDuration(2000);
         // NaN differs from every pose, forcing native change detection to
@@ -238,24 +238,26 @@ final class SettingsPreview extends FrameLayout {
         java.util.Arrays.fill(transforms, Float.NaN);
         motion.addUpdateListener(a -> {
             long updates = advanceFrame(transforms, getWidth(), getHeight(), effect, (float) a.getAnimatedValue());
-            int child = -1;
-            View page = null;
-            for (; updates != 0; updates >>>= 4) {
-                int index = ((int) updates & 15) - 1;
-                if (index / 7 != child) page = getChildAt(child = index / 7);
-                float value = transforms[index];
-                switch (index % 7) {
-                case 0: page.setTranslationX(value); break;
-                case 1: page.setPivotX(value); break;
-                case 2: page.setPivotY(value); break;
-                case 3: page.setRotation(value); break;
-                case 4: page.setRotationY(value); break;
-                case 5: page.setScaleX(value); page.setScaleY(value); break;
-                case 6: page.setAlpha(value); break;
-                }
-            }
+            apply(first, 0, (int) updates);
+            apply(second, 7, (int) (updates >>> 32));
         });
         motion.start();
+    }
+
+    private void apply(View page, int base, int actions) {
+        for (; actions != 0; actions >>>= 4) {
+            int property = (actions & 15) - 1;
+            float value = transforms[base + property];
+            switch (property) {
+            case 0: page.setTranslationX(value); break;
+            case 1: page.setPivotX(value); break;
+            case 2: page.setPivotY(value); break;
+            case 3: page.setRotation(value); break;
+            case 4: page.setRotationY(value); break;
+            case 5: page.setScaleX(value); page.setScaleY(value); break;
+            case 6: page.setAlpha(value); break;
+            }
+        }
     }
 
     @Override protected void onDetachedFromWindow() {

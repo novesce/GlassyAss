@@ -29,20 +29,21 @@ final class Customize {
         CONTROLS=65536, TINTED=131072, RAISED=262144, IMAGE_PATTERN=524288,
         CAN_UNDO=1048576, CAN_REDO=2097152;
     private final int[] session=new int[RECENT+6];
-    private int[] slots, controls;
-    private static final int FINISH_MODE=0, PATTERN_ID=1, PHOTO_ID=2, ACTIONS=3, SLIDERS=4,
+    private int[] slots;
+    private static final int FINISH_MODE=0, PHOTO_ID=2, ACTIONS=3, SLIDERS=4,
         PROMPT_COLORS=1, PROMPT_TEXTURE=2, LINK_ONE=4, LINK_EVERY=8;
     private static final int S_OPACITY=0, S_SHINE=1, S_ANGLE=2, S_CURVE=3, S_STROKE=4,
         S_DEPTH=5, S_GRAIN=6, S_WASH=7, S_FRAME=8, S_SIZE=9, S_FONT=10, SLIDER_WORDS=5;
     private static final int SWATCHES=SLIDERS+(S_FONT+1)*SLIDER_WORDS;
     private String[] swatchLabels;
-    private static native void planControls(int[] out,int[] draft,int area,int flags,int overrides,
-        int page,int slot,boolean active,int[] defaults,String[] labels);
+    private static native int planControls(int[] out,int[] draft,int area,int flags,int overrides,
+        int page,int slot,boolean active,int[] defaults,String[] labels,int columns);
     private static native void applyDraft(int[] draft,int[] before,int[] slots,int[] session,
         int page,int area,int slot,int op,int key,int value,boolean continuing,boolean remember,int[] replacement);
     private final TextView[] headings=new TextView[tabs.length];
     private TextView back,forward,apply;
     private LookPreview preview;
+    private final LookPreview.Chips chips=new LookPreview.Chips();
     private LinearLayout body;
     private ScrollView scroll;
     private HorizontalScrollView nav;
@@ -104,9 +105,9 @@ final class Customize {
         apply.setBackground(h.rounded(MINT,18));
         header.addView(apply,dp(68),dp(40));
         shell.addView(header);
-        preview=new LookPreview(h,false);
+        preview=new LookPreview(h,null);
         preview.setContentDescription("Look preview");
-        int[] layout=cells;
+        int[] layout=controls;
         measureEditor(layout,h.surface.getWidth(),h.surface.getHeight(),h.surface.top+h.surface.bottom,
             h.density,h.getResources().getConfiguration().fontScale);
         columns=layout[0];
@@ -223,13 +224,13 @@ final class Customize {
         body.removeAllViews();
         textureTitle=paletteTitle=edgesTitle=null;
         boolean active=page==WIDGETS && h.slots.active(slot);
-        if (has(CONTROLS)) {
-            if (controls==null) {
-                controls=new int[SWATCHES+3*DIAL];
+        if (has(CONTROLS) || page==MOTION) {
+            if (swatchLabels==null) {
+                controls=new int[240];
                 swatchLabels=new String[DIAL];
             }
-            planControls(controls,look.v,area,session[FLAGS],session[OVERRIDES],
-                page,slot,active,Look.colors,swatchLabels);
+            gridAt=planControls(controls,look.v,area,session[FLAGS],session[OVERRIDES],
+                page,slot,active,Look.colors,swatchLabels,columns);
         }
         switch(page) {
         case LOOKS: looks(); break;
@@ -264,27 +265,27 @@ final class Customize {
         body.addView(b,-1,-2);
         body.addView(new Space(h),-1,dp(4));
     }
-    // Reuse the largest grid (the built-in textures) across sections.
-    // Click listeners capture cell values, never this scratch array.
-    private static final int CELL_WORDS=5;
-    private final int[] cells=new int[IMAGE*CELL_WORDS];
+    // One cursor for the page. Listeners only capture the emitted values.
+    private int[] controls=new int[presets.length*5];
+    private int gridAt;
     private static native void planGrid(int[] out,int size,int columns,int selected,int sampleBase);
     private interface Cell {
         View create(int index,boolean active,int background,int sample);
     }
-    private void grid(int size,int count,int selected,int sampleBase,Cell cell) {
-        planGrid(cells,size,count,selected,sampleBase);
+    private void grid(int size,Cell cell) {
         LinearLayout row=null;
-        for(int i=0,at=0;i<size;i++) {
-            if(cells[at++]!=0) { row=bar(); body.addView(row); }
-            int spacer=cells[at++];
-            flex(row,cell.create(i,cells[at++]!=0,cells[at++],cells[at++]),1);
+        int at=gridAt;
+        for(int i=0;i<size;i++) {
+            if(controls[at++]!=0) { row=bar(); body.addView(row); }
+            int spacer=controls[at++];
+            flex(row,cell.create(i,controls[at++]!=0,controls[at++],controls[at++]),1);
             if(spacer!=0) flex(row,new Space(h),spacer);
         }
+        gridAt=at;
     }
-    private void choices(String[] names,int selected,int count,IntConsumer change) {
-        grid(names.length,count,selected,-1,(i,active,background,sample)->{
-            TextView b=plainButton(names[i],()->{if (!active) change.accept(i);});
+    private void choices(String[] names,IntConsumer change) {
+        grid(names.length,(i,active,background,value)->{
+            TextView b=plainButton(names[i],()->{if (value>=0) change.accept(value);});
             b.setSelected(active);
             b.setBackground(h.rounded(background,13));
             b.setTextColor(active?MINT:Color.WHITE);
@@ -294,7 +295,7 @@ final class Customize {
     }
     private void options(String name,int key,String... names) {
         section(name);
-        choices(names,look.v[key],Math.min(names.length,columns),i->edit(GLOBAL,key,i));
+        choices(names,i->edit(GLOBAL,key,i));
     }
     private void slider(String name,int id,String unit) {
         int at=SLIDERS+id*SLIDER_WORDS;
@@ -348,16 +349,16 @@ final class Customize {
         body.addView(row);
         body.addView(new Space(h),-1,dp(4));
     }
-    private void tiles(String[] names,Coating.Samples samples,int start,int size,int selected,IntConsumer change) {
-        grid(size,columns,selected,start,(i,active,background,sample)->{
+    private void tiles(String[] names,Coating.Samples samples,int size,IntConsumer change) {
+        grid(size,(i,active,background,sample)->{
             LinearLayout tile=h.column();
             GradientDrawable bg=h.rounded(background,14);
             if (active) bg.setStroke(dp(1.5f),MINT);
             tile.setBackground(bg);
             tile.setFocusable(true); tile.setSelected(active);
             tile.setPadding(dp(4),dp(4),dp(4),dp(7));
-            tile.setOnClickListener(v->change.accept(i));
-            tile.addView(new LookPreview(h,samples,sample),-1,dp(45));
+            tile.setOnClickListener(v->{if (sample>=0) change.accept(i);});
+            tile.addView(new LookPreview(h,chips,samples,sample<0?i:sample),-1,dp(45));
             TextView name=label(names[i],13,active?MINT:Color.WHITE);
             name.setGravity(Gravity.CENTER);
             name.setMinHeight(dp(22));
@@ -371,7 +372,9 @@ final class Customize {
         for(int i=0;i<codes.length;i++) codes[i]=h.prefs.getString("look."+i,null);
         Look.Gallery gallery=look.new Gallery(codes);
         Coating.Samples samples=new Coating.Samples(h,gallery);
-        tiles(presets,samples,0,presets.length,gallery.selected,i->edit(STYLE_SAMPLE,0,i));
+        planGrid(controls,presets.length,columns,gallery.selected,0);
+        gridAt=0;
+        tiles(presets,samples,presets.length,i->edit(STYLE_SAMPLE,0,i));
         note("Looks change colors and finishes. Your layout, swipes and widget choices stay in place.");
         section("My looks");
         for(int i=0;i<gallery.saved.length;i++) {
@@ -380,7 +383,7 @@ final class Customize {
             if (l==null) continue;
             String name=h.prefs.getString("lookName."+i,"My look");
             LinearLayout row=bar();
-            row.addView(new LookPreview(h,samples,presets.length+i),dp(58),dp(42));
+            row.addView(new LookPreview(h,chips,samples,presets.length+i),dp(58),dp(42));
             flex(row,button(name,()->edit(REPLACE,0,0,false,l)),1);
             TextView manage=button("•••",()->new AlertDialog.Builder(h.owner()).setTitle(name)
                 .setItems(new String[]{"Replace with current draft","Delete saved look"},(d,which)->{
@@ -440,7 +443,7 @@ final class Customize {
         body.addView(shortcuts);
         section("Finish");
         Coating.Samples samples=new Coating.Samples(h,look,area,has(PALETTE));
-        tiles(finishes,samples,0,finishes.length,mode,i->{ if(i!=mode) edit(FINISH,0,i); });
+        tiles(finishes,samples,finishes.length,i->edit(FINISH,0,i));
         if(!has(EDGES)) {
             note(mode==BARE?"Hides the plate. Icons and controls keep their touch areas."
                 :"Original uses your rendering settings. Choose Tinted glass to layer color or texture over it.");
@@ -492,8 +495,8 @@ final class Customize {
     }
     private void textures(Coating.Samples samples) {
         textureTitle=section("Texture");
-        int current=controls[PATTERN_ID], photo=controls[PHOTO_ID];
-        tiles(patterns,samples,finishes.length,IMAGE,current,i->edit(TEXTURE,0,i));
+        int photo=controls[PHOTO_ID];
+        tiles(patterns,samples,IMAGE,i->edit(TEXTURE,0,i));
         section("My textures");
         if (has(IMAGE_PATTERN) && h.textures.images.get(photo)==null)
             note("This texture is missing. Choose an image below.");
@@ -555,7 +558,7 @@ final class Customize {
     }
     private void widgets(boolean active) {
         String[] names={h.slots.label(0),h.slots.label(1)};
-        choices(new String[]{"1 · "+names[0],"2 · "+names[1]},slot,2,i->{slot=i;render(0);});
+        choices(new String[]{"1 · "+names[0],"2 · "+names[1]},i->{slot=i;render(0);});
         section("Widget finish");
         body.addView(button("Material, texture & corners   ›",()->{
             area=session[TARGET];
@@ -613,9 +616,7 @@ final class Customize {
         options("Swipe up",UP,actions);
         options("Swipe down",DOWN,actions);
         note("On Home, the default downward swipe opens Search. Widgets and the Control Center edge keep their own gestures.");
-        section("Page transition");
-        choices(new String[]{"Default","Rotate","Flip","Zoom","Fade"},look.v[TRANSITION]-1,columns,
-            i->edit(GLOBAL,TRANSITION,i+1));
+        options("Page transition",TRANSITION,"Default","Rotate","Flip","Zoom","Fade");
         options("Motion",REDUCED,"Normal","Reduced");
         note("System and lightweight rendering preferences can also reduce motion.");
         link("App launch animations",hub::animations);

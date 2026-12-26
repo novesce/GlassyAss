@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "shelf.h"
+#include "ported.h"
 #include "home.h"
 #include "gnu23.h"
 #include "launcher_math.h"
@@ -185,6 +186,43 @@ enum shelf_target shelf_target_at(struct shelf_hit hit, float x, float y) {
     if (y < hit.bar_bottom) return SHELF_NONE;
     if (!hit.listing) return SHELF_GROUPS;
     return hit.results && !(hit.rail && inside) ? SHELF_LIST : SHELF_NONE;
+}
+
+int shelf_begin(struct shelf_edge *edge, struct shelf_hit hit, float x, float y) {
+    enum shelf_target target = shelf_target_at(hit, x, y);
+    struct shelf_effect r = shelf_touch(edge, (struct shelf_input){
+        .action = SHELF_DOWN, .target = target, .x = x, .y = y});
+    if (port_shelf_grid_owner(target)) return SO_GRID;
+    if (port_shelf_list_owner(target)) return SO_LIST;
+    return port_shelf_dispatch_child(r.actions) ? SO_NONE : SO_BLOCK;
+}
+
+int shelf_decide(int actions) {
+    if (port_shelf_dispatch_child(actions)) return port_shelf_track_drag(actions) ? SD_TRACK : SD_PASS;
+    int op;
+    if (!port_shelf_stop_rebound(actions))
+        op = port_shelf_apply_pull(actions) ? SD_DRAG : SD_CONSUME;
+    else if (port_shelf_start_rebound(actions))
+        op = port_shelf_cancel_child(actions) ? SD_CANCEL_SPRING : SD_SPRING;
+    else if (actions & SHELF_RELEASE)
+        op = port_shelf_cancel_child(actions) ? SD_CANCEL_RESET : SD_RESET;
+    else
+        op = SD_CATCH;
+    return op | (port_shelf_focus_search(actions) ? SD_OPEN : port_shelf_show_pull(actions) ? SD_PREVIEW : 0);
+}
+
+int shelf_drag(struct shelf_edge *edge, struct shelf_input in, bool tracking, float anchor,
+               float out[SHELF_PULL_WORDS]) {
+    struct shelf_effect r = tracking ? shelf_handoff(edge, anchor, in.y) : shelf_touch(edge, in);
+    if (!port_shelf_dispatch_child(r.actions) && port_shelf_apply_pull(r.actions)) {
+        out[0] = r.shift;
+        if (port_shelf_show_pull(r.actions)) {
+            out[1] = r.preview;
+            out[2] = port_shelf_pull_visibility(r.preview);
+            out[3] = 1 - r.preview;
+        }
+    }
+    return shelf_decide(r.actions);
 }
 
 struct shelf_adjustment shelf_contact_step(struct shelf_contact *c,

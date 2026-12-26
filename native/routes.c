@@ -14,16 +14,22 @@ int route_frame(float progress) {
 
 struct route_display route_display(const struct panel_host *p, int kind, struct panel_frame f) {
     struct route_display view = {
-        .frame = {p->kind, p->progress, f.panel_x, f.panel_y, f.home_x, f.scale,
-                  p->animation.open, p->animation.duration},
+        .frame = {p->kind, p->progress, f.panel_x, f.panel_y, f.home_x, f.scale},
+        .duration = p->animation.duration,
+        .closing = port_panel_closing(p->animation.open),
+        .immediate = port_panel_immediate(p->animation.duration),
+        .vertical = port_panel_vertical(kind),
+        .title = port_panel_title_library(kind) ? 0 : port_panel_title_search(kind) ? 1 : 2,
         .tint = port_panel_tint(kind)
     };
     int flags = route_frame(p->progress);
     for (int sampled = 0; sampled <= 1; ++sampled) {
         bool covered = port_panel_covered(sampled, flags);
-        int base = port_panel_backdrop_offset(sampled);
-        view.frame[base] = port_panel_sample(sampled, covered) ? 1 : f.home_alpha;
-        view.frame[port_offset_1(base)] = covered ? flags : flags & ~ROUTE_COVER;
+        int mask = covered ? flags : flags & ~ROUTE_COVER;
+        view.layer[sampled] = (struct route_backdrop){
+            .alpha = port_panel_sample(sampled, covered) ? 1 : f.home_alpha,
+            .reveal = port_panel_reveal_home(mask), .covered = port_panel_cover_home(mask), .sliding = port_panel_slide_layers(mask)
+        };
     }
     return view;
 }

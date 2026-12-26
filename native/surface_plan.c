@@ -1,9 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "surface_plan.h"
+#include "look.h"
+#include "power.h"
 #include <string.h>
 #include "ported.h"
 
 static void widget_batch(float *p, const struct command *c, int kind, int op);
+// The Android consumer can read these consecutive operands with get().
+// Keep exact ARGB bits in the native-order byte view.
+static void color(float *dst, int32_t argb) { memcpy(dst, &argb, sizeof argb); }
+
+// A backdrop has an opaque plate and no border, even when a hosted view
+// detached since presentation. Replaying again leaves this state unchanged.
+static void plate(float *p, bool backdrop) {
+    int at = port_surface_frame_data(0);
+    float edge = p[at + 7];
+    if (!port_scene_plate_border(backdrop, edge)) p[at + 7] = edge = 0;
+    color(p + port_offset_9(at), port_surface_plate_fill(edge));
+}
 
 static int replay(const struct dial_buffer *frame, int count, struct surface_backdrop v,
                   float *out, struct dial_row *rows) {
@@ -45,13 +59,17 @@ static int replay(const struct dial_buffer *frame, int count, struct surface_bac
         if (rows) {
             float *p = rows[i].words;
             *next = port_surface_replay_row(i);
-            next = p + 1;
+            next = p + port_offset_1(0);
             int op = (int)p[port_surface_replay_opcode(0)];
-            if (port_surface_replay_app(kind)) p[29] = value;
-            else if (port_surface_widget_hosted(op)) {
-                // A provider may have detached since this frame was presented.
-                widget_batch(p, c, kind, op);
-                p[0] = op & ~DRAW_HOSTED;
+            if (port_surface_replay_app(kind)) {
+                p[port_offset_29(0)] = value;
+                rows[i].app.opacity = port_scene_tile_alpha(1.f);
+            } else {
+                if (port_surface_widget_hosted(op)) {
+                    widget_batch(p, c, kind, op);
+                    p[0] = op & ~DRAW_HOSTED;
+                }
+                plate(p, true);
             }
         } else {
             out[used] = kind;
@@ -79,9 +97,10 @@ int surface_dial(bool icon, float out[DIAL_PLAN_FLOATS]) {
     int step = port_dial_number_step(icon), used = DIAL_DIGITS;
     for (int i = step; port_dial_valid_number(i); i += step) {
         int index = port_dial_number_x(i);
-        out[used++] = i;
-        out[used++] = marks[index];
-        out[used++] = marks[port_dial_number_y(index)];
+        out[used] = i;
+        out[port_offset_1(used)] = marks[index];
+        out[port_offset_2(used)] = marks[port_dial_number_y(index)];
+        used += DIGIT_STRIDE;
     }
     return used;
 }
@@ -91,24 +110,20 @@ int surface_month(int offset, int days, float header, int width, int height,
                   struct surface_month *out) {
     float centers[MONTH_FLOATS];
     if (!date || !out || !month_layout(offset, days, header, width, height, centers)) return 0;
-    int n = 0;
-    for (int i = 0; port_is_weekday_index(i); ++i) {
-        float *cell = out->cells + MONTH_STRIDE * n;
-        cell[0] = centers[port_weekday_x(i)];
-        cell[1] = centers[port_weekday_y(i)];
-        cell[2] = 0;
-        out->colors[n++] = port_weekday_color(i, weekend, ink);
+    int count = 7 + days;
+    for (int cell = 0; port_canvas_cell_more(cell, count); ++cell) {
+        int at = port_canvas_cell_offset(cell);
+        int day = port_canvas_day_number(cell);
+        bool heading = port_canvas_heading(cell);
+        int index = heading ? port_weekday_x(cell) : port_date_position(day);
+        int role = heading ? 0 : (int)date[port_date_label(day)];
+        out->cells[at] = centers[index];
+        out->cells[port_offset_1(at)] = centers[heading ? port_weekday_y(cell) : port_date_y(index)];
+        out->cells[port_offset_2(at)] = port_is_today(role) ? centers[MONTH_FLOATS - 1] : 0;
+        out->colors[cell] = heading ? port_weekday_color(cell, weekend, ink)
+            : port_is_today(role) ? today : port_date_ink(role, weekend, ink);
     }
-    for (int i = 1; port_is_month_day(i, days); ++i) {
-        int role = (int)date[port_date_label(i)];
-        int index = port_date_position(i);
-        float *cell = out->cells + MONTH_STRIDE * n;
-        cell[0] = centers[index];
-        cell[1] = centers[port_date_y(index)];
-        cell[2] = port_is_today(role) ? centers[MONTH_FLOATS - 1] : 0;
-        out->colors[n++] = port_is_today(role) ? today : port_date_ink(role, weekend, ink);
-    }
-    return n;
+    return count;
 }
 
 bool surface_icon(struct icon_fit box, int edge, float out[ICON_CROP_WORDS]) {
@@ -129,90 +144,124 @@ bool surface_icon(struct icon_fit box, int edge, float out[ICON_CROP_WORDS]) {
     return true;
 }
 
-// The Android consumer can read these consecutive operands with get().
-// Keep exact ARGB bits in the native-order byte view.
-static void color(float *dst, int32_t argb) { memcpy(dst, &argb, sizeof argb); }
+// The two source rows at the join are identical. A split must retain the
+// original wallpaper crop for the first draw and interpolate in destination
+// space in exactly the order RectF.height() used on Android.
+static int glass_slice(int offset, int top, int bottom, bool empty,
+                       float y, float end, float *lower) {
+    if (port_canvas_no_split(offset) || top >= offset) return 0;
+    if (bottom <= port_offset_2(offset) || empty) return CANVAS_WALL;
+    *lower = y + (end - y) * (offset - top) / (bottom - top);
+    return CANVAS_WALL | CANVAS_LOWER;
+}
 
-static void pane_batch(float *p, const struct command *c, int op) {
-    // Panes never move and have no labels. Reuse those seven words.
+static void pane_batch(float *p, const struct command *c, int op, int offset) {
     float x = c->x, y = c->y, w = c->w, h = c->h;
-    int at = port_surface_frame_data(0);
-    p[2] = port_surface_pane_slot(p[port_surface_pane_size_index(at)] != 0);
-    if (!port_surface_pane_original(op)) { p[3] = 0; return; }
-    if (port_surface_pane_aero(op)) {
-        p[3] = 1;
-        p[4] = port_surface_aero_left(x); p[5] = port_surface_aero_top(y);
-        p[6] = port_surface_aero_right(x, w); p[7] = port_surface_aero_bottom(y, h);
+    int at = port_canvas_pane_data(0);
+    p[port_offset_2(0)] = port_surface_pane_slot(p[port_surface_pane_size_index(at)] != 0);
+    int mode = !port_surface_pane_original(op) ? 0 : port_surface_pane_aero(op) ? 1 :
+        port_surface_pane_solid(op) ? (port_surface_pane_frost(op) ? 3 : 2) :
+        !port_surface_pane_lens(op) ? 4 : port_surface_pane_launcher(op) ? 5 :
+        port_surface_pane_clip(false, op) ? 6 : 7;
+    p[port_offset_3(0)] = mode;
+    if (!port_canvas_pane_visible(mode)) return;
+    if (port_canvas_aero_mode(mode)) {
+        p[port_offset_4(0)] = port_surface_aero_left(x); p[port_offset_5(0)] = port_surface_aero_top(y);
+        p[port_offset_6(0)] = port_surface_aero_right(x, w); p[port_offset_7(0)] = port_surface_aero_bottom(y, h);
         return;
     }
-    p[4] = port_surface_pane_right(x, w); p[5] = port_surface_pane_bottom(y, h);
-    if (port_surface_pane_solid(op)) {
-        bool frost = port_surface_pane_frost(op);
-        p[3] = frost ? 3 : 2;
-        color(p + 6, port_surface_pane_solid_rim(frost));
+    p[port_offset_4(0)] = port_surface_pane_right(x, w);
+    p[port_offset_5(0)] = port_surface_pane_bottom(y, h);
+    if (port_canvas_solid_mode(mode)) {
+        color(p + port_offset_6(0), port_surface_pane_solid_rim(port_canvas_frost_mode(mode)));
         return;
     }
-    bool lens = port_surface_pane_lens(op), launcher = port_surface_pane_launcher(op);
-    p[3] = !lens ? 4 : launcher ? 5 : port_surface_pane_clip(launcher, op) ? 6 : 7;
-    color(p + 6, port_surface_pane_rim(port_surface_pane_flat(op)));
-    p[7] = port_surface_pane_inset_x(p[port_surface_pane_border(at)]);
-    p[8] = port_surface_pane_inset_y(p[port_surface_pane_border(at)]);
+    color(p + port_offset_6(0), port_surface_pane_rim(port_canvas_flat_ink(op)));
+    float border = p[port_canvas_border(at)];
+    p[port_offset_7(0)] = port_surface_pane_inset_x(border);
+    p[port_offset_8(0)] = port_surface_pane_inset_y(border);
+    if (port_canvas_glass_mode(mode)) {
+        int top = gp_cast(p[port_offset_2(at)]), bottom = gp_cast(p[port_offset_4(at)]);
+        bool empty = p[port_offset_1(at)] >= p[port_offset_3(at)] || top >= bottom;
+        int layer = glass_slice(offset, top, bottom, empty, p[port_offset_6(at)], p[port_offset_8(at)], p + 20);
+        if (!layer) {
+            p[port_offset_2(at)] = top + port_canvas_shift_crop(offset);
+            p[port_offset_4(at)] = bottom + port_canvas_shift_crop(offset);
+        }
+        p[0] = op | layer;
+    }
 }
 
 // Preserve the hosted layout until WidgetSlots.finish. Built-in plates reuse
 // its ten operands, leaving twelve for three distinct bitmap destinations.
 static void widget_batch(float *p, const struct command *c, int kind, int op) {
-    int at = port_surface_clock_data(0);
+    int at = port_canvas_plate_data(0);
     float *q = p + at;
     float w = port_surface_widget_side(c->w, c->h), x = p[port_offset_21(at)], y = p[port_offset_22(at)];
     float corner = p[port_surface_widget_corner(at)], edge = p[port_surface_widget_edge(at)];
     q[0] = c->x; q[1] = c->y; q[2] = c->w; q[3] = c->h;
     q[4] = port_surface_plate_right(c->x, c->w); q[5] = port_surface_plate_bottom(c->y, c->h);
     q[6] = corner; q[7] = edge; q[8] = port_surface_plate_slot(kind);
-    color(q + 9, port_surface_plate_fill(edge));
-    if (!port_surface_widget_clock(kind)) {
-        q[10] = 0;
-        q[11] = x; q[12] = y; q[13] = port_surface_month_right(x, w); q[14] = port_surface_month_bottom(y, w);
-    } else if (port_surface_clock_digital(op)) {
-        // Keep the round fallback until Android has formatted the first minute.
-        q[10] = -1; q[11] = port_surface_clock_no_seconds(op) ? 2 : 3;
-        q[19] = w; q[20] = port_surface_clock_text_size(w);
-    } else if (port_surface_clock_bitmap(op)) {
-        int layers = port_surface_clock_layers(op);
-        q[10] = layers;
+    plate(p, false);
+    int mode = !port_surface_widget_clock(kind) ? 0 : port_surface_clock_digital(op) ? -1 :
+        port_surface_clock_bitmap(op) ? port_surface_clock_layers(op) : port_surface_clock_bare(op) ? 2 : 1;
+    p[port_offset_10(at)] = mode;
+    if (!port_canvas_clock_mode(mode)) {
+        float *rect = p + port_offset_11(at);
+        rect[0] = x; rect[1] = y;
+        rect[2] = port_surface_month_right(x, w); rect[3] = port_surface_month_bottom(y, w);
+    } else if (port_canvas_bitmap_mode(mode)) {
         // Base and hour share one rectangle. Read both insets before
         // overwriting the last four words with the seconds rectangle.
-        for (int i = 1; port_surface_clock_more(i, layers); ++i) {
-            float inset = port_surface_clock_full_size(i) ? 0 : p[port_surface_clock_inset(at, i)];
-            float *rect = q + 11 + (i - 1) * 4;
+        float *rect = p + port_offset_11(at);
+        for (int i = 1; port_canvas_face_more(i, mode); ++i, rect += 4) {
+            float inset = port_canvas_face_rect(i) ? p[port_surface_clock_inset(at, i)] : 0;
             rect[0] = port_surface_clock_left(x, inset); rect[1] = port_surface_clock_top(y, inset);
             rect[2] = port_surface_clock_right(x, w, inset); rect[3] = port_surface_clock_bottom(y, w, inset);
         }
     } else {
-        q[10] = port_surface_clock_bare(op) ? 2 : 1;
-        q[11] = port_surface_clock_no_seconds(op) ? 2 : 3;
-        // Original radius through tip_y already form a contiguous batch.
+        // Keep the round fallback until Android has formatted the first minute.
+        int hands = port_surface_clock_no_seconds(op) ? 2 : 3;
+        p[port_offset_11(at)] = hands;
+        float ends[] = {q[14], q[15], q[18]}, tail = q[17];
+        q[21] = q[13]; q[22] = q[16];
+        float *line = p + port_offset_12(at) + 1;
+        for (int i = 0; port_canvas_hand_more(i, hands); ++i) {
+            *line++ = port_canvas_hand_tail(i) ? tail : p[port_canvas_clock_y(0)];
+            *line++ = ends[i];
+        }
+        if (port_canvas_digital_mode(mode)) {
+            p[port_offset_19(at)] = w;
+            p[port_offset_20(at)] = port_surface_clock_text_size(w);
+        }
     }
 }
 
 static void clock_angles(float *meta, const float *a) {
-    meta[10] = a[port_surface_hour_angle(0)];
-    meta[11] = a[port_surface_minute_angle(0)];
-    meta[12] = a[port_surface_second_angle(0)];
+    enum { base = (MAX_COMMANDS - 1) * DIAL_WORDS };
+    meta[port_canvas_hand_angle(0) - base] = a[port_surface_hour_angle(0)];
+    meta[port_canvas_hand_angle(1) - base] = a[port_surface_minute_angle(0)];
+    meta[port_canvas_hand_angle(2) - base] = a[port_surface_second_angle(0)];
     for (int i = 0; i < 4; ++i)
-        meta[13 + i] = port_surface_clock_base(i) ? 0 : a[port_surface_clock_angle(0, i)];
+        meta[port_canvas_face_angle(i) - base] = port_surface_clock_base(i) ? 0 : a[port_surface_clock_angle(0, i)];
 }
 
-static void app_batch(float *p, const struct command *c, int op) {
-    int at = port_surface_app_data(0);
-    float x = p[at], y = p[port_offset_1(at)], w = p[port_offset_2(at)];
-    p[23] = c->slot;
-    if (port_surface_folder_lens(op)) {
-        p[24] = port_surface_folder_left(x); p[25] = port_surface_folder_top(y); p[26] = port_surface_folder_size(w);
+static void app_batch(float *p, const struct command *c, int op, float *meta, const struct command *m) {
+    int at = port_canvas_app_data(0);
+    if (port_canvas_focused(op)) {
+        float *focus = meta + CANVAS_FOCUS;
+        focus[0] = c->x; focus[1] = c->y;
+        focus[2] = c->x + c->w; focus[3] = c->y + c->h;
+        focus[4] = p[port_canvas_focus_rx(at)]; focus[5] = p[port_canvas_focus_ry(at)];
+        focus[6] = m->x; focus[7] = p[port_canvas_focus_cx(0)]; focus[8] = p[port_canvas_focus_cy(0)];
+        color(focus + 9, (int32_t)((uint32_t)gp_cast(m->y * 255) << 24));
     }
-    p[27] = port_surface_folder_right(x, w); p[28] = port_surface_folder_bottom(y, w);
-    if (port_surface_frame_focus(op) || (op & DRAW_BADGE)) {
-        p[29] = c->x; p[30] = c->y; p[31] = c->w;
+    // After copying the spotlight, its radii are free even when the
+    // low-memory folder map is absent and the lens operands are live.
+    if (op & DRAW_BADGE) {
+        float r = port_canvas_badge_radius(c->w);
+        p[19] = r; p[20] = port_canvas_badge_width(c->w);
+        p[port_offset_29(0)] = port_canvas_badge_left(c->x, r); p[port_offset_30(0)] = port_canvas_badge_right(c->x, r);
     }
 }
 
@@ -239,7 +288,7 @@ int surface_batch(struct dial_buffer *f, int result, struct surface_view v, cons
         int op = (int)p[port_surface_frame_opcode(0)];
         if (port_surface_frame_skip(op)) continue;
         *next = port_surface_frame_row(i);
-        next = p + 1;
+        next = p + port_offset_1(0);
         int kind = port_surface_frame_kind(op);
         if (port_surface_frame_restore(kind)) continue;
         const struct command *c = f->scene + i;
@@ -248,26 +297,41 @@ int surface_batch(struct dial_buffer *f, int result, struct surface_view v, cons
             int start = port_offset_1(i), run = (int)c->flags;
             if (run < 0 || run > count - start) return -1;
             q[0] = c->slot; q[1] = c->alpha; q[2] = port_surface_retained_row(start);
-            for (int k = start; port_surface_retained_more(k, start, run); ++k)
-                app_batch(f->draw[k].words, f->scene + k, (int)f->draw[k].op);
             q[3] = port_surface_retained_row(start + run);
             i += run;
         } else if (port_surface_frame_app(kind)) {
-            app_batch(p, c, op);
+            app_batch(p, c, op, meta, m);
         } else if (port_surface_page_start(kind)) {
-            q[1] = port_surface_page_rotate(op) ? 1 : port_surface_page_flip(op) ? 2 : port_surface_page_scale(op) ? 3 : 0;
+            // Emit the final page opcode. A plain page needs only its alpha.
+            int transform = port_surface_page_rotate(op) ? 1 : port_surface_page_flip(op) ? 2 :
+                            port_surface_page_scale(op) ? 3 : 0;
+            if (!transform) continue;
             q[2] = c->x; q[3] = c->y;
-            q[4] = q[1] == 3 ? c->w : c->h;
-            if (q[1] == 2) {
+            if (port_scene_page_flip(transform)) {
+                p[0] = CANVAS_FLIP;
                 q[4] = port_surface_camera_rotation(c->h); q[5] = port_surface_camera_z(v.density);
                 q[6] = port_surface_camera_x(c->x); q[7] = port_surface_camera_y(c->y);
+            } else if (port_scene_page_rotate(transform)) {
+                p[0] = CANVAS_ROTATE;
+                q[4] = c->h;
+            } else if (port_scene_page_scale(transform)) {
+                p[0] = CANVAS_SCALE;
+                q[4] = c->w;
             }
         } else if (kind == CLOCK || kind == MONTH) {
             if (!port_surface_widget_hosted(op)) widget_batch(p, c, kind, op);
         } else if (kind == DOCK || kind == SEARCH) {
-            pane_batch(p, c, op);
+            pane_batch(p, c, op, gp_cast(meta[CANVAS_SPLIT]));
+        } else if (kind == DOT) {
+            // One sequential read per primitive. The unused label positions
+            // immediately precede the radius or rectangle in the draw row.
+            int at = port_scene_primitive_data(0);
+            p[7] = p[port_scene_dot_x(0)]; p[8] = p[port_scene_dot_y(0)];
+            p[6] = p[port_offset_1(at)];
         } else if (kind == DROP) {
-            color(q + 6, port_surface_drop_color(op));
+            int at = port_scene_primitive_data(0);
+            p[7] = p[port_offset_5(at)]; p[8] = p[port_offset_4(at)];
+            color(p + port_offset_6(at), port_surface_drop_color(op));
         }
     }
     *next = -1;
@@ -275,13 +339,19 @@ int surface_batch(struct dial_buffer *f, int result, struct surface_view v, cons
 }
 
 // Replay follows the original screen-space culling, independent of the
-// retained-page chain. Only the links and one app translation need updating.
+// retained-page chain. Reset opacity and plate styles for the backdrop.
 int surface_folder(struct dial_buffer *f, int count, struct surface_backdrop v,
                    const float angles[DIAL_ANGLES]) {
     if (!f || !angles) return 0;
     float *meta = f->draw[MAX_COMMANDS - 1].words;
     int end = replay(f, count, v, meta + 20, f->draw);
-    if (!port_surface_empty_replay(end)) clock_angles(meta, angles);
+    if (!port_surface_empty_replay(end)) {
+        clock_angles(meta, angles);
+        if (meta[22]) {
+            int height = gp_cast(meta[CANVAS_HEIGHT]), offset = gp_cast(meta[CANVAS_SPLIT]);
+            meta[27] = glass_slice(offset, 0, height, height <= 0, meta[24], meta[26], meta + 28);
+        }
+    }
     return end;
 }
 
@@ -298,8 +368,39 @@ void surface_layout(int width, int height, float density, bool themed,
     out[15] = l.backdrop_width; out[16] = l.backdrop_height;
     for (int i = 0; port_surface_title_more(i); ++i) {
         int span = gp_max(1, profile[port_surface_title_span(i)]);
-        out[17 + i] = l.widget_width + port_surface_title_adjustment(span, pitch);
+        out[port_canvas_title_slot(i)] = l.widget_width + port_surface_title_adjustment(span, pitch);
     }
     out[19] = port_surface_fallback_width((int)l.small_width);
     out[20] = port_surface_fallback_height((int)l.small_height);
+}
+
+void surface_scene(float density, const int32_t profile[SURFACE_PROFILE], const int32_t *look,
+                   struct scene_options s, float out[SCENE_LAYOUT]) {
+    surface_layout(profile[0], profile[1], density, s.themed, profile, out);
+    int weight = look[LK_WEIGHT];
+    out[SCENE_FONT] = profile[14] * (look[LK_FONT] / 100.f);
+    out[SCENE_FACE] = port_scene_caption_bold(weight) ? 2 : port_scene_caption_regular(weight) ? 1 : 0;
+    if (!port_scene_caption_optical(weight)) out[1] = 0;
+    out[SCENE_STYLE] = dial_style(look, s.themed, s.labels, s.lite);
+
+    // Downsample only the wallpaper. The blur pyramid and optical radius
+    // above still use the full bake dimensions, including on odd sizes.
+    int width = gp_cast(out[7]), height = gp_cast(out[8]);
+    int shift = s.lite ? wallpaper_shift(width, height, s.tiny) : 0;
+    out[7] = width = gp_max(1, width >> shift);
+    out[8] = height = gp_max(1, height >> shift);
+    bool first = !s.wallpaper_width;
+    int flags = port_scene_tablet_motion(profile[8] != 0, profile[9] != 0) ? TABLET_MOTION : 0;
+    if (port_scene_layout_unchanged(s.refresh) && (!first || s.baking)) flags |= KEEP_SCENE;
+    if (!first && port_scene_palette_match(s.wallpaper_type, s.palette) && port_scene_builtin_sky(s.palette) &&
+        s.wallpaper_width == width && s.wallpaper_height == height) flags |= REUSE_SKY;
+    if (port_scene_cache_eligible(first, s.lite, s.palette) && s.optics) flags |= COLD_SCENE;
+    out[SCENE_FLAGS] = flags;
+}
+
+void surface_cover(int width, int height, int sw, int sh, float out[4]) {
+    float z = gp_fmax(port_scene_cover_width(width) / sw, port_scene_cover_height(height) / sh);
+    float x = (width - z * sw) / 2, y = (height - z * sh) / 2;
+    out[0] = x; out[1] = y;
+    out[2] = port_scene_cover_right(width, x); out[3] = port_scene_cover_bottom(height, y);
 }

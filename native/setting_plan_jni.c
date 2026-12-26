@@ -21,7 +21,7 @@ JNIEXPORT void JNICALL HUB(planPage)(JNIEnv *env, jclass, jintArray out, jint pa
         jboolean pinned, jboolean functions, jint settings, jint tools, jboolean themed) {
     struct setting_page_plan p = setting_page_plan(page, density, pinned, functions, settings, tools);
     struct setting_menu m = setting_menu(themed, density);
-    jint data[] = {p.root, p.back_to_animations, p.top, p.bottom, p.saved, p.nav_pad, p.nav_height,
+    jint data[SET_PAGE_WORDS] = {p.root, p.back_to_animations, p.top, p.bottom, p.saved, p.nav_pad, p.nav_height,
         p.nav_stroke, p.title_inset, p.pin, p.preview_width, p.preview_height, p.preview_top,
         p.preview_bottom, m.change_icon, m.calculator_second, m.hero_bitmap, m.icon_bitmap, m.hero_height,
         m.icon_height, m.text_height, m.hero_edge, m.icon_edge, SET_SIZE_MAX - SET_SIZE_MIN, SET_SIZE_MIN,
@@ -30,25 +30,33 @@ JNIEXPORT void JNICALL HUB(planPage)(JNIEnv *env, jclass, jintArray out, jint pa
     // Smaller callers still receive exactly the original 25-word plan.
     if (!out) return;
     jsize capacity = (*env)->GetArrayLength(env, out);
-    enum { BASE = 25, FULL = gnu_countof(data) };
-    if (capacity >= BASE) (*env)->SetIntArrayRegion(env, out, 0, capacity >= FULL ? FULL : BASE, data);
+    if (capacity >= SET_PAGE_WORDS) setting_styles(data);
+    if (capacity >= 25) (*env)->SetIntArrayRegion(env, out, 0,
+        capacity >= SET_PAGE_WORDS ? SET_PAGE_WORDS : capacity >= SET_NORMAL_STYLE ? SET_NORMAL_STYLE : 25, data);
 }
 
 JNIEXPORT void JNICALL HUB(planTab)(JNIEnv *env, jclass, jintArray out, jboolean home,
         jint settings, jint tools) {
     struct setting_tab tab = setting_tab(home, settings, tools);
-    jint data[] = {tab.scroll, tab.ltr, tab.rtl};
+    jint data[] = {tab.scroll, tab.ltr, tab.rtl, tab.functions};
     write_plan(env, out, data, gnu_countof(data));
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Welcome_planGuide(JNIEnv *env, jclass,
         jintArray out, jboolean is_home, jint library, jint search) {
     struct setting_guide_page pages[SET_GUIDE_PAGES];
-    jint data[SET_GUIDE_PAGES * (5 + SET_GUIDE_PAGES)];
-    static_assert(sizeof pages == sizeof data);
+    if (!out) return;
+    jsize capacity = (*env)->GetArrayLength(env, out);
+    jint data[SET_GUIDE_PAGES * SET_GUIDE_BOUND];
+    static_assert(sizeof pages == SET_GUIDE_PAGES * SET_GUIDE_WORDS * sizeof(jint));
     setting_guide(pages, is_home, library, search);
-    __builtin_memcpy(data, pages, sizeof data);
-    write_plan(env, out, data, gnu_countof(data));
+    if (capacity >= (jsize)gnu_countof(data)) {
+        setting_guide_bindings(data, pages);
+        (*env)->SetIntArrayRegion(env, out, 0, gnu_countof(data), data);
+    } else if (capacity >= SET_GUIDE_PAGES * SET_GUIDE_WORDS) {
+        __builtin_memcpy(data, pages, sizeof pages);
+        (*env)->SetIntArrayRegion(env, out, 0, SET_GUIDE_PAGES * SET_GUIDE_WORDS, data);
+    }
 }
 
 JNIEXPORT jint JNICALL HUB(bulkState)(JNIEnv *env, jclass, jfloatArray out, jint visible, jint total) {
@@ -114,11 +122,10 @@ JNIEXPORT void JNICALL PREVIEW(projectGrid)(JNIEnv *env, jclass, jfloatArray rec
 JNIEXPORT jint JNICALL HUB(planRows)(JNIEnv *env, jclass, jintArray out, jboolean home,
         jboolean themed, jboolean seen, jint ready) {
     struct setting_row rows[SET_ENTRIES];
-    static_assert(sizeof(*rows) == 3 * sizeof(jint));
     int n = setting_rows(rows, home, themed, seen, ready);
     if (!out || (*env)->GetArrayLength(env, out) < 3 * n) return 0;
     jint data[3 * SET_ENTRIES];
-    __builtin_memcpy(data, rows, n * sizeof(*rows));
+    setting_bindings(data, rows, n);
     write_plan(env, out, data, 3 * n);
     return n;
 }

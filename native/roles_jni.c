@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "roles.h"
+#include "home.h"
+#include "launch_shell.h"
 #include <jni.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,12 +9,19 @@
 #define API(f) Java_org_glassyass_launcher_Home_##f
 
 static_assert(sizeof(struct role_placement) == sizeof(jlong), "placement size");
-enum { FIELDS = 4 };
 
 static void fail(JNIEnv *env, const char *type) {
     if ((*env)->ExceptionCheck(env)) return;
     jclass cls = (*env)->FindClass(env, type);
     if (cls) (*env)->ThrowNew(env, cls, "Launcher role batch");
+}
+
+static bool set_name(JNIEnv *env, jobjectArray out, int i, const char *name) {
+    jstring text = (*env)->NewStringUTF(env, name);
+    if (!text) return false;
+    (*env)->SetObjectArrayElement(env, out, i, text);
+    (*env)->DeleteLocalRef(env, text);
+    return !(*env)->ExceptionCheck(env);
 }
 
 JNIEXPORT jobjectArray JNICALL API(roleNames)(JNIEnv *env, jclass, jboolean shortcuts) {
@@ -21,19 +30,16 @@ JNIEXPORT jobjectArray JNICALL API(roleNames)(JNIEnv *env, jclass, jboolean shor
     int n = shortcuts ? 3 * role_shortcut_count : role_style_count;
     jobjectArray result = (*env)->NewObjectArray(env, n, string, nullptr);
     if (!result) return nullptr;
-    for (int i = 0; i < n; ++i) {
-        const char *name;
-        if (shortcuts) {
-            const struct role_shortcut *s = &role_shortcuts[i / 3];
-            name = i % 3 == 0 ? s->id : i % 3 == 1 ? s->label : role_style_name(s->icon);
-        } else {
-            name = role_style_name(i);
+    if (shortcuts) {
+        for (int i = 0; i < role_shortcut_count; ++i) {
+            struct role_columns c = role_columns(i);
+            const struct role_shortcut *s = &role_shortcuts[i];
+            if (!set_name(env, result, c.id, s->id) || !set_name(env, result, c.label, s->label) ||
+                !set_name(env, result, c.icon, role_style_name(s->icon))) return nullptr;
         }
-        jstring text = (*env)->NewStringUTF(env, name);
-        if (!text) return nullptr;
-        (*env)->SetObjectArrayElement(env, result, i, text);
-        (*env)->DeleteLocalRef(env, text);
-        if ((*env)->ExceptionCheck(env)) return nullptr;
+    } else {
+        for (int i = 0; i < n; ++i)
+            if (!set_name(env, result, i, role_style_name(i))) return nullptr;
     }
     return result;
 }
@@ -74,7 +80,7 @@ static bool read_activity(JNIEnv *env, jobjectArray names, int row, const char *
 JNIEXPORT jint JNICALL API(classify)(JNIEnv *env, jclass, jobjectArray names,
         jobjectArray handlers, jboolean themed, jintArray fields, jlongArray placements) {
     int count = (*env)->GetArrayLength(env, placements);
-    if (count > INT32_MAX / FIELDS || (*env)->GetArrayLength(env, fields) != FIELDS * count ||
+    if (count > INT32_MAX / ROLE_FIELDS || (*env)->GetArrayLength(env, fields) != ROLE_FIELDS * count ||
         (*env)->GetArrayLength(env, names) != 2 * count ||
         (handlers && (*env)->GetArrayLength(env, handlers) != ROLE_HANDLERS)) {
         fail(env, "java/lang/IllegalArgumentException");
@@ -104,15 +110,9 @@ JNIEXPORT jint JNICALL API(classify)(JNIEnv *env, jclass, jobjectArray names,
     mask = roles_choose(rows, count, themed);
     if (!count || !(data = (*env)->GetIntArrayElements(env, fields, nullptr))) goto done;
     if (!(keys = (*env)->GetLongArrayElements(env, placements, nullptr))) goto done;
-    for (int i = 0; i < count; ++i) {
-        const struct role_info *r = rows + i;
-        jint *p = data + i * FIELDS;
-        p[0] = r->placement.style;
-        p[1] = role_preload(r);
-        p[2] = r->period;
-        p[3] = r->theme;
-        memcpy(keys + i, &r->placement, sizeof *keys);
-    }
+    role_fields(rows, count, handlers ? role_shortcut_count : 0, mask, data);
+    for (int i = 0; i < count; ++i)
+        memcpy(keys + i, &rows[i].placement, sizeof *keys);
 done:
     if (keys) (*env)->ReleaseLongArrayElements(env, placements, keys, 0);
     if (data) (*env)->ReleaseIntArrayElements(env, fields, data, 0);
@@ -144,6 +144,7 @@ JNIEXPORT jintArray JNICALL API(roleLayout)(JNIEnv *env, jclass, jlongArray plac
     int size = roles_layout(apps, flags, n, columns, dock, plan);
     if (flags) (*env)->ReleaseBooleanArrayElements(env, games, flags, JNI_ABORT);
     if (size >= 0) {
+        role_folders(plan, size);
         result = (*env)->NewIntArray(env, size);
         if (result) (*env)->SetIntArrayRegion(env, result, 0, size, plan);
     }
@@ -152,4 +153,28 @@ done:
     free(apps);
     if (!result) fail(env, "java/lang/OutOfMemoryError");
     return result;
+}
+
+JNIEXPORT jintArray JNICALL API(controlsPlan)(JNIEnv *env, jclass, jfloat density) {
+    jint data[HOME_CONTROLS];
+    home_controls(density, data);
+    jintArray out = (*env)->NewIntArray(env, HOME_CONTROLS);
+    if (out) (*env)->SetIntArrayRegion(env, out, 0, HOME_CONTROLS, data);
+    return out;
+}
+
+JNIEXPORT void JNICALL API(optionRows)(JNIEnv *env, jclass, jintArray appearance,
+                                      jint palette, jintArray out) {
+    jint data[LA_COUNT], rows[HOME_OPTIONS];
+    (*env)->GetIntArrayRegion(env, appearance, 0, LA_COUNT, data);
+    if ((*env)->ExceptionCheck(env)) return;
+    home_options(data, palette, rows);
+    (*env)->SetIntArrayRegion(env, out, 0, HOME_OPTIONS, rows);
+}
+
+JNIEXPORT void JNICALL API(savePlan)(JNIEnv *env, jclass, jint count, jint pins,
+        jboolean preserve, jint position, jint members, jintArray out) {
+    jint data[HOME_SAVE_WORDS];
+    home_save(count, pins, preserve, position, members, data);
+    (*env)->SetIntArrayRegion(env, out, 0, HOME_SAVE_WORDS, data);
 }

@@ -31,6 +31,7 @@ enum control_setup_flag {
     SETUP_ENABLED = 1, SETUP_WANTED = 2, SETUP_GRANTED = 4, SETUP_PROMPT = 8
 };
 int control_setup(int event, bool enable, bool enabled, bool wanted, bool granted);
+void control_setup_state(uint8_t out[4], int event, bool enable, bool enabled, bool wanted, bool granted);
 
 
 // The UI thread stages only changed switches. Each request is overwritten
@@ -46,6 +47,10 @@ struct control_style {
     int accent, ripple, stroke, hint, note, back, next;
 };
 struct control_style control_style(float density, int width, bool dark, int ink);
+
+// Two complete row recipes, common metrics, then mark inks and gradient pairs.
+enum { CONTROL_STYLE_WORDS = 41 };
+void control_style_words(int32_t out[CONTROL_STYLE_WORDS], float density, int width, bool dark, int ink);
 
 enum { CONTROL_SLIDE_WORDS = 7 }; // dirty word and six in-place words
 void control_switch_rows(int32_t *rows, int count, float density, bool dark);

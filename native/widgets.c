@@ -5,6 +5,7 @@
 #include "ported.h"
 #include "folder.h"
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
 
 static const double pi = 3.14159265358979323846;
@@ -220,6 +221,17 @@ unsigned widget_save(unsigned mask, const uint32_t initial[2], const struct widg
     // A no-op Done must not overwrite a tall request clamped after rotation.
     if (initial[0] == out[0] && initial[1] == out[1]) return 0;
     return mask & BOTH_WIDGETS;
+}
+
+int widget_writes(unsigned changed, const uint32_t saved[2], int out[4]) {
+    if (port_hosted_save_unchanged(changed)) return 0;
+    int n = 0;
+    for (int i = 0; i < 2; ++i) {
+        if (!port_hosted_save_slot(changed, i)) continue;
+        out[n++] = i;
+        out[n++] = saved[i];
+    }
+    return n;
 }
 
 static void capture(struct widget_editor *e, const struct widget_cells fitted[2]) {
@@ -496,6 +508,22 @@ unsigned widget_menu(int slot, unsigned mask, int id, bool attached, bool config
     return actions;
 }
 
+int widget_menu_plan(int index, unsigned actions, int out[WIDGET_MENU_WORDS]) {
+    out[0] = port_hosted_title_empty(actions) ? 2 : port_hosted_title_hidden(actions) ? 1 : 0;
+    out[1] = port_offset_1(index);
+    out[2] = port_hosted_enable_bit(index);
+    int n = 3;
+    if (port_hosted_move_row(actions)) out[n++] = WR_EDIT;
+    else if (port_hosted_show_row(actions)) out[n++] = WR_SHOW;
+    out[n++] = WR_CUSTOMIZE;
+    out[n++] = port_hosted_change_photo(actions) ? WR_CHANGE : WR_CHOOSE;
+    out[n++] = WR_PICK;
+    if (port_hosted_configure_row(actions)) out[n++] = WR_SETTINGS;
+    if (port_hosted_restore_row(actions)) out[n++] = WR_RESTORE;
+    if (port_hosted_remove_row(actions)) out[n++] = WR_REMOVE;
+    return n;
+}
+
 enum widget_result widget_result(int code, bool ok, int pending, int slot, int allocated) {
     if (code == WIDGET_PICK_PHOTO || code == WIDGET_PICK_PHOTO + 1)
         return !ok ? WIDGET_CONSUME : code == WIDGET_PICK_PHOTO ? WIDGET_FIRST_PHOTO : WIDGET_SECOND_PHOTO;
@@ -596,6 +624,35 @@ unsigned widget_updates(unsigned changes, unsigned shown) {
         updates |= ops << (16 * i);
     }
     return updates;
+}
+
+// Return the first command byte in the existing direct buffer. An idle
+// frame needs no View reads, but a deferred retry still needs acknowledging.
+int widget_replay(struct widget_host *host, unsigned changes, unsigned shown, unsigned previous) {
+    if (!changes && shown == previous &&
+        !(host->state[0] & WH_RETRY && (shown & 1)) &&
+        !(host->state[1] & WH_RETRY && (shown & 2))) return 0;
+    unsigned dirty = widget_updates(changes, shown);
+    uint8_t *out = host->replay;
+    for (int i = 0; i < 2; ++i, dirty >>= 16) {
+        if (port_hosted_hide_slot(dirty)) {
+            *out++ = 0xff;
+            continue;
+        }
+        int base = port_hosted_operand_base(i);
+        for (int ops = port_hosted_setters(dirty); port_hosted_has_setters(ops); ops &= port_hosted_setter_predecessor(ops)) {
+            int op = __builtin_ctz(ops);
+            *out++ = op;
+            if (op == 2) {
+                *out++ = port_hosted_width_address(i);
+                *out++ = port_hosted_height_address(i);
+            } else if (op != 3) {
+                *out++ = port_hosted_operand_address(base, op);
+            }
+        }
+        *out++ = 0xfe;
+    }
+    return offsetof(struct widget_host, replay);
 }
 
 bool widget_editable(int slot, int rows, unsigned mask) {
