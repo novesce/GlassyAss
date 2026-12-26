@@ -96,6 +96,15 @@ static inline int shelf_takeover(int down, int current, int slop, int height) {
 struct shelf_effect shelf_touch(struct shelf_edge *edge, struct shelf_input in);
 struct shelf_effect shelf_handoff(struct shelf_edge *edge, float anchor, float y);
 float shelf_rebound(struct shelf_edge *edge, int64_t elapsed_ns, bool attached);
+// The elastic return is sampled from Linux CLOCK_MONOTONIC. Preserve
+// every drag, release, endpoint and catch. On direct software windows only,
+// one subpixel sample may reuse the preceding display position.
+struct shelf_sample {
+    int64_t time_ns;
+    bool held;
+};
+float shelf_present(struct shelf_edge *edge, struct shelf_sample *sample,
+                    int64_t elapsed_ns, bool attached, bool direct);
 void shelf_reset(struct shelf_edge *edge);
 
 // Half-open row range to promote for one slide. The viewport is in stack pixels.

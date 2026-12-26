@@ -11,6 +11,7 @@ struct edge_state {
     struct shelf_edge edge;
     struct shelf_contact contact;
     int64_t released;
+    struct shelf_sample sample;
 };
 
 static struct edge_state *state(JNIEnv *env, jobject buffer) {
@@ -71,19 +72,22 @@ JNIEXPORT jlong JNICALL API(edgePlan)(JNIEnv *env, jclass, jobject buffer, jfloa
     int plan = result >> 40;
     if (plan >= SD_DRAG) {
         int op = port_listing_edge_operation(plan);
-        if (port_listing_start_rebound(op)) s->released = monotonic_ns();
+        if (port_listing_start_rebound(op)) {
+            s->released = monotonic_ns();
+            s->sample = (struct shelf_sample){};
+        }
         if (port_listing_update_preview(plan) || op < SD_SPRING)
             (*env)->SetFloatArrayRegion(env, out, 0, port_listing_update_preview(plan) ? SHELF_PULL_WORDS : 1, effect);
     }
     return result;
 }
 
-JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass, jobject buffer, jboolean attached) {
+JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass, jobject buffer, jboolean attached, jboolean direct) {
     struct edge_state *s = state(env, buffer);
     if (!s) return 0;
     int64_t now = monotonic_ns();
     if (s->released < 0 || now < s->released) attached = false;
-    return shelf_rebound(&s->edge, attached ? now - s->released : 0, attached);
+    return shelf_present(&s->edge, &s->sample, attached ? now - s->released : 0, attached, direct);
 }
 
 JNIEXPORT jlong JNICALL API(contactStep)(JNIEnv *env, jclass, jobject buffer, jint event,

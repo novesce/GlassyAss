@@ -983,7 +983,7 @@ final class LibraryShelf extends ScrollView {
         boolean canScroll, boolean reduced, int slop, int pullDistance, float opacity, boolean tracking, float anchor, int scroll);
     private static native int edgeBytes();
     private static native void resetPull(ByteBuffer state);
-    private static native float rebound(ByteBuffer state, boolean attached);
+    private static native float rebound(ByteBuffer state, boolean attached, boolean direct);
 
     // The same signed displacement applies to the grouped grid, A–Z and
     // expanded categories. Only the top edge of the grouped grid previews A–Z.
@@ -1061,7 +1061,8 @@ final class LibraryShelf extends ScrollView {
 
         private final Runnable spring = new Runnable() {
             @Override public void run() {
-                float value = rebound(state, isAttachedToWindow());
+                float value = rebound(state, isAttachedToWindow(),
+                    panel == null && !listing && h.powerBudget.direct && !isHardwareAccelerated());
                 translate(value);
                 if (value != 0)
                     postOnAnimation(this);
@@ -1239,10 +1240,21 @@ final class LibraryShelf extends ScrollView {
             lenses.scrolled();
     }
 
+    ShelfWork work;
+
+    @Override protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (work != null) work.visible(visibility == VISIBLE);
+    }
+
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         lenses.attach();
+        if (android.os.Build.VERSION.SDK_INT >= 31 && h.powerBudget.direct && !isHardwareAccelerated()) {
+            work = new ShelfWork(this);
+            work.visible(getWindowVisibility() == VISIBLE);
+        }
     }
 
     @Override
@@ -1251,6 +1263,10 @@ final class LibraryShelf extends ScrollView {
         cacheRows(0);
         sliding(false, 0);
         lenses.detach();
+        if (work != null) {
+            work.visible(false);
+            work = null;
+        }
         if (searchAnimation != null)
             searchAnimation.cancel();
         if (categoryAnimation != null)

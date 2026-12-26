@@ -132,3 +132,25 @@ populated draw start, p90 draw start and PSS against a CPU calculation.
 `--cpu-only` skips CUDA. Times start with Home initialization and end at the
 instrumented code, excluding process creation and display presentation. Do
 not substitute the draw marker for frame latency or a system launch time.
+
+## Software App Library rebound
+
+Replay the captured Android 15 software spring callbacks on the host.
+Each line of the fixture contains a relative monotonic timestamp in
+microseconds and a signed offset in physical pixels. A zero finishes the
+current return. The fixture contains four returns from a 60 Hz emulator.
+
+```sh
+mkdir -p build/cuda-opt
+nvcc -O2 -arch=native --fmad=false -std=c++17 tools/cuda_opt/rebound.cu -o build/cuda-opt/rebound
+build/cuda-opt/rebound < tools/cuda_opt/rebound.txt
+```
+
+The sweep varies maximum sample age from 1 to 40 ms and displacement
+from 1/16 to 1/2 pixel. Each CUDA result must agree with the host replay.
+It maximizes the number of single samples that could reuse the previous
+screen position, then minimizes the allowed age and displacement in that
+order. A callback after a hold and the endpoint always draw. This models
+potential savings at the recorded times. Recheck actual presentation
+times and CPU use on Android after changing the policy. The GNU23 tests
+in `tests/shelf.c` check the live decision against the original spring.

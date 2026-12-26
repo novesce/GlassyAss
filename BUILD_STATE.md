@@ -1,5 +1,29 @@
 # GNU23 migration and Home appearance
 
+## Software frame scheduling since 4628c83
+
+- Android traces separated window buffer transfers from UI drawing. On
+  the test emulator, most transfer time was in the graphics driver's
+  readback and upload. The launcher can avoid submitting redundant frames.
+  Android still owns the display queue, fences and CPU placement.
+- A GNU23 check uses the existing Linux monotonic spring clock. On direct
+  software group returns, one callback can reuse the displayed position
+  if the move is less than 3/8 of a physical pixel, the window origin
+  rounds identically and the previous sample is at most 26 ms old.
+  The spring still runs on absolute time. The next callback, the first
+  sample, drag input and the final position never use this shortcut.
+- The [CUDA replay](tools/cuda_opt/README.md#software-app-library-rebound)
+  checks the 320 timing policies on a host. It selected four holds in
+  97 recorded samples. The launcher does not ship CUDA or change its
+  Liquid Glass sampling, tessellation or color calculations.
+- For software App Library only, Android 12 and later can receive
+  [work duration hints](https://developer.android.com/reference/android/os/PerformanceHintManager.Session)
+  from the drawing thread. Android 15 and later also receive a preference
+  for power efficiency. An unsupported session falls back to ordinary
+  scheduling. The session closes when the window hides or the shelf
+  detaches. No CPU pinning, governor changes or extra permissions are
+  required.
+
 ## Software rendering since bed0b10
 
 The prior six-run emulator comparison showed a 0.11 MiB increase in

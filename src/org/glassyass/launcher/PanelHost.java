@@ -146,7 +146,10 @@ final class PanelHost extends FrameLayout {
     }
 
     @Override protected void dispatchDraw(Canvas c) {
+        ShelfWork work = obscured && shelf != null && !c.isHardwareAccelerated() ? shelf.work : null;
+        long start = work == null ? 0 : work.begin();
         super.dispatchDraw(c);
+        if (work != null) work.finish(start);
         if (panel == null && editBar == null)
             edge.draw(c);
     }

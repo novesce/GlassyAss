@@ -279,7 +279,44 @@ static void contacts(void) {
     assert(shelf_contact_step(&c, SC_INTERCEPT, 5, 10, 104, 12, 60, false).actions == SC_END);
 }
 
+static void direct_samples(void) {
+    int deferred = 0;
+    for (int start = -511; start <= 511; start += 7) {
+        for (int hz = 24; hz <= 240; hz += 6) {
+            struct shelf_edge full = {.shift=start, .release_shift=start};
+            struct shelf_edge direct = full, normal = full;
+            struct shelf_sample a = {}, b = {};
+            int64_t now = 0;
+            do {
+                const float before = direct.shift;
+                const bool held = a.held;
+                const int64_t last = a.time_ns;
+                now += 1000000000 / hz;
+                float reference = shelf_rebound(&full, now, true);
+                assert(shelf_present(&normal,&b,now,true,false) == reference);
+                float value = shelf_present(&direct,&a,now,true,true);
+                assert(value == direct.shift);
+                assert(direct.release_shift == full.release_shift);
+                if (a.held) {
+                    ++deferred;
+                    assert(!held && last && now - last <= 26000000);
+                    assert(value == before && value != 0 && reference != 0);
+                    assert(fabsf(value - reference) < .375f);
+                    assert(floorf(value + .5f) == floorf(reference + .5f));
+                } else assert(value == reference);
+            } while (full.shift);
+            assert(!a.held && !direct.shift && !direct.release_shift);
+        }
+    }
+    assert(deferred > 0);
+    struct shelf_edge interrupted = {.shift=1.1f, .release_shift=32};
+    struct shelf_sample sample = {.time_ns=1};
+    assert(!shelf_present(&interrupted, &sample, 5000000, false, true));
+    assert(!interrupted.shift && !interrupted.release_shift);
+}
+
 int main(void) {
+    direct_samples();
     targeting();
     contacts();
     for (int d = -512; d <= 512; d++) {

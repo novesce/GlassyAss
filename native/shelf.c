@@ -104,6 +104,29 @@ float shelf_rebound(struct shelf_edge *e, int64_t elapsed_ns, bool attached) {
     return value;
 }
 
+float shelf_present(struct shelf_edge *e, struct shelf_sample *sample,
+                    int64_t elapsed_ns, bool attached, bool direct) {
+    const float previous = e->shift;
+    float value = shelf_rebound(e, elapsed_ns, attached);
+    // Test physical pixels, never dp. Don't quantize the shader or alter the
+    // spring clock. A delayed callback must catch up immediately. Only hold
+    // when Android's rounded window origin also stays in the same pixel.
+    // The host replay selected the shortest window and smallest motion
+    // threshold giving the full savings on the sampled software trace.
+    constexpr int64_t window_ns = 26000000;
+    constexpr float threshold = 3.f / 8.f;
+    if (direct && value != 0 && !sample->held && sample->time_ns > 0 &&
+        elapsed_ns > sample->time_ns && elapsed_ns - sample->time_ns <= window_ns &&
+        fabsf(value - previous) < threshold && floorf(value + .5f) == floorf(previous + .5f)) {
+        sample->held = true;
+        // The next DOWN must catch the position actually on screen.
+        e->shift = previous;
+        return previous;
+    }
+    *sample = (struct shelf_sample){.time_ns = elapsed_ns};
+    return value;
+}
+
 struct shelf_rows shelf_layers(int rows, int pitch, int budget, int top, int bottom) {
     if (top < 0) top = 0;
     if (pitch <= 0 || budget <= 0 || bottom <= top || top / pitch >= rows)
