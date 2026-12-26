@@ -35,6 +35,25 @@ struct folder_view {
     int page, first, limit, first_dot, selected;
 };
 struct folder_view folder_view(const struct folder_grid *grid, int pixel);
+// Stable pixel interval, dot changes and (on a page change only) a bounded
+// strip edit. Each insertion is {child index, first rank, member limit}.
+enum {
+    FP_LOW, FP_HIGH, FP_PAGE, FP_FIRST, FP_LIMIT, FP_DOT_START, FP_SELECTED,
+    FP_CLEAR, FP_LIGHT, FP_REBUILD, FP_DOT_WORDS,
+    FP_FRONT = FP_DOT_WORDS, FP_BACK, FP_LEFT, FP_RIGHT, FP_SIDE, FP_INSERT,
+    FP_STRIDE = 3, FP_WORDS = FP_INSERT + 3 * FP_STRIDE
+};
+int folder_pages(const struct folder_grid *g, int pixel, int previous, int dot_start,
+                 int selected, int members, int icon, float density, int32_t out[FP_WORDS]);
+
+struct folder_frame { float radius; int alpha; };
+struct folder_frame folder_frame(float small, float large, float initial, bool open, float fraction);
+int folder_scroll(float start, float end, float fraction);
+struct folder_rect { int left, top, right, bottom; };
+bool folder_close_tap(float x, float y, bool editing, struct folder_rect title, struct folder_rect panel);
+bool folder_badge(float x, float y, float left, float top, int width);
+float folder_badge_y(float top, int width);
+
 struct folder_snap {
     int pixel, duration;
 };

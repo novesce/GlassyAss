@@ -75,6 +75,15 @@ JNIEXPORT jint JNICALL API(edgeTouch)(JNIEnv *env, jclass, jobject buffer, jfloa
     return r.actions;
 }
 
+JNIEXPORT jint JNICALL API(handoff)(JNIEnv *env, jclass, jobject buffer, jfloatArray out,
+        jfloat anchor, jfloat y) {
+    struct edge_state *s = state(env, buffer);
+    if (!s) return SHELF_PASS;
+    struct shelf_effect r = shelf_handoff(&s->edge, anchor, y);
+    if (r.actions > 0) (*env)->SetFloatArrayRegion(env, out, 0, 1, &r.shift);
+    return r.actions;
+}
+
 JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass, jobject buffer, jboolean attached) {
     struct edge_state *s = state(env, buffer);
     if (!s) return 0;
@@ -87,6 +96,20 @@ JNIEXPORT jlong JNICALL API(canvasBand)(JNIEnv *, jclass, jint count, jint pitch
                                         jint capacity, jint top, jint height, jint previous) {
     int first = canvas_first(count, pitch, capacity, top, top + height, previous);
     return ((jlong)first << 32) | canvas_margin(pitch, capacity, height);
+}
+
+JNIEXPORT void JNICALL API(canvasRows)(JNIEnv *env, jclass, jintArray out, jint count,
+        jint pitch, jint limit, jint scroll, jint padding, jint height, jint previous) {
+    struct shelf_band b = shelf_canvas(count, pitch, limit, scroll, padding, height, previous);
+    jint range[] = {b.rows.first, b.rows.end, b.min_scroll, b.max_scroll};
+    (*env)->SetIntArrayRegion(env, out, 0, 4, range);
+}
+
+JNIEXPORT jlong JNICALL API(slideRows)(JNIEnv *, jclass, jint count, jint pitch, jint layers,
+        jint scroll, jint padding, jfloat shift, jint covered, jint height, jboolean visible) {
+    struct shelf_rows range = shelf_slide(count, pitch, layers, scroll, padding, shift,
+                                           covered, height, visible);
+    return ((jlong)range.first << 32) | range.end;
 }
 
 JNIEXPORT jlong JNICALL API(layerRows)(JNIEnv *, jclass, jint rows, jint pitch,

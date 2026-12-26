@@ -195,6 +195,7 @@ final class Artwork {
 
     // The icon loader and the icon picker share a single worker. Reuse one
     // transparent staging image, separate from the immutable displayed tiles.
+    IconCache.Tiles recent;
     private Bitmap scratch;
     private Canvas stage;
     private final int[] crop = new int[4];
@@ -204,15 +205,19 @@ final class Artwork {
     private final Paint clear = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Path mask = new Path();
     private int maskEdge;
+    void releaseScratch() {
+        if (scratch == null) return;
+        stage.setBitmap(null);
+        scratch.recycle();
+        scratch = null;
+        stage = null;
+    }
+
     private void drawSource(Canvas canvas, Paint paint, Drawable src, int edge) {
         if (src == null)
             return;
         if (scratch == null || scratch.getWidth() != edge) {
-            if (scratch != null) {
-                stage.setBitmap(null);
-                scratch.recycle();
-                scratch = null;
-            }
+            releaseScratch();
             scratch = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
             scratch.setDensity(Bitmap.DENSITY_NONE);
             stage = new Canvas(scratch);

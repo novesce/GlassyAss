@@ -13,17 +13,21 @@ import android.widget.FrameLayout;
 final class SettingsPreview extends FrameLayout {
     private final Home h;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final android.graphics.Rect previewBounds = new android.graphics.Rect();
-    private int columns = 4;
-    private float[] workspace;
+    private android.graphics.Rect previewBounds;
+    private int columns = 4, tileMask;
+    // One page at rest: portrait is at most 6×10, wide layouts 14×4.
+    // Allow both widgets, all six dock icons and the search pill as well.
+    private static final int GRID_WORDS = (6 * 10 + 2 + 6 + 1) * 5;
+    private float[] tiles;
     private int[] profile;
     private int length;
     private static native int grid(int[] layout, float density, float[] rects);
+    private static native void projectGrid(float[] rects, int length, int width, int height);
     private static native void gridChoices(int[] out, int shape, int rows, boolean changedColumn);
     private static native boolean shrinks(int initial, int next);
 
-    // One batch per column choice. Row and offset edits only need the existing
-    // workspace preview call. Keep edits local until Done is confirmed.
+    // Only column changes need new row choices. Keep edits local until
+    // Done is confirmed.
     final class Grid {
         private static final int COLUMNS = 5, ROWS = COLUMNS + 4;
         private final int[] tabs = new int[ROWS + 10];
@@ -57,8 +61,9 @@ final class SettingsPreview extends FrameLayout {
     int layoutGrid(int cols, int rows, int offset) {
         int[] screen = h.surface.screenProfile;
         if (screen == null) return 0;
-        if (workspace == null) {
-            workspace = new float[192 * 5];
+        if (profile == null) {
+            tiles = new float[GRID_WORDS];
+            previewBounds = new android.graphics.Rect();
             profile = new int[screen.length];
             GradientDrawable backdrop = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{0xff282e4b, 0xff161927});
@@ -71,13 +76,16 @@ final class SettingsPreview extends FrameLayout {
         profile[6] = cols;
         profile[28] = rows;
         profile[29] = offset;
-        int shape = grid(profile, h.density, workspace);
+        View page = getChildAt(0);
+        int shape = grid(profile, h.density, tiles);
         length = shape & 0xffff;
-        getChildAt(0).invalidate();
+        if (page.getWidth() > 0 && page.getHeight() > 0)
+            projectGrid(tiles, length, page.getWidth(), page.getHeight());
+        page.invalidate();
         return shape >>> 16;
     }
     private boolean card, style;
-    private int cardWidth = -1, cardHeight, cardLength;
+    private int cardWidth = -1, cardHeight;
     private boolean naturalCard;
     private static native long layoutCard(float[] tiles, int width, int height, int[] palette);
 
@@ -88,14 +96,15 @@ final class SettingsPreview extends FrameLayout {
         long result = layoutCard(tiles, width, height, style ? palette : null);
         cardWidth = width;
         cardHeight = (int) (result >> 32);
-        cardLength = (int) result;
+        length = (int) result;
     }
 
     private int[] palette;
     private float[] dock;
     private static native void planCard(boolean style, boolean first, int[] sky, int[] colors, float[] dock);
     private ValueAnimator motion;
-    private final float[] tiles = new float[(6 * 10 + 2) * 5 + 2], transforms = new float[14];
+    private static final int TILE_WORDS = (6 * 10 + 2) * 5;
+    private float[] transforms;
     static native void metrics(int[] sizes, int edge, int pitch, float density,
         boolean compact, int percent, boolean fixed, boolean hidden);
     static native int sizeChange(int[] sizes, int edge, int pitch, float density, boolean compact,
@@ -106,38 +115,43 @@ final class SettingsPreview extends FrameLayout {
     SettingsPreview(Home home, boolean dark, boolean transitions) {
         super(home);
         h = home;
-        if (!transitions)
-            columns = h.surface.gridColumns;
+        if (transitions) {
+            tiles = new float[TILE_WORDS];
+            transforms = new float[14];
+        } else columns = h.surface.gridColumns;
         setBackground(h.rounded(dark ? 0xff434343 : 0xffe8e8e8, 16));
         setClipToOutline(true);
         paint.setColor(dark ? 0xff202020 : 0xffffffff);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         for (int i = 0; i < (transitions ? 2 : 1); i++) {
             addView(new View(home) {
+                @Override protected void onSizeChanged(int w, int height, int oldW, int oldH) {
+                    if (profile != null) {
+                        // Always scale freshly normalized coordinates, never rounded pixels.
+                        if (oldW > 0 && oldH > 0)
+                            length = grid(profile, h.density, tiles) & 0xffff;
+                        if (w > 0 && height > 0) projectGrid(tiles, length, w, height);
+                    } else if (!card && this == getChildAt(0)) {
+                        // Both match-parent transition pages use identical geometry.
+                        if (tiles == null) tiles = new float[TILE_WORDS];
+                        tileMask = transitions ? 3 : h.widgets ? h.slots.mask() : -1;
+                        length = layoutTiles(tiles, w, height, columns, tileMask);
+                    }
+                }
                 @Override protected void onDraw(Canvas canvas) {
-                    if (workspace != null) {
-                        int w = getWidth(), height = getHeight();
+                    if (profile != null) {
                         android.graphics.Bitmap wall = h.surface.wallpaper;
                         if (wall != null && !wall.isRecycled()) {
-                            previewBounds.set(0, 0, w, height);
+                            previewBounds.set(0, 0, getWidth(), getHeight());
                             canvas.drawBitmap(wall, null, previewBounds, null);
                             canvas.drawColor(0x49000000);
                         }
-                        for (int i = 0; i < length; i += 5) {
-                            float r = workspace[i+4]*w;
-                            canvas.drawRoundRect(workspace[i]*w, workspace[i+1]*height,
-                                workspace[i+2]*w, workspace[i+3]*height, r, r, paint);
+                    } else if (!card && !transitions) {
+                        int mask = h.widgets ? h.slots.mask() : -1;
+                        if (tileMask != mask) {
+                            tileMask = mask;
+                            length = layoutTiles(tiles, getWidth(), getHeight(), columns, mask);
                         }
-                        return;
-                    }
-                    int length;
-                    if (card) {
-                        if (cardWidth != getWidth() || cardHeight != getHeight())
-                            measureCard(getWidth(), getHeight());
-                        length = cardLength;
-                    } else {
-                        int mask = transitions ? 3 : h.widgets ? h.slots.mask() : -1;
-                        length = layoutTiles(tiles, getWidth(), getHeight(), columns, mask);
                     }
                     for (int j = 0; j < length; j += 5) {
                         if (style)
@@ -176,8 +190,9 @@ final class SettingsPreview extends FrameLayout {
         style = homeStyle;
         cardWidth = -1;
         int[] colors = new int[homeStyle ? 3 : 2];
-        palette = new int[2 + (homeStyle ? 6 * 10 + 2 : 9)];
-        dock = new float[4 * 5];
+        tiles = new float[TILE_WORDS + 2];
+        palette = homeStyle ? new int[2 + 6 * 10 + 2] : null;
+        dock = homeStyle ? new float[4 * 5] : null;
         planCard(homeStyle, first, colors, palette, dock);
         GradientDrawable sky = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
         sky.setCornerRadius(h.dp(12));
@@ -191,6 +206,15 @@ final class SettingsPreview extends FrameLayout {
             heightSpec = MeasureSpec.makeMeasureSpec(cardHeight, MeasureSpec.EXACTLY);
         }
         super.onMeasure(widthSpec, heightSpec);
+    }
+
+    @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        if (card) {
+            View page = getChildAt(0);
+            if (cardWidth != page.getWidth() || cardHeight != page.getHeight())
+                measureCard(page.getWidth(), page.getHeight());
+        }
     }
 
     void play(int effect) {

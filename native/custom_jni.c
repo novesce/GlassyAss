@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "custom.h"
+#include "look.h"
 #include <jni.h>
 
 #define PICKER(f) Java_org_glassyass_launcher_ColorPicker_##f
@@ -58,4 +59,20 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_measureEditor(JNIEn
     struct custom_layout p = custom_layout(width, height, insets, density, font_scale);
     jint data[] = {p.columns, p.pinned, p.height};
     (*env)->SetIntArrayRegion(env, out, 0, 3, data);
+}
+
+// Build once when the page changes. Slider motion stays on the existing
+// applyDraft transaction and never needs to transfer these descriptors again.
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_planControls(JNIEnv *env, jclass,
+        jintArray out, jintArray draft, jint area, jint flags, jint overrides) {
+    enum { WORDS = 4 + 5 * CUSTOM_SLIDERS };
+    static_assert(sizeof(struct custom_panel) == WORDS * sizeof(jint));
+    if (!out || (*env)->GetArrayLength(env, out) < WORDS ||
+        !draft || (*env)->GetArrayLength(env, draft) != LK_COUNT) return;
+    LookValues live;
+    (*env)->GetIntArrayRegion(env, draft, 0, LK_COUNT, live);
+    struct custom_panel p = custom_panel(live, area, flags, overrides);
+    jint data[WORDS];
+    __builtin_memcpy(data, &p, sizeof data);
+    (*env)->SetIntArrayRegion(env, out, 0, WORDS, data);
 }

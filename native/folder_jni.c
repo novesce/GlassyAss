@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <jni.h>
 #include "folder.h"
+#include "routes.h"
+#include <string.h>
 #include "desk.h"
 #include "home.h"
 
@@ -66,6 +68,57 @@ JNIEXPORT void JNICALL API(viewAt)(JNIEnv *env, jclass, jobject buffer,
     struct folder_view v = folder_view(&d->grid, pixel);
     jint view[] = {v.page, v.first, v.limit, v.first_dot, v.selected};
     (*env)->SetIntArrayRegion(env, out, 0, 5, view);
+}
+
+JNIEXPORT jint JNICALL API(pagePlan)(JNIEnv *env, jclass, jobject buffer, jintArray out,
+        jint pixel, jint previous, jint start, jint selected, jint members, jint icon, jfloat density) {
+    struct folder_drag *d = state(env, buffer);
+    if (!d) return 0;
+    jint plan[FP_WORDS];
+    int n = folder_pages(&d->grid, pixel, previous, start, selected, members, icon, density, plan);
+    (*env)->SetIntArrayRegion(env, out, 0, n, plan);
+    return n;
+}
+
+JNIEXPORT jlong JNICALL API(panelFrame)(JNIEnv *, jclass, jfloat small, jfloat large,
+        jfloat initial, jboolean open, jfloat fraction) {
+    struct folder_frame f = folder_frame(small, large, initial, open, fraction);
+    uint32_t bits;
+    memcpy(&bits, &f.radius, sizeof(bits));
+    return ((jlong)f.alpha << 32) | bits;
+}
+
+JNIEXPORT jint JNICALL API(scrollPixel)(JNIEnv *, jclass, jfloat start, jfloat end, jfloat fraction) {
+    return folder_scroll(start, end, fraction);
+}
+
+JNIEXPORT jboolean JNICALL API(closeTap)(JNIEnv *, jclass, jfloat x, jfloat y, jboolean editing,
+        jint left, jint top, jint right, jint bottom, jint pl, jint pt, jint pr, jint pb) {
+    return folder_close_tap(x, y, editing, (struct folder_rect){left, top, right, bottom},
+                            (struct folder_rect){pl, pt, pr, pb});
+}
+
+JNIEXPORT jboolean JNICALL API(badgeHit)(JNIEnv *, jclass, jfloat x, jfloat y,
+        jfloat left, jfloat top, jint width) {
+    return folder_badge(x, y, left, top, width);
+}
+
+// Each cell retains Android's measured weight rounding. One batch covers
+// the populated portion of the current page, including its partial last row.
+JNIEXPORT void JNICALL API(editFrame)(JNIEnv *env, jclass, jintArray geometry, jfloatArray out,
+        jint first, jint count, jint seed, jlong elapsed) {
+    if (count <= 0 || count > 16) return;
+    jint sizes[16 * 3];
+    jfloat poses[16 * 6];
+    (*env)->GetIntArrayRegion(env, geometry, 0, count * 3, sizes);
+    if ((*env)->ExceptionCheck(env)) return;
+    for (int i = 0; i < count; ++i) {
+        const jint *p = sizes + i * 3;
+        jfloat *pose = poses + i * 6;
+        route_pose(first + i, seed, false, elapsed, (struct rect){0, 0, p[0], p[1]}, pose);
+        pose[5] = folder_badge_y(0, p[2]);
+    }
+    (*env)->SetFloatArrayRegion(env, out, 0, count * 6, poses);
 }
 
 JNIEXPORT void JNICALL API(snap)(JNIEnv *env, jclass, jobject buffer, jintArray out,
@@ -137,7 +190,9 @@ JNIEXPORT void JNICALL API(moves)(JNIEnv *env, jclass, jobject buffer, jintArray
     struct folder_drag *d = state(env, buffer);
     if (!d) return;
     jint sizes[FOLDER_WORDS / 2], cells[FOLDER_WORDS];
-    (*env)->GetIntArrayRegion(env, out, 0, FOLDER_WORDS / 2, sizes);
+    if (current < 0 || current >= d->grid.pages) return;
+    int pages = 1 + (current > 0) + (current + 1 < d->grid.pages);
+    (*env)->GetIntArrayRegion(env, out, 0, pages * d->grid.size * 2, sizes);
     if ((*env)->ExceptionCheck(env)) return;
     int n = folder_preview(&d->grid, current, origin, gap, target, animate, reduced, sizes, cells);
     (*env)->SetIntArrayRegion(env, out, 0, n, cells);

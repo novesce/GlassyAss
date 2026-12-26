@@ -24,6 +24,22 @@ static void editing(void) {
     assert(control_change(data, 0, CONTROL_SET, 0, 0) == 1);
 }
 
+static void redraw(void) {
+    int32_t original[]={8,1,2}, data[CONTROL_SLOTS]={8,1,2};
+    int plan=control_edit_step(data,3,CONTROL_SWAP,0,2,original,3);
+    assert(plan==(CONTROL_DIRTY | (5<<4) | 3));
+    assert(control_edit_step(data,3,CONTROL_SWAP,0,2,original,3)==((5<<4)|3));
+    assert(control_edit_step(data,3,CONTROL_REMOVE,1,0,original,3)==
+           (CONTROL_DIRTY | (14<<4) | 2));
+    assert(control_edit_step(data,2,CONTROL_SET,2,7,original,3)==
+           (CONTROL_DIRTY | (12<<4) | 3));
+    assert(control_edit_step(data,3,CONTROL_SET,1,8,original,3)==-1);
+    assert(control_edit_page(0,100,56,44)==-1);
+    assert(control_edit_page(0,100,55.99f,44)==1);
+    assert(control_edit_page(2,100,55,44)==2);
+    assert(control_edit_page(1,100,145,44)==0);
+}
+
 static void geometry(void) {
     struct control_edit_grid g = control_edit_grid(400, 900, 400, false, 60, 44, 16);
     assert(g.small == 72 && g.large == 160 && g.gap == 16);
@@ -85,6 +101,7 @@ static void catalog(void) {
 
 int main(void) {
     editing();
+    redraw();
     geometry();
     catalog();
     puts("control_edit tests passed");

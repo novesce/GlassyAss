@@ -24,6 +24,10 @@ final class ControlEditor {
         int header, int footer, int margin);
     private static native int change(int[] order, int count, int action, int index, int value);
 
+    private static native int editStep(int[] order, int count, int action, int index, int value,
+        int[] original);
+    private static native int swipePage(int page, float down, float up, int threshold);
+
     private static Home.Item find(Home h, String id) {
         if (id != null && id.startsWith("app:")) {
             for (Home.Item app : h.apps)
@@ -78,7 +82,8 @@ final class ControlEditor {
     final ArrayList<String> names = new ArrayList<>();
     final int[] order = new int[LIMIT];
     int count;
-    private final String[] original;
+    private final int[] original;
+    private boolean dirty;
     private final Dialog window;
     private Dialog child;
     // The original grid followed by control_board's metrics and twelve (x,y) pairs.
@@ -101,8 +106,8 @@ final class ControlEditor {
             catalog.add("app:" + app.key);
             names.add(app.name);
         }
-        original = items(h);
-        for (String id : original) order[count++] = catalog.indexOf(id);
+        for (String id : items(h)) order[count++] = catalog.indexOf(id);
+        original = Arrays.copyOf(order, count);
         window = new Dialog(h.owner(), android.R.style.Theme_Material_NoActionBar) {
             @Override public void onBackPressed() { leave(); }
         };
@@ -166,7 +171,7 @@ final class ControlEditor {
         if (Build.VERSION.SDK_INT >= 33)
             window.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::leave);
-        refresh();
+        refresh((1 << LIMIT) - 1);
     }
     private TextView text(String value, int size) {
         TextView v = h.title(value, size);
@@ -219,7 +224,7 @@ final class ControlEditor {
         done();
     }
     private void leave() {
-        if (Arrays.equals(selection(), original)) {
+        if (!dirty) {
             done();
             return;
         }
@@ -239,21 +244,27 @@ final class ControlEditor {
         child.show();
     }
     void edit(int action, int index, int value) {
-        int n = change(order, count, action, index, value);
-        if (n < 0) return;
-        count = n;
-        refresh();
+        if (action == SET && value >= catalog.size()) return;
+        int result = editStep(order, count, action, index, value, original);
+        if (result < 0) return;
+        count = result & 15;
+        dirty = (result & (1 << 16)) != 0;
+        refresh((result >>> 4) & 0xfff);
     }
     void select(int index, int value) { edit(SET, index, value); }
-    private void refresh() {
+    private void refresh(int mask) {
         for (int i = 0; i < LIMIT; i++) {
+            if ((mask & (1 << i)) == 0) continue;
             FrameLayout slot = slots[i];
             slot.removeAllViews();
             slot.setOnClickListener(null);
             slot.setClickable(false);
+            if (i < count) {
+                bind(slot, i);
+                continue;
+            }
             slot.setBackground(h.rounded(0x33efefef, 100));
-            if (i < count) bind(slot, i);
-            else if (i == count) {
+            if (i == count) {
                 slot.setContentDescription("Add Control");
                 slot.setOnClickListener(v -> pick(count));
             } else slot.setContentDescription(null);
@@ -316,6 +327,8 @@ final class ControlEditor {
     }
 
     private final class Board extends FrameLayout {
+        private int lastWidth = -1, lastHeight, lastHeader, lastFooter, lastMargin;
+        private boolean lastTablet;
         final TextView add = text("＋  Add Control", 15);
         Board() {
             super(ControlEditor.this.h);
@@ -334,9 +347,18 @@ final class ControlEditor {
         @Override protected void onMeasure(int w, int height) {
             int width = MeasureSpec.getSize(w), available = pages.getHeight();
             if (available <= 0) available = Math.max(h.surface.getHeight(), MeasureSpec.getSize(height));
-            geometry(grid, width, available, Math.min(width, available),
-                getResources().getConfiguration().smallestScreenWidthDp >= 600,
-                h.dp(60), h.dp(44), h.dp(16));
+            int header = h.dp(60), footer = h.dp(44), margin = h.dp(16);
+            boolean tablet = getResources().getConfiguration().smallestScreenWidthDp >= 600;
+            if (width != lastWidth || available != lastHeight || tablet != lastTablet ||
+                    header != lastHeader || footer != lastFooter || margin != lastMargin) {
+                geometry(grid, width, available, Math.min(width, available), tablet, header, footer, margin);
+                lastWidth = width;
+                lastHeight = available;
+                lastTablet = tablet;
+                lastHeader = header;
+                lastFooter = footer;
+                lastMargin = margin;
+            }
             int s = grid[2], pad = grid[PAD];
             for (int i = 0; i < LIMIT; i++) {
                 FrameLayout slot = slots[i];
@@ -391,8 +413,10 @@ final class ControlEditor {
             return getDisplayedChild() != 0 || !scroll.canScrollVertically(y > e.getY() ? 1 : -1);
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
-            if (e.getActionMasked() == MotionEvent.ACTION_UP && Math.abs(e.getY() - y) > h.dp(44))
-                page(Math.max(0, Math.min(2, getDisplayedChild() + (y > e.getY() ? 1 : -1))));
+            if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                int target = swipePage(getDisplayedChild(), y, e.getY(), h.dp(44));
+                if (target >= 0) page(target);
+            }
             return true;
         }
     }

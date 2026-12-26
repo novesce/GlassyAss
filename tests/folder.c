@@ -84,6 +84,92 @@ static void viewports(void) {
     assert(!v.first && v.limit == 1 && !v.page && !v.selected);
 }
 
+static void page_plans(void) {
+    int32_t a[FP_WORDS];
+    // Apply the actual strip edits to every previous window, including long
+    // jumps, refresh from empty, and a partial last page.
+    for (int wide = 0; wide <= 1; ++wide)
+        for (int members = 0; members <= 143; members += 11) {
+            struct folder_grid g = folder_grid(members, wide, 500, 420, 100, 100, 8, 56, 64, 12, 9);
+            if (g.dots > 3) g.dots = 3;
+            for (int old = -1; old < g.pages; ++old)
+                for (int page = 0; page < g.pages; ++page) {
+                    struct folder_view v = folder_view(&g, g.width * page);
+                    int start = old < 0 || g.pages == 1 ? -1 : folder_first_dot(&g, old);
+                    int n = folder_pages(&g, g.width * page, old, start, old, members, 96, 1.5f, a);
+                    assert(a[FP_PAGE] == page && a[FP_FIRST] == v.first && a[FP_LIMIT] == v.limit);
+                    assert(a[FP_REBUILD] == (g.pages > 1 && start != v.first_dot));
+                    assert(a[FP_LIGHT] == (g.pages > 1 && old != page ? page - v.first_dot : -1));
+                    assert(a[FP_CLEAR] == (old >= 0 && old != page && !a[FP_REBUILD] ? old - start : -1));
+                    if (old == page) {
+                        assert(n == FP_DOT_WORDS);
+                        continue;
+                    }
+                    assert(n >= FP_INSERT && n <= FP_WORDS);
+                    assert(a[FP_SIDE] == folder_icon_side(&g, 96, 6, 33));
+                    int stacks[3], count = 0;
+                    if (old >= 0) {
+                        struct folder_view prior = folder_view(&g, old * g.width);
+                        for (int i = prior.first + a[FP_FRONT]; i < prior.limit - a[FP_BACK]; ++i)
+                            stacks[count++] = i;
+                    }
+                    for (int i = FP_INSERT; i < n; i += FP_STRIDE) {
+                        int child = a[i], rank = a[i + 1], limit = a[i + 2];
+                        assert(child >= 0 && child <= count && count < 3);
+                        assert(rank == (child + v.first) * g.size);
+                        assert(limit == (rank + g.size > members ? members : rank + g.size));
+                        for (int j = count; j > child; --j) stacks[j] = stacks[j - 1];
+                        stacks[child] = rank / g.size;
+                        ++count;
+                    }
+                    assert(count == v.limit - v.first);
+                    assert(a[FP_LEFT] + count * g.width + a[FP_RIGHT] == g.pages * g.width);
+                    for (int i = 0; i < count; ++i)
+                        assert(a[FP_LEFT] + i * g.width == stacks[i] * g.width);
+                }
+        }
+    struct folder_grid g = grid(90);
+    g.dots = 1;
+    for (int w = 1; w <= 320; ++w) {
+        g.width = w;
+        for (int x = 0; x < 3 * w; ++x) {
+            folder_pages(&g, x, -1, -1, -1, 90, 48, 1, a);
+            assert(a[FP_LOW] <= x && x <= a[FP_HIGH]);
+            struct folder_view lo = folder_view(&g, a[FP_LOW]), hi = folder_view(&g, a[FP_HIGH]);
+            assert(lo.page == hi.page && lo.selected == hi.selected);
+            assert(a[FP_LIGHT] == (lo.page == lo.selected ? 0 : -1));
+        }
+    }
+}
+
+static void frame_samples(void) {
+    for (int open = 0; open <= 1; ++open)
+        for (int i = 0; i <= 255; i += 5)
+            for (int j = 0; j <= 350; ++j) {
+                float initial = i / 255.f, fraction = j / 350.f;
+                float t = initial + (open - initial) * fraction;
+                struct folder_frame f = folder_frame(83.75f, 51, initial, open, fraction);
+                assert(f.radius == 83.75f + (51 - 83.75f) * t);
+                assert(f.alpha == (int)floor((double)(255 * t) + .5));
+                float x = 2027 + (-89 - 2027) * fraction;
+                assert(folder_scroll(2027, -89, fraction) == (int)floor((double)x + .5));
+            }
+    assert(folder_scroll(-1, 0, .5f) == 0);
+    assert(folder_scroll(-1, 0, nextafterf(.5f, 0)) == 0); // float subtraction rounds to -.5
+    struct folder_rect title = {5, 10, 105, 40}, panel = {5, 50, 105, 250};
+    assert(!folder_close_tap(5, 10, true, title, panel));
+    assert(folder_close_tap(105, 10, false, title, panel));
+    assert(folder_close_tap(5, 40, false, title, panel));
+    assert(!folder_close_tap(5, 50, false, title, panel));
+    assert(folder_close_tap(5, 50, true, title, panel));
+    assert(folder_close_tap(5, 250, false, title, panel));
+    assert(folder_badge_y(10, 100) == 23 && folder_badge_y(25.5f, 100) == 25.5f);
+    assert(folder_badge(33.5f, 23, 10, 4, 100));
+    assert(!folder_badge(nextafterf(33.5f, INFINITY), 23, 10, 4, 100));
+    assert(folder_badge(10, 50, 10, 26.5f, 100));
+    assert(!folder_badge(10, 50.01f, 10, 26.5f, 100));
+}
+
 static void animation(void) {
     struct folder_panel panel = {
         .width = 300, .height = 240, .grid_top = 16,
@@ -342,6 +428,8 @@ int main(void) {
     layout();
     positioning();
     viewports();
+    page_plans();
+    frame_samples();
     animation();
     sampling();
     hover();

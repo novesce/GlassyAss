@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "memoryplan.h"
+#include "gnu23.h"
 
 #define OFFSET UINT64_C(0xcbf29ce484222325)
 #define PRIME UINT64_C(0x100000001b3)
@@ -33,11 +34,21 @@ struct icon_key memory_shortcut(struct memory_text id, struct memory_text style,
     return (struct icon_key){memory_hash(OFFSET, id), memory_hash(memory_hash(version, style), id)};
 }
 
+unsigned memory_reuse(const int64_t *keys, const int64_t *previous, unsigned rows, unsigned requested) {
+    unsigned mask = requested & ((1u << gnu_min(rows, (unsigned)MEMORYPLAN_BATCH)) - 1u);
+    for (unsigned bits = mask; bits; bits &= bits - 1) {
+        unsigned i = __builtin_ctz(bits);
+        if (keys[2 * i] != previous[2 * i] || keys[2 * i + 1] != previous[2 * i + 1])
+            mask &= ~(1u << i);
+    }
+    return mask;
+}
+
 unsigned memory_window(unsigned edge, uint64_t heap) {
     if (!edge || edge > 512)
         return 0;
-    // One destination is sufficient for a complete batch of misses. Never
-    // force a second plane when it would exceed the speculative budget.
+    // Directory misses allocate nothing. Allow a single destination for
+    // hits even when it would exceed the speculative budget.
     uint64_t count = (heap / 256) / (4u * edge * edge);
     if (!count)
         return 1;
@@ -45,8 +56,8 @@ unsigned memory_window(unsigned edge, uint64_t heap) {
 }
 
 size_t memory_staging(uint64_t heap, bool constrained) {
-    // Home already owns the decoded bitmaps. Allow one extra copy of its
-    // normal inventory plus shortcuts, with less headroom on small devices.
+    // Also cap the total size of images held by the worker for deferred
+    // writes, even when Home abandons its references during a rescan.
     uint64_t bytes = heap / (constrained ? 16 : 8);
     size_t ceiling = constrained ? 4u << 20 : ICON_CACHE_LIMIT;
     return bytes < ceiling ? (size_t)bytes : ceiling;

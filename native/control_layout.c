@@ -94,6 +94,65 @@ struct control_parts control_parts(const struct control_grid *g) {
     return p;
 }
 
+static struct control_gauge gauge(int w, int h) {
+    struct control_gauge a = {w/4, h-w/5-w/2, w-w/4, h-w/5, {}};
+    for (int n = 0; n <= 100; ++n) a.fill[n] = (int)((1 - n/100.f)*h);
+    return a;
+}
+
+struct control_details control_details(const struct control_grid *g, const struct control_parts *p) {
+    int b = g->base;
+    struct control_details d = {
+        .status_pad = b/80, .bars_w = b*44/1000, .bars_h = b*28/1000, .third = b/3,
+        .wifi = b/23, .lock = b/27, .wifi_w = b/16, .icon_h = b/20, .lock_w = b/15,
+        .pct_pad = b/90, .cell = b/14, .artist_h = b/12, .keys_h = b/5, .volume_h = b/10,
+        .art_size = p->cover/2,
+        .label = b*3.5f/100, .timeout = b*3.8f/100, .status = b*3.3f/100,
+        .connection = b*3.75f/100, .artist = b*3.f/100, .track = b*4.2f/100,
+        .clock = b*2.6f/100, .settings = b*4.f/100,
+        .normal = gauge(g->small, control_rect(g, CC_LIGHT).h),
+        .expanded = gauge(p->meter_w, p->meter_h)
+    };
+    float w = d.bars_w/4.f;
+    for (int i = 0; i < 4; ++i) {
+        d.bar[i].left = i*w;
+        d.bar[i].top = d.bars_h*(3-i)*.23f;
+        d.bar[i].right = i*w + .77f*w;
+    }
+    return d;
+}
+
+int control_refresh(struct control_sample *s, int active, int battery, int timeout_ms,
+                    int volume, int maximum, bool playing, int64_t ms, int64_t total) {
+    int dirty = 0;
+    if (active >= 0) {
+        int delay = control_timeout(timeout_ms/1000);
+        dirty = s->active ^ active;
+        if (s->battery != battery) dirty |= CC_BATTERY;
+        if (s->timeout != delay) dirty |= CC_DELAY;
+        s->active = active;
+        s->battery = battery;
+        s->timeout = delay;
+        s->volume = (int)((int64_t)volume * 100 / gnu_max(1, maximum));
+    }
+    // Player.position clamps known tracks to their duration. Keep unknown
+    // time distinct from both an empty remaining label and a real 0:00.
+    bool timed = ms >= 0 && total > 0;
+    int progress = timed ? (int)(10000.0*gnu_min(ms,total)/total) : 0;
+    int64_t elapsed = ms < 0 ? -1 : ms/1000;
+    int64_t remaining = timed ? (total-ms)/1000 : ms < 0 ? -1 : -2;
+    if (playing != s->playing) dirty |= CC_PLAYING;
+    if (progress != s->progress) dirty |= CC_PROGRESS;
+    if (elapsed != s->elapsed) dirty |= CC_ELAPSED;
+    if (remaining != s->remaining) dirty |= CC_REMAINING;
+    if ((playing && ms < 0) != (s->playing && s->elapsed < 0)) dirty |= CC_HIDE_CLOCK;
+    s->playing = playing;
+    s->progress = progress;
+    s->elapsed = elapsed;
+    s->remaining = remaining;
+    return dirty;
+}
+
 int control_level(int initial, float dy, int height) {
     float value = initial - 100.f * dy / gnu_max(1, height);
     return (int)fmaxf(0, fminf(100, value));
@@ -171,11 +230,16 @@ static int display(struct control_pager *p, float page, float pull) {
     int pos = ga_round(page * p->width);
     p->page = (float)pos / p->width;
     p->pull = pull;
-    p->visible = 0;
+    int previous = p->visible;
+    p->visible = p->moved = 0;
     for (int i = 0; i < 3; ++i) {
-        p->shift[i] = ga_shift(i*p->width - pos, p->width, p->height, pull);
+        float shift = ga_shift(i*p->width - pos, p->width, p->height, pull);
+        if (shift != p->shift[i]) p->moved |= 1 << i;
+        p->shift[i] = shift;
         if (ga_visible(i, p->page)) p->visible |= 1 << i;
     }
+    p->toggled = previous ^ p->visible;
+    p->moved = (p->moved & p->visible) | (p->toggled & p->visible);
     return CC_DISPLAY;
 }
 

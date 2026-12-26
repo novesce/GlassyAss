@@ -39,7 +39,9 @@ final class SettingsHub {
         TAB = 16, MANUAL_MODE = 17;
     private static final int MARGIN = 0, FUNCTION_WIDTH = 1, GRID_WIDTH = 2, GRID_HEIGHT = 3,
         PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7, NAV_WIDTH = 8;
-    private final int[] theme = new int[18], layout = new int[9];
+    // Welcome and Home also construct a hub solely to query the launcher role.
+    private int[] theme, layout, plan;
+    private android.util.ArrayMap<String, Bitmap> menuIcons;
     // One batch per dialog. Capture values needed by deferred callbacks locally.
     private static final int ROOT = 0, BACK_ANIMATIONS = 1, TOP = 2, BOTTOM = 3, SAVED = 4,
         NAV_PAD = 5, NAV_HEIGHT = 6, NAV_STROKE = 7, TITLE_INSET = 8, PIN = 9,
@@ -47,7 +49,6 @@ final class SettingsHub {
         CHANGE_ICON = 14, CALCULATOR_SECOND = 15, HERO_BITMAP = 16, ICON_BITMAP = 17,
         HERO_HEIGHT = 18, ICON_HEIGHT = 19, TEXT_HEIGHT = 20, HERO_EDGE = 21, ICON_EDGE = 22,
         SIZE_RANGE = 23, SIZE_MIN = 24;
-    private final int[] plan = new int[25];
     private static native int restorePage(int page, boolean themed, boolean profile);
     private static native void planPage(int[] out, int page, float density, boolean pinned,
         boolean functions, int settings, int tools, boolean themed);
@@ -83,6 +84,13 @@ final class SettingsHub {
             : resolvePalette(mode, systemDark, now, light, night, theme, h.look.v);
     }
     private void preparePage() {
+        toolbar = null;
+        block = null;
+        if (theme == null) {
+            theme = new int[18];
+            layout = new int[9];
+            plan = new int[25];
+        }
         dark = readMode(h, theme);
         ink = theme[0];
         background = theme[1];
@@ -141,7 +149,8 @@ final class SettingsHub {
         } catch (IllegalArgumentException ignored) {
             page = Page.ROOT;
         }
-        Page target = Page.values()[restorePage(page.ordinal(), h.themed, h.surface.screenProfile != null)];
+        Page target = restorePage(page.ordinal(), h.themed, h.surface.screenProfile != null)
+            == page.ordinal() ? page : Page.ROOT;
         switch (target) {
         case MINI: miniApps(); break;
         case UPDATES: updates(); break;
@@ -329,7 +338,9 @@ final class SettingsHub {
                 toolsPosition = y;
             updateTitle.run();
         });
-        int[] tabPlan = new int[3];
+        // Page geometry has already been consumed. Only these three scratch
+        // words change when switching tabs, and callbacks capture the values.
+        int[] tabPlan = plan;
         View.OnClickListener select = v -> {
             if (v.isSelected())
                 return;
@@ -432,11 +443,12 @@ final class SettingsHub {
         TextView name = text(title, 18, true);
         TextView des = text(detail, 13, false);
         des.setTextColor(muted);
-        for (TextView label : new TextView[]{name, des}) {
-            label.setSingleLine();
-            label.setEllipsize(TextUtils.TruncateAt.END);
-            labels.addView(label, -1, -2);
-        }
+        name.setSingleLine();
+        des.setSingleLine();
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        des.setEllipsize(TextUtils.TruncateAt.END);
+        labels.addView(name, -1, -2);
+        labels.addView(des, -1, -2);
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), null,
             h.rounded(Color.WHITE, 14)));
@@ -569,8 +581,14 @@ final class SettingsHub {
                 }
         }
         int edge = plan[side == 56 ? HERO_BITMAP : ICON_BITMAP];
-        Bitmap bitmap = Bitmap.createBitmap(edge,edge,Bitmap.Config.ARGB_8888);
-        if (!Mini.settingIcon(bitmap,id)) Mini.settingIcon(bitmap,"ic_settings_icon");
+        // Several menu rows use the same generated icon. Only share the
+        // pixels within this construction pass, never the drawable or View.
+        Bitmap bitmap = menuIcons == null ? null : menuIcons.get(id);
+        if (bitmap == null || bitmap.getWidth() != edge) {
+            bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
+            if (!Mini.settingIcon(bitmap, id)) Mini.settingIcon(bitmap, "ic_settings_icon");
+            if (menuIcons != null) menuIcons.put(id, bitmap);
+        }
         ImageView glyph = new ImageView(h);
         glyph.setBackground(h.rounded(Color.WHITE,side*.23f));
         glyph.setClipToOutline(true);
@@ -700,6 +718,7 @@ final class SettingsHub {
     void show() {
         h.fromFunctions = functionsSelected;
         open("Settings", Page.ROOT);
+        menuIcons = new android.util.ArrayMap<>();
         TextView title = text("Settings", 28, true);
         stack.addView(title);
         if (!isDefaultHome())
@@ -733,6 +752,7 @@ final class SettingsHub {
             h.scan();
         });
         item("Restore Home Layout", "ic_homescreen_style", h::restoreLayout);
+        menuIcons = null;
         String version = "GlassyAss";
         try {
             android.content.pm.PackageInfo app = h.getPackageManager().getPackageInfo(h.getPackageName(), 0);
@@ -748,7 +768,7 @@ final class SettingsHub {
         open("Mini Apps", Page.MINI);
         note("Choose which built-in shortcuts appear on Home, in App Library and in search. Your installed apps stay separate.");
         section("Shortcuts");
-        java.util.Map<Home.Item, Switch> toggles = new java.util.LinkedHashMap<>();
+        LinearLayout toggles = block;
         for (Home.Item app : h.apps) {
             if (!app.mini) continue;
             divider(false);
@@ -765,7 +785,7 @@ final class SettingsHub {
                 s.setCompoundDrawablePadding(dp(12));
             }
             s.setChecked(!app.miniHidden);
-            toggles.put(app, s);
+            s.setTag(app);
             block.addView(s, -1, -2);
         }
         LinearLayout actions = new LinearLayout(h);
@@ -774,22 +794,31 @@ final class SettingsHub {
         TextView show = bulkAction(actions, "Show All");
         float[] alpha = new float[2];
         Runnable refresh = () -> {
-            int visible = 0;
-            for (Home.Item app : toggles.keySet()) {
-                if (!app.miniHidden) visible++;
-                toggles.get(app).setChecked(!app.miniHidden);
+            int visible = 0, total = 0;
+            for (int i = 0; i < toggles.getChildCount(); ++i) {
+                View child = toggles.getChildAt(i);
+                if (!(child instanceof Switch)) continue;
+                Home.Item app = (Home.Item) child.getTag();
+                ++total;
+                if (!app.miniHidden) ++visible;
+                ((Switch) child).setChecked(!app.miniHidden);
             }
-            int enabled = bulkState(alpha, visible, toggles.size());
+            int enabled = bulkState(alpha, visible, total);
             hide.setEnabled((enabled & 1) != 0);
             show.setEnabled((enabled & 2) != 0);
             hide.setAlpha(alpha[0]);
             show.setAlpha(alpha[1]);
         };
-        toggles.forEach((app, toggle) -> toggle.setOnCheckedChangeListener((v, checked) -> {
+        CompoundButton.OnCheckedChangeListener changed = (v, checked) -> {
+            Home.Item app = (Home.Item) v.getTag();
             if (checked == !app.miniHidden) return; // Already applied by a bulk action.
             h.miniVisible(app, checked);
             refresh.run();
-        }));
+        };
+        for (int i = 0; i < toggles.getChildCount(); ++i) {
+            View child = toggles.getChildAt(i);
+            if (child instanceof Switch) ((Switch) child).setOnCheckedChangeListener(changed);
+        }
         hide.setOnClickListener(v -> { h.miniVisible(null, false); refresh.run(); });
         show.setOnClickListener(v -> { h.miniVisible(null, true); refresh.run(); });
         refresh.run();
@@ -852,8 +881,10 @@ final class SettingsHub {
                 row.setPadding(dp(14), 0, dp(14), 0);
                 Home.Tile tile = h.new Tile();
                 tile.item = app;
-                row.addView(tile, dp(34), dp(34));
-                row.addView(new Space(h), dp(12), 1);
+                int edge = plan[ICON_EDGE];
+                LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(edge, edge);
+                icon.setMarginEnd(dp(12));
+                row.addView(tile, icon);
                 TextView label = text(app.name, 16, false);
                 label.setSingleLine();
                 label.setEllipsize(TextUtils.TruncateAt.END);
@@ -944,17 +975,24 @@ final class SettingsHub {
         // events commit on change. Never relayout Home on a preview refresh.
         class SizeEditor implements SeekBar.OnSeekBarChangeListener {
             final int[] sizes = new int[3];
+            int displayed = h.percent;
             boolean tracking;
             void change(boolean user, boolean release) {
                 int commit = SettingsPreview.sizeChange(release ? null : sizes, shortEdge, pitch,
                     h.density, compact, slider.getProgress(), !flexible.isChecked(), hide.isChecked(),
                     h.percent, h.ptr != 0, user, tracking);
                 if (!release) {
-                    sample.getLayoutParams().width = sample.getLayoutParams().height = sizes[0];
-                    sample.requestLayout();
+                    ViewGroup.LayoutParams params = sample.getLayoutParams();
+                    if (params.width != sizes[0] || params.height != sizes[0]) {
+                        params.width = params.height = sizes[0];
+                        sample.requestLayout();
+                    }
                     caption.setVisibility(hide.isChecked() ? View.GONE : View.VISIBLE);
                     caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sizes[1]);
-                    value.setText(sizes[2] + "%");
+                    if (displayed != sizes[2]) {
+                        displayed = sizes[2];
+                        value.setText(displayed + "%");
+                    }
                 }
                 if (commit != 0) {
                     h.percent = commit;
@@ -1008,7 +1046,7 @@ final class SettingsHub {
     private static final int CARD_WORDS = 5, AUTO_MODE = 10, SCHEDULED = 11,
         SYSTEM_MODE = 12, FOLLOW_SYSTEM = 13;
     private int[] picker(boolean style, boolean first, int current, Selection select) {
-        int[] cards = new int[FOLLOW_SYSTEM + 1];
+        int[] cards = plan; // The page layout is complete. Only card fields are read below.
         planChoices(cards, style, dark, first, current, h.density);
         section(null);
         LinearLayout choices = new LinearLayout(h);

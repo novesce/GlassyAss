@@ -271,6 +271,7 @@ final class Surface extends View {
         final int[] key;
         final long apk;
         final Bitmap bg, fg, rim;
+        boolean published;
         WarmScene(int[] key, long apk, Bitmap bg, Bitmap fg, Bitmap rim) {
             this.key = key;
             this.apk = apk;
@@ -309,7 +310,11 @@ final class Surface extends View {
             if (!Arrays.equals(key, sceneKey(palette, Arrays.copyOf(key, 30), style, apk))) return;
             Bitmap bg = Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888);
             Bitmap fg = Bitmap.createBitmap(size[0], size[2], Bitmap.Config.ARGB_8888);
-            if (!Home.sceneCache(path, key, bg, fg, false)) return;
+            if (!Home.sceneCache(path, key, bg, fg, false)) {
+                bg.recycle();
+                fg.recycle();
+                return;
+            }
             bg.setHasAlpha(false);
             Bitmap rim = renderRim(rims ? Math.min(512, key[15]) : 0, style);
             warmScene = new WarmScene(key, apk, bg, fg, rim);
@@ -484,6 +489,7 @@ final class Surface extends View {
         layoutScene(true);
     }
     void layoutScene(boolean refresh) {
+        repeatUntilNs = 0;
         int w = getWidth(), h = getHeight(), t = top, b = bottom;
         if (w <= left + right || h <= t + b || host.ptr == 0)
             return;
@@ -628,8 +634,14 @@ final class Surface extends View {
         opticalProfile[13] = 0; // Widgets have their own surfaces.
         if (style[0] == GlassOptions.LAUNCHER && style[2] > 0)
             style[2] = Math.max(1, Math.round(25 * k));
-        WarmScene early = warmScene;
-        if (cold && matches(early, width, height, palette, opticalProfile, style, rimSize)) {
+        WarmScene early;
+        synchronized (this) {
+            early = warmScene;
+            if (!cold || !matches(early, width, height, palette, opticalProfile, style, rimSize))
+                early = null;
+            else early.published = true;
+        }
+        if (early != null) {
             wallpaper = early.bg;
             wallpaperType = palette;
             glass = early.fg;
@@ -638,12 +650,21 @@ final class Surface extends View {
             host.loaded("home-glass", host.launchNs);
         }
         host.optics.execute(() -> {
-            WarmScene warm = warmScene;
-            warmScene = null;
-            if (id != generation)
-                return;
+            if (id != generation) return;
+            WarmScene warm;
+            synchronized (Surface.this) {
+                warm = warmScene;
+                warmScene = null;
+            }
             try {
                 boolean preloaded = cold && matches(warm, width, height, palette, opticalProfile, style, rimSize);
+                // Rejected speculative pixels can double the scene footprint
+                // until GC. Never recycle a plane handed to Android's canvas.
+                if (!preloaded && warm != null && !warm.published) {
+                    warm.bg.recycle();
+                    warm.fg.recycle();
+                    if (warm.rim != null) warm.rim.recycle();
+                }
                 Bitmap bg = preloaded ? warm.bg : reuse != null ? reuse :
                     Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
                 // Keep the directory locks for icons and glass independent.
@@ -866,6 +887,7 @@ final class Surface extends View {
             sourceFolder = null;
         if (action != -1)
             host.action(action, pair);
+        repeatUntilNs = 0;
         invalidate();
     }
     void cancel() {
@@ -1439,11 +1461,19 @@ final class Surface extends View {
     // A clock tick or an icon arriving must not leave duplicate delayed draws.
     private final Choreographer display = Choreographer.getInstance();
     private long vsyncNs, wakeAt = -1;
-    private final Choreographer.FrameCallback redraw = frameNs -> {
+    private long repeatUntilNs;
+    private final Choreographer.FrameCallback redraw = this::redrawFrame;
+    private void redrawFrame(long frameNs) {
+        // Skip traversal and Surface.lockCanvas entirely on identical vsyncs.
+        // Other invalidations (live clock, new icon, input) still draw normally.
+        if (frameNs < repeatUntilNs) {
+            display.postFrameCallback(redraw);
+            return;
+        }
         wakeAt = -1;
         vsyncNs = frameNs;
         invalidate();
-    };
+    }
     private void nextFrame(int delayMs) {
         long at = delayMs <= 0 ? delayMs : SystemClock.uptimeMillis() + delayMs;
         if (at == wakeAt) return;
@@ -1478,6 +1508,8 @@ final class Surface extends View {
             glass == null ? 0 : glass.getWidth(), glass == null ? 0 : wallpaper.getHeight(),
             d, captionBaseline, folderScale, searchWidth, searchBaseline, material[3],
             EditMotion.seed(), editTime, cachePages, material[0] == GlassOptions.LAUNCHER);
+        repeatUntilNs = result < 0 && vsyncNs > 0
+            ? vsyncNs + (long) list.get(191 * 8) * 1000L : 0;
         vsyncNs = 0;
         int count = Math.abs(result);
         int wait = count > 0 ? (int) list.get(192 * 8 - 1) : 0;
@@ -1642,7 +1674,7 @@ final class Surface extends View {
             invalidate();
         } else {
             nextFrame(-1);
-            vsyncNs = 0;
+            repeatUntilNs = vsyncNs = 0;
             updateClock(false);
         }
     }

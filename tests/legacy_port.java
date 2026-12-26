@@ -9,7 +9,7 @@ import java.util.*;
 // The original Java algorithms below operate on strings, without Android UI.
 public final class legacy_port {
     private static final Random random = new Random(20261217);
-    private static int queries, docks, apps, edits;
+    private static int queries, docks, apps, edits, projections, imports;
     private static void check(boolean ok) {
         if (!ok) throw new AssertionError();
     }
@@ -91,6 +91,15 @@ public final class legacy_port {
             int[] imported = Workspace.legacyImportedPins(b.data, saved);
             check(imported != null && imported.length == pins.size());
             for (int i = 0; i < imported.length; ++i) check(imported[i] == keys.indexOf(pins.get(i)));
+            int[] before = imported.clone();
+            for (int i = 0; i < Math.min(12, keys.size()); ++i) {
+                List<String> expected = new ArrayList<>(pins);
+                boolean removed = expected.remove(keys.get(i));
+                String result = Workspace.legacyWritePins(b.data, imported, imported.length, i);
+                check(removed ? String.join("\n", expected).equals(result) : result == null);
+                check(Arrays.equals(before, imported));
+                ++imports;
+            }
             int remaining = 0;
             for (int i = 0; i < keys.size(); ++i)
                 if (!pins.contains(keys.get(i))) check(b.result(5 + remaining++) == i);
@@ -160,6 +169,34 @@ public final class legacy_port {
             ordered.add(keys[sorted[i]]);
         }
         apps += n;
+        // Home and search share a catalog. Typing a prefix, deleting text,
+        // changing scripts and replacing the dock must preserve both views.
+        ArrayList<Integer> ids = new ArrayList<>(Arrays.asList(sorted));
+        Workspace.Rows<Integer> results = new Workspace.Rows<>(ids, b, true);
+        String previous = null;
+        for (String saved : new String[]{null, "", n == 0 ? "gone" : keys[0]}) {
+            int pins = Workspace.select(b.data, saved, true);
+            check(pins >= 0);
+            List<Integer> home = new ArrayList<>();
+            for (int id : ids) {
+                boolean pinned = false;
+                for (int i = 0; i < pins; ++i)
+                    if (keys[id].equals(ordered.get(b.result(i)))) pinned = true;
+                if (!pinned) home.add(id);
+            }
+            Workspace.Rows<Integer> desktop = new Workspace.Rows<>(ids, b, false);
+            for (String term : new String[]{"a", "al", "ala", "alarm", "alarms", "alarmsx",
+                    "a", "b", "ba", "baba", "東", "東京", "i", "i\u0307", "\ud800",
+                    "foo\0", "", String.join("", Collections.nCopies(65, "x")), "京"}) {
+                check(results.search(term, previous));
+                previous = term;
+                int matches = 0;
+                for (int id : ids) if (search[id].contains(term)) check(results.get(matches++) == id);
+                check(results.size() == matches);
+                check(home.equals(desktop));
+                ++projections;
+            }
+        }
         dock(b, ordered, null);
         dock(b, ordered, "");
         dock(b, ordered, "\ngone/.NotInstalled\n\n");
@@ -214,6 +251,9 @@ public final class legacy_port {
                 String saved = String.join("\n", Collections.nCopies(i, key));
                 String result = Workspace.legacyPinText(b.data, order, i);
                 check(saved.length() > 512 ? result == null : saved.equals(result));
+                check(saved.equals(Workspace.legacyWritePins(b.data, order, i, -1)));
+                check(String.join("\n", Collections.nCopies(i - 1, key)).equals(
+                        Workspace.legacyWritePins(b.data, order, i, 0)));
             }
         }
     }
@@ -238,6 +278,19 @@ public final class legacy_port {
         check(Workspace.legacyPinText(b.data, new int[5], 5) == null);
         check(Workspace.legacyPinText(b.data, new int[1], 2) == null);
         check(Workspace.legacyPinText(b.data, new int[]{1}, 1) == null);
+        check(Workspace.legacyWritePins(null, new int[1], 1, 0) == null);
+        check(Workspace.legacyWritePins(b.data, null, 1, 0) == null);
+        check(Workspace.legacyWritePins(b.data, new int[1], 2, 0) == null);
+        check(Workspace.legacyWritePins(b.data, new int[]{0, -1}, 2, 0) == null);
+        check(Workspace.legacyWritePins(b.data, new int[1], 1, 1) == null);
+        check(Workspace.legacyWritePins(b.data, new int[1], 1, -2) == null);
+        check(Workspace.legacySearch(null, "x", new int[1], -1) == -1);
+        check(Workspace.legacySearch(b.data, null, new int[1], -1) == -1);
+        check(Workspace.legacySearch(b.data, "x", null, -1) == -1);
+        check(Workspace.legacySearch(b.data, "x", new int[0], -1) == -1);
+        check(Workspace.legacySearch(b.data, "x", new int[1], -2) == -1);
+        check(Workspace.legacySearch(b.data, "x", new int[1], 2) == -1);
+        check(Workspace.legacySearch(b.data, "x", new int[]{1}, 1) == -1);
         check(Workspace.editDock(null, new int[4], 0, 0, true) == -1);
         check(Workspace.editDock(b.data, null, 0, 0, true) == -1);
         check(Workspace.editDock(b.data, new int[3], 0, 0, true) == -1);
@@ -396,6 +449,8 @@ public final class legacy_port {
         malformed();
         for (int n = 0; n < 160; ++n) catalog(n, n % 2 == 0 ? Locale.US : new Locale("tr"));
         catalog(4097, Locale.US);
+        System.out.println("Matched " + projections + " paired Home/search views and "
+                + imports + " imported pin edits.");
         System.out.println("Legacy JNI matched Java for 50000 initial and measured grids, style choices, " + apps + " apps, " +
                 queries + " queries, " + docks + " docks and " + edits + " edits. Invalid batches rejected.");
     }

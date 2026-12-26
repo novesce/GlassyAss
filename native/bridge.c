@@ -288,6 +288,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
     // Carry locate animation with the scene. It starts once the target
     // page has finished moving, without a second JNI call or Java timer.
     struct command *meta = &frames[MAX_COMMANDS - 1];
+    meta->kind = frame_ns > 0 && elapsed < 0 ? home_repeat_us(STATE, now) : 0;
     meta->slot = NONE;
     if (STATE->locating && !STATE->duration) {
         if (!STATE->focus_ns) STATE->focus_ns = now;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gnu23.h"
 #include "custom.h"
+#include "look.h"
 #include <math.h>
 
 // Only six ASCII digits, with one optional leading '#'. Zero is an invalid
@@ -51,4 +52,39 @@ struct custom_layout custom_layout(int width, int height, int insets, float d, f
         .pinned = pinned,
         .height = pinned ? gnu_min((int)roundf(132 * d), height / 6) : (int)roundf(106 * d),
     };
+}
+
+struct custom_panel custom_panel(const int32_t *draft, unsigned area, int flags, int overrides) {
+    if (!draft || area >= LK_AREAS) return (struct custom_panel){};
+    const int32_t *s = look_surface(draft, area);
+    int mode = s[LK_MODE], actions = 0;
+    if (!(flags & LK_EDGES)) actions |= CUSTOM_PROMPT_COLORS | CUSTOM_PROMPT_TEXTURE;
+    if (!(flags & LK_PALETTE)) actions |= CUSTOM_PROMPT_TEXTURE;
+    if (area != LK_ALL) {
+        if (!(flags & LK_LINKED)) actions |= CUSTOM_LINK_ONE;
+    } else if (overrides > 0) actions |= CUSTOM_LINK_ALL;
+
+    struct range { uint8_t op, key, min; uint16_t max; };
+    static constexpr struct range ranges[CUSTOM_SLIDERS] = {
+        [CUSTOM_OPACITY] = {LK_SET, LK_OPACITY, 0, 100},
+        [CUSTOM_SHINE] = {LK_SET, LK_SHINE, 0, 100},
+        [CUSTOM_ANGLE] = {LK_SET, LK_ANGLE, 0, 360},
+        [CUSTOM_CURVE] = {LK_SET, LK_CURVE, 0, 100},
+        [CUSTOM_STROKE] = {LK_SET, LK_STROKE, 0, 50},
+        [CUSTOM_DEPTH] = {LK_SET, LK_DEPTH, 0, 100},
+        [CUSTOM_GRAIN] = {LK_SET, LK_GRAIN, 3, 128},
+        [CUSTOM_WASH] = {LK_GLOBAL, LK_WASH, 0, 100},
+        [CUSTOM_FRAME] = {LK_GLOBAL, LK_FRAME, 0, 16},
+        [CUSTOM_SIZE] = {LK_GLOBAL, LK_SIZE, 80, 120},
+        [CUSTOM_FONT] = {LK_GLOBAL, LK_FONT, 80, 115},
+    };
+    struct custom_panel p = {.mode = mode, .pattern = s[LK_PATTERN],
+                             .photo = s[LK_PHOTO], .actions = actions};
+    for (int i = 0; i < CUSTOM_SLIDERS; ++i) {
+        auto r = ranges[i];
+        int min = i == CUSTOM_STROKE && mode == LK_OUTLINE ? 1 : r.min;
+        const int32_t *values = r.op == LK_GLOBAL ? draft : s;
+        p.sliders[i] = (struct custom_slider){r.op, r.key, min, r.max - min, values[r.key]};
+    }
+    return p;
 }

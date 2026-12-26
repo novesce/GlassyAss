@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "library.h"
+#include "cards.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
 
-static int dp(int units, float density) {
+static int dp(float units, float density) {
     return (int)floor((double)(units * density) + .5);
 }
 
@@ -31,6 +32,12 @@ static void metrics(void) {
             assert(out[LIB_RESULT_SIZE] == 98 && out[LIB_RESULT_INSET] == 30);
             assert(out[LIB_RESULT_HEIGHT] == (dp(48, d) > 159 ? dp(48, d) : 159));
             assert(out[LIB_RESULT_TEXT] == 159 + dp(12, d));
+            assert(out[LIB_INSET] == dp(12, d) && out[LIB_CAPTION_TOP] == dp(3, d));
+            assert(out[LIB_HEADING_HEIGHT] == dp(34.5f, d) && out[LIB_HEADING_PAD] == dp(6, d));
+            assert(out[LIB_RULE] == (dp(.5f, d) > 1 ? dp(.5f, d) : 1));
+            assert(out[LIB_RAIL_PITCH] == dp(13.5f, d));
+            assert(out[LIB_RAIL_ASCENT] == dp(13.5f, d) - dp(2, d));
+            assert(out[LIB_RAIL_INSET] == dp(.7f, d) && out[LIB_PULL] == dp(100, d));
         }
     }
     int32_t out[LIB_METRICS];
@@ -64,6 +71,31 @@ static void categories(void) {
     assert(library_category_top(801, 30, 760, 101) == 320);
     assert(library_category_top(801, 30, 390, 370) == 20);
     assert(library_category_top(801, 30, 390, 391) == 0);
+}
+
+static void capacity(void) {
+    int32_t positions[64] = {};
+    assert(!library_capacity(nullptr, 0, 10, 100));
+    // Compare with every scroll offset, including a fractional pull's
+    // extra pixel, a partial final row and a right-to-left layout.
+    for (int columns = 1; columns <= 6; ++columns) {
+        for (int i = 0; i < 31; ++i) {
+            positions[2*i] = (columns - i % columns - 1) * 14;
+            positions[2*i + 1] = i / columns * 14;
+        }
+        for (int h = 1; h <= 90; ++h) {
+            int peak = 0;
+            for (int dy = -440; dy <= h; ++dy) {
+                int n = 0;
+                for (int i = 0; i < 31; ++i) {
+                    int y = positions[2*i + 1] + dy;
+                    n += y + 10 > 0 && y < h + 1;
+                }
+                if (n > peak) peak = n;
+            }
+            assert(library_capacity(positions, 31, 10, h) == (peak > CARD_BATCH ? CARD_BATCH : peak));
+        }
+    }
 }
 
 static void frames(void) {
@@ -114,6 +146,7 @@ static void frames(void) {
 int main(void) {
     metrics();
     categories();
+    capacity();
     frames();
     puts("library tests passed");
 }

@@ -5,6 +5,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct control_row {
+    int divider, end, height, indent;
+};
+struct control_options {
+    struct control_row plain, icon;
+    int start, symbol, vertical, gap, next, track_w, track_h, line, check;
+};
+struct control_options control_options(float density, int screen_width);
+
 struct control_switch {
     uint32_t track;
     float progress, left, top, right, bottom;

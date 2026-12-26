@@ -34,6 +34,33 @@ struct control_parts {
 };
 struct control_parts control_parts(const struct control_grid *g);
 
+// Optional tail of the layout buffer. Meter levels are integral and the
+// two exact FrameLayout sizes are known before either SeekBar is drawn.
+struct control_gauge {
+    int left, top, right, bottom, fill[101];
+};
+struct control_details {
+    int status_pad, bars_w, bars_h, third, wifi, lock, wifi_w, icon_h, lock_w, pct_pad, cell;
+    int artist_h, keys_h, volume_h, art_size;
+    float label, timeout, status, connection, artist, track, clock, settings;
+    struct { float left, top, right; } bar[4];
+    struct control_gauge normal, expanded;
+};
+struct control_details control_details(const struct control_grid *g, const struct control_parts *p);
+
+enum control_dirty {
+    CC_LOCKED = 1 << 6, CC_MUTED = 1 << 7, CC_BATTERY = 1 << 8, CC_DELAY = 1 << 9,
+    CC_PLAYING = 1 << 10, CC_PROGRESS = 1 << 11, CC_ELAPSED = 1 << 12,
+    CC_REMAINING = 1 << 13, CC_HIDE_CLOCK = 1 << 14
+};
+struct control_sample {
+    int active, battery, timeout, volume, playing, progress;
+    int64_t elapsed, remaining;
+};
+// Negative active denotes a focus-only media update, before or after layout.
+int control_refresh(struct control_sample *s, int active, int battery, int timeout_ms,
+                    int volume, int maximum, bool playing, int64_t ms, int64_t total);
+
 // Event numbers match MotionEvent.getActionMasked(). HOLD comes from the
 // delayed callback. Android's pressed state can also change outside a drag.
 enum meter_event {
@@ -67,6 +94,7 @@ struct control_pager {
     float density, x, y, down, start, page, pull, over;
     int from;
     bool dismiss;
+    int moved, toggled;
 };
 void control_pager_init(struct control_pager *p, int width, int height, int slop, float density);
 // value is the velocity at UP or the target for GO. FRAME takes its fraction in x.

@@ -41,7 +41,11 @@ struct icon_cache {
     uint16_t plane[ICON_CACHE_ENTRIES]; // dense staging index + 1, zero for mapped originals
     uint16_t table[SLOTS]; // index + 1, zero ends a probe
     struct record entries[ICON_CACHE_ENTRIES];
-    const uint8_t *pixels[ICON_CACHE_ENTRIES];
+    struct icon_provider provider;
+    union {
+        const uint8_t *pixels;
+        void *image;
+    } data[ICON_CACHE_ENTRIES];
     bool used[ICON_CACHE_ENTRIES];
 };
 
@@ -120,7 +124,7 @@ static bool load(struct icon_cache *c, int fd) {
         if (c->table[slot])
             return false;
         c->table[slot] = i + 1;
-        c->pixels[i] = data + i * c->bytes;
+        c->data[i].pixels = data + i * c->bytes;
     }
     c->count = h.count;
 #ifdef MADV_WILLNEED
@@ -193,19 +197,33 @@ static bool valid(const struct icon_cache *c, const void *data, size_t stride) {
     return c && data && stride >= c->edge * 4u && stride <= SIZE_MAX / c->edge;
 }
 
+static unsigned lookup(struct icon_cache *c, struct icon_key key, bool verify) {
+    unsigned pos = c->table[probe(c, key.activity)];
+    if (!pos || c->entries[pos - 1].key.revision != key.revision)
+        return 0;
+    unsigned i = pos - 1;
+    if (verify && !c->used[i]) {
+        if (icon_cache_hash(c->data[i].pixels, c->bytes, key.revision) != c->entries[i].check)
+            return 0;
+        c->used[i] = true;
+    }
+    return pos;
+}
+
+bool icon_cache_match(struct icon_cache *c, struct icon_key key, bool verify) {
+    return c && lookup(c, key, verify);
+}
+
 bool icon_cache_get(struct icon_cache *c, struct icon_key key, void *rgba, size_t stride) {
     if (!valid(c, rgba, stride))
         return false;
-    unsigned pos = c->table[probe(c, key.activity)];
+    unsigned pos = lookup(c, key, true);
     if (!pos)
         return false;
     unsigned i = pos - 1;
-    if (c->entries[i].key.revision != key.revision)
-        return false;
-    if (!c->used[i] && icon_cache_hash(c->pixels[i], c->bytes, key.revision) != c->entries[i].check)
-        return false;
-    c->used[i] = true;
-    copy_rows(rgba, stride, c->pixels[i], c->edge * 4u, c->edge);
+    if (c->provider.copy && c->plane[i])
+        return c->provider.copy(c->provider.context, c->data[i].image, c->edge, rgba, stride);
+    copy_rows(rgba, stride, c->data[i].pixels, c->edge * 4u, c->edge);
     return true;
 }
 
@@ -223,39 +241,24 @@ static void remove_slot(struct icon_cache *c, uint64_t activity) {
 static bool same_pixels(const struct icon_cache *c, unsigned i, const uint8_t *rgba, size_t stride) {
     size_t row = c->edge * 4u;
     for (unsigned y = 0; y < c->edge; ++y)
-        if (memcmp(c->pixels[i] + y * row, rgba + y * stride, row))
+        if (memcmp(c->data[i].pixels + y * row, rgba + y * stride, row))
             return false;
     // A matching input must still repair a corrupt checksum.
-    return c->used[i] || icon_cache_hash(c->pixels[i], c->bytes, c->entries[i].key.revision)
+    return c->used[i] || icon_cache_hash(c->data[i].pixels, c->bytes, c->entries[i].key.revision)
                             == c->entries[i].check;
 }
 
-bool icon_cache_put(struct icon_cache *c, struct icon_key key, const void *rgba, size_t stride) {
-    if (!valid(c, rgba, stride))
-        return false;
-    unsigned slot = probe(c, key.activity);
+static unsigned reserve(struct icon_cache *c, struct icon_key key, unsigned slot) {
     unsigned pos = c->table[slot];
-    if (pos && c->entries[pos - 1].key.revision == key.revision &&
-        same_pixels(c, pos - 1, rgba, stride)) {
-        c->used[pos - 1] = true;
-        return true;
-    }
     // Never evict an old entry for a write we cannot stage. A later scan
     // can populate the remaining misses without losing this scan's hits.
     if (c->staged == c->limit && (!pos || !c->plane[pos - 1]))
-        return false;
+        return ICON_CACHE_ENTRIES;
     if (!pos && c->count == c->capacity) {
         while (c->victim < c->count && c->used[c->victim])
             c->victim++;
         if (c->victim == c->count)
-            return false;
-    }
-    if (!c->changes) {
-        void *p = mmap(nullptr, c->limit * c->bytes, PROT_READ | PROT_WRITE,
-                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-        if (p == MAP_FAILED)
-            return false;
-        c->changes = p;
+            return ICON_CACHE_ENTRIES;
     }
     unsigned i;
     if (pos)
@@ -269,13 +272,59 @@ bool icon_cache_put(struct icon_cache *c, struct icon_key key, const void *rgba,
     }
     if (!c->plane[i])
         c->plane[i] = ++c->staged;
+    c->used[i] = true;
+    c->table[slot] = i + 1;
+    return i;
+}
+
+bool icon_cache_defer(struct icon_cache *c, struct icon_key key, void *image,
+                      struct icon_provider provider) {
+    if (!c || !image || !provider.copy || !provider.release || c->changes)
+        return false;
+    if (c->provider.copy && (c->provider.context != provider.context ||
+        c->provider.copy != provider.copy || c->provider.release != provider.release))
+        return false;
+    unsigned slot = probe(c, key.activity);
+    unsigned pos = c->table[slot];
+    bool replace = pos && c->plane[pos - 1];
+    unsigned i = reserve(c, key, slot);
+    if (i == ICON_CACHE_ENTRIES)
+        return false;
+    if (replace)
+        provider.release(provider.context, c->data[i].image);
+    c->provider = provider;
+    c->data[i].image = image;
+    c->entries[i] = (struct record){key, 0};
+    return true;
+}
+
+bool icon_cache_put(struct icon_cache *c, struct icon_key key, const void *rgba, size_t stride) {
+    if (!valid(c, rgba, stride) || c->provider.copy)
+        return false;
+    unsigned slot = probe(c, key.activity);
+    unsigned pos = c->table[slot];
+    if (pos && c->entries[pos - 1].key.revision == key.revision &&
+        same_pixels(c, pos - 1, rgba, stride)) {
+        c->used[pos - 1] = true;
+        return true;
+    }
+    if (!c->changes) {
+        if (!c->limit)
+            return false;
+        void *p = mmap(nullptr, c->limit * c->bytes, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED)
+            return false;
+        c->changes = p;
+    }
+    unsigned i = reserve(c, key, slot);
+    if (i == ICON_CACHE_ENTRIES)
+        return false;
     uint8_t *dest = c->changes + (c->plane[i] - 1) * c->bytes;
     copy_rows(dest, c->edge * 4u, rgba, stride, c->edge);
     uint64_t check = icon_cache_hash(dest, c->bytes, key.revision);
-    c->used[i] = true;
-    c->table[slot] = i + 1;
     c->entries[i] = (struct record){key, check};
-    c->pixels[i] = dest;
+    c->data[i].pixels = dest;
     return true;
 }
 
@@ -299,6 +348,45 @@ static bool write_batch(int fd, struct iovec *v, int count) {
     return true;
 }
 
+// Leave space for the index. A bounded strip holds new pixels only until
+// writev has consumed them. No Android bitmap stays locked during I/O.
+static bool write_planes(struct icon_cache *c, int fd) {
+    struct iovec batch[128];
+    unsigned limit = gnu_min(c->staged, gnu_max(1u, (unsigned)((256u << 10) / c->bytes)));
+    uint8_t *strip = nullptr;
+    if (c->provider.copy) {
+        strip = malloc(limit * c->bytes);
+        if (!strip)
+            return false;
+    }
+    bool ok = true;
+    unsigned n = 0, filled = 0;
+    for (unsigned i = 0; i < c->count; i++) {
+        void *pixels;
+        if (strip && c->plane[i]) {
+            pixels = strip + filled++ * c->bytes;
+            if (!c->provider.copy(c->provider.context, c->data[i].image, c->edge, pixels, c->edge * 4u)) {
+                ok = false;
+                break;
+            }
+            struct record *entry = c->entries + i;
+            entry->check = icon_cache_hash(pixels, c->bytes, entry->key.revision);
+        } else {
+            pixels = (void *)c->data[i].pixels;
+        }
+        batch[n++] = (struct iovec){pixels, c->bytes};
+        if (n == gnu_countof(batch) || filled == limit || i + 1 == c->count) {
+            if (!write_batch(fd, batch, n)) {
+                ok = false;
+                break;
+            }
+            n = filled = 0;
+        }
+    }
+    free(strip);
+    return ok;
+}
+
 static bool save(struct icon_cache *c) {
     // A killed writer can leave at most one temporary file. Readers retain
     // the previous inode through rename, never a file truncated in place.
@@ -309,16 +397,12 @@ static bool save(struct icon_cache *c) {
     if (fd < 0)
         return false;
     struct header h = {MAGIC, c->context, c->edge, c->count, 0};
-    h.check = directory_check(&h, c->entries);
-    struct iovec batch[128] = {{&h, sizeof h}, {c->entries, c->count * sizeof(struct record)}};
-    int n = 2;
-    bool ok = true;
-    for (unsigned i = 0; i < c->count && ok; i++) {
-        batch[n++] = (struct iovec){(void *)c->pixels[i], c->bytes};
-        if (n == 128 || i + 1 == c->count) {
-            ok = write_batch(fd, batch, n);
-            n = 0;
-        }
+    size_t directory = c->count * sizeof(struct record);
+    bool ok = lseek(fd, sizeof h + directory, SEEK_SET) >= 0 && write_planes(c, fd);
+    if (ok) {
+        h.check = directory_check(&h, c->entries);
+        struct iovec index[] = {{&h, sizeof h}, {c->entries, directory}};
+        ok = lseek(fd, 0, SEEK_SET) == 0 && write_batch(fd, index, 2);
     }
     if (ok)
         ok = fdatasync(fd) == 0;
@@ -336,6 +420,10 @@ void icon_cache_discard(struct icon_cache *c) {
         return;
     if (c->file)
         munmap((void *)c->file, c->mapped);
+    if (c->provider.copy)
+        for (unsigned i = 0; i < c->count; ++i)
+            if (c->plane[i])
+                c->provider.release(c->provider.context, c->data[i].image);
     if (c->changes)
         munmap(c->changes, c->limit * c->bytes);
     close(c->dir);

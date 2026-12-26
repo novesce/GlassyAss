@@ -56,7 +56,16 @@ static int legacy_compare(LegacyText a, LegacyText b) {
 // Collections.sort. Never sort Java object references in native memory.
 static void legacy_sort(LegacyCatalog *c) {
     unsigned *src = c->order, *dst = c->scratch, n = c->n;
-    for (unsigned i = 0; i < n; ++i) src[i] = i;
+    bool sorted = true;
+    for (unsigned i = 0; i < n; ++i) {
+        src[i] = i;
+        if (sorted && i && legacy_compare(legacy_field(c, i - 1, true),
+                                          legacy_field(c, i, true)) > 0) sorted = false;
+    }
+    if (sorted) {
+        c->scratch[0] = 0;
+        return;
+    }
     for (unsigned width = 1; width < n; width *= 2) {
         for (unsigned start = 0; start < n; start += 2 * width) {
             unsigned mid = start + width < n ? start + width : n;
@@ -103,11 +112,11 @@ static bool legacy_contains(LegacyText label, LegacyText query) {
     return false;
 }
 
-static unsigned legacy_filter(LegacyCatalog *c, LegacyText query) {
+static unsigned legacy_filter(const LegacyCatalog *c, LegacyText query, unsigned *results) {
     unsigned count = 0;
     for (unsigned i = 0; i < c->n; ++i)
         if (legacy_contains(legacy_field(c, c->order[i], true), query))
-            c->scratch[count++] = i;
+            results[count++] = i;
     return count;
 }
 
@@ -134,6 +143,10 @@ static unsigned legacy_role(LegacyText key) {
 
 static LegacyText legacy_key(const LegacyCatalog *c, unsigned i) {
     return legacy_field(c, c->order[i], false);
+}
+
+static bool legacy_key_equal(LegacyText a, LegacyText b) {
+    return a.length == b.length && !legacy_compare(a, b);
 }
 
 // Empty lines and missing components are ignored. Preserve all occurrences
@@ -164,7 +177,7 @@ static int legacy_dock(LegacyCatalog *c, LegacyText saved) {
             LegacyText key = legacy_saved_line(saved, &cursor);
             if (!key.length) continue;
             for (unsigned i = 0; i < c->n; ++i) {
-                if (legacy_compare(legacy_key(c, i), key)) continue;
+                if (!legacy_key_equal(legacy_key(c, i), key)) continue;
                 if (count == 4) return -1; // Use the variable-size import path.
                 pins[count++] = i;
                 break;
@@ -175,7 +188,7 @@ static int legacy_dock(LegacyCatalog *c, LegacyText saved) {
     for (unsigned i = 0; i < c->n; ++i) {
         LegacyText key = legacy_key(c, i);
         unsigned j = 0;
-        while (j < count && legacy_compare(legacy_key(c, pins[j]), key)) ++j;
+        while (j < count && !legacy_key_equal(legacy_key(c, pins[j]), key)) ++j;
         if (j == count) c->scratch[5 + desktop++] = i;
     }
     c->scratch[4] = desktop;
@@ -194,7 +207,7 @@ static unsigned legacy_import_pins(LegacyCatalog *c, LegacyText saved, jint *ord
         if (!key.length) continue;
         bool found = false;
         for (unsigned i = 0; i < c->n; ++i) {
-            if (legacy_compare(legacy_key(c, i), key)) continue;
+            if (!legacy_key_equal(legacy_key(c, i), key)) continue;
             if (!order) {
                 ++count;
                 break;

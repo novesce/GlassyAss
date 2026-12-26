@@ -32,6 +32,8 @@ public final class Home extends Activity {
     static native float[] monthLayout(int first, int days, float header, int width, int height);
     static native boolean iconCrop(Bitmap bitmap, int[] crop);
     static native long create();
+    private static native long readLabels(String dir, long context, String[] labels);
+    private static native void writeLabels(String dir, long signature, String[] labels);
     private static native void trimOptics();
     static native void destroy(long ptr);
     private static native int dockPins(long ptr, int pins);
@@ -432,6 +434,10 @@ public final class Home extends Activity {
         guard = new Guard(this);
         panels = new PanelHost(this);
         setContentView(panels);
+        // Surface, PanelHost and the covered backdrop each paint an opaque
+        // base, including the pre-wallpaper fallback. Avoid the window's
+        // redundant full-screen color fill on the CPU renderer.
+        if (powerBudget.direct) getWindow().setBackgroundDrawable(null);
         textures.restore(this);
         if (Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -736,29 +742,22 @@ public final class Home extends Activity {
         Map<String, ?> settings = prefs.getAll();
         IconCache.Miss miss = (item, activity, style, stamp) ->
             pending.put(item.key, new Pending(item, activity, style, stamp));
+        // Resolve the package revision once. A cold start can otherwise map
+        // resources from every installed APK just to read the same names.
+        File directory = getCacheDir();
+        long context = directory == null ? 0 : cache.labelContext();
+        String[] labels = new String[visible.size()];
+        BitSet uncached = new BitSet();
+        int eligible = 0;
         int row = -1;
         for (ResolveInfo ri : visible) {
-            row++;
-            if (version != revision || Thread.currentThread().isInterrupted())
-                return;
+            ++row;
+            if (version != revision || Thread.currentThread().isInterrupted()) return;
             ActivityInfo info = ri.activityInfo;
-            if (info == null || !info.exported || info.packageName.equals(getPackageName()))
+            if (info == null || !info.exported || info.packageName.equals(getPackageName())) {
+                labels[row] = "";
                 continue;
-            ComponentName key = new ComponentName(info.packageName, info.name);
-            if (!found.add(key))
-                continue;
-            String label;
-            try {
-                label = ri.loadLabel(pm).toString().trim();
-            } catch (RuntimeException ignored) {
-                label = info.packageName;
             }
-            int theme = roles.theme(row);
-            String type = theme == 0 ? "" : roles.style(row);
-            if (theme == Artwork.Roles.PHOTOS)
-                label = "Photos";
-            Item entry = new Item(key, label, null, null, roles, row);
-            type = Artwork.chosenIcon(settings, entry.key, type, usePack);
             PackageInfo pkg = packages.computeIfAbsent(info.packageName, name -> {
                 try {
                     return pm.getPackageInfo(name, 0);
@@ -766,6 +765,55 @@ public final class Home extends Activity {
                     return null;
                 }
             });
+            // Dynamic/external labels and unknown revisions always go to
+            // PackageManager. The cache uses the icon resource configuration
+            // plus the complete ordered set of resolvable activities.
+            if (pkg == null || pkg.lastUpdateTime <= 0 || ri.nonLocalizedLabel != null
+                    || info.nonLocalizedLabel != null || info.applicationInfo.nonLocalizedLabel != null
+                    || (ri.resolvePackageName != null && !ri.resolvePackageName.equals(info.packageName))) {
+                labels[row] = "";
+                uncached.set(row);
+            } else if (context != 0) {
+                ++eligible;
+                labels[row] = info.packageName + "/" + info.name + "/" + info.applicationInfo.uid
+                    + "/" + pkg.lastUpdateTime + "/" + pkg.firstInstallTime + "/" + ri.labelRes
+                    + "/" + info.labelRes + "/" + info.applicationInfo.labelRes + "/" + ri.resolvePackageName;
+            }
+        }
+        long snapshot = eligible == 0 ? 0 : readLabels(directory.getPath(), context, labels);
+        if (traceLoad) loaded((snapshot < 0 ? "label-hit " : "label-miss ") + eligible, scanning);
+        row = -1;
+        for (ResolveInfo ri : visible) {
+            ++row;
+            if (version != revision || Thread.currentThread().isInterrupted()) return;
+            ActivityInfo info = ri.activityInfo;
+            if (info == null || !info.exported || info.packageName.equals(getPackageName())) {
+                labels[row] = "-";
+                continue;
+            }
+            ComponentName key = new ComponentName(info.packageName, info.name);
+            if (!found.add(key)) {
+                labels[row] = "-";
+                continue;
+            }
+            String label;
+            if (snapshot < 0 && !uncached.get(row)) label = labels[row];
+            else {
+                try {
+                    label = ri.loadLabel(pm).toString().trim();
+                    labels[row] = uncached.get(row) ? "-" : label;
+                } catch (RuntimeException ignored) {
+                    if (snapshot > 0) snapshot = 0;
+                    label = info.packageName;
+                }
+            }
+            int theme = roles.theme(row);
+            String type = theme == 0 ? "" : roles.style(row);
+            if (theme == Artwork.Roles.PHOTOS)
+                label = "Photos";
+            Item entry = new Item(key, label, null, null, roles, row);
+            type = Artwork.chosenIcon(settings, entry.key, type, usePack);
+            PackageInfo pkg = packages.get(info.packageName);
             long stamp = pkg == null ? 0 : pkg.lastUpdateTime;
             entry.live = usePack && !type.isEmpty() && type.equals(entry.style);
             entry.installed = pkg == null ? 0 : pkg.firstInstallTime;
@@ -775,6 +823,8 @@ public final class Home extends Activity {
             result.add(entry);
         }
         cache.finishReads(miss);
+        if (snapshot > 0 && version == revision)
+            writeLabels(directory.getPath(), snapshot, labels);
         int hits = result.size() - pending.size();
         for (int i = 0; i < Artwork.Roles.shortcuts.length / 3; i++)
             shortcut(cache, result, roles, i, visible.size() + i, edge, usePack, settings);

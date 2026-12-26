@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_settings.h"
+#include "launcher_math.h"
+#include "gnu23.h"
 #include <math.h>
+
+struct control_options control_options(float d, int screen_width) {
+    return (struct control_options){
+        .plain = {ga_dp(16,d), ga_dp(12,d), ga_dp(42,d), 0},
+        .icon = {ga_dp(64,d), ga_dp(16,d), ga_dp(40,d), ga_dp(18,d)},
+        .start = ga_dp(16,d), .symbol = ga_dp(30,d), .vertical = ga_dp(5,d),
+        .gap = ga_dp(6,d), .next = ga_dp(25,d), .track_w = ga_dp(60,d),
+        .track_h = ga_dp(26,d), .line = gnu_max(1, ga_dp(1,d)),
+        .check = screen_width * 4 / 100
+    };
+}
 
 int control_setup(int event, bool enable, bool enabled, bool wanted, bool granted) {
     int flags = enable || enabled ? SETUP_ENABLED : 0;

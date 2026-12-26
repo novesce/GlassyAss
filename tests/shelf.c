@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "shelf.h"
+#include "power.h"
 #include <assert.h>
 #include <limits.h>
 #include <math.h>
@@ -104,6 +105,51 @@ static void list_and_cancel(void) {
     down(&e, SHELF_LIST);
     assert(move(&e, 19, false).shift == .5f);
     assert(end(&e, SHELF_UP, 0, false) & SHELF_SPRING);
+}
+
+static void handoffs(void) {
+    for (int target = SHELF_GROUPS; target <= SHELF_LIST; ++target)
+        for (int sign = -1; sign <= 1; sign += 2) {
+            struct shelf_edge full = {.shift = 4.5f};
+            down(&full, target);
+            assert(move(&full, 100, true).actions == SHELF_TRACK);
+            struct shelf_edge skipped = full;
+            for (int i = 0; i < 150; ++i)
+                assert(move(&full, 100 + sign * (i % 40), true).actions == SHELF_TRACK);
+            assert(move(&full, 99.75f, true).actions == SHELF_TRACK);
+            assert(move(&full, 99.75f, false).actions == SHELF_TRACK);
+            float y = 99.75f + sign * 17.5f;
+            struct shelf_effect a = move(&full, y, false);
+            struct shelf_effect b = shelf_handoff(&skipped, 99.75f, y);
+            assert(a.actions == b.actions && a.shift == b.shift && !b.preview);
+            assert(move(&full, y + 1, false).shift == move(&skipped, y + 1, false).shift);
+            assert(end(&full, SHELF_UP, 1, false) == end(&skipped, SHELF_UP, 1, false));
+            assert(shelf_rebound(&full, 10000000, true) == shelf_rebound(&skipped, 10000000, true));
+        }
+}
+
+static void bands(void) {
+    for (int h = 1; h <= 80; ++h)
+        for (int extra = 0; extra <= 1; ++extra) {
+            int cap = (h + 12) / 13 + extra;
+            struct shelf_band b = shelf_canvas(16, 13, cap, 0, 7, h, 0);
+            for (int step = 0; step <= 440; ++step) {
+                int y = step < 220 ? step : 440 - step;
+                int first = canvas_first(16, 13, cap, y - 7, y - 7 + h, b.rows.first);
+                if (y < b.min_scroll || y > b.max_scroll)
+                    b = shelf_canvas(16, 13, cap, y, 7, h, b.rows.first);
+                assert(b.rows.first == first && b.rows.end == first + cap);
+            }
+        }
+    assert(!shelf_canvas(5, 13, 0, 48, 7, 72, 2).rows.end);
+    assert(shelf_canvas(5, 13, 8, 48, 7, 72, 2).rows.end == 5);
+    assert(!shelf_slide(5, 13, CACHE_HOME | 2, 0, 0, 0, 4, 70, false).end);
+    for (int i = -80; i <= 80; ++i) {
+        int top = 50 - 7 - (int)floor(i * .25 + .5);
+        struct shelf_rows a = shelf_layers(15, 13, 3, top + 4, top + 60);
+        struct shelf_rows b = shelf_slide(15, 13, CACHE_HOME | 3, 50, 7, i * .25f, 4, 60, true);
+        assert(a.first == b.first && a.end == b.end);
+    }
 }
 
 static void layers(void) {
@@ -261,6 +307,8 @@ int main(void) {
     arbitration();
     preview();
     list_and_cancel();
+    handoffs();
+    bands();
     layers();
     search();
     puts("shelf tests passed");

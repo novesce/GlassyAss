@@ -48,6 +48,8 @@ build/test-blur
 build/test-scratch
 "$cc" "${flags[@]}" native/{scene_cache,icon_cache}.c tests/scene_cache.c -o build/test-scene-cache
 build/test-scene-cache
+"$cc" "${flags[@]}" native/{label_cache,icon_cache}.c tests/label_cache.c -o build/test-label-cache
+build/test-label-cache
 "$cc" "${flags[@]}" native/{dialplan,widgets}.c tests/dialplan.c -lm -o build/test-dialplan
 build/test-dialplan
 "$cc" "${flags[@]}" native/{catalog,desk,search,sections}.c tests/catalog.c -lm -o build/test-catalog

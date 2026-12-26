@@ -96,3 +96,13 @@ void setting_swatches(int32_t *colors, int count) {
     for (int i = PREFS_SWATCHES; i < count; ++i)
         colors[i] = colors[i % PREFS_SWATCHES];
 }
+
+void setting_project(float *r, int words, int width, int height) {
+    for (; words >= 5; words -= 5, r += 5) {
+        r[0] *= width;
+        r[1] *= height;
+        r[2] *= width;
+        r[3] *= height;
+        r[4] *= width;
+    }
+}

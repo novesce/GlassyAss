@@ -67,6 +67,24 @@ static void parts(void) {
         struct control_grid g=control_grid(w,h,mode&2,w%13);
         struct control_parts p=control_parts(&g);
         int b=g.base, m=b*32/1000, d=b*128/1000, gap=b/25, side=b*14/100;
+        struct control_details details=control_details(&g,&p);
+        assert(details.status_pad==b/80 && details.bars_w==b*44/1000 && details.bars_h==b*28/1000);
+        assert(details.wifi==b/23 && details.lock==b/27 && details.cell==b/14 && details.pct_pad==b/90);
+        assert(details.art_size==p.cover/2 && details.keys_h==b/5 && details.volume_h==b/10);
+        assert(details.track==b*4.2f/100 && details.connection==b*3.75f/100 && details.clock==b*2.6f/100);
+        for(int i=0;i<4;i++) {
+            float pitch=details.bars_w/4.f;
+            assert(details.bar[i].left==i*pitch && details.bar[i].top==details.bars_h*(3-i)*.23f);
+            assert(details.bar[i].right==i*pitch+.77f*pitch);
+        }
+        for(int large=0;large<=1;large++) {
+            const struct control_gauge *a=large ? &details.expanded : &details.normal;
+            int width=large ? p.meter_w : g.small;
+            int height=large ? p.meter_h : control_rect(&g,CC_AUDIO).h;
+            assert(a->left==width/4 && a->right==width-width/4);
+            assert(a->top==height-width/5-width/2 && a->bottom==height-width/5);
+            for(int n=0;n<=100;n++) assert(a->fill[n]==(int)((1-n/100.f)*height));
+        }
         assert(p.wide==(w>h) && p.gap==gap && p.button_pad==b/20 && p.app_pad==b*24/1000);
         assert(p.time_value.x==m && p.time_value.y==(g.small-d)/2);
         assert(p.time_value.w==d && p.time_value.h==d);
@@ -92,6 +110,24 @@ static void parts(void) {
             assert(r.y==gap+(j<2?0:gap+side)+(j==5?side-a:0));
         }
     }
+}
+
+static void refresh(void) {
+    struct control_sample s={};
+    int dirty=control_refresh(&s,3,14,39999,7,15,true,-1,0);
+    assert(dirty==(3|CC_BATTERY|CC_DELAY|CC_PLAYING|CC_ELAPSED|CC_REMAINING|CC_HIDE_CLOCK));
+    assert(s.volume==46 && s.timeout==30 && s.elapsed==-1 && s.remaining==-1);
+    assert(!control_refresh(&s,3,14,30000,7,15,true,-1,0));
+    dirty=control_refresh(&s,-1,0,0,0,0,true,1201,5000);
+    assert(dirty==(CC_PROGRESS|CC_ELAPSED|CC_REMAINING|CC_HIDE_CLOCK));
+    assert(s.active==3 && s.volume==46 && s.battery==14 && s.timeout==30);
+    assert(s.progress==2402 && s.elapsed==1 && s.remaining==3);
+    assert(control_refresh(&s,1,15,40000,0,0,true,1300,5000)==
+           (2|CC_BATTERY|CC_DELAY|CC_PROGRESS));
+    assert(s.timeout==60 && !s.volume);
+    assert(control_refresh(&s,-1,0,0,0,0,false,1300,0)==
+           (CC_PLAYING|CC_PROGRESS|CC_REMAINING));
+    assert(s.remaining==-2 && s.elapsed==1 && !s.progress);
 }
 
 static void meters(void) {
@@ -153,6 +189,9 @@ static void pager(void) {
     control_pager_step(&p, CC_DOWN, 400, 1500, 0, false);
     assert(control_pager_step(&p, CC_PROBE, 410, 1240, 0, false) == grab);
     frame(&p, .25f, 0, 3);
+    assert(p.moved==3 && p.toggled==2);
+    control_pager_step(&p,CC_MOVE,410,1240,0,false);
+    assert(!p.moved && !p.toggled);
     assert(control_pager_step(&p, CC_MOVE, 410, 740, 0, false) == CC_DISPLAY);
     frame(&p, .75f, 0, 3);
     assert(control_pager_step(&p, CC_UP, 410, 740, 0, false) == animate);
@@ -274,6 +313,7 @@ static void widgets(void) {
 int main(void) {
     geometry();
     parts();
+    refresh();
     meters();
     gestures();
     pager();

@@ -1,5 +1,112 @@
 # GNU23 migration and Home appearance
 
+## Home memory and presentation after 66265b3
+
+The comparison uses signed 10050 at
+`66265b3530c11ee5187c1d9036f8a361cf68d2bd` and a locally signed public
+candidate. Both use Full Liquid Glass, the same folder and wallpaper,
+and the software canvas on a 720 × 1280 API 35 emulator with SwiftShader,
+two vCPUs, 2 GiB of RAM and a 160% host CPU quota. The host throttled
+during the session. Runs are samples, not portable performance guarantees.
+
+### Why Home grew
+
+Even with a hot icon cache, Home resolved labels through PackageManager
+on every scan. Reading resources mapped APK pages from other apps. The
+initial trace showed 12,016 KiB of APK PSS immediately after swipes,
+then 828 KiB in the next sample of the same process. The native heap
+changed by only 191 KiB in those two measurements. Reclaimable file
+pages and measurement timing made Home totals especially variable.
+One rejected speculative scene also coincided with an extra 4.3 MiB
+of native heap until collection.
+
+* The GNU23 label cache verifies one ordered snapshot, keyed by the
+  icon configuration, components, resource IDs, package times and UIDs.
+  Dynamic or external names go to Android every scan. The emulator
+  reused 11 of 13 names. User overrides apply after lookup. The file
+  lives in private cache storage and the first launch still loads resources.
+* Home releases rejected wallpaper and lens planes before replacement.
+  A published plane is never recycled by this path. The icon worker
+  probes its directory before allocating bitmaps, reuses live matching
+  tiles through weak references and streams deferred cache writes through
+  a 256 KiB buffer or one larger tile. Folder, Library and editor work
+  uses smaller batches, reusable views and on-demand storage.
+* The pager computes the last identical interval with the same cubic
+  and quintic float operations and pixel rounding as the renderer.
+  Choreographer skips redundant traversals during settling. It continues
+  checking vsync and always honors independent updates. The direct CPU
+  window omits a redundant opaque background fill. Partial damage was
+  rejected because software buffer copyback increased readbacks from
+  48 for 48 draws to 79 for 43, raising p99 to 74.05 ms.
+
+### Measurements
+
+Medians across three process restarts following cache population, a
+warmup pair and a measured 260 ms swipe in each direction per restart.
+Index and search use three fresh synthetic Android benchmark processes.
+
+| Metric | 10050 | Candidate |
+| --- | ---: | ---: |
+| Home PSS, KiB | 47,963 | 36,624 |
+| RSS, KiB | 175,728 | 156,140 |
+| APK mappings PSS, KiB | 11,987 | 851 |
+| Native heap PSS, KiB | 24,519 | 23,809 |
+| Time to arrange Home, ms | 250.14 | 215.17 |
+| Active presentation interval p99, ms | 61.14 | 46.91 |
+| Cold index, ms | 0.441 | 0.241 |
+| Search p99, µs | 14.39 | 15.38 |
+| Stripped x86-64 library, bytes | 581,792 | 626,568 |
+
+A separate warmup and six pairs of 310 ms swipes used SurfaceFlinger
+latency on the Home layer and immediate process meminfo. All three
+captures have eleven boundaries with a requested-presentation gap of
+100 ms or more. Those gaps, including any long stalls there, are excluded
+from the in-motion numbers. No host thermal pauses occurred inside these
+three measured windows. A recording with no valid timestamps was discarded.
+
+| Run | Intervals | p50 / p95 / p99, ms | Intervals >25 ms | PSS, KiB |
+| --- | ---: | --- | ---: | ---: |
+| 10050 first | 298 | 30.26 / 51.12 / 67.16 | 69.8% | 48,096 |
+| Candidate | 337 | 25.43 / 44.91 / 54.98 | 59.1% | 36,772 |
+| 10050 repeat | 348 | 25.19 / 43.55 / 74.76 | 55.7% | 54,311 |
+
+On an additional traced swipe pair, the candidate's median guest UI thread
+scheduled time inside Home draw was 18.40 ms versus 22.53 and 17.38 ms.
+The native frame plan took 11 µs median, 29 µs maximum. Worst buffer
+dequeue was 17.36 ms versus 57.65 and 36.29 ms. These traces include
+host scheduling effects and SwiftShader readbacks. The candidate improved
+the long tail against both runs. The middle of the distribution and CPU
+time overlap run-to-run variance. Frame drops remain. No general CPU
+or battery reduction follows from these timings. Per-process dma-buf
+attribution was unavailable.
+
+### Verification and limits
+
+* Normal and fallback GCC builds passed for both APKs with their original
+  ABI sets. The regular build compiles 87 GNU23 units per ABI. The previous
+  129 static JNI declarations remain. Host optimized, ASan/UBSan, musl,
+  Legacy port, bridge, appearance, GCC and SIMD checks passed. Frozen
+  reference and live checks matched on 330 rows, 1,506 exact fields and
+  619 bounded fields with no observed drift.
+* 450 full glass planes matched 66265b3 byte for byte. The Android
+  harness matched all four image hashes in each of three rounds.
+  The host CUDA optimizer agreed with CPU results for 1,024 model
+  configurations per telemetry set. The presentation comparison in
+  `tools/cuda_opt/pacing.py` also verified the CUDA frontier on the initial
+  baseline, discarded partial redraw variant and candidate. The device
+  runs the existing CPU optics and needs no CUDA library.
+* Nine emulator capture pairs were inspected. Settings, Themes and
+  Calculator matched between the system bars. The others include clock,
+  icon order, suggestions, blur, transition timing or keyboard differences.
+  These captures are not evidence of complete visual parity.
+* New native coverage includes folder recycling and motion, Library rows
+  and clipping, Control Center plans, editor geometry, label and icon caches,
+  and Legacy search and pin edits. Android Views, Canvas, input callbacks,
+  services, package resolution and Java fallback remain. The requested
+  all-native UI, zero JNI on hot paths, universal zero-allocation guarantee,
+  physical ARM and API 1/26/36 runtime coverage remain unverified or
+  incomplete. Removing these adapters now would lose supported behavior.
+
 ## GNU23 renderer and application work after 9905630
 
 This pass compares the public 10049 release and its source at

@@ -87,3 +87,13 @@ JNIEXPORT jlong JNICALL PREVIEW(layoutCard)(JNIEnv *env, jclass, jfloatArray out
     (*env)->SetFloatArrayRegion(env, out, 0, n + 2, values);
     return (jlong)(((uint64_t)(uint32_t)c.height << 32) | (unsigned)n);
 }
+
+JNIEXPORT void JNICALL PREVIEW(projectGrid)(JNIEnv *env, jclass, jfloatArray rects,
+        jint words, jint width, jint height) {
+    if (!rects || words <= 0 || words > MAX_COMMANDS * 5 ||
+        words > (*env)->GetArrayLength(env, rects)) return;
+    jfloat *r = (*env)->GetPrimitiveArrayCritical(env, rects, nullptr);
+    if (!r) return;
+    setting_project(r, words, width, height);
+    (*env)->ReleasePrimitiveArrayCritical(env, rects, r, 0);
+}

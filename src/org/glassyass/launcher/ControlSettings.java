@@ -30,6 +30,11 @@ final class ControlSettings {
     private final boolean dark;
     private final int ink, background, fill, blue, rule;
     private final Words words;
+    private static native void options(int[] out, float density, int screenWidth);
+    private static final int PLAIN=0, ICON=4, START=8, SYMBOL=9, VERTICAL=10, GAP=11,
+        NEXT=12, TRACK_W=13, TRACK_H=14, LINE=15, CHECK_SIZE=16;
+    private final int[] metrics;
+    private ByteBuffer frame;
     private static final int MUTED = 0xff8b8b8b;
 
     static void show(Home h) {
@@ -60,6 +65,9 @@ final class ControlSettings {
         blue = dark ? 0xff0a84ff : 0xff007aff;
         rule = theme[4];
         words = Words.current(h);
+        // The theme values are copied above. Reuse their storage for control_options.
+        metrics = theme;
+        options(metrics, h.density, h.getResources().getDisplayMetrics().widthPixels);
     }
 
     private int dp(float v) { return h.dp(v); }
@@ -182,21 +190,22 @@ final class ControlSettings {
             return;
         View line = new View(h);
         line.setBackgroundColor(rule);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
-        params.setMarginStart(dp(start));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, metrics[LINE]);
+        params.setMarginStart(start);
         block.addView(line, params);
     }
 
     private LinearLayout row(LinearLayout block, Icon icon, String name) {
-        divider(block, icon == null ? 16 : 64);
+        int i = icon == null ? PLAIN : ICON;
+        divider(block, metrics[i]);
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPaddingRelative(dp(16), 0, dp(icon == null ? 12 : 16), 0);
-        row.setMinimumHeight(dp(icon == null ? 42 : 40));
+        row.setPaddingRelative(metrics[START], 0, metrics[i+1], 0);
+        row.setMinimumHeight(metrics[i+2]);
         if (icon != null)
-            row.addView(new Mark(icon), dp(30), dp(30));
+            row.addView(new Mark(icon), metrics[SYMBOL], metrics[SYMBOL]);
         TextView label = text(name, 14, ink);
-        label.setPaddingRelative(icon == null ? 0 : dp(18), dp(5), dp(6), dp(5));
+        label.setPaddingRelative(metrics[i+3], metrics[VERTICAL], metrics[GAP], metrics[VERTICAL]);
         row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         block.addView(row, -1, -2);
         return row;
@@ -212,7 +221,7 @@ final class ControlSettings {
             value.setPaddingRelative(0, 0, dp(4), 0);
             row.addView(value, -2, -2);
         }
-        row.addView(new Mark(Icon.NEXT), dp(25), dp(25));
+        row.addView(new Mark(Icon.NEXT), metrics[NEXT], metrics[NEXT]);
         tap(row, open);
     }
 
@@ -230,8 +239,9 @@ final class ControlSettings {
     }
 
     private Slide addSwitch(LinearLayout row, boolean checked, String title) {
+        if (frame == null) frame = ByteBuffer.allocateDirect(20).order(ByteOrder.nativeOrder());
         Slide slide = new Slide(checked);
-        row.addView(slide, dp(60), dp(26));
+        row.addView(slide, metrics[TRACK_W], metrics[TRACK_H]);
         row.setContentDescription(title);
         row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
@@ -327,7 +337,7 @@ final class ControlSettings {
         done.setGravity(Gravity.CENTER);
         done.setMinWidth(dp(60));
         LinearLayout content = scroll(words.title, fromHome ? null : this::main, done);
-        h.controlSetup = h.popup;
+        Dialog owner = h.controlSetup = h.popup;
         TextView title = text("Permissions", 28, ink);
         heading(title);
         content.addView(title, -1, -2);
@@ -369,9 +379,11 @@ final class ControlSettings {
         // Settings grants special access out of process. Recheck when the
         // dialog regains focus, also after denial or returning via Back.
         content.getViewTreeObserver().addOnWindowFocusChangeListener(focus -> {
-            if (focus) for (Runnable check : checks) check.run();
+            if (focus && h.controlSetup == owner && owner.isShowing())
+                for (int i = 0; i < checks.size(); i++) checks.get(i).run();
         });
         tap(done, () -> {
+            if (h.controlSetup != owner || !owner.isShowing()) return;
             int result = setup.step(CHECK);
             h.prefs.edit().putBoolean("cc_enabled", (result & ENABLED) != 0)
                 .putBoolean("cc_overlay", (result & GRANTED) != 0)
@@ -384,7 +396,7 @@ final class ControlSettings {
 
     private void access(LinearLayout parent, String title, String detail,
             java.util.function.BooleanSupplier granted, Runnable action, ArrayList<Runnable> checks) {
-        divider(parent, 16);
+        divider(parent, metrics[START]);
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPaddingRelative(dp(16), dp(14), dp(12), dp(14));
@@ -401,7 +413,10 @@ final class ControlSettings {
             if (granted.getAsBoolean() != slide.on) slide.flip();
         };
         checks.add(check);
-        tap(row, () -> { action.run(); check.run(); });
+        tap(row, () -> {
+            action.run();
+            if (row.isAttachedToWindow()) check.run();
+        });
         parent.addView(row, -1, -2);
     }
 
@@ -415,8 +430,10 @@ final class ControlSettings {
         };
         if (h.guard.locked.contains("com.android.settings")
                 || (page.getComponent() != null && h.guard.locked.contains(page.getComponent().getPackageName()))) {
+            Runnable restore = restoreSetup;
             h.guard.authenticate(() -> {
-                restoreSetup.run();
+                if (restore != restoreSetup || h.isDestroyed() || h.isFinishing()) return;
+                restore.run();
                 open.run();
             });
         } else open.run();
@@ -456,7 +473,9 @@ final class ControlSettings {
 
     private final class Slide extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final ByteBuffer frame = ByteBuffer.allocateDirect(20).order(ByteOrder.nativeOrder());
+        private int track, lastWidth = -1, lastHeight;
+        private boolean lastRtl;
+        private float lastDensity, lastFraction, progress, left, top, right, bottom;
         private ValueAnimator motion;
         private boolean on;
         private float start, fraction = 1;
@@ -464,14 +483,15 @@ final class ControlSettings {
         Slide(boolean initial) {
             super(h);
             on = initial;
-            frame.putFloat(0, on ? 1 : 0);
+            progress = on ? 1 : 0;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
         void flip() {
             if (motion != null)
                 motion.cancel();
-            start = frame.getFloat(0);
+            start = progress;
+            lastWidth = -1;
             on = !on;
             if (h.reduced) {
                 fraction = 1;
@@ -498,11 +518,27 @@ final class ControlSettings {
 
         @Override protected void onDraw(Canvas c) {
             int width = getWidth(), height = getHeight();
-            paint.setColor(switchFrame(frame, width, height, h.density, dark,
-                getLayoutDirection() == LAYOUT_DIRECTION_RTL, start, on, fraction));
+            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+            if (fraction != lastFraction || width != lastWidth || height != lastHeight ||
+                    rtl != lastRtl || h.density != lastDensity) {
+                // Each slide retains its own last drawn sample for reversal. Only
+                // the temporary JNI output is shared on the window's UI thread.
+                track = switchFrame(frame, width, height, h.density, dark, rtl, start, on, fraction);
+                progress = frame.getFloat(0);
+                left = frame.getFloat(4);
+                top = frame.getFloat(8);
+                right = frame.getFloat(12);
+                bottom = frame.getFloat(16);
+                lastFraction = fraction;
+                lastWidth = width;
+                lastHeight = height;
+                lastDensity = h.density;
+                lastRtl = rtl;
+            }
+            paint.setColor(track);
             c.drawRoundRect(0, 0, width, height, height, height, paint);
             paint.setColor(Color.WHITE);
-            c.drawRoundRect(frame.getFloat(4), frame.getFloat(8), frame.getFloat(12), frame.getFloat(16), height, height, paint);
+            c.drawRoundRect(left, top, right, bottom, height, height, paint);
         }
     }
 
@@ -555,13 +591,13 @@ final class ControlSettings {
             return;
         }
         String selected = h.prefs.getString("cc_recorder", "");
-        int tick = h.getResources().getDisplayMetrics().widthPixels * 4 / 100;
+        int tick = metrics[CHECK_SIZE];
         ListView list = new ListView(h);
         list.setBackground(h.rounded(fill, 24));
         list.setClipToOutline(true);
         boolean rtl = h.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
         list.setDivider(new InsetDrawable(new ColorDrawable(rule), rtl ? 0 : dp(60), 0, rtl ? dp(60) : 0, 0));
-        list.setDividerHeight(Math.max(1, dp(1)));
+        list.setDividerHeight(metrics[LINE]);
         list.setAdapter(new BaseAdapter() {
             @Override public int getCount() { return packages.size(); }
             @Override public Home.Item getItem(int i) { return apps.get(packages.get(i)); }
@@ -598,7 +634,7 @@ final class ControlSettings {
         block.addView(radios, -1, -2);
         Words[] choices = Words.values();
         for (Words lang : choices) {
-            divider(radios, 60);
+            divider(radios, dp(60));
             RadioButton choice = new RadioButton(h);
             choice.setId(View.generateViewId());
             choice.setTag(lang);

@@ -93,12 +93,22 @@ static inline int shelf_takeover(int down, int current, int slop, int height) {
 }
 
 struct shelf_effect shelf_touch(struct shelf_edge *edge, struct shelf_input in);
+struct shelf_effect shelf_handoff(struct shelf_edge *edge, float anchor, float y);
 float shelf_rebound(struct shelf_edge *edge, int64_t elapsed_ns, bool attached);
 void shelf_reset(struct shelf_edge *edge);
 
 // Half-open row range to promote for one slide. The viewport is in stack pixels.
 struct shelf_rows { int first, end; };
 struct shelf_rows shelf_layers(int rows, int pitch, int budget, int top, int bottom);
+
+struct shelf_band {
+    struct shelf_rows rows;
+    int min_scroll, max_scroll;
+};
+struct shelf_band shelf_canvas(int count, int pitch, int limit, int scroll, int padding,
+                               int height, int previous);
+struct shelf_rows shelf_slide(int count, int pitch, int layers, int scroll, int padding,
+                              float shift, int covered, int height, bool visible);
 
 struct shelf_search {
     float mode, body, hint_x;

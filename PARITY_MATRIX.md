@@ -2,9 +2,19 @@
 
 **The GNU23 migration is partial.** The frozen source and numeric contracts
 use `52ef49b37a6c8544feb4fc6981674d7a099f7d7a`. The latest side-by-side
-comparison uses `9905630f109aca6ea2d3aac3ade540109a3a5754`. See
+comparison uses `66265b3530c11ee5187c1d9036f8a361cf68d2bd`. See
 [BUILD_STATE.md](BUILD_STATE.md) for the actual APK tests, measurements
 and platform limitations. The acceptance matrix below still applies.
+
+## GNU23 coverage added since 66265b3
+
+| Area | Checks | Outstanding coverage |
+| --- | --- | --- |
+| Home | `contact` samples cubic and quintic settle positions in both directions, including intervals marked safe to omit. The Android callback still services input, holds, clock and visibility changes. | Physical device refresh-rate and buffer timing |
+| Catalog | `label_cache`, `LabelsTest`, `AppIconTest`, `icon_cache` and `memoryplan` cover damaged snapshots, language and revision changes, UTF-16, individual overrides, deferred copies, reuse masks and window sizes. | OEM resource overlays, work profiles and large installed catalogs |
+| Library and folders | `library`, `shelf` and `folder` cover panel geometry, cached rows, clipping, page recycling, indicator, hit testing and edit motions. | Physical device fast-scroll and drag sessions |
+| Settings and Control Center | `setting_plan`, `custom`, `control_layout`, `control_settings` and `control_edit` cover slider plans, projection, tile positions and state. | OEM services and permission dialogs |
+| Legacy | `legacy_port` compares imported dock edits and incremental search against the Java fallback. | Actual API 1 and API 2 devices |
 
 ## GNU23 coverage added since 9905630
 
@@ -123,12 +133,13 @@ These are in-process contracts in the original code. No cross-process launcher r
 | Producer / consumer | Format |
 |---|---|
 | Home.size ↔ native/bridge.c | 41 int32 words. 0–13 width, height, top, bottom, left, right, columns, pill width, tablet tier, fold, RTL, labels, percent, widget mask. 19–20 effect/slop, 28–29 rows/offset, 30–37 two col/row/w/h requests, 38 edit hint. Return 14–18 label/icon/pins/cols/pitch, 21–26 shelf, 27 cell height, 30–37 resolved slots, 38–40 rows/y/x. Folder flags one byte per item. |
-| Home.touch, Surface ↔ home.h, dialplan.h | Event IDs 0–10, action IDs −1 through −17, positive or zero app slots. Milliseconds to monotonic ns. Scene 192 × 32 bytes, 8 floats kind/slot/x/y/w/h/alpha/flags. Kinds 1–10, at most 191 draws. Last entry carries locate slot/scale/dim, wallpaper displacement and overhang in w/h, haptic in alpha and wait ms in flags. Parallel rows 192 × 128 bytes, 32 floats, visible/moving/pose[3]/center[2]/caption[2] then kind union at word 9. |
+| Home.touch, Surface ↔ home.h, dialplan.h | Event IDs 0–10, action IDs −1 through −17, positive or zero app slots. Milliseconds to monotonic ns. Scene 192 × 32 bytes, 8 floats kind/slot/x/y/w/h/alpha/flags. Kinds 1–10, at most 191 draws. Last entry carries the repeat interval in whole microseconds in kind, locate slot/scale/dim, wallpaper displacement and overhang in w/h, haptic in alpha and wait ms in flags. Parallel rows 192 × 128 bytes, 32 floats, visible/moving/pose[3]/center[2]/caption[2] then kind union at word 9. |
 | Launch and dials | Launch box six ints, zoom 181 × 8 floats at 1 ms, L/T/R/B/radius/icon/dim/alpha. Minute 60 × 5 floats, date 34. |
 | Catalog.SearchIndex ↔ search_direct | 8-byte aligned native buffer. Six int32 fields 0x53495801, bytes, n, UTF-16 units u, max query q, metrics 0/1. Order[n], exclusive ends[n], optional opened int64[n], hit scratch 16n bytes and uses int32[n], KMP int32[q], query uint16[q], labels uint16[u], final n tier bytes only without metrics. Exact size 24 + (36 or 9)n + 6q + 2u. Query length separate. Stable input order for ties. |
 | Roles, sections and order | role_placement eight opaque bytes per item. sections.h defines 8-word app and 5-word label rows, counters, eight recents, group/member/heading/offer/scratch arrays. desk.h defines 3n restore words and complemented folder markers. Preserve persisted keys separately. |
 | PanelHost, ControlPanel, ControlSettings, ZeroPage | Panel frame prefix nine floats kind/progress/panelX/panelY/homeX/scale/homeAlpha/open/ms. Control bounds extent then 9–21 xywh int quads. Pager first three floats shifts, four ints visible/selected/ms/tracking. Switch five floats progress/L/T/R/B plus returned ARGB. Zero layout 58 words, spans at 16 and 37. |
 | LibraryGlass, Swipe, FolderPages, HomeSearch, LibraryShelf | Card positions int32 xy pairs plus final reuse interval pair, mesh grid 12, batch 16, float vertices/UV and short indices. Other view-private state sizes queried from native, never portable serialized structs. |
+| Home, label_cache.c | Private `launcher-labels-v1.bin` stores a 24-byte header and ordered length-prefixed UTF-16 rows. Maximum 1 MiB, 4,096 rows, 1,024 units per row. Validate context, ordered signature, count, checksum and exact row boundaries. Misses use PackageManager. |
 | IconPack, icon_cache.c, scene_cache.c | Verified runtime pack, separate from the app. Packed RGBA_8888 cache planes. launcher-icons.bin magic 0x474149434f4e0001, 32-byte header, 24-byte records, activity high bit for shortcuts, 4096 entries/40 MiB limit. launcher-scene.bin magic 0x47415343454e4502, 304-byte header with 64 key slots, shared rows and hashes, full wallpaper plus glass tail, 1,300,000 pixel bound. Invalid caches must miss safely. |
 | Look, optics and Legacy | GA1 followed by 176 comma-delimited signed integers, 41 global and 9 × 15 surface fields, linked mode −1, 1500-character limit. Separate 19-word optics. The six-word settings prefix now precedes three 19-word plans for blurred, sharp and open-folder rendering. Legacy plan takes dp width/height, Q8 density and heap MiB, returns columns/icon pixels/LRU count at bit offsets 0/8/16. |
 

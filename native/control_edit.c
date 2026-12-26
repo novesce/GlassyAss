@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_edit.h"
+#include "gnu23.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -60,6 +62,24 @@ int control_change(int32_t order[CONTROL_SLOTS], int count, enum control_change 
     order[position] = order[value];
     order[value] = tmp;
     return count;
+}
+
+int control_edit_step(int32_t order[CONTROL_SLOTS], int count, enum control_change action,
+                      int index, int value, const int32_t *original, int saved) {
+    if (saved < 0 || saved > CONTROL_SLOTS || (saved && !original)) return -1;
+    int n = control_change(order, count, action, index, value);
+    if (n < 0) return -1;
+    unsigned mask = 1u << index;
+    if (action == CONTROL_SWAP) mask |= 1u << value;
+    if (action == CONTROL_REMOVE) mask = (2u << count) - (1u << index);
+    if (n > count) mask |= 1u << n;
+    bool dirty = saved != n || (n && memcmp(order, original, sizeof *order * n));
+    return n | (int)((mask & ((1u << CONTROL_SLOTS)-1)) << 4) | (dirty ? CONTROL_DIRTY : 0);
+}
+
+int control_edit_page(int page, float down, float up, int threshold) {
+    if (page < 0 || page > 2 || !(fabsf(up-down) > threshold)) return -1;
+    return gnu_clamp(page + (down > up ? 1 : -1), 0, 2);
 }
 
 static bool valid(struct control_catalog c) {

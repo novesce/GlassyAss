@@ -60,6 +60,14 @@ static void setup(void) {
 }
 
 int main(void) {
+    for (int i=1; i<=64; ++i) {
+        float d = i/8.f;
+        struct control_options m = control_options(d,1081);
+        assert(m.check==43 && m.plain.indent==0 && m.line>=1);
+        assert(m.icon.indent==roundf(18*d) && m.icon.divider==roundf(64*d));
+        assert(m.track_w==roundf(60*d) && m.track_h==roundf(26*d));
+        assert(m.plain.height==roundf(42*d) && m.icon.height==roundf(40*d));
+    }
     setup();
     colors();
     slides();

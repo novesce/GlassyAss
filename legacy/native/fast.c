@@ -77,8 +77,51 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_select(
     const jchar *p = text ? (*env)->GetStringChars(env, text, NULL) : NULL;
     if (text && !p) return -1;
     LegacyText input = {p, length};
-    int count = dock ? legacy_dock(&c, input) : (int)legacy_filter(&c, input);
+    int count = dock ? legacy_dock(&c, input) : (int)legacy_filter(&c, input, c.scratch);
     if (text) (*env)->ReleaseStringChars(env, text, p);
+    return count;
+}
+
+// Leave the desktop in catalog scratch. The library has one lazily allocated
+// index array, reused across queries. A longer prefix can only lose matches,
+// so compact the previous indices in place. No per-match JNI or Java list.
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacySearch(
+        JNIEnv *env, jclass, jobject buffer, jstring text, jintArray rows, jint previous) {
+    LegacyCatalog c;
+    if (!text || !rows || !batch(env, buffer, &c, true) ||
+            (*env)->GetArrayLength(env, rows) < (jint)c.n ||
+            previous < -1 || previous > (jint)c.n) return -1;
+    if (!previous || !c.n) return 0;
+    unsigned length = (*env)->GetStringLength(env, text);
+    jchar small[64];
+    const jchar *p = small;
+    if (length <= sizeof small / sizeof *small) {
+        (*env)->GetStringRegion(env, text, 0, length, small);
+        if ((*env)->ExceptionCheck(env)) return -1;
+    } else {
+        p = (*env)->GetStringChars(env, text, NULL);
+        if (!p) return -1;
+    }
+    LegacyText query = {p, length};
+    jint *ids = (*env)->GetIntArrayElements(env, rows, NULL);
+    int count = -1;
+    if (ids) {
+        if (previous == -1) count = legacy_filter(&c, query, (unsigned *)ids);
+        else {
+            count = 0;
+            for (int i = 0; i < previous; ++i) {
+                unsigned id = ids[i];
+                if (id >= c.n) {
+                    count = -1;
+                    break;
+                }
+                if (legacy_contains(legacy_field(&c, c.order[id], true), query))
+                    ids[count++] = (jint)id;
+            }
+        }
+        (*env)->ReleaseIntArrayElements(env, rows, ids, count < 0 ? JNI_ABORT : 0);
+    }
+    if (p != small) (*env)->ReleaseStringChars(env, text, p);
     return count;
 }
 
@@ -260,7 +303,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_effect(
 // Catalog scratch can then be reused by arbitrary intervening searches.
 // Compare component keys, not indices: duplicate activities are legal.
 // Return new count in bits 0..2 and feedback in the high bits. An imported
-// dock with more than four entries still uses the unbounded Java fallback.
+// dock with more than four entries is edited during serialization below.
 enum { DOCK_FULL = 8, PINNED = 16, UNPINNED = 24, REVEAL_DOCK = 32 };
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_editDock(
         JNIEnv *env, jclass, jobject buffer, jintArray order, jint count, jint target,
@@ -275,7 +318,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_editDock(
     int match = -1;
     for (int i = 0; i < count; ++i) {
         if ((unsigned)ids[i] >= c.n) return -1;
-        if (match < 0 && !legacy_compare(key, legacy_key(&c, ids[i]))) match = i;
+        if (match < 0 && legacy_key_equal(key, legacy_key(&c, ids[i]))) match = i;
     }
     if (match >= 0) {
         --count;
@@ -315,7 +358,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyStyle(
 
 // Persist sorted component keys verbatim. No encoding conversion, trailing
 // separator, or dependency on the most recent search's scratch contents.
-// Long component names fall back to the unbounded Java join.
+// The original bounded entry point keeps its 512-unit contract.
 JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPinText(
         JNIEnv *env, jclass, jobject buffer, jintArray order, jint count) {
     LegacyCatalog c;
@@ -334,6 +377,55 @@ JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPin
         for (unsigned j = 0; j < key.length; ++j) text[used++] = key.p[j];
     }
     return (*env)->NewString(env, text, used);
+}
+
+// Imported docks may exceed four entries and can only shrink until they
+// reach the normal limit. Remove the first matching key (including aliases
+// of the same component), preserving order and repetitions. A target of
+// -1 serializes a normal dock that outgrew legacyPinText's stack buffer.
+JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyWritePins(
+        JNIEnv *env, jclass, jobject buffer, jintArray order, jint count, jint target) {
+    LegacyCatalog c;
+    if (!order || count < 1 || count > (*env)->GetArrayLength(env, order) ||
+            !batch(env, buffer, &c, true) ||
+            (target != -1 && (unsigned)target >= c.n)) return NULL;
+    jint *ids = (*env)->GetIntArrayElements(env, order, NULL);
+    if (!ids) return NULL;
+    jstring result = NULL;
+    unsigned units = 0;
+    int skip = -1;
+    for (int i = 0; i < count; ++i) {
+        if ((unsigned)ids[i] >= c.n) goto done;
+        LegacyText key = legacy_key(&c, ids[i]);
+        if (target >= 0 && skip < 0 && legacy_key_equal(key, legacy_key(&c, target))) {
+            skip = i;
+            continue;
+        }
+        unsigned add = key.length + (units != 0);
+        if (add > INT32_MAX - units) goto done;
+        units += add;
+    }
+    if (target >= 0 && skip < 0) goto done;
+    jchar local[512], *out = local;
+    jcharArray storage = NULL;
+    if (units > sizeof local / sizeof *local) {
+        storage = (*env)->NewCharArray(env, units);
+        if (!storage) goto done;
+        out = (*env)->GetCharArrayElements(env, storage, NULL);
+        if (!out) goto done;
+    }
+    unsigned used = 0;
+    for (int i = 0; i < count; ++i) {
+        if (i == skip) continue;
+        LegacyText key = legacy_key(&c, ids[i]);
+        if (used) out[used++] = '\n';
+        for (unsigned j = 0; j < key.length; ++j) out[used++] = key.p[j];
+    }
+    result = (*env)->NewString(env, out, used);
+    if (storage) (*env)->ReleaseCharArrayElements(env, storage, out, JNI_ABORT);
+done:
+    (*env)->ReleaseIntArrayElements(env, order, ids, JNI_ABORT);
+    return result;
 }
 
 JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyImportedPins(

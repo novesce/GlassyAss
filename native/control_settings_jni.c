@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_settings.h"
 #include <jni.h>
+#include <string.h>
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlSettings_options(
+        JNIEnv *env, jclass, jintArray out, jfloat density, jint width) {
+    if (!out || (*env)->GetArrayLength(env, out) < 17) return;
+    struct control_options metrics = control_options(density, width);
+    jint words[17];
+    static_assert(sizeof words == sizeof metrics);
+    memcpy(words, &metrics, sizeof words);
+    (*env)->SetIntArrayRegion(env, out, 0, 17, words);
+}
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlSettings_setupStep(
         JNIEnv *, jclass, jint event, jboolean enable, jboolean enabled,
@@ -12,9 +23,9 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlSettings_switchFrame(
         JNIEnv *env, jclass, jobject out, jint width, jint height, jfloat density,
         jboolean dark, jboolean rtl, jfloat start, jboolean on, jfloat fraction) {
     struct control_switch f = control_switch_frame(width, height, density, dark, rtl, start, on, fraction);
-    if ((*env)->GetDirectBufferCapacity(env,out) != 5 * sizeof(jfloat)) return 0;
+    if (!out || (*env)->GetDirectBufferCapacity(env,out) != 5 * sizeof(jfloat)) return 0;
     jfloat *values = (*env)->GetDirectBufferAddress(env,out);
-    if (!values) return 0;
+    if (!values || (uintptr_t)values % alignof(jfloat)) return 0;
     values[0] = f.progress;
     values[1] = f.left;
     values[2] = f.top;

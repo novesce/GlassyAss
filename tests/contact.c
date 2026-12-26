@@ -13,6 +13,33 @@ int main(void) {
     h.contact = (struct contact){ .left=23, .right=1057, .top=134, .bottom=2275, .slop=22, .badge=NONE };
     int64_t now = 1000000000;
     int count = render(&h, scene, now);
+    unsigned repeats = 0;
+    for (int tablet = 0; tablet <= 1; ++tablet) {
+        for (int direction = 0; direction < 2; ++direction) {
+            struct home moving = h;
+            moving.g.pager.tablet = tablet;
+            moving.origin = direction ? grid.pager.stride : 0;
+            moving.goal = !direction;
+            moving.step = now;
+            moving.duration = 710;
+            for (int ms = 1; ms < 710; ++ms) {
+                int64_t t = now + ms * 1000000;
+                render(&moving, scene, t);
+                int us = home_repeat_us(&moving, t);
+                if (!us) continue;
+                ++repeats;
+                struct home probe = moving;
+                for (int dt = 0; dt <= us; dt += 211) {
+                    render(&probe, scene, t + dt * 1000);
+                    assert(probe.raw == moving.raw);
+                }
+                probe.dot_animation = true;
+                assert(home_repeat_us(&probe, t) == 0);
+            }
+        }
+    }
+    assert(repeats > 20);
+    count = render(&h, scene, now);
 #define SEND(t, x, y) contact_event(&h, t, x, y, now += 10000000, 0, scene, count)
     assert(SEND(DOWN, 0, 1).data[0] == -1);
     assert(SEND(LONG_PRESS, 0, 0).action == NONE);

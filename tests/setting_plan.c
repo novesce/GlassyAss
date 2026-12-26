@@ -94,7 +94,20 @@ static void cards(void) {
     assert(!colors[62]);
 }
 
+static void projection(void) {
+    float rects[69 * 5 + 1];
+    for (int w = 1; w <= 2048; w += 7) {
+        int h = 2049 - w;
+        for (int i = 0; i <= 69 * 5; ++i) rects[i] = (i - 12) / 319.f;
+        setting_project(rects, 69 * 5, w, h);
+        for (int i = 0; i < 69 * 5; ++i)
+            assert(rects[i] == (i - 12) / 319.f * (i % 5 == 1 || i % 5 == 3 ? h : w));
+        assert(rects[69 * 5] == (69 * 5 - 12) / 319.f);
+    }
+}
+
 int main(void) {
+    projection();
     navigation();
     controls();
     size_editor();

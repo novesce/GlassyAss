@@ -26,8 +26,21 @@ struct icon_cache *icon_cache_open(const char *directory, unsigned edge, uint64_
 struct icon_cache *icon_cache_open_bounded(const char *directory, unsigned edge, uint64_t context,
                                           size_t staging_bytes);
 unsigned icon_cache_edge(const struct icon_cache *cache);
+// Directory-only probe for destination planning. A reused bitmap still
+// requires a verified hit, including the original integrity check.
+bool icon_cache_match(struct icon_cache *cache, struct icon_key key, bool verify);
 bool icon_cache_get(struct icon_cache *cache, struct icon_key key, void *rgba, size_t stride);
 bool icon_cache_put(struct icon_cache *cache, struct icon_key key, const void *rgba, size_t stride);
+// Private worker adapter. Keep an immutable Android bitmap instead of a
+// second plane. On success the cache owns the reference until release.
+// Use a single provider per scan, without mixing in copying puts.
+struct icon_provider {
+    void *context;
+    bool (*copy)(void *context, void *image, unsigned edge, void *rgba, size_t stride);
+    void (*release)(void *context, void *image);
+};
+bool icon_cache_defer(struct icon_cache *cache, struct icon_key key, void *image,
+                      struct icon_provider provider);
 // Closes even on error. An unchanged scan succeeds without writing.
 bool icon_cache_close(struct icon_cache *cache);
 void icon_cache_discard(struct icon_cache *cache);

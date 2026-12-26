@@ -8,7 +8,8 @@ enum library_metric {
     LIB_PAD, LIB_EDGE, LIB_MINI_START, LIB_MINI_END, LIB_CAPTION, LIB_PITCH,
     LIB_TOP, LIB_FIELD_BOTTOM, LIB_SHADE, LIB_LIST_TOP, LIB_SHELF_TOP, LIB_BOTTOM,
     LIB_LIST_START, LIB_LIST_END, LIB_EMPTY_TOP, LIB_RESULT_SIZE, LIB_RESULT_HEIGHT,
-    LIB_RESULT_INSET, LIB_RESULT_TEXT, LIB_METRICS
+    LIB_RESULT_INSET, LIB_RESULT_TEXT, LIB_CAPTION_TOP, LIB_HEADING_PAD, LIB_HEADING_HEIGHT,
+    LIB_INSET, LIB_RULE, LIB_RAIL_PITCH, LIB_RAIL_ASCENT, LIB_RAIL_INSET, LIB_PULL, LIB_METRICS
 };
 struct library_screen {
     float density;
@@ -36,6 +37,7 @@ struct library_sample {
     int width, height, bitmap_w, bitmap_h, left, top, x, y, clip_top, clip_bottom;
     float zoom, subpixel, shift;
 };
+int library_capacity(const int32_t *positions, int count, int side, int height);
 void library_columns(struct library_viewport *v, const int32_t *positions, int count, int side);
 bool library_frame(struct library_viewport *v, struct library_sample s,
                    int min_dy, int max_dy, bool flat, uint64_t retained);

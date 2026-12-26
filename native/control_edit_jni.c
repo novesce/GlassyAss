@@ -27,6 +27,25 @@ JNIEXPORT jint JNICALL API(change)(JNIEnv *env, jclass, jintArray order,
     return n;
 }
 
+JNIEXPORT jint JNICALL API(editStep)(JNIEnv *env, jclass, jintArray order, jint count,
+        jint action, jint index, jint value, jintArray original) {
+    if (!order || !original || (*env)->GetArrayLength(env, order) < CONTROL_SLOTS) return -1;
+    int saved = (*env)->GetArrayLength(env, original);
+    if (saved > CONTROL_SLOTS) return -1;
+    jint data[CONTROL_SLOTS], initial[CONTROL_SLOTS];
+    (*env)->GetIntArrayRegion(env, order, 0, CONTROL_SLOTS, data);
+    if ((*env)->ExceptionCheck(env)) return -1;
+    (*env)->GetIntArrayRegion(env, original, 0, saved, initial);
+    if ((*env)->ExceptionCheck(env)) return -1;
+    int plan = control_edit_step(data, count, action, index, value, initial, saved);
+    if (plan >= 0) (*env)->SetIntArrayRegion(env, order, 0, CONTROL_SLOTS, data);
+    return plan;
+}
+
+JNIEXPORT jint JNICALL API(swipePage)(JNIEnv *, jclass, jint page, jfloat down, jfloat up, jint threshold) {
+    return control_edit_page(page, down, up, threshold);
+}
+
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlCatalog_scan(
         JNIEnv *env, jclass, jobject buffer, jint count, jstring needle, jintArray order, jint used) {
     if (!buffer || !needle || count < 0 || used < 0 || used > CONTROL_SLOTS) return -1;

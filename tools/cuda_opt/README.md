@@ -89,3 +89,24 @@ queries, reads Linux PSS when available, and records executable size. It
 compares command and result digests across builds. The reserved host- device
 prefix keeps these diagnostics separate from Android. They measure neither
 display presentation nor device startup, GPU atlas costs or APK size.
+
+## Presentation measurements
+
+For each build, use a separate directory. After one warmup swipe pair,
+clear SurfaceFlinger latency on the Home layer before each measured pair
+and save its raw latency output as `sw1`, `sw2`, etc. Save the process
+`dumpsys meminfo` output immediately after the last pair as `memory`. Keep
+device, refresh rate, scene, profile, gestures and thermal limits fixed.
+
+```sh
+python3 -B tools/cuda_opt/pacing.py build/old build/new
+```
+
+This compares measured p95 and p99 presentation intervals, the fraction
+above 1.5 display periods, PSS and RSS. The CUDA Pareto result must match
+the CPU calculation. Use `--cpu-only` without a GPU. Pending or missing
+timestamps break a sequence. A gap of at least 100 ms between requested
+presentations counts as a skipped boundary. That filter excludes pauses
+between gestures and can also exclude long stalls. Inspect the raw trace
+and report the boundaries alongside the in-motion percentiles. An interval
+alone cannot distinguish a late frame from a deliberately unchanged scene.

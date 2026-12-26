@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "library.h"
+#include "cards.h"
 #include <jni.h>
 
 #define SHELF(f) Java_org_glassyass_launcher_LibraryShelf_##f
@@ -11,7 +12,9 @@ JNIEXPORT void JNICALL SHELF(metrics)(JNIEnv *env, jclass, jintArray out, jfloat
     jint plan[LIB_METRICS];
     library_metrics((struct library_screen){density, width, top, bottom, left, right,
         cell_width, cell_height, icon, side, span, mini}, plan);
-    (*env)->SetIntArrayRegion(env, out, 0, LIB_METRICS, plan);
+    // Older callers request only the original 19-word prefix.
+    int count = (*env)->GetArrayLength(env, out);
+    (*env)->SetIntArrayRegion(env, out, 0, count < LIB_METRICS ? count : LIB_METRICS, plan);
 }
 
 JNIEXPORT void JNICALL SHELF(categoryLayout)(JNIEnv *env, jclass, jintArray out, jfloat density,
@@ -54,6 +57,24 @@ JNIEXPORT void JNICALL GLASS(columns)(JNIEnv *env, jclass, jobject buffer,
     if (words < 2 || words > INT32_MAX || words % 2) return;
     const int32_t *p = (*env)->GetDirectBufferAddress(env, positions);
     if (p) library_columns(v, p, (words - 2) / 2, side);
+}
+
+JNIEXPORT jint JNICALL GLASS(layoutBatch)(JNIEnv *env, jclass, jobject buffer,
+        jobject positions, jint side, jint height, jobject mesh, jint capacity) {
+    struct library_viewport *v = viewport(env, buffer);
+    if (!v || !positions || !mesh ||
+        (*env)->GetDirectBufferCapacity(env, mesh) != sizeof(struct card_mesh)) return 0;
+    jlong words = (*env)->GetDirectBufferCapacity(env, positions);
+    if (words < 2 || words > INT32_MAX || words % 2) return 0;
+    const int32_t *p = (*env)->GetDirectBufferAddress(env, positions);
+    struct card_mesh *m = (*env)->GetDirectBufferAddress(env, mesh);
+    if (!p || !m) return 0;
+    int count = (words - 2) / 2;
+    library_columns(v, p, count, side);
+    int needed = library_capacity(p, count, side, height);
+    // The dirty-prefix optimization in cards_visible belongs to the old arrays.
+    if (needed > capacity) m->valid = 0;
+    return needed;
 }
 
 JNIEXPORT jboolean JNICALL GLASS(viewportFrame)(JNIEnv *env, jclass, jobject buffer,

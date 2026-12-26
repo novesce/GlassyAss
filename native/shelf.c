@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "shelf.h"
 #include "home.h"
+#include "gnu23.h"
+#include "launcher_math.h"
+#include "power.h"
 #include <math.h>
 
 void shelf_reset(struct shelf_edge *e) {
@@ -84,6 +87,15 @@ struct shelf_effect shelf_touch(struct shelf_edge *e, struct shelf_input in) {
     return (struct shelf_effect){};
 }
 
+// Once a child is scrolling, intermediate TRACK moves only replace its
+// anchor. Commit the last sample when the child reaches either boundary.
+struct shelf_effect shelf_handoff(struct shelf_edge *e, float anchor, float y) {
+    if (!e->scrolled || e->direction || (e->target != SHELF_GROUPS && e->target != SHELF_LIST))
+        return (struct shelf_effect){};
+    e->anchor = anchor;
+    return move(e, (struct shelf_input){.action = SHELF_MOVE, .y = y});
+}
+
 float shelf_rebound(struct shelf_edge *e, int64_t elapsed_ns, bool attached) {
     float value = e->release_shift * library_return(elapsed_ns * 1e-9f);
     if (!attached || fabsf(value) < .5f) value = e->release_shift = 0;
@@ -104,6 +116,32 @@ struct shelf_rows shelf_layers(int rows, int pitch, int budget, int top, int bot
         end = first + budget;
     }
     return (struct shelf_rows){first, end};
+}
+
+static int pixel(int64_t value) {
+    return (int)gnu_clamp(value, INT32_MIN, INT32_MAX);
+}
+
+struct shelf_band shelf_canvas(int count, int pitch, int limit, int scroll, int padding,
+                               int height, int previous) {
+    struct shelf_band b = {.min_scroll = INT32_MIN, .max_scroll = INT32_MAX};
+    int capacity = gnu_min(limit, count);
+    if (capacity <= 0 || pitch <= 0) return b;
+    int top = pixel((int64_t)scroll - padding);
+    int first = canvas_first(count, pitch, capacity, top, pixel((int64_t)top + height), previous);
+    int end = first + capacity;
+    int margin = canvas_margin(pitch, capacity, height);
+    b.rows = (struct shelf_rows){first, end};
+    if (first) b.min_scroll = pixel((int64_t)first * pitch + padding - margin);
+    if (end != count) b.max_scroll = pixel((int64_t)end * pitch + padding - height + margin);
+    return b;
+}
+
+struct shelf_rows shelf_slide(int count, int pitch, int layers, int scroll, int padding,
+                              float shift, int covered, int height, bool visible) {
+    int64_t offset = (int64_t)scroll - padding - ga_round(shift);
+    return shelf_layers(count, pitch, visible ? layers & (CACHE_HOME - 1) : 0,
+                        pixel(offset + covered), pixel(offset + height));
 }
 
 struct shelf_search shelf_search_frame(bool listing, float progress, float mode, float body,

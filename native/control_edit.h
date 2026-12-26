@@ -13,6 +13,13 @@ struct control_edit_grid control_edit_grid(int width, int height, int short_side
 int control_change(int32_t order[CONTROL_SLOTS], int count, enum control_change change,
                    int position, int value);
 
+// Low four bits hold the new count, followed by twelve changed slot bits
+// (including the add affordance) and a flag for unsaved edits.
+enum { CONTROL_DIRTY = 1 << 16 };
+int control_edit_step(int32_t order[CONTROL_SLOTS], int count, enum control_change action,
+                      int index, int value, const int32_t *original, int saved);
+int control_edit_page(int page, float down, float up, int threshold);
+
 // Layout suffix for the board, after the original eight grid words.
 struct control_board {
     int padding, remove, height;

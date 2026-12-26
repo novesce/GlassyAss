@@ -62,6 +62,18 @@ static void changes(void) {
     assert(base.activity != other.activity && base.revision != other.revision);
 }
 
+static void reuse(void) {
+    int64_t keys[2 * MEMORYPLAN_BATCH], old[2 * MEMORYPLAN_BATCH];
+    for (int i = 0; i < 2 * MEMORYPLAN_BATCH; ++i)
+        keys[i] = old[i] = INT64_MIN + i;
+    assert(memory_reuse(keys, nullptr, 0, ~0u) == 0);
+    old[2] = keys[0]; // different activity
+    old[5]++;         // different revision
+    for (unsigned n = 0; n <= MEMORYPLAN_BATCH; ++n)
+        for (unsigned bits = 0; bits < (1u << MEMORYPLAN_BATCH); ++bits)
+            assert(memory_reuse(keys, old, n, bits) == (bits & ((1u << n) - 1u) & ~6u));
+}
+
 static void windows(void) {
     assert(memory_window(0, 64 * MIB) == 0);
     assert(memory_window(513, UINT64_MAX) == 0);
@@ -97,6 +109,7 @@ int main(void) {
     vectors();
     changes();
     windows();
+    reuse();
     puts("memoryplan: cache keys and bitmap windows passed");
     return 0;
 }

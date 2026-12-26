@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "custom.h"
+#include "look.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -55,7 +56,44 @@ static void picker(void) {
     assert(p.hsv[0] == 360 && p.hsv[1] == hsv[1] && p.hsv[2] == 1);
 }
 
+static void controls(void) {
+    LookValues draft;
+    for (int i = 0; i < LK_COUNT; ++i) draft[i] = i;
+    static constexpr int keys[] = {LK_OPACITY, LK_SHINE, LK_ANGLE, LK_CURVE, LK_STROKE,
+        LK_DEPTH, LK_GRAIN, LK_WASH, LK_FRAME, LK_SIZE, LK_FONT};
+    static constexpr int low[] = {0, 0, 0, 0, 0, 0, 3, 0, 0, 80, 80};
+    static constexpr int high[] = {100, 100, 360, 100, 50, 100, 128, 100, 16, 120, 115};
+    for (int area = LK_ALL; area < LK_AREAS; ++area)
+        for (int mode = area ? -1 : LK_ORIGINAL; mode <= LK_CLAY; ++mode) {
+            int start = LK_OFFSET + area * LK_STRIDE;
+            draft[start] = mode;
+            if (mode < 0) start = LK_OFFSET;
+            int resolved = draft[start];
+            int flags = mode < 0 ? LK_LINKED : 0;
+            bool edges = resolved != LK_ORIGINAL && resolved != LK_BARE;
+            if (edges) flags |= LK_EDGES;
+            if (edges && resolved != LK_OUTLINE) flags |= LK_PALETTE;
+            struct custom_panel p = custom_panel(draft, area, flags, 1);
+            assert(p.mode == resolved && p.pattern == draft[start + LK_PATTERN]);
+            assert(p.photo == draft[start + LK_PHOTO]);
+            assert(!!(p.actions & CUSTOM_PROMPT_COLORS) == !edges);
+            assert(!!(p.actions & CUSTOM_PROMPT_TEXTURE) == (!edges || resolved == LK_OUTLINE));
+            assert(!!(p.actions & CUSTOM_LINK_ONE) == (area && mode >= 0));
+            assert(!!(p.actions & CUSTOM_LINK_ALL) == !area);
+            for (int i = 0; i < CUSTOM_SLIDERS; ++i) {
+                struct custom_slider s = p.sliders[i];
+                int min = i == CUSTOM_STROKE && resolved == LK_OUTLINE ? 1 : low[i];
+                assert(s.minimum == min && s.range == high[i] - min);
+                assert(s.op == (i < CUSTOM_WASH ? LK_SET : LK_GLOBAL) && s.key == keys[i]);
+                assert(s.value == draft[(i < CUSTOM_WASH ? start : 0) + keys[i]]);
+            }
+        }
+    assert(!(custom_panel(draft, LK_ALL, 0, 0).actions & CUSTOM_LINK_ALL));
+    assert(!custom_panel(draft, LK_AREAS, 0, 0).actions);
+}
+
 int main(void) {
+    controls();
     hex();
     picker();
     for (int k = 8; k <= 64; ++k) {

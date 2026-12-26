@@ -38,6 +38,8 @@ public class Workspace {
     static native int legacyStyle(int action, int choice, boolean names);
     static native boolean arrange(ByteBuffer buffer);
     static native int select(ByteBuffer buffer, String text, boolean dock);
+    static native int legacySearch(ByteBuffer buffer, String text, int[] rows, int previous);
+    static native String legacyWritePins(ByteBuffer catalog, int[] order, int count, int removeTarget);
 
     static native long input(int action, int state, int first, int size,
             float dx, float dy, float horizontal, float vertical);
@@ -108,7 +110,7 @@ public class Workspace {
         public void run() { page.invalidate(); }
     };
     private int first, columns, pageSize, cellHeight, iconSide;
-    private int cellTop, libraryHeight, libraryTop;
+    private int cellTop, libraryHeight, libraryTop, geometryVersion;
     private int[] metrics;
     private TextView previous, next, pages;
     private LinearLayout header, page;
@@ -201,6 +203,7 @@ public class Workspace {
     }
 
     private void installGeometry() {
+        ++geometryVersion;
         palette = measured[0];
         columns = measured[1];
         iconSide = measured[2];
@@ -355,7 +358,7 @@ public class Workspace {
         ((Pages)grid).measureRows(grid.getHeight());
         showPins();
     }
-    private final ArrayList<App> desktop = new ArrayList<App>();
+    private List<App> desktop = Collections.emptyList();
 
     private void initMotion() {
         try {
@@ -404,11 +407,11 @@ public class Workspace {
             if (key == null) key = component.flattenToString();
             return key;
         }
-        App(ActivityInfo info, CharSequence label, String style) {
+        App(ComponentName component, String key, CharSequence label, String style) {
             this.style = style;
-            component = new ComponentName(info.packageName, info.name);
-            key = component.flattenToString();
-            name = label == null ? info.packageName : label.toString();
+            this.component = component;
+            this.key = key;
+            name = label == null ? component.getPackageName() : label.toString();
             search = name.toLowerCase();
         }
         public int compareTo(App other) { return search.compareTo(other.search); }
@@ -419,7 +422,7 @@ public class Workspace {
     // never hidden packages or untrusted components from saved preferences.
     static final class Batch {
         final ByteBuffer data;
-        private final CharBuffer strings;
+        private CharBuffer strings;
         private final int order, scratch;
         private int cursor = 4;
 
@@ -443,12 +446,13 @@ public class Workspace {
         }
         boolean finish() {
             data.putInt(cursor, strings.position() - start);
+            strings = null; // The writer is only needed during the scan.
             return arrange(data);
         }
         // Keep the exact scan-time locale folding even on a failed select.
         String label(int sorted) {
             int offset = 8 + 8 * original(sorted);
-            CharBuffer text = strings.duplicate();
+            CharBuffer text = data.asCharBuffer();
             ((Buffer)text).position(start + data.getInt(offset));
             ((Buffer)text).limit(start + data.getInt(offset + 4));
             return text.toString();
@@ -472,9 +476,35 @@ public class Workspace {
         int result(int i) { return data.getInt(scratch + 4 * i); }
     }
 
-    private static Batch index(ArrayList<App> list) {
-        long units = 0;
-        for (App app : list) units += (long)app.key.length() + app.search.length();
+    // Only resolve the rows that GridView requests. Home uses the native
+    // desktop projection directly. Searches never overwrite those indices.
+    static final class Rows<T> extends AbstractList<T> {
+        private final ArrayList<T> all;
+        private final Batch batch;
+        private final int[] ids;
+        private int count;
+
+        Rows(ArrayList<T> all, Batch batch, boolean search) {
+            this.all = all;
+            this.batch = batch;
+            ids = search ? new int[all.size()] : null;
+            count = search ? 0 : batch.result(4);
+        }
+        public int size() { return count; }
+        public T get(int i) {
+            if (i < 0 || i >= count) throw new IndexOutOfBoundsException();
+            return all.get(ids == null ? batch.result(5 + i) : ids[i]);
+        }
+        boolean search(String text, String last) {
+            int previous = last != null && text.startsWith(last) ? count : -1;
+            int n = legacySearch(batch.data, text, ids, previous);
+            if (n < 0) return false;
+            count = n;
+            return true;
+        }
+    }
+
+    private static Batch index(ArrayList<App> list, long units) {
         if (28 + 16L * list.size() + 2 * units > Integer.MAX_VALUE) return null;
         try {
             Batch b = new Batch(list.size(), (int)units);
@@ -487,6 +517,8 @@ public class Workspace {
             }
             return b;
         } catch (OutOfMemoryError low) {
+            return null;
+        } catch (UnsatisfiedLinkError stale) {
             return null;
         }
     }
@@ -503,8 +535,9 @@ public class Workspace {
     private volatile int generation;
     private ArrayList<App> all = new ArrayList<App>();
     private Batch batch;
-    private ArrayList<App> matches = desktop;
-    private final ArrayList<App> filtered = new ArrayList<App>();
+    private List<App> matches = desktop;
+    private Rows<App> indexedSearch;
+    private ArrayList<App> filtered;
     private String lastQuery;
     private final ArrayList<App> dockApps = new ArrayList<App>(4);
     private final ArrayList<String> pins = new ArrayList<String>();
@@ -641,21 +674,29 @@ public class Workspace {
         worker.removeCallbacksAndMessages(null);
         worker.post(new Runnable() {
             public void run() {
-                final ArrayList<App> list = new ArrayList<App>();
                 Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
                 List<ResolveInfo> available = pm.queryIntentActivities(intent, 0);
+                if (ticket != generation) return;
+                final ArrayList<App> list = new ArrayList<App>(available.size());
+                String ownPackage = home.getPackageName();
                 String[] tiles = styles(available);
+                long units = 0;
                 for (int i = 0; i < available.size(); ++i) {
                     if (ticket != generation) return;
                     ResolveInfo r = available.get(i);
                     ActivityInfo a = r.activityInfo;
-                    if (a == null || !a.exported || home.getPackageName().equals(a.packageName)) continue;
-                    App app = new App(a, r.loadLabel(pm), tiles == null ? null : tiles[i]);
-                    if (visible(app.key)) list.add(app);
+                    if (a == null || !a.exported || ownPackage.equals(a.packageName)) continue;
+                    ComponentName component = new ComponentName(a.packageName, a.name);
+                    String key = component.flattenToString();
+                    if (!visible(key)) continue;
+                    App app = new App(component, key, r.loadLabel(pm), tiles == null ? null : tiles[i]);
+                    if (nativeReady) units += (long)key.length() + app.search.length();
+                    list.add(app);
                 }
                 if (ticket != generation) return;
-                final Batch prepared = nativeReady ? index(list) : null;
+                final Batch prepared = nativeReady ? index(list, units) : null;
                 if (prepared == null) Collections.sort(list);
+                if (ticket != generation) return;
                 ui.post(new Runnable() {
                     public void run() {
                         if (ticket != generation) return;
@@ -663,7 +704,8 @@ public class Workspace {
                         all = list;
                         batch = prepared;
                         // A closed library must not retain apps from a previous scan.
-                        filtered.clear();
+                        indexedSearch = null;
+                        filtered = null;
                         lastQuery = null;
                         showPins();
                     }
@@ -711,7 +753,10 @@ public class Workspace {
             int action = ev.getAction();
             boolean sample = action == MotionEvent.ACTION_DOWN || (!cancelled && !library
                     && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP));
-            float x = sample ? ev.getX() : 0, y = sample ? ev.getY() : 0;
+            // An ordinary library scroll belongs entirely to GridView.
+            // After cancellation consume the tail until the next DOWN.
+            if (!sample && action >= 0) return cancelled || super.dispatchTouchEvent(ev);
+            float x = ev.getX(), y = ev.getY();
             long command = decide(action, cancelled ? CANCELLED : 0, x - downX, y - downY);
             if ((command & TRACK) != 0) {
                 downX = x;
@@ -766,27 +811,35 @@ public class Workspace {
         }
     }
 
-    private ArrayList<App> searchResults() {
+    private List<App> searchResults() {
         String text = search.getText().toString().trim().toLowerCase();
         if (text.length() == 0) return all;
-        if (text.equals(lastQuery)) return filtered;
-        filtered.clear();
-        int count = batch == null ? -1 : select(batch.data, text, false);
-        if (count >= 0) {
-            for (int i = 0; i < count; ++i) filtered.add(all.get(batch.result(i)));
-        } else {
-            for (int i = 0; i < all.size(); ++i) {
-                App app = all.get(i);
-                String label = batch == null ? app.search : batch.label(i);
-                if (label.indexOf(text) >= 0) filtered.add(app);
-            }
+        if (text.equals(lastQuery)) return indexedSearch != null ? indexedSearch : filtered;
+        if (batch != null && filtered == null) {
+            try {
+                if (indexedSearch == null) indexedSearch = new Rows<App>(all, batch, true);
+                if (indexedSearch.search(text, lastQuery)) {
+                    lastQuery = text;
+                    return indexedSearch;
+                }
+            } catch (UnsatisfiedLinkError stale) {
+                // An older libfast can still provide the sorted catalog.
+            } catch (OutOfMemoryError low) {}
+            indexedSearch = null;
+        }
+        if (filtered == null) filtered = new ArrayList<App>();
+        else filtered.clear();
+        for (int i = 0; i < all.size(); ++i) {
+            App app = all.get(i);
+            String label = batch == null ? app.search : batch.label(i);
+            if (label.indexOf(text) >= 0) filtered.add(app);
         }
         lastQuery = text;
         return filtered;
     }
 
     private void showPage(int offset, boolean vertical) {
-        ArrayList<App> results = vertical ? searchResults() : desktop;
+        List<App> results = vertical ? searchResults() : desktop;
         prepareFrame(offset, vertical, results.size(), false);
         if (display[HEADER] >= 0) {
             header.setVisibility(display[HEADER]);
@@ -836,6 +889,7 @@ public class Workspace {
 
     static final int DOCK_FULL=8, PINNED=16, UNPINNED=24, REVEAL_DOCK=32;
     private final int[] dockOrder = new int[4];
+    private int[] importedOrder;
     private int indexedPins = -1;
 
     private int editPins(App app) {
@@ -856,12 +910,33 @@ public class Workspace {
     }
 
     private void toggle(App app) {
-        int feedback = editPins(app);
+        int feedback = DOCK_FULL;
+        String saved = null;
+        if (importedOrder != null) {
+            int target = all.indexOf(app);
+            try {
+                if (target >= 0) saved = legacyWritePins(batch.data, importedOrder,
+                        importedOrder.length, target);
+                if (saved != null) feedback = library ? UNPINNED : REVEAL_DOCK;
+            } catch (UnsatisfiedLinkError stale) {
+                // Fall back to component keys for a library without the writer.
+                for (App pin : dockApps) pins.add(pin.key());
+                importedOrder = null;
+            }
+        }
+        if (importedOrder == null) feedback = editPins(app);
         if (feedback == DOCK_FULL) {
             Toast.makeText(home, "Hold a pin to remove it first", Toast.LENGTH_SHORT).show();
             return;
         }
-        String saved = indexedPins < 0 ? null : legacyPinText(batch.data, dockOrder, indexedPins);
+        if (indexedPins >= 0) {
+            saved = legacyPinText(batch.data, dockOrder, indexedPins);
+            if (saved == null) {
+                try {
+                    saved = legacyWritePins(batch.data, dockOrder, indexedPins, -1);
+                } catch (UnsatisfiedLinkError stale) {}
+            }
+        }
         if (saved == null) {
             for (int i = 0; i < indexedPins; ++i) pins.add(all.get(dockOrder[i]).key());
             saved = TextUtils.join("\n", pins);
@@ -877,28 +952,27 @@ public class Workspace {
     private void resolvePins(String saved) {
         pins.clear();
         dockApps.clear();
-        desktop.clear();
         int count = batch == null ? -1 : select(batch.data, saved, true);
         indexedPins = count;
-        int[] imported = count < 0 && batch != null && saved != null
-                ? legacyImportedPins(batch.data, saved) : null;
-        if (count >= 0 || imported != null) {
-            if (imported != null) {
-                for (int id : imported) {
-                    App pin = all.get(id);
-                    pins.add(pin.key());
-                    dockApps.add(pin);
-                }
+        importedOrder = null;
+        if (count < 0 && batch != null && saved != null) {
+            try {
+                importedOrder = legacyImportedPins(batch.data, saved);
+            } catch (UnsatisfiedLinkError stale) {}
+        }
+        if (count >= 0 || importedOrder != null) {
+            if (importedOrder != null) {
+                for (int id : importedOrder) dockApps.add(all.get(id));
             } else {
                 for (int i = 0; i < count; ++i) {
                     dockOrder[i] = batch.result(i);
                     dockApps.add(all.get(dockOrder[i]));
                 }
             }
-            int remaining = batch.result(4);
-            for (int i = 0; i < remaining; ++i) desktop.add(all.get(batch.result(5 + i)));
+            desktop = batch.result(4) == all.size() ? all : new Rows<App>(all, batch, false);
             return;
         }
+        desktop = new ArrayList<App>(all.size());
         if (saved == null) {
             // Seed the dock from installed launchable components only.
             String[] roles = { "dialer", "messaging", "browser", "camera" };
@@ -968,6 +1042,8 @@ public class Workspace {
     private final class Cell extends TextView {
         private Runnable job;
         private App bound;
+        private int appliedGeometry;
+        private boolean appliedLibrary;
         final boolean dock;
         Cell(boolean dock) {
             super(Workspace.this.home);
@@ -995,7 +1071,13 @@ public class Workspace {
             if (bitmap != null && earlyCanvas) (dock ? tray : grid).invalidate();
         }
         void bind(final App app) {
-            if (!dock) {
+            // Style/size changes install geometry. Switching modes also
+            // changes label visibility, cell height and padding. Otherwise
+            // a recycled cell already has the exact TextView properties.
+            if (!dock && (bound == null || appliedGeometry != geometryVersion
+                    || appliedLibrary != library)) {
+                appliedGeometry = geometryVersion;
+                appliedLibrary = library;
                 setHeight(display[HEIGHT]);
                 setTextColor(display[INK]);
                 setShadowLayer(display[SHADOW], 0, 1, display[SHADE]);
@@ -1030,6 +1112,11 @@ public class Workspace {
         }
     }
 
+    // The single icon worker can share drawing state across cache misses.
+    // Never retain the canvas or its target bitmap here.
+    private Paint tilePaint;
+    private RectF tileBounds;
+
     // The compatibility APK has no theme pack. Composite its system icons
     // into a single rounded bitmap on the worker, once per cache miss.
     protected Bitmap tile(ComponentName app, String style, int size)
@@ -1038,10 +1125,13 @@ public class Workspace {
         Bitmap tile = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(tile);
         float radius = size == edge ? tileRadius : size * .23f;
-        RectF rect = new RectF(0, 0, size, size);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setColor(0xfff4f8ff);
-        canvas.drawRoundRect(rect, radius, radius, paint);
+        if (tilePaint == null) {
+            tileBounds = new RectF();
+            tilePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            tilePaint.setColor(0xfff4f8ff);
+        }
+        tileBounds.set(0, 0, size, size);
+        canvas.drawRoundRect(tileBounds, radius, radius, tilePaint);
         int gap = size == edge ? tileGap : size / 10;
         icon.setBounds(gap, gap, size - gap, size - gap);
         icon.draw(canvas);
@@ -1063,7 +1153,14 @@ public class Workspace {
     public final void reset() { navigate(HOME); }
     public final boolean back() { return navigate(BACK); }
 
-    public final void trim() { icons.clear(); }
+    public final void trim() {
+        icons.clear();
+        if (!library) {
+            indexedSearch = null;
+            filtered = null;
+            lastQuery = null;
+        }
+    }
     public final void destroy() {
         ++generation;
         home.unregisterReceiver(packages);

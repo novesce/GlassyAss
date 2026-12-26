@@ -87,6 +87,7 @@ static void corruption(void) {
     uint8_t pixels[36] = {9};
     flip(file_info().st_size - 1);
     struct icon_cache *c = start(3);
+    assert(icon_cache_match(c, newer, false) && !icon_cache_match(c, newer, true));
     assert(!icon_cache_get(c, newer, pixels, 12) && pixels[0] == 9);
     assert(icon_cache_get(c, a, pixels, 12)); // isolate a damaged bitmap
     assert(icon_cache_put(c, newer, pixels, 12) && icon_cache_close(c));
@@ -201,6 +202,95 @@ static void staging(void) {
     assert(icon_cache_close(c) && file_info().st_ino == before.st_ino);
 }
 
+struct images {
+    unsigned reads, releases;
+    bool fail;
+};
+
+static bool copy_image(void *context, void *image, unsigned edge, void *rgba, size_t stride) {
+    struct images *images = context;
+    images->reads++;
+    if (images->fail) return false;
+    for (unsigned y = 0; y < edge; y++)
+        memset((uint8_t *)rgba + y * stride, *(uint8_t *)image, edge * 4);
+    return true;
+}
+
+static void release_image(void *context, void *image) {
+    struct images *images = context;
+    assert(image);
+    images->releases++;
+}
+
+static void deferred(void) {
+    struct images images = {};
+    struct icon_provider provider = {&images, copy_image, release_image};
+    uint8_t first = 15, changed = 22, out[3][16] = {};
+    struct icon_cache *c = icon_cache_open_bounded(directory, 3, 123, 36);
+    assert(icon_cache_defer(c, newer, &first, provider));
+    assert(!icon_cache_defer(c, a, &first, provider));
+    assert(icon_cache_defer(c, newer, &changed, provider));
+    assert(images.reads == 0 && images.releases == 1);
+    assert(!icon_cache_match(c, b, false) && icon_cache_match(c, newer, true));
+    assert(icon_cache_get(c, newer, out, 16) && out[2][11] == changed && !out[2][12]);
+    assert(icon_cache_close(c) && images.reads == 2 && images.releases == 2);
+    struct stat before = file_info();
+
+    // Neither a cancelled scan nor a failed copy replaces the complete file.
+    c = start(3);
+    assert(icon_cache_defer(c, newer, &first, provider));
+    icon_cache_discard(c);
+    assert(images.releases == 3 && images.reads == 2);
+    c = start(3);
+    images.fail = true;
+    assert(icon_cache_defer(c, newer, &first, provider));
+    assert(!icon_cache_close(c) && images.releases == 4);
+    assert(file_info().st_ino == before.st_ino);
+    c = start(3);
+    assert(icon_cache_get(c, a, out, 16) && out[1][0] == 12);
+    assert(icon_cache_get(c, newer, out, 16) && out[1][0] == changed);
+    assert(icon_cache_close(c));
+
+    // More than two strips, with odd edges and a partial final strip.
+    images = (struct images){};
+    uint8_t values[17], pixels[127 * 127 * 4];
+    c = start(127);
+    for (unsigned i = 0; i < sizeof values; ++i) {
+        values[i] = (uint8_t)(i + 1);
+        assert(icon_cache_defer(c, (struct icon_key){i, i}, values + i, provider));
+    }
+    assert(images.reads == 0 && icon_cache_close(c));
+    assert(images.reads == sizeof values && images.releases == sizeof values);
+
+    // The copy-on-put and deferred paths produce the same complete file.
+    int expected = openat(dir, ICON_CACHE_FILE, O_RDONLY);
+    assert(expected >= 0 && !unlinkat(dir, ICON_CACHE_FILE, 0));
+    c = start(127);
+    for (unsigned i = 0; i < sizeof values; ++i) {
+        memset(pixels, values[i], sizeof pixels);
+        assert(icon_cache_put(c, (struct icon_key){i, i}, pixels, 127 * 4));
+    }
+    assert(icon_cache_close(c));
+    int actual = openat(dir, ICON_CACHE_FILE, O_RDONLY);
+    assert(actual >= 0);
+    uint8_t chunk[4096];
+    for (;;) {
+        ssize_t n = read(expected, chunk, sizeof chunk);
+        assert(n >= 0 && read(actual, pixels, sizeof chunk) == n);
+        if (!n) break;
+        assert(!memcmp(chunk, pixels, (size_t)n));
+    }
+    close(expected);
+    close(actual);
+    c = start(127);
+    for (unsigned i = 0; i < sizeof values; ++i) {
+        assert(icon_cache_get(c, (struct icon_key){i, i}, pixels, 127 * 4));
+        for (unsigned j = 0; j < sizeof pixels; ++j)
+            assert(pixels[j] == values[i]);
+    }
+    assert(icon_cache_close(c));
+}
+
 static void bounded(void) {
     struct icon_cache *c = start(1);
     for (unsigned i = 0; i < ICON_CACHE_ENTRIES; i++)
@@ -235,6 +325,7 @@ int main(void) {
     interrupted();
     shortcuts();
     staging();
+    deferred();
     bounded();
     assert(!unlinkat(dir, ICON_CACHE_FILE, 0));
     close(dir);

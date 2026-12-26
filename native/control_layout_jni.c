@@ -15,9 +15,12 @@ JNIEXPORT jint JNICALL API(layout)(JNIEnv *env, jclass, jobject out, jint w, jin
     if (!out) return 0;
     jlong bytes = (*env)->GetDirectBufferCapacity(env, out);
     // Accept the original slot-only buffer as well as the extended layout.
+    // The details suffix is larger than every earlier complete layout.
+    bool details = bytes > (jlong)sizeof(struct control_parts) + (1 + 4*(CC_SHORTCUT+12))*4;
+    if (details) bytes -= (jlong)sizeof(struct control_details);
     bool parts = bytes > (1 + 4*(CC_SHORTCUT+12))*4;
     if (parts) bytes -= (jlong)sizeof(struct control_parts);
-    if (bytes < (1 + 4*CC_SHORTCUT)*4 || bytes > (1 + 4*(CC_SHORTCUT+12))*4 ||
+    if ((details && !parts) || bytes < (1 + 4*CC_SHORTCUT)*4 || bytes > (1 + 4*(CC_SHORTCUT+12))*4 ||
         (bytes-4)%16 != 0) return 0;
     int slots = (int)(bytes-4)/16;
     struct control_grid g = control_grid(w, h, tablet, slots - CC_SHORTCUT);
@@ -34,9 +37,26 @@ JNIEXPORT jint JNICALL API(layout)(JNIEnv *env, jclass, jobject out, jint w, jin
     }
     if (parts) {
         struct control_parts extra = control_parts(&g);
-        memcpy(p + 1 + 4*slots, &extra, sizeof extra);
+        jint *tail = p + 1 + 4*slots;
+        memcpy(tail, &extra, sizeof extra);
+        if (details) {
+            static_assert(offsetof(struct control_details, normal) == 35*4 &&
+                          sizeof(struct control_details) == 245*4, "control details");
+            struct control_details d = control_details(&g, &extra);
+            memcpy(tail + 84, &d, sizeof d);
+        }
     }
     return g.base;
+}
+
+JNIEXPORT jint JNICALL API(sample)(JNIEnv *env, jclass, jobject buffer, jint active, jint battery,
+        jint timeout, jint volume, jint maximum, jboolean playing, jlong position, jlong duration) {
+    static_assert(sizeof(struct control_sample) == 40 && offsetof(struct control_sample, elapsed) == 24);
+    if (!buffer || (*env)->GetDirectBufferCapacity(env, buffer) != sizeof(struct control_sample))
+        return 0;
+    void *ptr = (*env)->GetDirectBufferAddress(env, buffer);
+    if (!ptr || (uintptr_t)ptr % alignof(struct control_sample)) return 0;
+    return control_refresh(ptr, active, battery, timeout, volume, maximum, playing, position, duration);
 }
 
 static_assert(sizeof(struct control_meter) == 16 && offsetof(struct control_meter, level) == 0,
@@ -60,7 +80,8 @@ JNIEXPORT jint JNICALL API(timeout)(JNIEnv *, jclass, jint seconds) {
 // consumed by Java, while the rest is opaque gesture and animation state.
 static_assert(sizeof(float) == 4 && sizeof(int) == 4, "32-bit view words");
 static_assert(offsetof(struct control_pager, visible) == 12 &&
-               offsetof(struct control_pager, tracking) == 24, "pager frame");
+               offsetof(struct control_pager, tracking) == 24 &&
+               offsetof(struct control_pager, moved) == 80, "pager frame");
 static_assert(sizeof(struct zero_layout) == 58 * 4, "zero page layout");
 
 static struct control_pager *pager(JNIEnv *env, jobject buffer) {

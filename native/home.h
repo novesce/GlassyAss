@@ -128,6 +128,7 @@ bool panel_blur(uint32_t *pixels, int w, int h);
 bool folder_blur(uint32_t *pixels, int w, int h, float density);
 bool paint_glass(const struct grid *, const uint32_t *, uint32_t *, const int *options, bool widgets);
 
+int home_repeat_us(const struct home *, int64_t now);
 int wait_ms(const struct home *, int64_t);
 int workspace_slot(int kind, int columns, int dock);
 void workspace_order(const int *codes, int count, int *out);

@@ -479,6 +479,32 @@ static void hover(struct home *s, int64_t now) {
     s->over = over;
     s->reorder = reorder;
 }
+// Share exact float math and integer rounding with the draw path.
+static inline int raw_at(const struct home *s, int64_t elapsed, int64_t span) {
+    float t = elapsed >= span ? 1.f : (float)elapsed / (float)span;
+    float progress = s->g.pager.tablet ? ga_cubic(t) : ga_quintic(t);
+    return ga_interpolate(s->origin, s->goal * s->g.pager.stride, progress);
+}
+
+int home_repeat_us(const struct home *s, int64_t now) {
+    // A dot fade, hold timer, focus, or drag can change pixels independently.
+    if (s->mode != REST || !s->duration || s->editing || s->locating || s->dot_animation ||
+            s->dot_delay || s->indicator_down || now <= s->step ||
+            s->raw == s->goal * s->g.pager.stride) return 0;
+    int64_t span = (int64_t)s->duration * 1000000, elapsed = now - s->step;
+    if (span - elapsed <= 4000000 || raw_at(s, elapsed + 4000000, span) != s->raw) return 0;
+    // Both easing curves are monotone. Round the last known identical
+    // time down to avoid delaying the first vsync with a different pixel.
+    int lo = 4000, hi = ga_min(s->duration, 250) * 1000;
+    while (hi - lo > 32) {
+        int mid = lo + (hi - lo) / 2;
+        if (raw_at(s, elapsed + mid * INT64_C(1000), span) == s->raw)
+            lo = mid;
+        else hi = mid;
+    }
+    return lo;
+}
+
 static void advance(struct home *s, int64_t now) {
     if (s->mode == DRAG && s->edge && now - s->on_edge >= 500000000) {
         settle(s, s->goal + s->edge, 750, now);
@@ -493,10 +519,7 @@ static void advance(struct home *s, int64_t now) {
     int64_t elapsed = now - s->step;
     int64_t span = (int64_t)s->duration * 1000000;
     // i79.o is quintic on phones. i79.p is cubic on tablets, even unfolded.
-    float t = elapsed >= span ? 1.f : (float)elapsed / (float)span;
-    float progress = s->g.pager.tablet ? ga_cubic(t) : ga_quintic(t);
-    int goal = s->goal * s->g.pager.stride;
-    s->raw = ga_interpolate(s->origin, goal, progress);
+    s->raw = raw_at(s, elapsed, span);
     position_page(s);
     if (elapsed >= span)
         s->duration = 0;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "library.h"
+#include "cards.h"
 #include "gnu23.h"
 #include "launcher_math.h"
 #include <stddef.h>
@@ -31,7 +32,16 @@ void library_metrics(struct library_screen s, int32_t out[LIB_METRICS]) {
     out[LIB_RESULT_SIZE] = (int)(s.icon * .8f);
     out[LIB_RESULT_HEIGHT] = gnu_max(ga_dp(48, d), result_pitch);
     out[LIB_RESULT_INSET] = (result_pitch - out[LIB_RESULT_SIZE]) / 2;
-    out[LIB_RESULT_TEXT] = result_pitch + ga_dp(12, d);
+    out[LIB_INSET] = ga_dp(12, d);
+    out[LIB_RESULT_TEXT] = result_pitch + out[LIB_INSET];
+    out[LIB_CAPTION_TOP] = ga_dp(3, d);
+    out[LIB_HEADING_PAD] = ga_dp(6, d);
+    out[LIB_HEADING_HEIGHT] = ga_dp(34.5f, d);
+    out[LIB_RULE] = gnu_max(1, ga_dp(.5f, d));
+    out[LIB_RAIL_PITCH] = ga_dp(13.5f, d);
+    out[LIB_RAIL_ASCENT] = out[LIB_RAIL_PITCH] - ga_dp(2, d);
+    out[LIB_RAIL_INSET] = ga_dp(.7f, d);
+    out[LIB_PULL] = ga_dp(100, d);
 }
 
 struct library_category library_category(float density, int columns, int root, int cell_width,
@@ -61,6 +71,22 @@ void library_captions(float *widths, int columns, int width, float density) {
 int library_category_top(int screen, int inset, int available, int height) {
     int center = screen / 2 - inset;
     return gnu_max(0, gnu_min(available - height, center - height / 2));
+}
+
+// A fractional pull expands the clip by one pixel. For any integer dy,
+// the visible row origins therefore span at most height + side - 1 pixels.
+// Count a whole row even when the panel slides part of it offscreen.
+int library_capacity(const int32_t *positions, int count, int side, int height) {
+    if (count <= 0) return 0;
+    if (height <= 0 || side <= 0) return gnu_min(count, CARD_BATCH);
+    int first = 0, max = 0;
+    for (int i = 0; i < count; ++i) {
+        int64_t top = positions[2 * i + 1];
+        while (top - positions[2 * first + 1] >= (int64_t)height + side) ++first;
+        max = gnu_max(max, i - first + 1);
+        if (max == CARD_BATCH) break;
+    }
+    return max;
 }
 
 void library_columns(struct library_viewport *v, const int32_t *positions, int count, int side) {

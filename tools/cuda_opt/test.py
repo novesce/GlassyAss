@@ -12,6 +12,7 @@ import tempfile
 import unittest
 
 import ingest
+import pacing
 import tune
 
 
@@ -126,6 +127,18 @@ class TunerTests(unittest.TestCase):
         self.assertAlmostEqual(values[2][0], 4)
         self.assertAlmostEqual(scores[2], 60)
         self.assertEqual(front, [True, False, False])
+
+    def test_presentation(self):
+        raw = ("16666666\n0 0 0\n10 40 11\n1000 4000 1100\n"
+               "1001 9223372036854775807 1101\n1002 7000 1200\n"
+               "100001002 100007000 1201\n100001003 100012000 1202\n")
+        self.assertEqual(pacing.intervals(raw), (16666666, [3960, 5000], 1))
+        with self.assertRaises(ValueError):
+            pacing.intervals("16666666\n0 0 0")
+        (self.tmp / "sw1").write_text(raw)
+        (self.tmp / "memory").write_text("TOTAL PSS: 125  TOTAL RSS: 512")
+        run = pacing.measure(self.tmp)
+        self.assertEqual((run["p99_ms"], run["pss_kib"], run["rss_kib"]), (.005, 125, 512))
 
     def test_front(self):
         points = [(2, 4), (4, 2), (2, 4), (2, 5), (3, 3), (8, 8)]

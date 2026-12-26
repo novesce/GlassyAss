@@ -52,3 +52,7 @@ struct setting_card {
 };
 struct setting_card setting_card(int width, int height, bool style);
 void setting_swatches(int32_t *colors, int count);
+
+// Project a normalized workspace once per edit or resize. Radii always
+// follow the horizontal scale, even on tall or landscape previews.
+void setting_project(float *rects, int words, int width, int height);

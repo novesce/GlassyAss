@@ -15,7 +15,7 @@ import java.util.ArrayList;
 // frame. The shelf can move by scrolling, translation or a panel animation.
 // The cards share both the CPU-generated optics mesh and the source textures.
 final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreDrawListener {
-    private static final int DIVISIONS = 12, BATCH = 16;
+    private static final int DIVISIONS = 12;
     static int fill(boolean night) { return night ? 0xab333333 : 0x6dfafafa; }
     static native int[] material(int[] settings, int fill);
     private static final int FLOATS = 2 * (DIVISIONS + 1) * (DIVISIONS + 1);
@@ -28,23 +28,28 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         int dx, int dy, int width, int height, float[] vertices, float[] coords, short[] faces);
     private static native int frameBytes();
     private static native void columns(ByteBuffer frame, IntBuffer positions, int side);
+    private static native int layoutBatch(ByteBuffer frame, IntBuffer positions, int side, int height,
+        ByteBuffer mesh, int capacity);
     private static native boolean viewportFrame(ByteBuffer frame, int width, int height,
         int bitmapWidth, int bitmapHeight, int left, int top, int x, int y, int clipTop, int clipBottom,
         float zoom, float subpixel, float shift, int minDy, int maxDy, boolean flat, long retained);
     private final ByteBuffer state, frame;
-    private final int[] origin = new int[2], location = new int[2];
-    private final float[] vertices, coords;
-    private final short[] faces;
+    private final int[] origin, location;
+    private float[] vertices, coords;
+    private short[] faces;
+    private int capacity, plannedHeight, batchLeft;
+    private boolean scrollOnly, batchFlat;
+    private float sx, sy, tx;
     private int shelfX, shelfY, clipTop, clipBottom;
     private float subpixelX, shiftY, scale = 1;
-    private final Matrix matrix = new Matrix();
-    private final Paint image = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private final Matrix matrix;
+    private final Paint image;
     private final Home home;
     private final LibraryShelf shelf;
     private final int side;
     private final float radius;
-    private final ArrayList<View> cards = new ArrayList<>();
-    private final Rect rect = new Rect();
+    private final ArrayList<View> cards;
+    private final Rect rect;
     private IntBuffer positions;
     private int minDy, maxDy;
     private long retained;
@@ -71,25 +76,27 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         legacy = Build.VERSION.SDK_INT < 29 && (h.powerBudget.direct || h.surface.isHardwareAccelerated());
         int[] style = h.glass.snapshot();
         blurred = style[2] > 0;
-        state = style[0] <= 0 || style[1] <= 0 || (finish != null && finish.replaces())
+        ByteBuffer meshState = style[0] <= 0 || style[1] <= 0 || (finish != null && finish.replaces())
             ? null : ByteBuffer.allocateDirect(meshBytes());
-        float mix = state == null ? -1 : mesh(state, size, radius, h.density, style);
+        float mix = meshState == null ? -1 : mesh(meshState, size, radius, h.density, style);
         opacity = mix < 0 ? 0 : launcher ? 255 : 200;
+        state = opacity == 0 ? null : meshState;
         frame = opacity == 0 ? null : ByteBuffer.allocateDirect(frameBytes()).order(ByteOrder.nativeOrder());
-        // Neither lightweight renderer needs mesh storage, even during a fling.
         if (opacity == 0) {
-            vertices = coords = null;
-            faces = null;
             setWillNotDraw(true);
-        } else if (legacy) {
-            vertices = new float[2 * BATCH];
-            coords = null;
-            faces = null;
-        } else {
-            vertices = new float[FLOATS * BATCH];
-            coords = new float[vertices.length];
-            faces = new short[INDICES * BATCH];
+            origin = location = null;
+            matrix = null;
+            image = null;
+            cards = null;
+            rect = null;
+            return;
         }
+        origin = new int[2];
+        location = new int[2];
+        matrix = new Matrix();
+        image = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        cards = new ArrayList<>();
+        rect = new Rect();
         image.setAlpha(opacity);
         if (launcher)
             image.setColorFilter(new PorterDuffColorFilter(0x66000000, PorterDuff.Mode.SRC_ATOP));
@@ -131,7 +138,6 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         super.onLayout(changed, l, t, r, b);
         if (opacity == 0)
             return;
-        retained = 0;
         int words = cards.size() * 2 + 2;
         if (positions == null || positions.capacity() != words)
             positions = ByteBuffer.allocateDirect(words * Integer.BYTES)
@@ -143,7 +149,22 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             positions.put(2 * i, rect.left);
             positions.put(2 * i + 1, rect.top);
         }
-        columns(frame, positions, side);
+        planBatch(shelf.getHeight());
+    }
+
+    private void planBatch(int height) {
+        retained = 0;
+        scrollOnly = false;
+        plannedHeight = height;
+        int needed = layoutBatch(frame, positions, side, height, state, capacity);
+        if (needed > capacity) {
+            capacity = needed;
+            vertices = new float[(legacy ? 2 : FLOATS) * capacity];
+            if (!legacy) {
+                coords = new float[vertices.length];
+                faces = new short[INDICES * capacity];
+            }
+        }
         invalidate();
     }
 
@@ -155,8 +176,10 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     void translation(float x) {
         // Android rounds window positions, but the panel's render node
         // retains the fractional slide. Keep the wallpaper fixed beneath it.
+        if (opacity == 0) return;
         float rest = x - Math.round(x);
         if (rest == subpixelX) return;
+        scrollOnly = false;
         subpixelX = rest;
         scrolled();
     }
@@ -167,6 +190,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     }
 
     void detach() {
+        if (opacity == 0) return;
         if (shelf.getViewTreeObserver().isAlive())
             shelf.getViewTreeObserver().removeOnPreDrawListener(this);
         generation = -1;
@@ -210,8 +234,11 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         int x = location[0] - origin[0], y = location[1] - origin[1];
         float zoom = shelf.getScaleY(), shift = getTranslationY();
         int top = zoom == 1 ? shelf.coveredTop() : 0, bottom = shelf.getHeight();
+        // Parent-only resizes need not re-layout the full-height stack.
+        if (bottom > plannedHeight && positions != null) planBatch(bottom);
         if (changed || shelfX != x || shelfY != y || scale != zoom || shiftY != shift
                 || clipTop != top || clipBottom != bottom) {
+            scrollOnly = false;
             shelfX = x;
             shelfY = y;
             scale = zoom;
@@ -227,25 +254,43 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     // changes. Coordinates stay in stack space, so the moving shader matrix
     // updates once and a new batch is needed only when a mesh band enters or leaves.
     @Override protected void onDraw(Canvas canvas) {
-        if (source == null || clipBottom <= clipTop || scale <= 0)
+        if (source == null || vertices == null || clipBottom <= clipTop || scale <= 0)
             return;
         // A fling can advance after pre-draw. Cull in the actual scroll
         // viewport, while the shader stays registered to the full backdrop.
         int left = getLeft() - shelf.getScrollX(), top = getTop() - shelf.getScrollY();
         boolean flat = legacy || (Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated());
-        boolean reuse = viewportFrame(frame, width, height, source.getWidth(), source.getHeight(),
-            left, top, shelfX, shelfY, clipTop, clipBottom, scale, subpixelX, shiftY,
-            minDy, maxDy, flat, retained);
-        // library_viewport starts with four shader floats followed by the
-        // four integer culling bounds. Registration updates even on a hit.
-        matrix.setScale(frame.getFloat(0), frame.getFloat(4));
-        matrix.postTranslate(frame.getFloat(8), frame.getFloat(12));
+        // A normal fling changes only the integer top. Within the native
+        // batch interval the shader keeps its scale and horizontal origin.
+        int dy;
+        boolean reuse;
+        float ty;
+        if (scrollOnly && left == batchLeft && flat == batchFlat) {
+            // Exact unit-zoom, zero-shift specialization of library_frame.
+            dy = top - clipTop;
+            reuse = retained != 0 && dy >= minDy && dy <= maxDy;
+            ty = -(float)top - shelfY;
+        } else {
+            reuse = viewportFrame(frame, width, height, source.getWidth(), source.getHeight(),
+                left, top, shelfX, shelfY, clipTop, clipBottom, scale, subpixelX, shiftY,
+                minDy, maxDy, flat, retained);
+            sx = frame.getFloat(0);
+            sy = frame.getFloat(4);
+            tx = frame.getFloat(8);
+            ty = frame.getFloat(12);
+            dy = frame.getInt(20);
+            batchLeft = left;
+            batchFlat = flat;
+            scrollOnly = scale == 1 && shiftY == 0;
+        }
+        matrix.setScale(sx, sy);
+        matrix.postTranslate(tx, ty);
         image.getShader().setLocalMatrix(matrix);
         int first = 0;
         do {
             long result = retained;
             if (!reuse) {
-                result = batch(state, positions, first, frame.getInt(16), frame.getInt(20),
+                result = batch(state, positions, first, frame.getInt(16), dy,
                     frame.getInt(24), frame.getInt(28),
                     vertices, flat ? null : coords, faces);
                 // Later batches overwrite the arrays. Never keep their tail.

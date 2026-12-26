@@ -59,6 +59,52 @@ struct folder_view folder_view(const struct folder_grid *g, int pixel) {
                                 folder_first_dot(g, page), dot};
 }
 
+static int dot_index(int page, int start, int dots) {
+    int index = page - start;
+    return index >= 0 && index < dots ? index : -1;
+}
+
+int folder_pages(const struct folder_grid *g, int pixel, int previous, int dot_start,
+                 int selected, int members, int icon, float density, int32_t out[FP_WORDS]) {
+    struct folder_view v = folder_view(g, pixel);
+    // Neither the page nor its indicator changes inside this interval. Use
+    // the same strict half and float .9 thresholds as folder_view.
+    int x = gnu_max(0, pixel), base = x - x % g->width;
+    int half = g->width / 2, dot = (int)(.9f * g->width);
+    int offset = x - base;
+    out[FP_LOW] = base + (offset > dot ? dot + 1 : offset > half ? half + 1 : 0);
+    int high = offset <= half ? half : offset <= dot ? dot : g->width - 1;
+    out[FP_HIGH] = base + gnu_min(high, INT32_MAX - base);
+    out[FP_PAGE] = v.page;
+    out[FP_FIRST] = v.first;
+    out[FP_LIMIT] = v.limit;
+    out[FP_DOT_START] = g->pages > 1 ? v.first_dot : -1;
+    out[FP_SELECTED] = g->pages > 1 ? v.selected : -1;
+    bool rebuild = g->pages > 1 && dot_start != v.first_dot;
+    bool change = g->pages > 1 && (rebuild || selected != v.selected);
+    out[FP_REBUILD] = rebuild;
+    out[FP_CLEAR] = change && !rebuild ? dot_index(selected, v.first_dot, g->dots) : -1;
+    out[FP_LIGHT] = change ? dot_index(v.selected, v.first_dot, g->dots) : -1;
+    if (v.page == previous) return FP_DOT_WORDS;
+
+    int first = previous > 0 ? previous - 1 : 0;
+    int limit = previous < 0 ? 0 : gnu_min(g->pages, previous + 2);
+    out[FP_FRONT] = gnu_clamp(v.first - first, 0, limit - first);
+    out[FP_BACK] = gnu_clamp(limit - v.limit, 0, limit - first);
+    out[FP_LEFT] = v.first * g->width;
+    out[FP_RIGHT] = (g->pages - v.limit) * g->width;
+    out[FP_SIDE] = folder_icon_side(g, icon, ga_dp(4, density), ga_dp(22, density));
+    int n = FP_INSERT;
+    for (int page = v.first; page < v.limit; ++page) {
+        if (page >= first && page < limit) continue;
+        int rank = page * g->size;
+        out[n++] = page - v.first;
+        out[n++] = rank;
+        out[n++] = gnu_min(members, rank + g->size);
+    }
+    return n;
+}
+
 struct folder_snap folder_snap(const struct folder_grid *g, int page, int shown, int duration) {
     int target = gnu_clamp(page, 0, g->pages - 1);
     if (duration < 0)
@@ -94,9 +140,35 @@ struct folder_animation folder_animation(struct folder_panel p,
     return a;
 }
 
-float folder_radius(float small, float large, float initial, bool open, float fraction) {
+struct folder_frame folder_frame(float small, float large, float initial, bool open, float fraction) {
     float t = initial + ((open ? 1.f : 0.f) - initial) * fraction;
-    return small + (large - small) * t;
+    return (struct folder_frame){small + (large - small) * t, ga_round(255.f * t)};
+}
+
+float folder_radius(float small, float large, float initial, bool open, float fraction) {
+    return folder_frame(small, large, initial, open, fraction).radius;
+}
+
+int folder_scroll(float start, float end, float fraction) {
+    // ValueAnimator interpolates the floats before Math.round, even at negative offsets.
+    return ga_round(start + fraction * (end - start));
+}
+
+float folder_badge_y(float top, int width) {
+    return gnu_max(.23f * width, top);
+}
+
+bool folder_close_tap(float x, float y, bool editing, struct folder_rect title, struct folder_rect panel) {
+    if (x >= title.left && x < title.right && y >= title.top && y < title.bottom)
+        return false;
+    // While renaming, a tap anywhere else commits the editor first.
+    return editing || x < panel.left || x >= panel.right || y < panel.top || y >= panel.bottom;
+}
+
+bool folder_badge(float x, float y, float left, float top, int width) {
+    float dx = x - left, dy = y - folder_badge_y(top, width);
+    float reach = .235f * width;
+    return dx * dx + dy * dy <= reach * reach;
 }
 
 void folder_start(struct folder_drag *d, int count, int page, int origin) {
