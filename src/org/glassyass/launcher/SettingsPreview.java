@@ -76,7 +76,10 @@ final class SettingsPreview extends FrameLayout {
         getChildAt(0).invalidate();
         return shape >>> 16;
     }
-    private boolean card, style, glass;
+    private boolean card, style;
+    private int[] palette;
+    private float[] dock;
+    private static native void planCard(boolean style, boolean first, int[] sky, int[] colors, float[] dock);
     private ValueAnimator motion;
     private final float[] tiles = new float[(6 * 10 + 2) * 5], transforms = new float[14];
     static native void metrics(int[] sizes, int edge, int pitch, float density,
@@ -116,7 +119,7 @@ final class SettingsPreview extends FrameLayout {
                     int length = layoutTiles(tiles, getWidth(), height, columns, mask);
                     for (int j = 0; j < length; j += 5) {
                         if (style)
-                            paint.setColor(SWATCHES[(j / 5) % SWATCHES.length]);
+                            paint.setColor(palette[2 + (j / 5) % (palette.length - 2)]);
                         canvas.drawRoundRect(tiles[j], tiles[j+1], tiles[j+2], tiles[j+3],
                             tiles[j+4], tiles[j+4], paint);
                     }
@@ -124,19 +127,19 @@ final class SettingsPreview extends FrameLayout {
                         float unit = getWidth() / 24f;
                         canvas.translate(0, getHeight() - 6 * unit);
                         canvas.scale(unit, unit);
-                        paint.setColor(glass ? 0x55ffffff : 0xb0d8dbe4);
+                        paint.setColor(palette[0]);
                         canvas.drawRoundRect(1, 0, 23, 5, 2, 2, paint);
-                        if (glass) {
+                        if (palette[1] != 0) {
                             paint.setStyle(Paint.Style.STROKE);
                             paint.setStrokeWidth(.2f);
-                            paint.setColor(0xb0ffffff);
+                            paint.setColor(palette[1]);
                             canvas.drawRoundRect(1, 0, 23, 5, 2, 2, paint);
                             paint.setStyle(Paint.Style.FILL);
                         }
-                        for (int i = 0; i < 4; i++) {
-                            float x = 2.2f + i * 5.35f;
-                            paint.setColor(SWATCHES[i + 2]);
-                            canvas.drawRoundRect(x, .75f, x + 3.5f, 4.25f, .8f, .8f, paint);
+                        for (int i = 0; i < dock.length; i += 5) {
+                            paint.setColor(palette[4 + i/5]);
+                            canvas.drawRoundRect(dock[i], dock[i+1], dock[i+2], dock[i+3],
+                                dock[i+4], dock[i+4], paint);
                         }
                     }
                 }
@@ -146,18 +149,14 @@ final class SettingsPreview extends FrameLayout {
             getChildAt(1).setVisibility(INVISIBLE);
     }
 
-    private static final int[] SWATCHES = {0xfff8f9fe, 0xff263552, 0xff2bc75d, 0xff3683ff,
-        0xfffe6a4c, 0xfff4bb3a, 0xff8b63ed, 0xfff8f9fe, 0xff51bad6};
-
     void card(boolean homeStyle, boolean first) {
         card = true;
         style = homeStyle;
-        glass = first;
         columns = 4;
-        int[] colors = homeStyle
-            ? (first ? new int[]{0xff539ad6, 0xff15507d, 0xff83d2e1}
-                     : new int[]{0xffffb853, 0xffe84b6d, 0xff5637b1})
-            : (first ? new int[]{0xffbcdbff, 0xff90aafe} : new int[]{0xff354168, 0xff13152e});
+        int[] colors = new int[homeStyle ? 3 : 2];
+        palette = new int[2 + 9];
+        dock = new float[4 * 5];
+        planCard(homeStyle, first, colors, palette, dock);
         GradientDrawable sky = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
         sky.setCornerRadius(h.dp(12));
         setBackground(sky);

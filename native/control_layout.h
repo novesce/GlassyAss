@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 
 enum control_slot {
     CC_STATUS, CC_EDIT, CC_NETWORK, CC_MUSIC, CC_ROTATION, CC_SILENT, CC_TIMEOUT,
@@ -15,6 +16,36 @@ struct control_grid control_grid(int width, int height, bool tablet, int count);
 struct control_rect control_rect(const struct control_grid *, int slot);
 int control_level(int initial, float dy, int height);
 int control_timeout(int seconds);
+
+// Packed after the top-level slot rectangles. Compact radios use visual order,
+// the expanded connection list uses the original radio indices.
+enum { CC_RADIOS = 6 };
+struct control_radio {
+    int id, x, y, side, pad, interactive;
+    uint32_t color;
+};
+struct control_parts {
+    struct control_rect time_value, time_label, track, keys, settings;
+    int wide, gap, button_pad, app_pad, meter_w, meter_h;
+    int list_width, row_gap, radio_side, row_pad, line_pad;
+    int cover, card_pad, card_width, key_small, key_large;
+    uint32_t detail_color[CC_RADIOS];
+    struct control_radio radio[CC_RADIOS];
+};
+struct control_parts control_parts(const struct control_grid *g);
+
+// Event numbers match MotionEvent.getActionMasked(). HOLD comes from the
+// delayed callback. Android's pressed state can also change outside a drag.
+enum meter_event {
+    METER_DOWN, METER_UP, METER_MOVE, METER_CANCEL, METER_POINTER = 5, METER_HOLD = -1
+};
+enum meter_effect {
+    METER_PRESS = 1, METER_RELEASE = 2, METER_WAIT = 4, METER_CLEAR = 8,
+    METER_SET = 16, METER_APPLY = 32, METER_CLICK = 64, METER_LONG = 128
+};
+struct control_meter { int level, start, moving; float y; };
+int control_meter_step(struct control_meter *, int event, float y, int progress,
+                       int height, int slop, bool pressed, bool sound, bool expanded);
 
 struct control_motion { float page, pull; };
 struct control_snap { int page, ms; };

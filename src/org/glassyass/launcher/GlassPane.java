@@ -42,6 +42,12 @@ final class GlassPane extends GradientDrawable
     private boolean navigation, inFlight, pending;
     // Only navigation serializes capture, native sampling and publication.
     // This backing never becomes a shader or enters a RenderNode.
+    // native/pane.h. Live navigation has one worker at a time. Its packet
+    // can be reused once finished() has acknowledged the previous frame.
+    private static final int CELL = 1, FOLDER = 2, CONTENT = 4, NAV = 8, RIM = 16;
+    private static final int WIDTH = 19, HEIGHT = 20, PAD = 21, SCALE = 22, DENSITY = 23,
+        BACKING = 24, POST_BLUR = 25, ALPHA = 26, TINT = 27, WORDS = 28;
+    private int[] livePacket;
     private Bitmap viewport;
     private Canvas capture;
     private int panelScrim, minimumTint;
@@ -304,10 +310,11 @@ final class GlassPane extends GradientDrawable
         if (sampledX == x && sampledY == y && sw == w && sh == height && revision == screen.generation
                 && textureId == texture && originWidth == fullW && originHeight == fullH)
             return;
-        int[] style = blurContainer && folderBackdrop != null ? h.glass.folderSnapshot() : h.glass.snapshot();
-        if (homeCell != null)
-            style[2] = -1;
-        else if (style[18] != 0 && height <= h.dp(70)) {
+        if (navigation && livePacket == null) livePacket = new int[WORDS];
+        int[] style = navigation ? livePacket : new int[WORDS];
+        int flags = (homeCell != null ? CELL : 0) | (blurContainer ? FOLDER : 0)
+            | (source != null ? CONTENT : 0) | (navigation ? NAV : 0) | (rim != null ? RIM : 0);
+        if (!h.glass.sample(style, w, height, flags, blurContainer && folderBackdrop != null, fill, minimumTint)) {
             revision = screen.generation;
             cancelSample();
             return;
@@ -323,14 +330,8 @@ final class GlassPane extends GradientDrawable
         textureId = texture;
         originWidth = fullW;
         originHeight = fullH;
-        float k = Math.min(.65f, (float) Math.sqrt(82000.0 / w / height));
-        if (style[0] == GlassOptions.LAUNCHER && style[2] > 0)
-            style[2] = source == null && !blurContainer
-                ? 0 : Math.max(1, Math.round(15 * k));
-        int ww = Math.max(3, Math.round(k * w)), hh = Math.max(3, Math.round(k * height));
-        int pad = Math.max(3, Math.round(9 * h.density * k));
-        int bw = ww + 2 * pad, bh = hh + 2 * pad;
-        float density = k * h.density;
+        float k = Float.intBitsToFloat(style[SCALE]);
+        int pad = style[PAD], bw = style[WIDTH] + 2 * pad, bh = style[HEIGHT] + 2 * pad;
         Bitmap content = null;
         if (source != null) {
             // Only our own list behind the dock. No screen capture, file or credential window.
@@ -373,12 +374,12 @@ final class GlassPane extends GradientDrawable
                     Bitmap done = frost ? bg : Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
                     if (serial != request || gen != screen.generation)
                         return;
-                    float backing = navigation && style[0] != GlassOptions.LAUNCHER ? 15 * k : 0;
-                    if (!frost && !Home.lens(bg, done, pad, k * radius, depth, density, style, backing))
+                    if (!frost && !Home.lens(bg, done, pad, k * radius, depth,
+                            Float.intBitsToFloat(style[DENSITY]), style, Float.intBitsToFloat(style[BACKING])))
                         return;
                     // The navigation lens already diffuses the backdrop in
                     // native code. Preserve its refraction and specular edge.
-                    if (source != null && !navigation && style[0] != GlassOptions.LAUNCHER)
+                    if (style[POST_BLUR] != 0)
                         Home.blurPanel(done);
                     if (serial != request || gen != screen.generation)
                         return;
@@ -393,7 +394,7 @@ final class GlassPane extends GradientDrawable
                                 schedule(0);
                                 return;
                             }
-                            apply(done, pad, ww, hh, style[13]);
+                            apply(done, style);
                         } finally {
                             if (navigation) finished();
                         }
@@ -415,22 +416,21 @@ final class GlassPane extends GradientDrawable
         }
     }
 
-    private void apply(Bitmap done, int pad, int ww, int hh, int tint) {
-        int w = sw, height = sh;
+    private void apply(Bitmap done, int[] style) {
+        int w = sw, height = sh, pad = style[PAD];
         BitmapShader shader =
             new BitmapShader(done, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
         shaderMatrix.setTranslate(-pad, -pad);
-        shaderMatrix.postScale((float) w / ww, (float) height / hh);
+        shaderMatrix.postScale((float) w / style[WIDTH], (float) height / style[HEIGHT]);
         shader.setLocalMatrix(shaderMatrix);
         paint.setShader(shader);
         // The opened folder already contains the refracted scene. A second
         // unfiltered copy below it would put a sharp ghost over the lens.
-        paint.setAlpha(source == null && rim == null && !blurContainer ? 200 : 255);
-        int alpha = Math.max(minimumTint,Math.min(245, Color.alpha(fill) * tint / 45));
+        paint.setAlpha(style[ALPHA]);
         if (blurContainer || homeCell != null)
             setColor(h.surface.homeColors[blurContainer ? Surface.FOLDER_TINT : Surface.CELL_TINT]);
         else
-            setColor((fill & 0xffffff) | (alpha << 24));
+            setColor(style[TINT]);
         if (homeCell != null) {
             h.surface.releasePages();
             h.surface.invalidate();

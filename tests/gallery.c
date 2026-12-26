@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "gallery.h"
+#include <assert.h>
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static void search(void) {
+    // A match cannot straddle a filename/folder or folder/next photo.
+    int ends[]={1,2,3,4,6,8,8,10};
+    assert(gallery_match(u"ababababab",10,ends,4,u"ab",2)==2);
+    assert(ends[0]==2 && ends[1]==3);
+    int unicode[]={0,2,5,7,7,7};
+    const uint16_t text[]={0xd83d,0xde00,0x61,0x69,0x307,0,0x62};
+    assert(gallery_match(text,7,unicode,3,u"i\u0307",2)==1 && unicode[0]==1);
+    int emoji[]={2,7};
+    assert(gallery_match(text,7,emoji,1,u"😀",2)==1);
+    int nul[]={2,7};
+    assert(gallery_match(text,7,nul,1,u"\0b",2)==1);
+    int bad[]={3,2};
+    assert(gallery_match(text,7,bad,1,u"a",1)==-1);
+    int short_row[]={1,6};
+    assert(gallery_match(text,7,short_row,1,u"a",1)==-1);
+    int empty[]={0,0,0,0};
+    assert(gallery_match(nullptr,0,empty,2,nullptr,0)==2 && empty[1]==1);
+    uint16_t repeated[4000], query[140];
+    for (int i=0;i<4000;++i) repeated[i]='a';
+    for (int i=0;i<140;++i) query[i]='a';
+    query[139]=repeated[3999]='b';
+    int long_rows[]={1000,2000,3000,4000};
+    assert(gallery_match(repeated,4000,long_rows,2,query,140)==1 && long_rows[0]==1);
+}
+
+static void decode(void) {
+    int out[2];
+    assert(!gallery_decode(0,300,128,false,out));
+    assert(!gallery_decode(400,300,400,false,out));
+    assert(gallery_decode(400,301,200,false,out) && out[0]==200 && out[1]==151);
+    assert(gallery_decode(1,40000,128,false,out) && out[0]==1 && out[1]==128);
+    assert(gallery_decode(1025,100,128,true,out) && out[0]==8);
+    assert(gallery_decode(1025,1032,128,true,out) && out[0]==16);
+    assert(gallery_decode(INT_MAX,1,1,true,out) && out[0]==1<<30);
+}
+
+static void viewer(void) {
+    float s[PHOTO_STATE]={};
+#define event(action,a,b,v) gallery_event(s,PHOTO_##action,a,b,v,400,600)
+    event(RESET,0,0,0);
+    event(DRAW,800,400,0);
+    assert(s[PHOTO_LEFT]==0 && s[PHOTO_TOP]==200 && s[PHOTO_BOTTOM]==400);
+    event(DOWN,200,300,0);
+    assert(event(UP,152,300,48)==0);
+    event(DOWN,200,300,0);
+    assert(event(UP,120,380,48)==0);
+    event(DOWN,200,300,0);
+    assert(event(UP,120,379,48)==1);
+    event(DOWN,200,300,0);
+    assert(event(UP,300,300,48)==-1);
+    event(DOWN,200,300,0);
+    event(CANCEL,0,0,0);
+    assert(event(UP,300,300,48)==0);
+    event(TOGGLE,100,250,0);
+    assert(s[PHOTO_FACTOR]==2 && s[PHOTO_X]==100 && s[PHOTO_Y]==50);
+    event(DOWN,200,300,0);
+    assert(event(UP,300,300,48)==0);
+    event(DRAW,800,400,0);
+    assert(s[PHOTO_LEFT]==-100 && s[PHOTO_TOP]==100 && s[PHOTO_Y]==0);
+    event(PAN,500,200,2);
+    assert(s[PHOTO_X]==100);
+    event(PAN,500,200,1);
+    event(DRAW,800,400,0);
+    assert(s[PHOTO_X]==-200 && s[PHOTO_RIGHT]==400);
+    event(SCALE,200,300,8);
+    assert(s[PHOTO_FACTOR]==6 && s[PHOTO_X]==-600);
+    event(SCALE,200,300,.01f);
+    event(DRAW,400,800,0);
+    assert(s[PHOTO_FACTOR]==1 && !s[PHOTO_X] && s[PHOTO_LEFT]==50);
+    event(TOGGLE,70,50,0);
+    event(TOGGLE,70,50,0);
+    assert(s[PHOTO_FACTOR]==1 && !s[PHOTO_X] && !s[PHOTO_Y]);
+#undef event
+}
+
+int main(void) {
+    search();
+    decode();
+    viewer();
+    puts("Gallery: UTF-16 batches, decode sizing, gestures and viewport passed");
+}

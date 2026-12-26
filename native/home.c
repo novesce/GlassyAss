@@ -269,6 +269,7 @@ void home_resize(struct home *s, struct grid g, int count, bool reduced) {
     s->pages = 1 + (extra > 0 ? (extra + g.capacity - 1) / g.capacity : 0);
     s->slop = dp(16, g.scale);
     s->touch_slop = dp(8, g.scale);
+    s->contact.badge = NONE;
     s->page = s->goal = page >= s->pages ? s->pages - 1 : page;
     s->raw = s->goal * g.pager.stride;
 }

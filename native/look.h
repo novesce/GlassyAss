@@ -39,3 +39,32 @@ bool look_edit(int32_t v[static LK_COUNT], unsigned op, unsigned area, unsigned 
 bool look_decode(int32_t *restrict v, const char *restrict code, size_t length);
 size_t look_encode(const int32_t *restrict v, char *restrict code);
 int32_t look_contrast(const int32_t *v,int key,int32_t fallback);
+
+// Customize uses the same operations as Look, plus whole-draft transactions.
+// The page order and the surface indices match Customize.tabs and Look.surfaces.
+enum { LK_LOOKS, LK_MATERIALS, LK_COLORS, LK_WIDGETS, LK_ICONS, LK_MOTION, LK_MORE };
+enum { LK_ALL, LK_DOCK, LK_SEARCH, LK_FOLDERS, LK_SHELF, LK_CONTROL, LK_MENU, LK_LEFT, LK_RIGHT };
+enum {
+    LK_GLOBAL = LK_TEXTURE_SAMPLE+1, LK_DEFAULT_FIELD, LK_REPLACE, LK_PLAN, LK_UNDO, LK_REDO
+};
+enum {
+    LK_DIRTY=1, LK_REFLOW=2, LK_LINKED=4, LK_PALETTE=8, LK_SECOND=16,
+    LK_EDGES=32, LK_RADIUS=64, LK_TILE_SIZE=128, LK_HAS_TEXTURE=256,
+    LK_CLOCK_FACE=512, LK_SECOND_HAND=1024, LK_WIDGET_NAMES=2048,
+    LK_LABEL_HINT=4096, LK_ICON_TINT=8192, LK_ICON_NAMES=16384, LK_SHADOW_COLOR=32768
+};
+enum { LK_RECENT=6 };
+struct look_editor {
+    int32_t cursor, focus, target, flags, overrides, count, recent[LK_RECENT];
+};
+struct look_action {
+    int page, area, slot, op, key, value;
+    bool remember;
+};
+// At most one slot is touched per transaction. A negative index is a no-op.
+struct look_step { int cursor, index; };
+struct look_step look_history(int cursor, int direction);
+void look_plan(struct look_editor *e, const int32_t *draft, const int32_t *before, struct look_action a);
+bool look_apply(struct look_editor *e, int32_t *draft, struct look_action a, const int32_t *replacement);
+struct prefs_theme;
+void look_theme(struct prefs_theme *theme, const int32_t *v);

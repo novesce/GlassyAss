@@ -2,6 +2,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 // Stable hardware inputs only. Free RAM, thermal throttling and temporary
 // cpuset restrictions must never switch the renderer during a gesture.
@@ -16,6 +17,22 @@ static inline int automatic_mode(bool low_ram, uint64_t bytes, long cpus, int he
         (api <= 28 && bytes && bytes <= 3 * gib))
         return FROST;
     return FULL;
+}
+
+// Persist the user's choice separately from the hardware recommendation.
+// A Full override still respects the smallest scratch memory tiers.
+enum { RENDER_LOW = 1 << 6, RENDER_LEGACY = 1 << 7, RENDER_DIRECT = 1 << 8 };
+static inline int render_plan(int choice, int automatic, bool reported_low) {
+    if (choice < AUTOMATIC || choice > FAST) choice = AUTOMATIC;
+    int mode = choice ? choice : automatic;
+    bool low = reported_low || automatic == AERO || automatic == FAST || mode != FULL;
+    return choice | (mode << 3) | (low ? RENDER_LOW : 0)
+        | (!choice && automatic == FAST ? RENDER_LEGACY : 0);
+}
+
+static inline bool software_renderer(const char *id) {
+    return id && (strcasestr(id, "swiftshader") || strcasestr(id, "llvmpipe") ||
+                  strcasestr(id, "softpipe") || strcasestr(id, "software rasterizer"));
 }
 
 // Cap only the offscreen wallpaper, never the UI resolution. Keep its

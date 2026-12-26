@@ -57,6 +57,77 @@ static void gestures(void) {
     assert(control_timeout(39)==30 && control_timeout(40)==60);
     assert(control_timeout(650)==1800);
 }
+static void parts(void) {
+    // Pixel-for-pixel inner layout, including the independent truncations
+    // in the timeout label, compact radio cluster and expanded title.
+    const int order[] = {0,2,1,3,5,4};
+    const uint32_t colors[] = {0xd9ca4d02,0xd90020d3,0xd9237d12,0xd90020d3,0xd9237d12,0xd90020d3};
+    for (int w=241; w<=1601; w+=3) for (int mode=0; mode<4; ++mode) {
+        int h = mode&1 ? w/2 : 2*w;
+        struct control_grid g=control_grid(w,h,mode&2,w%13);
+        struct control_parts p=control_parts(&g);
+        int b=g.base, m=b*32/1000, d=b*128/1000, gap=b/25, side=b*14/100;
+        assert(p.wide==(w>h) && p.gap==gap && p.button_pad==b/20 && p.app_pad==b*24/1000);
+        assert(p.time_value.x==m && p.time_value.y==(g.small-d)/2);
+        assert(p.time_value.w==d && p.time_value.h==d);
+        assert(p.time_label.x==d+m+m/2 && p.time_label.w==g.big-d-2*m-m/2);
+        assert(!p.time_label.y && p.time_label.h==g.small);
+        assert(p.track.y==b*12/100 && p.track.w==g.big && p.track.h==b*6/100);
+        assert(p.keys.y==g.big-gap-side && p.keys.w==g.big && p.keys.h==side);
+        int size=b<h/2?b:h/2;
+        assert(p.meter_w==size/3 && p.meter_h==size);
+        assert(p.settings.x==(w-size/2)/2 && p.settings.y==(h+size)/2+gap);
+        assert(p.settings.w==size/2 && p.settings.h==size/7);
+        assert(p.cover==b*70/100 && p.card_pad==b*6/100 && p.card_width==p.cover+2*p.card_pad);
+        assert(p.key_large==b*8/100 && p.key_small==b*6/100);
+        assert(p.list_width==b*82/100 && p.row_gap==b/24 && p.radio_side==b*12/100);
+        assert(p.row_pad==b/30 && p.line_pad==p.row_pad/2);
+        for(int j=0;j<6;j++){
+            struct control_radio r=p.radio[j];
+            int a=j<3?side:(side-gap/8)/2;
+            assert(r.id==order[j] && r.side==a && r.pad==(j<3?gap:gap/4));
+            assert(r.interactive==(j<3) && p.detail_color[j]==colors[j]);
+            assert(r.color==(r.id==5?0xd9237d12:colors[r.id]));
+            assert(r.x==gap+(j<3?j%2:1)*(gap+side)+(j==4?side-a:0));
+            assert(r.y==gap+(j<2?0:gap+side)+(j==5?side-a:0));
+        }
+    }
+}
+
+static void meters(void) {
+    struct control_meter m;
+    const int release=METER_CLEAR|METER_RELEASE;
+    for(int sound=0;sound<=1;sound++) {
+        for(int expanded=0;expanded<=1;expanded++) {
+            int down=METER_PRESS|(expanded?0:METER_WAIT);
+            assert(control_meter_step(&m,METER_DOWN,100,50,200,8,false,sound,expanded)==down);
+            assert(!control_meter_step(&m,METER_MOVE,108,50,200,8,true,sound,expanded));
+            assert(control_meter_step(&m,METER_UP,108,50,200,8,true,sound,expanded)==(release|METER_CLICK));
+            assert(control_meter_step(&m,METER_DOWN,100,50,200,8,false,sound,expanded)==down);
+            int move=METER_SET|(sound?0:METER_APPLY);
+            assert(control_meter_step(&m,METER_MOVE,91,50,200,8,true,sound,expanded)==(METER_CLEAR|move));
+            assert(m.level==54 && m.moving);
+            assert(!control_meter_step(&m,METER_HOLD,0,54,200,8,true,sound,expanded));
+            assert(!control_meter_step(&m,METER_MOVE,91,54,200,8,true,sound,expanded));
+            // Slop is only applied before capture. Distances remain relative to DOWN.
+            assert(control_meter_step(&m,METER_MOVE,101,54,200,8,true,sound,expanded)==move);
+            assert(m.level==49);
+            assert(control_meter_step(&m,METER_MOVE,300,49,200,8,true,sound,expanded)==move);
+            assert(!m.level);
+            assert(control_meter_step(&m,METER_UP,300,0,200,8,true,sound,expanded)==
+                   (release|(sound?METER_APPLY:0)));
+        }
+    }
+    // A drag that rounds to the initial level still suppresses the tap.
+    control_meter_step(&m,METER_DOWN,100,100,200,8,false,true,false);
+    assert(control_meter_step(&m,METER_MOVE,85,100,200,8,true,true,false)==METER_CLEAR);
+    assert(control_meter_step(&m,METER_POINTER,0,100,200,8,true,true,false)==release);
+    assert(!control_meter_step(&m,METER_MOVE,130,100,200,8,false,true,false));
+    assert(control_meter_step(&m,METER_CANCEL,0,100,200,8,false,true,false)==release);
+    control_meter_step(&m,METER_DOWN,100,100,200,8,false,true,false);
+    assert(control_meter_step(&m,METER_HOLD,0,100,200,8,true,true,false)==METER_LONG);
+    assert(control_meter_step(&m,METER_UP,100,100,200,8,false,true,false)==release);
+}
 static void frame(const struct control_pager *p, float page, float pull, int visible) {
     assert(fabsf(p->page - page) < 1e-6f && fabsf(p->pull - pull) < .001f);
     assert(p->visible == visible);
@@ -202,6 +273,8 @@ static void widgets(void) {
 
 int main(void) {
     geometry();
+    parts();
+    meters();
     gestures();
     pager();
     dismissal();

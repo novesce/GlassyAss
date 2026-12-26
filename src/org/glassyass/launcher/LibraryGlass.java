@@ -26,7 +26,12 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         int[] settings);
     private static native long batch(ByteBuffer state, IntBuffer positions, int first,
         int dx, int dy, int width, int height, float[] vertices, float[] coords, short[] faces);
-    private final ByteBuffer state;
+    private static native int frameBytes();
+    private static native void columns(ByteBuffer frame, IntBuffer positions, int side);
+    private static native boolean viewportFrame(ByteBuffer frame, int width, int height,
+        int bitmapWidth, int bitmapHeight, int left, int top, int x, int y, int clipTop, int clipBottom,
+        float zoom, float subpixel, float shift, int minDy, int maxDy, boolean flat, long retained);
+    private final ByteBuffer state, frame;
     private final int[] origin = new int[2], location = new int[2];
     private final float[] vertices, coords;
     private final short[] faces;
@@ -41,8 +46,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private final ArrayList<View> cards = new ArrayList<>();
     private final Rect rect = new Rect();
     private IntBuffer positions;
-    private int minDy, maxDy, cachedWidth, cachedHeight;
-    private long minDx, maxDx, cachedX;
+    private int minDy, maxDy;
     private long retained;
     private final boolean launcher, blurred, legacy;
     private final int opacity;
@@ -71,6 +75,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             ? null : ByteBuffer.allocateDirect(meshBytes());
         float mix = state == null ? -1 : mesh(state, size, radius, h.density, style);
         opacity = mix < 0 ? 0 : launcher ? 255 : 200;
+        frame = opacity == 0 ? null : ByteBuffer.allocateDirect(frameBytes()).order(ByteOrder.nativeOrder());
         // Neither lightweight renderer needs mesh storage, even during a fling.
         if (opacity == 0) {
             vertices = coords = null;
@@ -131,17 +136,14 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         if (positions == null || positions.capacity() != words)
             positions = ByteBuffer.allocateDirect(words * Integer.BYTES)
                 .order(ByteOrder.nativeOrder()).asIntBuffer();
-        minDx = Long.MIN_VALUE;
-        maxDx = Long.MAX_VALUE;
         for (int i = 0; i < cards.size(); i++) {
             View card = cards.get(i);
             card.getDrawingRect(rect);
             offsetDescendantRectToMyCoords(card, rect);
-            minDx = Math.max(minDx, 1L - side - rect.left);
-            maxDx = Math.min(maxDx, -1L - rect.left);
             positions.put(2 * i, rect.left);
             positions.put(2 * i + 1, rect.top);
         }
+        columns(frame, positions, side);
         invalidate();
     }
 
@@ -230,35 +232,25 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         // A fling can advance after pre-draw. Cull in the actual scroll
         // viewport, while the shader stays registered to the full backdrop.
         int left = getLeft() - shelf.getScrollX(), top = getTop() - shelf.getScrollY();
-        matrix.setScale(width / (scale * source.getWidth()), height / (scale * source.getHeight()));
-        matrix.postTranslate(-left - (shelfX + subpixelX) / scale, -top - shiftY - shelfY / scale);
-        image.getShader().setLocalMatrix(matrix);
-        // Include fractional edge pixels during slides and spring returns.
-        int dx = scale == 1 ? shelfX + left + (int) Math.ceil(subpixelX) : left;
-        int dy = top + (int) Math.ceil(shiftY) - clipTop;
-        int w = width + (subpixelX == 0 ? 0 : 1);
-        int h = clipBottom - clipTop + (shiftY == (int) shiftY ? 0 : 1);
         boolean flat = legacy || (Build.VERSION.SDK_INT < 29 && canvas.isHardwareAccelerated());
-        // C bounds the offsets that reuse these exact arrays. The shader
-        // matrix above still tracks every subpixel, even on a cache hit.
-        // Horizontal motion only culls whole cards in cards.c. Collapse
-        // offsets into one cache key while every column still intersects.
-        long key = dx >= minDx && dx <= maxDx + w ? Long.MIN_VALUE : dx;
-        boolean reuse = retained != 0 && flat == ((retained >>> 16) == 0)
-            && key == cachedX && w == cachedWidth
-            && h == cachedHeight && dy >= minDy && dy <= maxDy;
+        boolean reuse = viewportFrame(frame, width, height, source.getWidth(), source.getHeight(),
+            left, top, shelfX, shelfY, clipTop, clipBottom, scale, subpixelX, shiftY,
+            minDy, maxDy, flat, retained);
+        // library_viewport starts with four shader floats followed by the
+        // four integer culling bounds. Registration updates even on a hit.
+        matrix.setScale(frame.getFloat(0), frame.getFloat(4));
+        matrix.postTranslate(frame.getFloat(8), frame.getFloat(12));
+        image.getShader().setLocalMatrix(matrix);
         int first = 0;
         do {
             long result = retained;
             if (!reuse) {
-                result = batch(state, positions, first, dx, dy, w, h,
+                result = batch(state, positions, first, frame.getInt(16), frame.getInt(20),
+                    frame.getInt(24), frame.getInt(28),
                     vertices, flat ? null : coords, faces);
                 // Later batches overwrite the arrays. Never keep their tail.
                 retained = 0;
                 if (first == 0 && result != 0 && result >>> 32 == 0) {
-                    cachedX = key;
-                    cachedWidth = w;
-                    cachedHeight = h;
                     minDy = positions.get(positions.capacity() - 2);
                     maxDy = positions.get(positions.capacity() - 1);
                     retained = result;

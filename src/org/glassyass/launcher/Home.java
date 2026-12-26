@@ -15,6 +15,7 @@ import android.view.*;
 import android.view.inputmethod.EditorInfo;
 import android.widget.*;
 import java.io.*;
+import java.lang.ref.WeakReference;
 import java.nio.*;
 import java.text.*;
 import java.util.*;
@@ -174,7 +175,7 @@ public final class Home extends Activity {
                 regular, !prefs.getBoolean("reduced", false));
         Updates.schedule(this);
         if (prefs.getBoolean("icons", true) && !IconPack.ready(getFilesDir()))
-            fetchIcons(true);
+            fetchIcons();
     }
     boolean active;
     private boolean scanPending;
@@ -325,38 +326,48 @@ public final class Home extends Activity {
             }
         return s.toLowerCase(Locale.ROOT);
     }
-    private volatile boolean fetchingIcons;
+    // UI thread only. A replacement Home can join the same transfer without
+    // keeping the previous Activity alive or blocking the glass worker on TLS.
+    private static CompletableFuture<Boolean> pendingPack;
+    private CompletableFuture<Boolean> watchedPack;
     private long lastIconFetch;
 
-    void fetchIcons(boolean legacyMode) {
-        if (fetchingIcons || !prefs.getBoolean("icons", true)) return;
+    private void fetchIcons() {
+        if (!prefs.getBoolean("icons", true)) return;
         long now = SystemClock.elapsedRealtime();
         if (lastIconFetch != 0 && now - lastIconFetch < 30_000L) return;
-        fetchingIcons = true;
         lastIconFetch = now;
-        optics.execute(() -> {
-            boolean installed = false;
-            try {
-                installed = IconPack.download(getFilesDir(), getCacheDir());
-            } catch (IOException | RuntimeException ignored) {
-                // Offline or transient network error; retry on next resume.
-            } finally {
-                fetchingIcons = false;
-            }
-            if (!installed) return;
-            ui.post(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (legacyMode) {
-                    recreate();
-                    return;
+        if (pendingPack == null || pendingPack.isDone()) {
+            File files = getFilesDir(), cache = getCacheDir();
+            pendingPack = CompletableFuture.supplyAsync(() -> {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+                try {
+                    return IconPack.download(files, cache) || IconPack.ready(files);
+                } catch (IOException | RuntimeException offline) {
+                    return false;
                 }
-                if (ptr == 0) return;
-                art = new Artwork(this);
-                themed = art.local && prefs.getBoolean("icons", true);
-                scan();
-                if (surface != null) surface.layoutScene(true);
-            });
-        });
+            }, task -> new Thread(task, "Icon download").start());
+        }
+        if (pendingPack == watchedPack) return;
+        watchedPack = pendingPack;
+        WeakReference<Home> owner = new WeakReference<>(this);
+        pendingPack.thenAcceptAsync(ready -> {
+            Home home = owner.get();
+            if (ready && home != null) home.packReady();
+        }, ui::post);
+    }
+
+    private void packReady() {
+        if (isFinishing() || isDestroyed() || !prefs.getBoolean("icons", true)) return;
+        if (legacy != null) {
+            recreate();
+            return;
+        }
+        if (ptr == 0 || art.local) return;
+        art = new Artwork(this);
+        themed = art.local;
+        scan();
+        if (surface != null) surface.layoutScene(true);
     }
 
     private void migrateBundledIcons() {
@@ -415,7 +426,7 @@ public final class Home extends Activity {
         // Start package I/O while Android constructs the window and widget host.
         scan();
         if (!art.local && prefs.getBoolean("icons", true))
-            fetchIcons(false);
+            fetchIcons();
         surface = new Surface(this);
         slots = new WidgetSlots(this, state);
         guard = new Guard(this);
@@ -436,8 +447,6 @@ public final class Home extends Activity {
         registerReceiver(presence, unlock);
         loaded("created", launchNs);
         Updates.schedule(this);
-        if (prefs.getBoolean("icons", true) && !IconPack.ready(getFilesDir()))
-            fetchIcons(true);
     }
     @Override
     protected void onStart() {
@@ -506,7 +515,7 @@ public final class Home extends Activity {
         if (legacy != null) {
             Updates.announce(this);
             if (prefs.getBoolean("icons", true) && !IconPack.ready(getFilesDir()))
-                fetchIcons(true);
+                fetchIcons();
             return;
         }
         if (zoom != null) zoom.remove();
@@ -516,7 +525,7 @@ public final class Home extends Activity {
         SettingsHub.applyNavigation(this);
         Updates.announce(this);
         if (!art.local && prefs.getBoolean("icons", true))
-            fetchIcons(false);
+            fetchIcons();
         boolean oldMotion = reduced;
         refreshMotion();
         surface.syncTime();
@@ -1813,7 +1822,7 @@ public final class Home extends Activity {
             }
             if (key.equals("icons")) {
                 themed = art.local && value;
-                if (value && !art.local) fetchIcons(false);
+                if (value && !art.local) fetchIcons();
                 else scan();
             }
             if (key.equals("labels"))

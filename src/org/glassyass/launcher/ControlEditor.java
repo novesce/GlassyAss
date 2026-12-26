@@ -81,7 +81,9 @@ final class ControlEditor {
     private final String[] original;
     private final Dialog window;
     private Dialog child;
-    private final int[] grid = new int[8];
+    // The original grid followed by control_board's metrics and twelve (x,y) pairs.
+    private static final int PAD = 8, REMOVE_SIZE = 9, HEIGHT = 10, POSITIONS = 11;
+    private final int[] grid = new int[POSITIONS + 2 * LIMIT];
     private final FrameLayout[] slots = new FrameLayout[LIMIT];
     private final LinearLayout indicators;
     private final ScrollView scroll;
@@ -335,22 +337,21 @@ final class ControlEditor {
             geometry(grid, width, available, Math.min(width, available),
                 getResources().getConfiguration().smallestScreenWidthDp >= 600,
                 h.dp(60), h.dp(44), h.dp(16));
-            int s = grid[2], step = s + grid[4];
+            int s = grid[2], pad = grid[PAD];
             for (int i = 0; i < LIMIT; i++) {
                 FrameLayout slot = slots[i];
                 LayoutParams lp = (LayoutParams) slot.getLayoutParams();
                 lp.width = lp.height = s;
-                lp.leftMargin = grid[0] + i % 4 * step;
-                lp.topMargin = grid[5] + i / 4 * step;
+                lp.leftMargin = grid[POSITIONS + 2*i];
+                lp.topMargin = grid[POSITIONS + 2*i + 1];
                 if (i >= count) continue;
                 View tile = slot.getChildAt(0);
-                int pad = (int)(s * .22f);
                 tile.setPadding(pad, pad, pad, pad);
                 LayoutParams minus = (LayoutParams) slot.getChildAt(1).getLayoutParams();
-                minus.width = minus.height = (int)(s * .35f);
+                minus.width = minus.height = grid[REMOVE_SIZE];
             }
             ((LayoutParams)add.getLayoutParams()).topMargin = grid[6];
-            super.onMeasure(w, MeasureSpec.makeMeasureSpec(Math.max(available, grid[7]), MeasureSpec.EXACTLY));
+            super.onMeasure(w, MeasureSpec.makeMeasureSpec(grid[HEIGHT], MeasureSpec.EXACTLY));
         }
     }
 

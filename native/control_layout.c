@@ -57,9 +57,76 @@ struct control_rect control_rect(const struct control_grid *g, int slot) {
     }
 }
 
+struct control_parts control_parts(const struct control_grid *g) {
+    int b = g->base, s = g->small, big = g->big, gap = g->gap;
+    int d = b * 128 / 1000, m = b * 32 / 1000, side = b * 14 / 100;
+    int size = gnu_min(b, g->height / 2);
+    int cover = b * 70 / 100, edge = b * 6 / 100;
+    enum { AIRPLANE, WIFI, DATA, BLUETOOTH, HOTSPOT, SYNC };
+    static constexpr int order[CC_RADIOS] = {AIRPLANE, DATA, WIFI, BLUETOOTH, SYNC, HOTSPOT};
+    const uint32_t orange = 0xd9ca4d02, green = 0xd9237d12, blue = 0xd90020d3;
+    struct control_parts p = {
+        .time_value = {m, (s-d)/2, d, d},
+        .time_label = {d+m+m/2, 0, big-d-2*m-m/2, s},
+        .track = {0, b*12/100, big, edge},
+        .keys = {0, big-gap-side, big, side},
+        .settings = {(g->width-size/2)/2, (g->height+size)/2+gap, size/2, size/7},
+        .wide = g->landscape, .gap = gap, .button_pad = b/20, .app_pad = b*24/1000,
+        .meter_w = size/3, .meter_h = size,
+        .list_width = b*82/100, .row_gap = b/24, .radio_side = b*12/100,
+        .row_pad = b/30, .line_pad = (b/30)/2,
+        .cover = cover, .card_pad = edge, .card_width = cover+2*edge,
+        .key_small = edge, .key_large = b*8/100,
+        .detail_color = {orange, blue, green, blue, green, blue}
+    };
+    for (int j = 0; j < CC_RADIOS; ++j) {
+        int id = order[j];
+        bool full = j < 3;
+        int diameter = full ? side : (side-gap/8)/2;
+        p.radio[j] = (struct control_radio){
+            .id = id,
+            .x = gap + (full ? j%2 : 1)*(gap+side) + (j == 4 ? side-diameter : 0),
+            .y = gap + (j < 2 ? 0 : gap+side) + (j == 5 ? side-diameter : 0),
+            .side = diameter, .pad = full ? gap : gap/4, .interactive = full,
+            .color = id == SYNC ? green : p.detail_color[id]
+        };
+    }
+    return p;
+}
+
 int control_level(int initial, float dy, int height) {
     float value = initial - 100.f * dy / gnu_max(1, height);
     return (int)fmaxf(0, fminf(100, value));
+}
+
+int control_meter_step(struct control_meter *m, int event, float y, int progress,
+                       int height, int slop, bool pressed, bool sound, bool expanded) {
+    switch (event) {
+    case METER_DOWN:
+        *m = (struct control_meter){.level = progress, .start = progress, .y = y};
+        return METER_PRESS | (expanded ? 0 : METER_WAIT);
+    case METER_HOLD:
+        return pressed && !m->moving ? METER_LONG : 0;
+    case METER_MOVE: {
+        float dy = y - m->y;
+        if (!pressed || (!m->moving && fabsf(dy) <= slop)) return 0;
+        int effects = m->moving ? 0 : METER_CLEAR;
+        m->moving = true;
+        m->level = control_level(m->start, dy, height);
+        if (m->level != progress) effects |= METER_SET | (sound ? 0 : METER_APPLY);
+        return effects;
+    }
+    case METER_UP:
+        // Volume is committed once on release, brightness follows the finger.
+        m->level = progress;
+        return METER_CLEAR | METER_RELEASE |
+            (!pressed ? 0 : !m->moving ? METER_CLICK : sound ? METER_APPLY : 0);
+    case METER_CANCEL:
+    case METER_POINTER:
+        return METER_CLEAR | METER_RELEASE;
+    default:
+        return 0;
+    }
 }
 
 int control_timeout(int seconds) {

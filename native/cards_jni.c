@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "trace_scope.h"
 #include "cards.h"
 #include "power.h"
 #include "launcher_glass.h"
@@ -67,6 +68,7 @@ static bool publish(JNIEnv *env, jarray array, const float *tile,
 JNIEXPORT jlong JNICALL API(batch)(JNIEnv *env, jclass, jobject buffer, jobject positions,
         jint start, jint dx, jint dy, jint width, jint height, jfloatArray vertices, jfloatArray coords,
         jshortArray faces) {
+    TRACE_SCOPE("Library glass");
     struct card_mesh *m = state(env, buffer);
     if (!m || !positions || !vertices || (coords && !faces))
         return 0;

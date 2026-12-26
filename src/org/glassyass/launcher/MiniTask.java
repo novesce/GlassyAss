@@ -98,25 +98,37 @@ public abstract class MiniTask extends Activity {
             state.putBundle("settingsPage",settingsPage);
         }
     }
-    private boolean acquire() {
+    // Matches mini_action. Android alone holds Home, Activity and Dialog references.
+    private static final int WAIT=0, PARK=2, RELEASE=4, ATTACH=8, RESTORE=16,
+        OPEN=32, CLOSE=64, SETUP=128;
+
+    private int acquire(boolean resume) {
         Home h=live.get();
-        if (h==null || h.isFinishing() || h.isDestroyed() || h.apps.isEmpty()) return false;
-        if (h.tool==this) return true;
-        if (h.tool!=null) h.tool.park();
-        if (home!=h || revision!=h.revision) release();
-        home=h;
-        revision=h.revision;
-        h.tool=this;
-        if (parked!=null) {
-            if (parked.isShowing()) h.popup=parked;
-            else opened=false;
-            parked=null;
+        boolean ready=h!=null && !h.isFinishing() && !h.isDestroyed() && !h.apps.isEmpty();
+        int controls=-1;
+        if (ready && resume && this instanceof Controls) {
+            ControlPosition.Entry entry=ControlPosition.entry(h.prefs);
+            controls=entry==ControlPosition.Entry.DISABLED ? 0 : entry==ControlPosition.Entry.SETUP ? 1 : 2;
         }
-        return true;
+        int plan=Mini.taskPlan(ready,h==null || h.tool==null ? 0 : h.tool==this ? 1 : 2,
+            home==h,h==null?0:h.revision,revision,opened,
+            parked==null ? 0 : parked.isShowing() ? 2 : 1,controls);
+        if ((plan&PARK)!=0) h.tool.park();
+        if ((plan&RELEASE)!=0) release();
+        if ((plan&ATTACH)!=0) {
+            home=h;
+            revision=h.revision;
+            h.tool=this;
+            if ((plan&RESTORE)!=0) h.popup=parked;
+            parked=null;
+            if ((plan&(OPEN|SETUP))!=0) opened=false;
+        }
+        return plan;
     }
     @Override protected void onResume() {
         super.onResume();
-        if (!acquire()) {
+        int plan=acquire(true);
+        if (plan==WAIT) {
             // A cold restore from Recents needs the launcher model first.
             waiting=new Intent(this,getClass());
             if (settingsPage!=null) waiting.putExtra("settingsPage",settingsPage);
@@ -125,23 +137,16 @@ public abstract class MiniTask extends Activity {
             finish();
             return;
         }
-        if (this instanceof Controls) {
-            ControlPosition.Entry entry=ControlPosition.entry(home.prefs);
-            if (entry==ControlPosition.Entry.DISABLED) {
-                release();
-                finishAndRemoveTask();
-                return;
-            }
-            if (!opened) {
-                opened=true;
-                if (entry==ControlPosition.Entry.SETUP) ControlSettings.setup(home);
-                else home.controls();
-            }
+        if ((plan&CLOSE)!=0) {
+            release();
+            finishAndRemoveTask();
             return;
         }
-        if (!opened) {
+        if ((plan&(OPEN|SETUP))!=0) {
             opened=true;
-            if (this instanceof Settings) {
+            if ((plan&SETUP)!=0) ControlSettings.setup(home);
+            else if (this instanceof Controls) home.controls();
+            else if (this instanceof Settings) {
                 if (settingsPage==null) home.settings();
                 else new SettingsHub(home).restore(settingsPage);
                 settingsPage=null;
@@ -197,10 +202,10 @@ public abstract class MiniTask extends Activity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
-        if (acquire()) home.toolResult(code,result,data);
+        if (acquire(false)!=WAIT) home.toolResult(code,result,data);
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] result) {
         super.onRequestPermissionsResult(code,names,result);
-        if (acquire()) home.controlActions.permission(home,code,result);
+        if (acquire(false)!=WAIT) home.controlActions.permission(home,code,result);
     }
 }

@@ -14,11 +14,22 @@ import static android.view.ViewGroup.LayoutParams.*;
 final class Mini {
     static { System.loadLibrary("glassyass"); }
     static native void keypad(int w, int h, float density, int[] out);
+    static native byte[] historyBuffer(byte[][] saved);
+    static native String calculate(byte[] state, byte[] history, char key);
+    static native String[] historyRows(byte[] history, byte[][] states);
     static native int columns(int width, float density, int zoom);
     static native int[] albums(int[] ids, boolean subset, int target);
+    static native int photoMatches(String names, int[] ends, int rows, String needle);
+    static native int[] photoDecode(int width, int height, int edge, boolean legacy);
+    static native int photoEvent(float[] state, int event, float a, float b, float value, int width, int height);
     static native String forecast(float[] data, boolean fahrenheit, int[] result);
+    static native String[] weatherReport(double[] source, boolean fahrenheit, long fetched, long now,
+                                         int[] result, boolean compact);
+    static native int[] cityOrder(long[] ids, long selected, int removeAt);
     static native void paintWeather(Bitmap bitmap, int symbol, boolean sky);
     static native boolean settingIcon(Bitmap bitmap, String name);
+    static native int taskPlan(boolean ready, int owner, boolean sameHome, int revision, int priorRevision,
+                               boolean opened, int parked, int controls);
     static void handleBack(Activity page) {
         if (Build.VERSION.SDK_INT>=33)
             page.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(

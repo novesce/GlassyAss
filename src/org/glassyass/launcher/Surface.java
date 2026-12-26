@@ -51,6 +51,12 @@ final class Surface extends View {
     static final int DOCK_TINT=0, PILL_TINT=1, FOLDER_TINT=2, CELL_TINT=3, FLAT_TINT=4,
         FROST_TINT=5, RIM_TINT=6, PHOTO_INK=7;
     final int[] homeColors = new int[8];
+    private static final int CAPTION = 0, SEARCH = 1, DOT = 2, SHADOW = 3, BLUR = 4, OFFSET = 5,
+        DOCK_COAT = 6, PILL_COAT = 7, ACCENT = 8;
+    private final int[] ink = new int[9];
+    private static native void planInk(int[] out, int[] base, int[] look, boolean night, boolean light,
+        boolean lens, boolean launcher, boolean reduced, int mode, int palette,
+        int fill, int accent, float density);
     boolean lightBackdrop() { return bright && host.look.v[Look.WASH] < 40; }
     private int captionInk=Color.WHITE, searchInk=Color.WHITE, dotInk=Color.WHITE;
     private float skyLeft, skyExtra;
@@ -65,24 +71,24 @@ final class Surface extends View {
         applyInk();
         invalidate();
     }
+    private void bindMaterial(int[] style) {
+        material = style;
+        planInk(ink, homeColors, host.look.v, host.night, lightBackdrop(), host.glass.hasLens(),
+            host.glass.launcher(), host.glass.values[18] != 0, host.powerBudget.mode, host.palette,
+            style[13], style[17], d);
+    }
     private void applyInk() {
-        Look look=host.look;
         boolean darkInk=lightBackdrop();
         planColors(homeColors, host.night, darkInk, host.glass.values[13]);
-        int ink=homeColors[PHOTO_INK];
-        captionInk=look.color(Look.INK,ink);
-        boolean solid = host.fast() || (!host.lite() && (!host.glass.hasLens() ||
-            (host.glass.values[18] != 0 && !host.glass.launcher())));
-        boolean darkSearch=look.darkSurface(Look.SEARCH,solid || host.aero() ? host.night : !darkInk);
-        searchInk=look.color(Look.PEBBLE,darkSearch?Color.WHITE:0xff16171b);
-        dotInk=look.color(Look.DOT,darkSearch?Color.WHITE:0xff16171b);
+        bindMaterial(material);
+        captionInk = ink[CAPTION];
+        searchInk = ink[SEARCH];
+        dotInk = ink[DOT];
         searchType.setColor(searchInk);
         captions.setColor(captionInk);
-        int shadow=look.v[Look.SHADOW];
-        if(shadow==0) captions.clearShadowLayer();
-        else captions.setShadowLayer(d*(shadow==1?1.1f:shadow==2?2.4f:4),0,.45f*d,
-            (look.color(Look.SHADE,darkInk && look.v[Look.INK]==0?Color.WHITE:Color.BLACK)&0xffffff)
-            | (shadow==1?0xa0000000:0xee000000));
+        if (ink[SHADOW] == 0) captions.clearShadowLayer();
+        else captions.setShadowLayer(Float.intBitsToFloat(ink[BLUR]), 0,
+            Float.intBitsToFloat(ink[OFFSET]), ink[SHADOW]);
         View decor=host.getWindow().getDecorView();
         int bits=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         int old=decor.getSystemUiVisibility(), flags=darkInk?old|bits:old&~bits;
@@ -148,12 +154,7 @@ final class Surface extends View {
     private final int[] folderBox = new int[6];
     private Home.Item sourceFolder;
     int commandCount;
-    private int removeTarget = -1;
     private Home.Item pressedItem;
-    // Match the on-screen command so the badge moves with its page.
-    private int removeAt(float x, float y) {
-        return host.panels.editing() ? Home.badgeAt(host.ptr, bytes, commandCount, x, y) : -1;
-    }
     void removeBadge(Canvas c, float x, float y, float w, long time) {
         float alpha = time >= 0 ? Math.max(0, Math.min(1, (time - 50) / 150f)) : 1;
         float radius = w * .2f;
@@ -323,7 +324,9 @@ final class Surface extends View {
             && Arrays.equals(s.key, sceneKey(palette, profile, style, s.apk));
     }
     int pointer = -1;
-    float downX, downY;
+    private static native int contact(long ptr, int type, float x, float y, long ms,
+        int velocity, ByteBuffer scene, int count, int[] pair);
+    private static final int DROP_TIMER = -18, REMOVE_BADGE = -19;
     private VelocityTracker velocity;
     private final int maxVelocity, pagingSlop, touchSlop;
     private void releaseTracker() {
@@ -336,7 +339,7 @@ final class Surface extends View {
     private final Runnable hold = () -> {
         holdQueued = false;
         if (pointer >= 0)
-            event(4, downX, downY, SystemClock.uptimeMillis());
+            event(4, 0, 0, SystemClock.uptimeMillis());
     };
     private void cancelHold() {
         // A fling has many moves beyond touch slop. Only the first one
@@ -487,6 +490,7 @@ final class Surface extends View {
         host.dismissShortcuts();
         cancelHold();
         pointer = -1;
+        pressedItem = null;
         releaseTracker();
         releasePages();
         folderGlass.clear();
@@ -523,7 +527,7 @@ final class Surface extends View {
             !host.labels                                  ? -1
                 : host.prefs.getBoolean("flexible", true) ? 0
                                                           : 1,
-            percent, widgets, 0, 0, 0, 0, 0, host.prefs.getInt("transition", 1), pagingSlop, 0, 0, 0,
+            percent, widgets, 0, 0, 0, 0, 0, host.prefs.getInt("transition", 1), pagingSlop, touchSlop, 0, 0,
             0, 0, 0, 0, host.prefs.getInt("gridRows", 0), host.prefs.getInt("gridOffset", 0),
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
         WidgetEditor.requests(host.prefs, widgetPreview, profile);
@@ -598,7 +602,7 @@ final class Surface extends View {
             frostPaint.setShader(null);
             wallpaperType = -2;
             libraryAlpha = 0;
-            material = style;
+            bindMaterial(style);
             host.panels.backgroundChanged();
             if (host.glass.preview != null) host.glass.preview.invalidate();
             return;
@@ -630,7 +634,7 @@ final class Surface extends View {
             wallpaperType = palette;
             glass = early.fg;
             iconRim = early.rim;
-            material = style;
+            bindMaterial(style);
             host.loaded("home-glass", host.launchNs);
         }
         host.optics.execute(() -> {
@@ -732,7 +736,7 @@ final class Surface extends View {
                         wallpaperType = palette;
                         iconRim = readyRim;
                         glass = readyGlassPlane;
-                        material = style;
+                        bindMaterial(style);
                         host.loaded("home-glass", host.launchNs);
                         invalidate();
                     });
@@ -797,7 +801,7 @@ final class Surface extends View {
                         wallpaperType = palette;
                         iconRim = readyRim;
                         glass = ok ? readyGlassPlane : null;
-                        material = style;
+                        bindMaterial(style);
                         if (!shown) invalidate();
                         if (host.glass.preview != null)
                             host.glass.preview.invalidate();
@@ -838,10 +842,20 @@ final class Surface extends View {
         event(type,x,y,time,0);
     }
     private void event(int type, float x, float y, long time, int speed) {
-        int action = Home.touch(host.ptr, type, x, y, time, speed, pair);
-        if (type == 2 && action == -7 && host.panels.editing() && pair[0] >= 0
-            && pair[0] < host.items.size() && host.items.get(pair[0]).folder())
-            action = pair[0];
+        int action = contact(host.ptr, type, x, y, time, speed, bytes, commandCount, pair);
+        if (action == DROP_TIMER) {
+            cancelHold();
+            action = -1;
+        } else if (action == REMOVE_BADGE) {
+            int target = pair[0];
+            // Identity is checked here because an Android package callback
+            // can replace the item between the press and the release.
+            if (target < -1)
+                host.slots.confirmRemoval(-2 - target);
+            else if (target >= 0 && target < host.items.size() && host.items.get(target) == pressedItem)
+                host.catalog.removeFromHome(pressedItem);
+            action = -1;
+        }
         if (action >= 0 && action < host.items.size() && host.items.get(action).folder()) {
             int[] box = folderBox;
             box[0] = box[1] = 0;
@@ -855,7 +869,6 @@ final class Surface extends View {
         invalidate();
     }
     void cancel() {
-        removeTarget = -1;
         pressedItem = null;
         releaseTracker();
         cancelHold();
@@ -872,25 +885,17 @@ final class Surface extends View {
             velocity.addMovement(e);
             locateSlot = -1;
             pointer = e.getPointerId(0);
-            downX = e.getX();
-            downY = e.getY();
-            removeTarget = removeAt(downX, downY);
-            pressedItem = removeTarget >= 0 ? host.items.get(removeTarget) : null;
-            event(0, downX, downY, e.getEventTime());
-            if (removeTarget != -1)
-                return true;
-            int margin = host.dp(8);
-            if (pair[0] >= 0
-                && (pair[0] > 0
-                    || (downX >= left + margin && downX < getWidth() - right - margin && downY >= top + margin
-                        && downY < getHeight() - bottom - margin)))
+            event(0, e.getX(), e.getY(), e.getEventTime());
+            int badge = pair[1];
+            pressedItem = badge >= 0 && badge < host.items.size() ? host.items.get(badge) : null;
+            if (pair[0] >= 0)
                 holdQueued = postDelayed(hold, pair[0] > 0 ? pair[0] : ViewConfiguration.getLongPressTimeout());
         } else if (action == MotionEvent.ACTION_CANCEL) {
             host.dismissShortcuts();
             cancel();
         } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
             cancelHold();
-            if (removeTarget != -1 || host.shortcuts != null || host.panels.editing()) {
+            if (pressedItem != null || host.shortcuts != null || host.panels.editing()) {
                 host.dismissShortcuts();
                 cancel();
             } else if (pointer >= 0) {
@@ -902,9 +907,7 @@ final class Surface extends View {
             if (pointer == e.getPointerId(up)) {
                 int other = up == 0 ? 1 : 0;
                 pointer = e.getPointerId(other);
-                downX = e.getX(other);
-                downY = e.getY(other);
-                event(10, downX, downY, e.getEventTime());
+                event(10, e.getX(other), e.getY(other), e.getEventTime());
             }
             if (velocity != null) velocity.clear();
         } else if (pointer >= 0) {
@@ -919,8 +922,6 @@ final class Surface extends View {
             if (action == MotionEvent.ACTION_MOVE) {
                 // VelocityTracker already consumed the batched history. The pager
                 // uses the current coordinates once per delivered MotionEvent.
-                if (holdQueued && (Math.abs(x - downX) > touchSlop || Math.abs(y - downY) > touchSlop))
-                    cancelHold();
                 event(1, x, y, e.getEventTime());
             } else if (action == MotionEvent.ACTION_UP) {
                 cancelHold();
@@ -931,19 +932,8 @@ final class Surface extends View {
                     releaseTracker();
                 }
                 pointer = -1;
-                int target = removeTarget;
-                Home.Item item = pressedItem;
-                removeTarget = -1;
+                event(2, x, y, e.getEventTime(), release);
                 pressedItem = null;
-                if (target != -1 && Math.abs(x - downX) <= touchSlop && Math.abs(y - downY) <= touchSlop) {
-                    boolean inside = target == removeAt(x, y);
-                    event(3, x, y, e.getEventTime());
-                    if (inside && target < -1)
-                        host.slots.confirmRemoval(-2 - target);
-                    else if (inside && target >= 0 && host.items.get(target) == item)
-                        host.catalog.removeFromHome(item);
-                } else
-                    event(2, x, y, e.getEventTime(), release);
             }
         }
         return true;
@@ -1004,7 +994,7 @@ final class Surface extends View {
             photoContrast(brightPhoto);
             libraryBackdrop = iconRim = glass = null;
             softened = controlBlur = ready;
-            material = style;
+            bindMaterial(style);
             baking = false;
             frostPaint.setShader(null);
             if (ready != null) {
@@ -1092,15 +1082,10 @@ final class Surface extends View {
             } else drawGlass(c, target);
         }
         boolean flat = glass == null || (material[18] != 0 && small);
-        int opacity = (tint >>> 24) * material[13] / 45;
-        paint.setColor(flat ? homeColors[FLAT_TINT] : ((tint & 0xffffff) | (Math.min(245, opacity) << 24)));
+        paint.setColor(flat ? homeColors[FLAT_TINT] : tint);
         c.drawRoundRect(bounds, r, r, paint);
-        if (!flat && material[17] != 0) {
-            int color = host.palette == 1 ? 0xff9652
-                : host.palette == 2       ? 0x68deac
-                : host.palette == 3       ? 0xe599ff
-                                          : 0x84acff;
-            paint.setColor((material[17] << 24) | color);
+        if (!flat && ink[ACCENT] != 0) {
+            paint.setColor(ink[ACCENT]);
             c.drawRoundRect(bounds, r, r, paint);
         }
         // Keep the full rim inside the pane, including on fractional densities.
@@ -1583,7 +1568,7 @@ final class Surface extends View {
                     }
                     break;
                 case 2:
-                    pane(c, at, x, y, w, h, homeColors[DOCK_TINT]);
+                    pane(c, at, x, y, w, h, ink[DOCK_COAT]);
                     break;
                 case 3:
                 case 4:
@@ -1611,7 +1596,7 @@ final class Surface extends View {
                     }
                     break;
                 case 5:
-                    pane(c, at, x, y, w, h, homeColors[PILL_TINT]);
+                    pane(c, at, x, y, w, h, ink[PILL_COAT]);
                     if (a > 0) {
                         line.setColor(searchInk);
                         int alpha = (int) plan.get(at + SEARCH_ALPHA);

@@ -12,6 +12,17 @@ struct folder_grid {
 struct folder_grid folder_grid(int count, bool wide, int room, int available,
                                int cell_w, int cell_h, int pad, int min_row,
                                int min_height, int dot_margin, int pitch);
+struct folder_screen {
+    float density;
+    int width, height, left, top, right, bottom, cell_w, cell_h;
+    int smallest_dp, width_dp;
+    bool landscape, hinge;
+};
+struct folder_layout {
+    struct folder_grid grid;
+    int pitch, panel_bottom;
+};
+struct folder_layout folder_layout(int count, struct folder_screen s);
 int folder_first_dot(const struct folder_grid *grid, int page);
 int folder_icon_side(const struct folder_grid *grid, int icon, int gutter, int label);
 
@@ -89,5 +100,31 @@ int folder_moves(const struct folder_grid *grid, int current, int origin, int ga
 int folder_preview(const struct folder_grid *grid, int current, int origin, int gap,
                    int target, bool animate, bool reduced, const int32_t sizes[FOLDER_WORDS / 2],
                    int32_t out[FOLDER_WORDS]);
+
+// Dialog lifecycle. Only the low two bits persist across events. The rest
+// describe a single UI dispatch, including interrupted drag-out animations.
+enum folder_window_event {
+    FW_SHOW, FW_BACK, FW_LEAVE, FW_CANCEL, FW_RELEASE, FW_ANIMATION_END
+};
+enum folder_window_effect {
+    FW_CLOSING = 1, FW_COLLAPSED = 2, FW_RENAME = 4, FW_OPEN = 8, FW_CLOSE = 16,
+    FW_ANIMATE = 32, FW_RESET = 64, FW_SNAP = 128, FW_DISMISS = 256, FW_HIDE = 512,
+    FW_RESET_STRIP = 1024
+};
+struct folder_window {
+    bool current, attached, finishing, editing, dragging;
+    bool measured, source, reduced, transparent, settling;
+};
+int folder_window_step(int state, enum folder_window_event event, struct folder_window window);
+
+enum folder_edit_kind {
+    FE_IGNORE, FE_DISMISS, FE_MENU, FE_REORDER, FE_REPLACE, FE_SPLIT, FE_EXTRACT
+};
+struct folder_edit { int kind, position; };
+// A negative target extracts the app to Home. The returned position is
+// either its insertion slot or the scroll pixel of the new folder page.
+struct folder_edit folder_member_edit(int slot, int slots, int pins, int members,
+    int from, int target, bool stale, int page_size, int width);
+int folder_saved_pins(int action, int dock, int saved, int from, int to);
 
 #endif

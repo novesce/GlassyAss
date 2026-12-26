@@ -6,14 +6,23 @@
 #include <string.h>
 #define API(f) Java_org_glassyass_launcher_ControlPanel_##f
 
+static_assert(offsetof(struct control_parts, wide) == 20 * 4 &&
+              offsetof(struct control_parts, detail_color) == 36 * 4 &&
+              offsetof(struct control_parts, radio) == 42 * 4 &&
+              sizeof(struct control_parts) == 84 * 4, "ControlPanel part offsets");
+
 JNIEXPORT jint JNICALL API(layout)(JNIEnv *env, jclass, jobject out, jint w, jint h, jboolean tablet) {
+    if (!out) return 0;
     jlong bytes = (*env)->GetDirectBufferCapacity(env, out);
+    // Accept the original slot-only buffer as well as the extended layout.
+    bool parts = bytes > (1 + 4*(CC_SHORTCUT+12))*4;
+    if (parts) bytes -= (jlong)sizeof(struct control_parts);
     if (bytes < (1 + 4*CC_SHORTCUT)*4 || bytes > (1 + 4*(CC_SHORTCUT+12))*4 ||
         (bytes-4)%16 != 0) return 0;
     int slots = (int)(bytes-4)/16;
     struct control_grid g = control_grid(w, h, tablet, slots - CC_SHORTCUT);
     jint *p = (*env)->GetDirectBufferAddress(env, out);
-    if (!p) return 0;
+    if (!p || (uintptr_t)p % alignof(jint)) return 0;
     p[0] = g.extent;
     for (int i = 0; i < slots; ++i) {
         struct control_rect r = control_rect(&g, i);
@@ -23,7 +32,22 @@ JNIEXPORT jint JNICALL API(layout)(JNIEnv *env, jclass, jobject out, jint w, jin
         p[j + 2] = r.w;
         p[j + 3] = r.h;
     }
+    if (parts) {
+        struct control_parts extra = control_parts(&g);
+        memcpy(p + 1 + 4*slots, &extra, sizeof extra);
+    }
     return g.base;
+}
+
+static_assert(sizeof(struct control_meter) == 16 && offsetof(struct control_meter, level) == 0,
+              "Meter drag state");
+JNIEXPORT jint JNICALL API(meterStep)(JNIEnv *env, jclass, jobject buffer, jint event, jfloat y,
+        jint progress, jint height, jint slop, jboolean pressed, jboolean sound, jboolean expanded) {
+    if (!buffer || (*env)->GetDirectBufferCapacity(env, buffer) != sizeof(struct control_meter))
+        return 0;
+    void *data = (*env)->GetDirectBufferAddress(env, buffer);
+    if (!data || (uintptr_t)data % alignof(struct control_meter)) return 0;
+    return control_meter_step(data, event, y, progress, height, slop, pressed, sound, expanded);
 }
 JNIEXPORT jint JNICALL API(level)(JNIEnv *, jclass, jint start, jfloat dy, jint height) {
     return control_level(start, dy, height);

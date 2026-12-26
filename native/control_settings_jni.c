@@ -2,6 +2,12 @@
 #include "control_settings.h"
 #include <jni.h>
 
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlSettings_setupStep(
+        JNIEnv *, jclass, jint event, jboolean enable, jboolean enabled,
+        jboolean wanted, jboolean granted) {
+    return control_setup(event, enable, enabled, wanted, granted);
+}
+
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlSettings_switchFrame(
         JNIEnv *env, jclass, jobject out, jint width, jint height, jfloat density,
         jboolean dark, jboolean rtl, jfloat start, jboolean on, jfloat fraction) {

@@ -31,11 +31,13 @@ final class Look {
     static final int IMAGE=14;
     static final String[] presets = {"Original","Lagoon","Dusk","Ink","Orchid","Blueprint","Pottery"};
     static { System.loadLibrary("glassyass"); }
-    private static final int PRESET=0, SET=1, LINK=2, MATCH=3, FINISH=4, TEXTURE=5,
+    static final int PRESET=0, SET=1, LINK=2, MATCH=3, FINISH=4, TEXTURE=5,
         PICTURE=6, RESET_COLORS=7, LINK_ALL=8, STYLE_SAMPLE=9, TEXTURE_SAMPLE=10;
     private static final int COUNT=OFFSET + STRIDE * surfaces.length;
+    static final int HISTORY_WORDS=40*COUNT;
     private static native void change(int[] v,int operation,int area,int key,int value);
     private static native void variants(int[] v,int operation,int area,int[][] out);
+    private static native int gallery(int[] v,int[][] styles,String[] codes,int[][] saved);
     private static native int contrast(int[] v,int key,int fallback);
     private static native boolean decode(int[] v,String code);
     private static native String serialize(int[] v);
@@ -83,6 +85,10 @@ final class Look {
         if(code==null || code.length()>1500 || !code.startsWith("GA1,")) return null;
         int[] values=new int[COUNT];
         if(decode(values,code)) return new Look(values);
+        return localDigits(code);
+    }
+    private static Look localDigits(String code) {
+        if(code==null || code.length()>1500 || !code.startsWith("GA1,")) return null;
         // Older imports accepted decimal digits from other scripts via parseInt.
         char[] local=null;
         for(int i=4;i<code.length();i++) if(code.charAt(i)>127) {
@@ -91,7 +97,23 @@ final class Look {
             if(local==null) local=code.toCharArray();
             local[i]=(char)('0'+n);
         }
-        return local!=null && decode(values,new String(local)) ? new Look(values) : null;
+        if(local==null) return null;
+        int[] values=new int[COUNT];
+        return decode(values,new String(local)) ? new Look(values) : null;
+    }
+    final class Gallery {
+        final Look[] styles=new Look[presets.length], saved=new Look[8];
+        final int selected;
+        int empty=-1;
+        Gallery(String[] codes) {
+            int[][] samples=new int[styles.length][COUNT], slots=new int[saved.length][];
+            selected=gallery(v,samples,codes,slots);
+            for(int i=0;i<styles.length;i++) styles[i]=new Look(samples[i]);
+            for(int i=0;i<saved.length;i++) {
+                saved[i]=slots[i]==null ? localDigits(codes[i]) : new Look(slots[i]);
+                if(saved[i]==null && empty<0) empty=i;
+            }
+        }
     }
     static final class History {
         private int[] slots;
@@ -99,7 +121,7 @@ final class Look {
         boolean canUndo() { return (cursor&255)!=0; }
         boolean canRedo() { return (cursor&0xff00)!=0; }
         void mark(Look look) {
-            if(slots==null) slots=new int[40*COUNT];
+            if(slots==null) slots=new int[HISTORY_WORDS];
             cursor=history(look.v,slots,cursor,0);
         }
         void restore(Look look,boolean redo) {

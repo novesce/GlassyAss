@@ -55,7 +55,13 @@ struct grid {
     uint8_t first_cells[GRID_MAX_COLS * GRID_MAX_ROWS];
     struct page_layout pager;
 };
+struct contact {
+    float x, y;
+    int left, top, right, bottom, slop, badge;
+    bool hold;
+};
 struct home {
+    struct contact contact;
     struct grid g;
     int effect;
     int locating; // slot + 1 while waiting for the target page

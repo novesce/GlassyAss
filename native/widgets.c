@@ -2,6 +2,7 @@
 #include "widgets.h"
 #include "launcher_math.h"
 #include <math.h>
+#include <string.h>
 
 static const double pi = 3.14159265358979323846;
 
@@ -142,4 +143,192 @@ void edit_pose(int slot, bool widget, int64_t t, float out[3]) {
     out[0] = distance * (float)sin(rate * phase(t, dx, period));
     out[1] = distance * (float)cos(rate * phase(t, dy, period));
     out[2] = (widget ? -.4f : -1.5f) * (float)cos(pi * phase(t, delay, 2 * turn) / turn);
+}
+
+// Widget preferences store unsigned bytes, even for invalid or stale
+// coordinates. Leave clamping and collision resolution to grid_widgets.
+static uint32_t pack(struct widget_cells r) {
+    return (uint32_t)r.col | (uint32_t)r.row << 8 | (uint32_t)r.w << 16 | (uint32_t)r.h << 24;
+}
+
+static struct widget_cells unpack(uint32_t v) {
+    return (struct widget_cells){v & 255, v >> 8 & 255, v >> 16 & 255, v >> 24};
+}
+
+static const struct widget_cells stock[2] = {{0, 0, 2, 2}, {2, 0, 2, 2}};
+
+struct widget_request widget_requests(unsigned mask, uint32_t left, uint32_t right,
+                                      int left_id, int right_id) {
+    struct widget_request r = {.cells = {unpack(left), unpack(right)}};
+    // A bound provider or photo needs a request even on a short grid.
+    // An enabled explicit placement must retain priority over that fallback.
+    if (((mask & LEFT_WIDGET) && left) || ((mask & RIGHT_WIDGET) && right)) return r;
+    if (!left && (left_id > 0 || left_id == -2)) r.cells[0] = stock[0];
+    if (!right && (right_id > 0 || right_id == -2)) r.cells[1] = stock[1];
+    return r;
+}
+
+unsigned widget_save(unsigned mask, const uint32_t initial[2], const struct widget_cells fitted[2],
+                     uint32_t out[2]) {
+    out[0] = pack(fitted[0]);
+    out[1] = pack(fitted[1]);
+    // A no-op Done must not overwrite a tall request clamped after rotation.
+    if (initial[0] == out[0] && initial[1] == out[1]) return 0;
+    return mask & BOTH_WIDGETS;
+}
+
+static void capture(struct widget_editor *e, const struct widget_cells fitted[2]) {
+    e->preview = (struct widget_request){{fitted[0], fitted[1]}, -e->selected};
+}
+
+bool widget_begin(struct widget_editor *e, const struct widget_cells fitted[2], int slot,
+                  uint32_t initial[2]) {
+    if ((unsigned)slot > 1) return false;
+    *e = (struct widget_editor){.selected = slot};
+    initial[0] = pack(fitted[0]);
+    initial[1] = pack(fitted[1]);
+    // Explicitly opening an otherwise suppressed row opts into compact fit.
+    bool compact = !initial[slot];
+    capture(e, compact ? stock : fitted);
+    return compact;
+}
+
+static const struct { int cols, rows; } presets[WIDGET_PRESETS] = {{1,1}, {2,2}, {4,2}, {4,4}};
+
+bool widget_change(struct widget_editor *e, const struct widget_cells fitted[2],
+                   enum widget_change action, int preset, const struct grid *g, float dx, float dy) {
+    int slot = e->selected;
+    struct widget_cells next;
+    switch (action) {
+    case WIDGET_CAPTURE:
+        capture(e, fitted);
+        return true;
+    case WIDGET_SWAP:
+        capture(e, fitted);
+        e->preview.cells[0] = fitted[1];
+        e->preview.cells[1] = fitted[0];
+        return true;
+    case WIDGET_RESIZE:
+        if ((unsigned)preset >= WIDGET_PRESETS) return false;
+        if (e->preview.priority != -slot) capture(e, fitted);
+        e->preview.cells[slot].w = presets[preset].cols;
+        e->preview.cells[slot].h = presets[preset].rows;
+        return true;
+    case WIDGET_DRAG:
+        if (!g) return false;
+        next = widget_drag(g, e->start, e->handle, dx, dy);
+        break;
+    case WIDGET_CANCEL:
+        next = e->start;
+        break;
+    default:
+        return false;
+    }
+    if (pack(next) == pack(e->target)) return false;
+    e->target = next;
+    if (pack(next) == pack(e->start)) {
+        e->preview = e->before;
+    } else {
+        // Preserve the displaced neighbor's original request across drags.
+        // Recapture the fitted pair only when changing the priority slot.
+        if (e->preview.priority != -slot) capture(e, fitted);
+        e->preview.cells[slot] = next;
+    }
+    return true;
+}
+
+struct widget_toolbar widget_toolbar(struct widget_view v, int cols, int rows, unsigned mask,
+                                     int width, int height, int left, int right, int bottom) {
+    int l = v.x - left, r = width - right - v.x - cols * v.pitch;
+    int below = height - bottom - v.y - rows * v.row;
+    float d = v.density;
+    // Move the controls into a dock gutter only if the bottom grips
+    // would be obscured. Resolve equal gutters to the right.
+    struct widget_toolbar t = {.hint = below >= ga_dp(118, d), .swap = mask == BOTH_WIDGETS};
+    if (!t.hint && ga_max(l, r) >= ga_dp(64, d)) {
+        t.side = l > r ? -1 : 1;
+        t.width = ga_min(ga_dp(104, d), ga_max(l, r) - ga_dp(8, d));
+    } else {
+        t.width = ga_max(1, ga_min(width - left - right - ga_dp(20, d), ga_dp(408, d)));
+    }
+    int budget = cols * rows - (mask == BOTH_WIDGETS ? 2 : mask != 0);
+    for (int i = 0; i < WIDGET_PRESETS; i++) {
+        int x = presets[i].cols, y = presets[i].rows;
+        t.sizes[i].cols = x;
+        t.sizes[i].rows = y;
+        t.sizes[i].enabled = x <= cols && y <= rows && x * y <= budget;
+    }
+    return t;
+}
+
+struct widget_frame widget_bounds(struct widget_view v, struct widget_cells r) {
+    float x = v.x + r.col * v.pitch, y = v.y + r.row * v.row;
+    float right = x + r.w * v.pitch, bottom = y + r.h * v.row;
+    float pad = fmaxf(ga_dp(4, v.density), (v.pitch - v.icon) * .25f);
+    pad = fminf(pad, fminf(right - x, bottom - y) * .25f);
+    return (struct widget_frame){x + pad, y + pad, right - pad, bottom - pad};
+}
+
+static bool contains(struct widget_frame f, float x, float y) {
+    return x >= f.left && x < f.right && y >= f.top && y < f.bottom;
+}
+
+int widget_select(struct widget_editor *e, const struct widget_cells fitted[2],
+                  struct widget_view v, float x, float y) {
+    int slot = e->selected;
+    struct widget_frame f = widget_bounds(v, fitted[slot]);
+    int handle = widget_grip(x - (f.left + f.right) * .5f, y - (f.top + f.bottom) * .5f,
+                             f.right - f.left, f.bottom - f.top, ga_dp(22, v.density));
+    // A current grip can extend beyond its frame. The first touch in the
+    // other tile only selects/moves it, even if it lands near an edge.
+    if (handle == WIDGET_MOVE && !contains(f, x, y)) {
+        slot = 1 - slot;
+        if (!contains(widget_bounds(v, fitted[slot]), x, y)) return -1;
+    }
+    e->selected = slot;
+    e->handle = handle;
+    e->before = e->preview;
+    e->start = e->target = fitted[slot];
+    return slot;
+}
+
+int widget_filter(const uint16_t *labels, int units, const int *ends, int count,
+                  const uint16_t *query, int length, uint8_t *visible) {
+    int start = 0, matches = 0;
+    for (int i = 0; i < count; i++) {
+        int end = ends[i];
+        if (end < start || end > units) return -1;
+        bool found = !length;
+        for (int j = start; !found && j <= end - length; ++j)
+            found = labels[j] == query[0] && !memcmp(labels + j, query, (size_t)length * sizeof *query);
+        visible[i] = found;
+        matches += found;
+        start = end;
+    }
+    return matches;
+}
+
+bool widget_orientation(int exif, float matrix[9]) {
+    // EXIF 2..8, in Android Matrix row order. Bitmap.createBitmap supplies
+    // translation for the transformed bounds, including mirrored rotations.
+    static const int8_t basis[][4] = {
+        {-1, 0, 0, 1}, {-1, 0, 0, -1}, {1, 0, 0, -1}, {0, 1, 1, 0},
+        {0, -1, 1, 0}, {0, -1, -1, 0}, {0, 1, -1, 0}
+    };
+    if (exif < 2 || exif > 8) return false;
+    const int8_t *m = basis[exif - 2];
+    float values[] = {m[0], m[1], 0, m[2], m[3], 0, 0, 0, 1};
+    memcpy(matrix, values, sizeof values);
+    return true;
+}
+
+unsigned widget_replace(int slot, int old_id, int new_id, int other_id, unsigned mask, unsigned next) {
+    if ((unsigned)slot > 1) return 0;
+    // An uninstall while widgets are globally off must preserve saved
+    // visibility. Only clear a span when the slot itself is removed.
+    unsigned actions = mask != next ? WIDGET_WRITE_MASK : 0;
+    if (!(next & (1u << slot)) && new_id == -1) actions |= WIDGET_CLEAR_CELLS;
+    if (old_id == -2 && new_id != -2) actions |= WIDGET_DELETE_PHOTO;
+    if (old_id > 0 && old_id != new_id && old_id != other_id) actions |= WIDGET_RELEASE_ID;
+    return actions;
 }

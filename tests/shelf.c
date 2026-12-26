@@ -149,7 +149,62 @@ static void search(void) {
     assert(f.width == 301 && f.hint_x == 100 && f.mode == 0 && f.body == 0);
 }
 
+static void targeting(void) {
+    struct shelf_hit h = {.bar_bottom = 70, .left = 11, .top = 80.5f, .right = 22, .bottom = 109};
+    assert(shelf_target_at(h, 0, 69.9f) == SHELF_NONE);
+    assert(shelf_target_at(h, 0, 70) == SHELF_GROUPS);
+    h.body = true;
+    assert(shelf_target_at(h, 0, 70) == SHELF_BLOCK);
+    h.listing = h.rail = h.results = true;
+    assert(shelf_target_at(h, 11, 80.5f) == SHELF_NONE);
+    assert(shelf_target_at(h, 11, 80.4f) == SHELF_LIST);
+    assert(shelf_target_at(h, 22, 80.5f) == SHELF_LIST);
+    assert(shelf_target_at(h, 11, 109) == SHELF_LIST);
+    h.results = false;
+    assert(shelf_target_at(h, 11, 109) == SHELF_NONE);
+    h.category = true;
+    assert(shelf_target_at(h, 1, 1) == SHELF_BLOCK);
+    h.panel = true;
+    assert(shelf_target_at(h, 1, 1) == SHELF_NONE);
+    assert(shelf_target_at(h, 11, 80.5f) == SHELF_LIST);
+    h.closing = true;
+    assert(shelf_target_at(h, 1, 1) == SHELF_BLOCK);
+}
+
+static void contacts(void) {
+    struct shelf_contact c = {};
+    for (int sign = -1; sign <= 1; sign += 2) {
+        for (int lead = 0; lead <= 3; ++lead) {
+            for (int d = -24; d <= 24; ++d) {
+                struct shelf_adjustment r = shelf_contact_step(&c, SC_BEGIN, 5, 40, 100, 12, 60, true);
+                assert(r.actions == (SC_ACTIVE | SC_FOLLOW));
+                r = shelf_contact_step(&c, SC_SAMPLE, 5, 40 - sign * 4, 100, 12, 60, false);
+                assert(!(r.actions & SC_SCROLL_TO));
+                r = shelf_contact_step(&c, SC_SAMPLE, 5, 40 - sign * 10, 100, 12, 60, false);
+                assert((r.actions & SC_SCROLL_TO) && r.value == 100 + sign * 3);
+                // ScrollView might clamp any part of that three-pixel lead.
+                int moved = sign * lead;
+                r = shelf_contact_step(&c, SC_INTERCEPT, 5, 40 - d, 100 + moved, 12, 60, false);
+                int expected = shelf_takeover(40, 40 - d, 12, 60);
+                if (sign * expected >= 0 && abs(expected) < lead) expected = moved;
+                assert(r.actions == (SC_END | (expected != moved ? SC_SCROLL_BY : 0)));
+                assert(r.value == expected - moved);
+                assert(!shelf_contact_step(&c, SC_FINISH, 0, 0, 0, 0, 0, false).actions);
+            }
+        }
+    }
+    shelf_contact_step(&c, SC_BEGIN, 5, 40, 100, 12, 60, true);
+    struct shelf_adjustment r = shelf_contact_step(&c, SC_FINISH, 5, 30, 102, 12, 60, false);
+    assert(r.actions == (SC_END | SC_SCROLL_TO) && r.value == 100);
+    shelf_contact_step(&c, SC_BEGIN, 5, 40, 100, 12, 60, true);
+    assert(shelf_contact_step(&c, SC_SCROLLED, 5, 30, 102, 12, 60, false).actions == SC_END);
+    shelf_contact_step(&c, SC_BEGIN, 5, 40, 100, 12, 60, false);
+    assert(shelf_contact_step(&c, SC_INTERCEPT, 5, 10, 104, 12, 60, false).actions == SC_END);
+}
+
 int main(void) {
+    targeting();
+    contacts();
     for (int d = -512; d <= 512; d++) {
         for (int slop = 0; slop <= 48; ++slop) {
             int excess = abs(d) - slop;

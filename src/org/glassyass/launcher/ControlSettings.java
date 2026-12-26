@@ -23,7 +23,6 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.Locale;
 
 final class ControlSettings {
@@ -297,12 +296,32 @@ final class ControlSettings {
         new ControlSettings(h).permissions(true, true);
     }
 
-    private Runnable restoreSetup;
-    private void permissions(boolean enable, boolean fromHome) {
-        permissions(enable, fromHome, h.prefs.getBoolean("cc_overlay", false) && Settings.canDrawOverlays(h));
+    private static final int OPEN = 0, CHECK = 1, TOGGLE = 2;
+    private static final int ENABLED = 1, WANTED = 2, GRANTED = 4, PROMPT = 8;
+    private static native int setupStep(int event, boolean enable, boolean enabled,
+        boolean wanted, boolean granted);
+
+    private final class Setup {
+        final boolean enable;
+        boolean wanted = h.prefs.getBoolean("cc_overlay", false);
+
+        Setup(boolean enable) { this.enable = enable; }
+
+        int step(int event) {
+            boolean granted = (wanted || event == TOGGLE) && Settings.canDrawOverlays(h);
+            int result = setupStep(event, enable, !enable && ControlPosition.enabled(h), wanted, granted);
+            wanted = (result & WANTED) != 0;
+            return result;
+        }
     }
 
-    private void permissions(boolean enable, boolean fromHome, boolean wantOverlay) {
+    private Runnable restoreSetup;
+    private void permissions(boolean enable, boolean fromHome) {
+        permissions(new Setup(enable), fromHome, OPEN);
+    }
+
+    private void permissions(Setup setup, boolean fromHome, int event) {
+        int initial = setup.step(event);
         TextView done = text("Done", 16, blue);
         done.setTypeface(h.art.bold);
         done.setGravity(Gravity.CENTER);
@@ -312,21 +331,17 @@ final class ControlSettings {
         TextView title = text("Permissions", 28, ink);
         heading(title);
         content.addView(title, -1, -2);
-        TextView caption = text((enable || ControlPosition.enabled(h) ? ControlPosition.hint(h)
+        TextView caption = text(((initial & ENABLED) != 0 ? ControlPosition.hint(h)
             : "Turn on " + words.enable + " to use the edge swipe.") + " No permissions are needed on Home.", 15, ink);
         caption.setPadding(0, dp(6), 0, dp(20));
         content.addView(caption);
         LinearLayout group = group(content, null);
         Uri pkg = Uri.parse("package:" + h.getPackageName());
-        boolean[] overlay = {wantOverlay};
-        restoreSetup = () -> permissions(enable, fromHome, overlay[0]);
+        restoreSetup = () -> permissions(setup, fromHome, CHECK);
         ArrayList<Runnable> checks = new ArrayList<>();
         access(group, "Display over other apps", "Swipe from the same edge inside other apps. Android may ask you to find GlassyAss in a list.",
-            () -> overlay[0] && Settings.canDrawOverlays(h), () -> {
-                if (Settings.canDrawOverlays(h)) {
-                    overlay[0] = !overlay[0];
-                } else {
-                    overlay[0] = true;
+            () -> (setup.step(CHECK) & GRANTED) != 0, () -> {
+                if ((setup.step(TOGGLE) & PROMPT) != 0) {
                     manage(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg),
                         new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
                 }
@@ -357,8 +372,9 @@ final class ControlSettings {
             if (focus) for (Runnable check : checks) check.run();
         });
         tap(done, () -> {
-            h.prefs.edit().putBoolean("cc_enabled", enable || ControlPosition.enabled(h))
-                .putBoolean("cc_overlay", overlay[0] && Settings.canDrawOverlays(h))
+            int result = setup.step(CHECK);
+            h.prefs.edit().putBoolean("cc_enabled", (result & ENABLED) != 0)
+                .putBoolean("cc_overlay", (result & GRANTED) != 0)
                 .putBoolean("cc_setup_done", true).apply();
             h.panels.updateControlEdge();
             if (fromHome) h.controls();
@@ -527,16 +543,12 @@ final class ControlSettings {
         // Use the launcher's existing icon cache. Never expose concealed entries,
         // launcher shortcuts or duplicate activities from the same package.
         ArrayList<Home.Item> apps = new ArrayList<>();
-        HashSet<String> seen = new HashSet<>();
-        for (Home.Item app : h.apps) {
-            if (app.component == null || !h.visible(app))
-                continue;
-            String pkg = app.component.getPackageName();
-            if (!pkg.equals(h.getPackageName()) && seen.add(pkg))
-                apps.add(app);
-        }
+        for (Home.Item app : h.apps)
+            if (app.component != null && h.visible(app)) apps.add(app);
+        ControlCatalog packages = new ControlCatalog(apps.size(), i -> apps.get(i).component.getPackageName());
+        packages.uniquePackages(h.getPackageName());
         LinearLayout root = screen(words.recorder, this::main, null);
-        if (apps.isEmpty()) {
+        if (packages.size() == 0) {
             TextView empty = text(words.empty, 14, MUTED);
             empty.setGravity(Gravity.CENTER);
             root.addView(empty, -1, -1);
@@ -551,8 +563,8 @@ final class ControlSettings {
         list.setDivider(new InsetDrawable(new ColorDrawable(rule), rtl ? 0 : dp(60), 0, rtl ? dp(60) : 0, 0));
         list.setDividerHeight(Math.max(1, dp(1)));
         list.setAdapter(new BaseAdapter() {
-            @Override public int getCount() { return apps.size(); }
-            @Override public Home.Item getItem(int i) { return apps.get(i); }
+            @Override public int getCount() { return packages.size(); }
+            @Override public Home.Item getItem(int i) { return apps.get(packages.get(i)); }
             @Override public long getItemId(int i) { return i; }
             @Override public View getView(int i, View recycled, ViewGroup parent) {
                 AppRow row = recycled == null ? new AppRow(tick) : (AppRow)recycled;
@@ -561,7 +573,7 @@ final class ControlSettings {
             }
         });
         list.setOnItemClickListener((parent, view, i, id) -> {
-            Home.Item app = apps.get(i);
+            Home.Item app = apps.get(packages.get(i));
             if (!h.visible(app))
                 return;
             h.prefs.edit().putString("cc_recorder", app.component.getPackageName()).apply();

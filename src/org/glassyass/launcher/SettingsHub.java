@@ -42,6 +42,8 @@ final class SettingsHub {
     private final int[] theme = new int[18], layout = new int[9];
     private static native boolean resolveMode(int mode, boolean systemDark, int now, int light,
         int night, int[] theme);
+    private static native boolean resolvePalette(int mode, boolean systemDark, int now, int light,
+        int night, int[] theme, int[] look);
     private static native int scheduleTime(int hour, int minute, int other);
     private static native void measurePage(int[] out, int width, int height, int horizontalInsets,
         int verticalInsets, float density, int pitch, int smallestDp, int widthDp);
@@ -63,18 +65,8 @@ final class SettingsHub {
         }
         boolean systemDark = (h.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
             == Configuration.UI_MODE_NIGHT_YES;
-        boolean dark=resolveMode(mode, systemDark, now, light, night, theme);
-        if (theme!=null) {
-            Look look=h.look;
-            theme[0]=look.settingsInk(theme[0]);
-            theme[1]=look.settingsBg(Look.PANEL,theme[1]);
-            theme[2]=look.settingsBg(Look.CARD,theme[2]);
-            theme[3]=look.color(Look.SUB,theme[3]);
-            if (look.v[Look.PANEL]!=0 || look.v[Look.CARD]!=0) theme[FADE]=theme[1]&0xffffff;
-            theme[TRACK_ON]=look.color(Look.SWITCH,theme[TRACK_ON]);
-            theme[DETAIL]=look.color(Look.SUB,theme[DETAIL]);
-        }
-        return dark;
+        return theme == null ? resolveMode(mode, systemDark, now, light, night, null)
+            : resolvePalette(mode, systemDark, now, light, night, theme, h.look.v);
     }
     private void preparePage() {
         dark = readMode(h, theme);

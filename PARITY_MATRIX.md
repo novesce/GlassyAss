@@ -1,6 +1,30 @@
 # GlassyAss parity matrix
 
-Reference revision `52ef49b37a6c8544feb4fc6981674d7a099f7d7a`. This is a source inventory and host regression record. **Full migration parity is open.** The reference already has a substantial native GNU23 engine. Android activities, Views, Canvas composition, services, input dispatch and business logic still participate. A matching host vector cannot authorize UI removal. See [BUILD_STATE.md](BUILD_STATE.md) for integration, device evidence and build results.
+**The GNU23 migration is partial.** The frozen source and numeric contracts
+use `52ef49b37a6c8544feb4fc6981674d7a099f7d7a`. The latest side-by-side
+comparison uses `9ffbf16b38ef348e4d9bf784e8501058c8eb4c75`. See
+[BUILD_STATE.md](BUILD_STATE.md) for the actual APK tests, measurements
+and platform limitations. The acceptance matrix below still applies.
+
+## GNU23 coverage added since 9ffbf16
+
+| Surface | Tested natively or through the host bridge | Coverage still needed |
+| --- | --- | --- |
+| Home | Hold deadlines, tap slop, swipe release, cancellation, edit badges and palette decisions | Touch sampling on physical devices, multi-window and package change races |
+| Folders, Library and dock | Page and drag decisions, pinned entries, category layouts, gestures and 65,536 glass plans | Full animation comparisons across densities, wallpapers and scroll speeds |
+| Appearance and Control Center | Draft transactions, undo, color edits, picker order, control bounds and permission setup | OEM permission screens, accessibility focus and external editors |
+| Widgets and Today | Grid placement, resize handles, drag and restore, photo slots and feed plans | Live third-party providers, profile locks and reconfiguration |
+| Mini Apps | Gallery search, decoding and zoom, weather reports, city order, task decisions and Calculator history | Android permission changes, process death and network conditions |
+| Legacy | Native input, motion, geometry, frame and dock plans compared with Java | API 1 and 2 fallback, low-memory hardware and non-x86 devices |
+
+The original binary contracts below describe their pinned revision. The
+regular build now uses layout word 21 for Android touch slop. The new
+contact path reserves −18 for cancelling a scheduled hold and −19 for an
+edit badge release. These are consumed by Surface. Existing Home events
+keep their values. Pane planning extends the 19 optical words with nine
+derived fields. Only the optical prefix is passed to the lens algorithm.
+The loader additionally requires `JNI_OnLoad` and `JNI_OnUnload` to manage
+optional Android tracing, checked separately from Java native declarations.
 
 ## Deployment contracts
 
@@ -100,6 +124,8 @@ tools/parity/verify.py --reference
 tools/parity/verify.py
 tools/parity/test.py
 tools/parity/frames.py BEFORE AFTER
+bash tools/test-bridge.sh  # after the regular APK build
+bash tools/legacy/test-port.sh
 ```
 
 * Source check passed for both manifest trees, platform jar defaults, declared ABI lists and 129/129 original static native signatures. This compares declarations, not compiled exports or executed build commands.

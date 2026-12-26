@@ -9,7 +9,7 @@ import java.util.*;
 // The original Java algorithms below operate on strings, without Android UI.
 public final class legacy_port {
     private static final Random random = new Random(20261217);
-    private static int queries, docks, apps;
+    private static int queries, docks, apps, edits;
     private static void check(boolean ok) {
         if (!ok) throw new AssertionError();
     }
@@ -67,6 +67,30 @@ public final class legacy_port {
         for (int i = 0; i < keys.size(); ++i)
             if (!pins.contains(keys.get(i))) check(b.result(5 + desktop++) == i);
         check(b.result(4) == desktop);
+        // A search may overwrite the result area between resolving and
+        // long pressing a pin. The independent order must survive it.
+        int[] order = new int[4];
+        for (int i = 0; i < count; ++i) order[i] = b.result(i);
+        check(Workspace.select(b.data, "", false) == keys.size());
+        for (int target = 0; target < Math.min(8, keys.size()); ++target) {
+            for (boolean library : new boolean[]{false, true}) {
+                int[] updated = order.clone();
+                List<String> expected = new ArrayList<>(pins);
+                boolean remove = expected.remove(keys.get(target));
+                int flags = Workspace.editDock(b.data, updated, count, target, library);
+                if (!remove && count == 4) {
+                    check(flags == Workspace.DOCK_FULL && Arrays.equals(updated, order));
+                } else {
+                    if (!remove) expected.add(keys.get(target));
+                    int feedback = library ? (remove ? Workspace.UNPINNED : Workspace.PINNED)
+                            : Workspace.REVEAL_DOCK;
+                    check(flags == (feedback | expected.size()));
+                    for (int i = 0; i < expected.size(); ++i)
+                        check(expected.get(i).equals(keys.get(updated[i])));
+                }
+                ++edits;
+            }
+        }
         ++docks;
     }
 
@@ -125,6 +149,13 @@ public final class legacy_port {
         Workspace.Batch b = new Workspace.Batch(1, 4);
         b.append("p/c", "x");
         check(b.finish());
+        check(Workspace.editDock(null, new int[4], 0, 0, true) == -1);
+        check(Workspace.editDock(b.data, null, 0, 0, true) == -1);
+        check(Workspace.editDock(b.data, new int[3], 0, 0, true) == -1);
+        check(Workspace.editDock(b.data, new int[4], 0, -1, true) == -1);
+        check(Workspace.editDock(b.data, new int[4], 5, 0, true) == -1);
+        int[] stale = {0, 1, 0, 0};
+        check(Workspace.editDock(b.data, stale, 2, 0, false) == -1 && stale[1] == 1);
         b.data.putInt(16, 1); // invalid order
         check(Workspace.select(b.data, "x", false) == -1);
         b.data.putInt(8, -1); // key length beyond payload
@@ -132,13 +163,144 @@ public final class legacy_port {
         check(Workspace.select(b.data, "", true) == -1);
     }
 
+    private static int inputs, frames, effects;
+    private static long input(int action, int state, int first, int size, float x, float y, float h, float v) {
+        long expected = Workspace.javaInput(action, state, first, size, x, y, h, v);
+        long actual = Workspace.input(action, state, first, size, x, y, h, v);
+        if (actual != expected)
+            throw new AssertionError("action " + action + " state " + state + " delta " + x + "," + y
+                    + " limits " + h + "," + v + " returned " + actual + " expected " + expected);
+        ++inputs;
+        return actual;
+    }
+
+    private static void navigation() {
+        int[] actions = {0, 1, 2, 3, 5, 6, 261, 262, 7, 8, 9, 10, Workspace.PREV, Workspace.NEXT,
+                Workspace.CENTER, Workspace.HOME, Workspace.BACK, Workspace.TEXT};
+        float[] deltas = {-0f, 0f, -32f, Math.nextDown(-32f), Math.nextUp(32f), 32f, -36f,
+                Math.nextDown(-36f), 36f, -85.25f, 85.25f, Float.MIN_VALUE, Float.MAX_VALUE,
+                Float.NaN, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY};
+        for (int action : actions) for (int state=0; state<32; ++state)
+            for (float x : deltas) for (float y : deltas)
+                input(action, state, 24, 12, x, y, 32, 36);
+        Random rng = new Random(73811);
+        for (int i=0; i<40000; ++i)
+            input(i%2+1, 0, rng.nextInt(), rng.nextInt(), Float.intBitsToFloat(rng.nextInt()),
+                    Float.intBitsToFloat(rng.nextInt()), rng.nextInt(128), rng.nextInt(128));
+
+        // Down clears the cancellation latch. A recognized swipe cancels
+        // GridView exactly once, then consumes even the following UP.
+        check(input(0, 2, 16, 16, 0, 0, 32, 36) == Workspace.TRACK);
+        check(input(2, 0, 16, 16, -32, 0, 32, 36) == 0);
+        check(input(2, 0, 16, 16, -70, -70, 32, 36) == 0);
+        long swipe = input(2, 0, 16, 16, -70, -69, 32, 36);
+        check((swipe >> 32) == 32 && (int)swipe == (Workspace.EAT | Workspace.CANCEL_GRID | Workspace.SHOW));
+        check(input(1, 2, 32, 16, -90, 0, 32, 36) == Workspace.EAT);
+        check(input(1, 1, 0, 16, 0, -90, 32, 36) == 0);
+        check(input(1, 0, 16, 16, 0, -90, 32, 36) ==
+                (Workspace.EAT | Workspace.CANCEL_GRID | Workspace.SHOW | Workspace.VERTICAL));
+        check(input(Workspace.BACK, 0, 0, 16, 0, 0, 32, 36) == 0);
+        check(input(Workspace.BACK, 13, 0, 16, 0, 0, 32, 36) ==
+                (Workspace.HIDE_IME | Workspace.CLEAR_TEXT | Workspace.CLEAR_FOCUS
+                        | Workspace.FOCUS_HOME | Workspace.SHOW));
+        check(input(Workspace.TEXT, 16, 0, 16, 0, 0, 32, 36) == 0);
+        check(input(Workspace.CENTER, 0, 0, 16, 0, 0, 32, 36) ==
+                (Workspace.SHOW | Workspace.VERTICAL | Workspace.FOCUS));
+    }
+
+    private static int[] frame(int offset, int old, int size, int count, int state, int palette) {
+        int[] v = {offset, old, size, count, state, palette, 5, 153, 19, 140, 12,
+                -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1, 0x12345678};
+        int[] expected = v.clone();
+        Workspace.javaFrame(expected);
+        if (!Workspace.frame(v) || !Arrays.equals(v, expected))
+            throw new AssertionError(Arrays.toString(v) + " expected " + Arrays.toString(expected));
+        ++frames;
+        return v;
+    }
+
+    private static void render() {
+        check(!Workspace.frame(null));
+        check(!Workspace.frame(new int[Workspace.FRAME_WORDS-1]));
+        check(!Workspace.frame(new int[Workspace.FRAME_WORDS]));
+        int[] bad = new int[Workspace.FRAME_WORDS];
+        bad[2] = 4;
+        bad[5] = 6;
+        check(!Workspace.frame(bad) && bad[2] == 4);
+        for (int palette=0; palette<6; ++palette) for (int state=0; state<32; ++state)
+            for (int size : new int[]{2, 4, 21, 56, 120}) {
+                for (int count : new int[]{0, 1, size-1, size, size+1, 2*size, 2*size+1, 4097})
+                    for (int offset : new int[]{Integer.MIN_VALUE, -1, 0, size-1, size, count, Integer.MAX_VALUE})
+                        frame(offset, Math.min(count, 3), size, count, state, palette);
+            }
+        // The adapter sees new rows before a posted layout reanchors the
+        // page. Never report a negative count if the catalog also shrank.
+        check(frame(48, 48, 15, 30, Workspace.STAGE, 0)[Workspace.COUNT] == 0);
+        check(frame(12, 12, 15, 30, Workspace.STAGE, 0)[Workspace.FIRST] == 12);
+        check(frame(12, 12, 15, 30, 0, 0)[Workspace.FIRST] == 0);
+        int[] last = frame(60, 60, 12, 25, Workspace.HAS_APPS, 5);
+        check(last[Workspace.FIRST] == 24 && last[Workspace.NUMBER] == 3 && last[Workspace.COUNT] == 1
+                && last[Workspace.REVEAL] == 1 && last[Workspace.FOLLOWING] == 4);
+        int[] library = frame(24, 24, 12, 0, Workspace.LIBRARY | Workspace.HAS_APPS, 0);
+        check(library[Workspace.HEADER] == 0 && library[Workspace.TRAY] == 8 && library[Workspace.INK] == -1
+                && library[Workspace.REVEAL] == 2 && library[Workspace.EMPTY] == 1);
+        check(frame(Integer.MAX_VALUE, 0, 2, Integer.MAX_VALUE, 0, 0)[Workspace.COUNT] == 1);
+    }
+
+    private static int effect(int stage, int flags, int a, int b, long ram, float animator,
+            float transition, int top, int edge, int[] xy) {
+        int[] expected = xy == null ? null : xy.clone();
+        int result = MotionEffects.javaEffect(stage, flags, a, b, ram, animator, transition, top, edge, expected);
+        int actual = Workspace.effect(stage, flags, a, b, ram, animator, transition, top, edge, xy);
+        if (result != actual || !Arrays.equals(xy, expected))
+            throw new AssertionError("effect " + stage + " flags " + flags + " size " + a + "," + b);
+        ++effects;
+        return actual;
+    }
+
+    private static void animation() {
+        float[] scales = {Float.NaN, Float.NEGATIVE_INFINITY, -1, -0f, 0, Float.MIN_VALUE,
+                0.5f, 1, Float.POSITIVE_INFINITY};
+        int[] xy = {7, 9, 11};
+        for (int flags=0; flags<64; ++flags) {
+            for (int heap : new int[]{32,95,96,128}) for (int cores : new int[]{0,1,2,8})
+                effect(0, flags, heap, cores, 0, 0, 0, 0, 0, null);
+            for (long bytes : new long[]{0, (1L<<30)-1, 1L<<30, (1L<<30)+1, 4L<<30})
+                effect(1, flags, 0, 0, bytes, 0, 0, 0, 0, null);
+            for (float animator : scales) for (float transition : scales) {
+                effect(2, flags, 0, 0, 0, animator, transition, 0, 0, null);
+                for (int w : new int[]{51,52,53,87}) for (int h : new int[]{51,52,57,100})
+                    effect(3, flags, w, h, 0, animator, transition, 8, 52, xy);
+            }
+        }
+        check(effect(2, 24, 0, 0, 0, 1, 0, 0, 0, null) == 145);
+        check(effect(3, 24, 87, 57, 0, 1, 1, 8, 52, xy) == 1 && Arrays.equals(xy, new int[]{17,5,11}));
+        check(effect(3, 24, 87, 57, 0, 1, 1, 8, 52, new int[1]) == 0);
+        check(effect(3, 24, 87, 57, 0, 1, 1, 8, 52, null) == 0);
+        effect(3, 24, Integer.MAX_VALUE, Integer.MAX_VALUE, 0, 1, 1, 8, Integer.MIN_VALUE, xy);
+    }
+
     public static void main(String[] args) {
+        // Exercise the fallback before linking any native symbols.
+        int[] early = new int[Workspace.FRAME_WORDS];
+        early[2] = 4;
+        early[3] = 5;
+        early[4] = Workspace.HAS_APPS;
+        Workspace.javaFrame(early);
+        check(early[Workspace.COUNT] == 4 && early[Workspace.TOTAL] == 2
+                && early[Workspace.INK] == 0 && early[Workspace.BAKED] == 1);
+        check(Workspace.javaInput(1, 0, 0, 4, -33, 1, 32, 36) >> 32 == 4);
         System.load(args[0]);
+        navigation();
+        render();
+        animation();
+        System.out.println("Legacy JNI matched Java for " + inputs + " inputs, " + frames
+                + " frames and " + effects + " motion plans.");
         geometry();
         malformed();
         for (int n = 0; n < 160; ++n) catalog(n, n % 2 == 0 ? Locale.US : new Locale("tr"));
         catalog(4097, Locale.US);
         System.out.println("Legacy JNI matched Java for 50000 geometries, " + apps + " apps, " +
-                queries + " queries and " + docks + " docks. Invalid batches rejected.");
+                queries + " queries, " + docks + " docks and " + edits + " edits. Invalid batches rejected.");
     }
 }

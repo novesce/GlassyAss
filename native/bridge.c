@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "trace_scope.h"
 #include "glass/mobile.h"
 #include "power.h"
 #include "home.h"
+#include "contact.h"
+#include "pane.h"
 #include "wallpaper.h"
 #include "dialplan.h"
 #include "scene_cache.h"
@@ -165,6 +168,13 @@ JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray la
     STATE->editing = editing;
     STATE->effect = v[19];
     STATE->slop = v[20];
+    // Word 21 contains Android touch slop on input, shelf columns on output.
+    int inset = (int)(8.0 * density + .5);
+    STATE->contact = (struct contact){
+        .left = v[4] + inset, .top = v[2] + inset,
+        .right = v[0] - v[5] - inset, .bottom = v[1] - v[3] - inset,
+        .slop = v[21], .badge = NONE
+    };
     if (n > 0 && folderFlags && (*env)->GetArrayLength(env, folderFlags) == n) {
         unsigned char *flags = malloc(n);
         if (flags)
@@ -211,6 +221,20 @@ static struct command *commands(JNIEnv *env, jobject buf) {
         return nullptr;
     return (*env)->GetDirectBufferAddress(env, buf);
 }
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_contact(
+        JNIEnv *env, jclass cl, jlong ptr, jint type, jfloat x, jfloat y, jlong ms,
+        jint speed, jobject buf, jint count, jintArray pair) {
+    TRACE_SCOPE("Home input");
+    if (!ptr) return NONE;
+    // Moves need neither buffer lookups nor writes back into the Java heap.
+    bool test = (type == DOWN && STATE->editing) ||
+                (type == UP && STATE->contact.badge != NONE);
+    struct contact_result out = contact_event(STATE, type, x, y, ms ? ms * 1000000 : tick(),
+        speed, test ? commands(env, buf) : nullptr, count);
+    if (type == DOWN || (out.action <= CONTEXT && out.action != DROP_TIMER))
+        (*env)->SetIntArrayRegion(env, pair, 0, 2, out.data);
+    return out.action;
+}
 JNIEXPORT jint JNICALL API(launchPlan)(JNIEnv *env, jclass cl, jobject buf, jint count, jint slot,
                                        jint w, jint h, jboolean reduced, jboolean animate, jintArray box) {
     if (!box || (*env)->GetArrayLength(env, box) < 6)
@@ -252,6 +276,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
         jint w, jint h, jint gw, jint gh, jfloat density, jfloat baseline, jfloat unit,
         jfloat search_width, jfloat search_baseline, jint roundness, jint seed, jlong elapsed,
         jboolean retained, jboolean launcher) {
+    TRACE_SCOPE("Home frame");
     if (!ptr || STATE->pages == 0 || !rows || (*env)->GetDirectBufferCapacity(env, rows) !=
             (jlong)(MAX_COMMANDS * sizeof(struct dial_row)))
         return 0;
@@ -293,6 +318,7 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
 }
 JNIEXPORT jint JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject glass, jfloat d,
                                      jintArray layout, jint palette, jintArray options) {
+    TRACE_SCOPE("Home textures");
     AndroidBitmapInfo a, b;
     if (!glass) {
         // Lightweight profiles only need the flattened wallpaper. Avoid a
@@ -371,8 +397,10 @@ JNIEXPORT jboolean JNICALL API(blurBitmap)(JNIEnv *env, jclass cl, jobject base,
 JNIEXPORT jboolean JNICALL API(lens)(JNIEnv *env, jclass cl, jobject base, jobject out, jint pad,
                                      jfloat radius, jfloat depth, jfloat density, jintArray options,
                                      jfloat backdrop_blur) {
+    TRACE_SCOPE("Lens");
     AndroidBitmapInfo a, b;
-    if (!options || (*env)->GetArrayLength(env, options) != 19 || AndroidBitmap_getInfo(env, base, &a) ||
+    int words = options ? (*env)->GetArrayLength(env, options) : 0;
+    if ((words != PREFS_OPTICS && words != PANE_WORDS) || AndroidBitmap_getInfo(env, base, &a) ||
         AndroidBitmap_getInfo(env, out, &b) || a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 ||
         b.format != a.format || a.stride != a.width * 4 || b.stride != a.stride || a.width != b.width ||
         a.height != b.height)

@@ -16,6 +16,10 @@ if [[ $# -gt 0 && $1 == --sanitize ]]; then
 fi
 "$cc" "${flags[@]}" native/{home,panels,indicator,icon,workspace,art,launcher_glass,mobile,glass/software_glass}.c tests/core.c -pthread -lm -o build/test
 build/test
+"$cc" "${flags[@]}" native/{home,indicator,panels,launch,contact}.c tests/contact.c -lm -o build/test-contact
+build/test-contact
+"$cc" "${flags[@]}" tests/trace_scope.c -o build/test-trace-scope
+build/test-trace-scope
 for suite in shelf launch preview; do
     "$cc" "${flags[@]}" native/{home,indicator,panels}.c "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
     "build/test-$suite"
@@ -46,7 +50,7 @@ build/test-scratch
 build/test-scene-cache
 "$cc" "${flags[@]}" native/{dialplan,widgets}.c tests/dialplan.c -lm -o build/test-dialplan
 build/test-dialplan
-for suite in desk memoryplan sections prefsmodel control_edge control_settings control_layout control_edit find toggle panels search folder widgets icon_cache mini; do
+for suite in look custom feed gallery library mini_history desk memoryplan sections prefsmodel control_edge control_settings control_layout control_edit find toggle panels search folder widgets icon_cache mini; do
     "$cc" "${flags[@]}" "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
     "build/test-$suite"
 done

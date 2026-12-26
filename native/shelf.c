@@ -118,3 +118,57 @@ struct shelf_search shelf_search_frame(bool listing, float progress, float mode,
     int delta = span - (listing ? cancel : 0) - initial;
     return (struct shelf_search){mode, body, rtl ? -x : x, initial + (int)(delta * progress)};
 }
+
+enum shelf_target shelf_target_at(struct shelf_hit hit, float x, float y) {
+    if (hit.closing) return SHELF_BLOCK;
+    bool inside = x >= hit.left && x < hit.right && y >= hit.top && y < hit.bottom;
+    if (hit.panel) return inside ? SHELF_LIST : SHELF_NONE;
+    if (hit.category || (!hit.listing && hit.body && y >= hit.bar_bottom)) return SHELF_BLOCK;
+    if (y < hit.bar_bottom) return SHELF_NONE;
+    if (!hit.listing) return SHELF_GROUPS;
+    return hit.results && !(hit.rail && inside) ? SHELF_LIST : SHELF_NONE;
+}
+
+struct shelf_adjustment shelf_contact_step(struct shelf_contact *c,
+        enum shelf_contact_event event, int x, int y, int scroll, int slop, int height, bool follow) {
+    if (event == SC_BEGIN) {
+        *c = (struct shelf_contact){.x = x, .y = y, .scroll = scroll, .active = true, .following = follow};
+        return (struct shelf_adjustment){.actions = SC_ACTIVE | (follow ? SC_FOLLOW : 0)};
+    }
+    if (!c->active) return (struct shelf_adjustment){};
+    // ScrollView clamps at both ends. Use the actual movement, never the
+    // requested lead. Any independent scroll ends this contact immediately.
+    int moved = c->following ? scroll - c->scroll : 0;
+    if (event == SC_SAMPLE) {
+        struct shelf_adjustment r = {.actions = SC_ACTIVE};
+        if (c->following) {
+            int dy = (int)((unsigned)c->y - (unsigned)y);
+            int dx = (int)((unsigned)c->x - (unsigned)x);
+            int next = shelf_follow(dx, c->previous, dy, slop);
+            c->previous = dy;
+            r.actions |= SC_FOLLOW;
+            if (next != moved) {
+                r.actions |= SC_SCROLL_TO;
+                r.value = (int)((unsigned)c->scroll + (unsigned)next);
+            }
+        }
+        return r;
+    }
+    c->active = c->following = false;
+    struct shelf_adjustment r = {.actions = SC_END};
+    if (event == SC_FINISH && moved) {
+        r.actions |= SC_SCROLL_TO;
+        r.value = c->scroll;
+    }
+    if (event == SC_INTERCEPT && scroll == c->scroll + moved) {
+        int delta = shelf_takeover(c->y, y, slop, height);
+        // The first confirmed drag may be smaller than the preview.
+        if (moved > 0 && delta >= 0 && delta < moved) delta = moved;
+        if (moved < 0 && delta <= 0 && delta > moved) delta = moved;
+        if (delta != moved) {
+            r.actions |= SC_SCROLL_BY;
+            r.value = delta - moved;
+        }
+    }
+    return r;
+}

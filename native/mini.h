@@ -20,3 +20,33 @@ bool weather_plan(const float *input, int *output, bool fahrenheit);
 void weather_sky(uint32_t *pixels, int width, int height, int stride, int symbol);
 void weather_icon(uint32_t *pixels, int size, int stride, int symbol);
 bool setting_icon(uint32_t *pixels, int size, int stride, const char *name);
+
+// Forecast source: six current fields (temperature, feels like, code, day,
+// humidity, wind), then 24 (temperature, code, day, rain, hour) and ten
+// (low, high, code, ISO weekday). Android parses local dates without UTC shifts.
+enum { WEATHER_INPUTS = 6 + FORECAST_HOURS * 5 + FORECAST_DAYS * 4,
+       WEATHER_CITIES = 8, WEATHER_LABELS = 4 + FORECAST_HOURS + FORECAST_DAYS };
+struct weather_report {
+    // Same geometry as weather_plan. Current slots 3/4 carry freshness and sky.
+    // Hour zero uses current readings but retains its own rain probability.
+    int rows[FORECAST_ROWS * WEATHER_FIELDS];
+    const char *condition;
+    char compact[32], range[32], details[112];
+    char hours[FORECAST_HOURS][8];
+    const char *days[FORECAST_DAYS];
+};
+bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
+                    struct weather_report *report);
+// Return old indices to retain in order. Slot zero is the new city on selection.
+// On deletion, remove exactly one row. Evict identifies the cache key to drop.
+int weather_cities(const int64_t *ids, int count, int64_t selected, int remove_at,
+                   int *order, int *evict);
+
+// owner: 0 free, 1 this task, 2 another task. parked: 0 none, 1 dismissed,
+// 2 showing. Controls entry: -1 ordinary task, 0 disabled, 1 setup, 2 panel.
+enum mini_action {
+    MINI_WAIT=0, MINI_READY=1, MINI_PARK=2, MINI_RELEASE=4, MINI_ATTACH=8,
+    MINI_RESTORE=16, MINI_OPEN=32, MINI_CLOSE=64, MINI_SETUP=128
+};
+int mini_task(bool ready, int owner, bool same_home, int revision, int prior_revision,
+              bool opened, int parked, int controls);

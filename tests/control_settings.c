@@ -36,7 +36,31 @@ static void slides(void) {
     assert(tiny.left >= 0 && tiny.right <= 2 && tiny.bottom >= tiny.top);
 }
 
+static void setup(void) {
+    for (int flags = 0; flags < 16; ++flags) {
+        bool enable = flags & 1, enabled = flags & 2, wanted = flags & 4, granted = flags & 8;
+        int base = enable || enabled ? SETUP_ENABLED : 0;
+        int on = SETUP_WANTED | SETUP_GRANTED;
+        assert(control_setup(SETUP_OPEN, enable, enabled, wanted, granted) ==
+               (base | (wanted && granted ? on : 0)));
+        assert(control_setup(SETUP_CHECK, enable, enabled, wanted, granted) ==
+               (base | (wanted ? (granted ? on : SETUP_WANTED) : 0)));
+        assert(control_setup(SETUP_TOGGLE, enable, enabled, wanted, granted) ==
+               (base | (!granted ? SETUP_WANTED | SETUP_PROMPT : wanted ? 0 : on)));
+    }
+    // Setup from Home, denied, restored after unlock, granted, then revoked.
+    int state = control_setup(SETUP_TOGGLE, true, false, false, false);
+    assert(state == (SETUP_ENABLED | SETUP_WANTED | SETUP_PROMPT));
+    state = control_setup(SETUP_CHECK, true, false, state & SETUP_WANTED, false);
+    assert(state == (SETUP_ENABLED | SETUP_WANTED));
+    state = control_setup(SETUP_CHECK, true, false, state & SETUP_WANTED, true);
+    assert(state == (SETUP_ENABLED | SETUP_WANTED | SETUP_GRANTED));
+    state = control_setup(SETUP_CHECK, true, false, state & SETUP_WANTED, false);
+    assert(!(state & (SETUP_PROMPT | SETUP_GRANTED)));
+}
+
 int main(void) {
+    setup();
     colors();
     slides();
     puts("control settings tests passed");

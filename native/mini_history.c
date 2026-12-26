@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "mini_history.h"
+#include "gnu23.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+int mini_clear_key(const struct calculator *state, int key) {
+    if (key=='!') return CALC_CLEAR; // Long press always clears the entire entry.
+    return key==CALC_CLEAR && state->entering ? CALC_ENTRY_CLEAR : key;
+}
+
+static bool valid_text(const struct calculator *s) {
+    return memchr(s->display,0,sizeof s->display) && memchr(s->expression,0,sizeof s->expression) &&
+           (!strcmp(s->display,"Error") || !s->display[strspn(s->display,"0123456789E+-.")]) &&
+           !s->expression[strspn(s->expression,"0123456789E+-.* /=")];
+}
+
+bool mini_frame(const struct calculator *s, char out[HISTORY_FRAME]) {
+    if (!valid_text(s)) return false;
+    int n=snprintf(out,HISTORY_FRAME,"%c%s\n%s",s->entering?'c':'C',s->expression,s->display);
+    return n>0 && n<HISTORY_FRAME;
+}
+
+// Snapshots, not rendered strings, preserve the unrounded accumulator across
+// recall and configuration changes. Only completed equations enter the ring.
+bool mini_record(struct mini_history *h, const struct calculator *s) {
+    if (h->count>HISTORY_LIMIT || h->first>=HISTORY_LIMIT || !valid_text(s) ||
+        s->entering || s->operation || !isfinite(s->total) || !strchr(s->expression,'=') ||
+        !s->display[0] || !strcmp(s->display,"Error")) return false;
+    unsigned slot = (h->first+h->count)%HISTORY_LIMIT;
+    h->entries[slot] = *s;
+    if (h->count==HISTORY_LIMIT) h->first = (slot+1)%HISTORY_LIMIT;
+    else ++h->count;
+    return true;
+}
+
+const struct calculator *mini_entry(const struct mini_history *h, unsigned index) {
+    if (h->count>HISTORY_LIMIT || h->first>=HISTORY_LIMIT || index>=h->count) return nullptr;
+    return &h->entries[(h->first+index)%HISTORY_LIMIT];
+}

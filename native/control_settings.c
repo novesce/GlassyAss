@@ -2,6 +2,28 @@
 #include "control_settings.h"
 #include <math.h>
 
+int control_setup(int event, bool enable, bool enabled, bool wanted, bool granted) {
+    int flags = enable || enabled ? SETUP_ENABLED : 0;
+    switch (event) {
+    case SETUP_OPEN:
+        // A stale preference alone must not opt a user back in.
+        wanted &= granted;
+        break;
+    case SETUP_TOGGLE:
+        if (!granted) flags |= SETUP_PROMPT;
+        wanted = !granted || !wanted;
+        break;
+    case SETUP_CHECK:
+        // Preserve a pending request on denial or a return via Back.
+        break;
+    default:
+        return 0;
+    }
+    if (wanted) flags |= SETUP_WANTED;
+    if (wanted && granted) flags |= SETUP_GRANTED;
+    return flags;
+}
+
 // This switch interpolates unpremultiplied ARGB channels, including the
 // translucent off state. Truncate each channel before packing the result.
 static uint32_t mix(uint32_t off, uint32_t on, float progress) {

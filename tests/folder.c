@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "folder.h"
+#include "home.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -9,6 +10,21 @@ static struct folder_grid grid(int count) {
 }
 
 static void layout(void) {
+    struct folder_screen screen = {1.5f, 900, 1000, 120, 40, 160, 80, 150, 150,
+                                   499, 599, false, false};
+    struct folder_layout l = folder_layout(10, screen);
+    assert(l.grid.columns == 3 && l.grid.pages == 2 && l.pitch == 14 && l.panel_bottom == 8);
+    screen.width_dp = 600;
+    l = folder_layout(10, screen);
+    assert(l.grid.columns == 4 && l.grid.width == 584 && l.panel_bottom == 15);
+    screen.hinge = true;
+    screen.smallest_dp = 599;
+    assert(folder_layout(10, screen).grid.columns == 4);
+    screen.smallest_dp = 600;
+    assert(folder_layout(10, screen).grid.columns == 3);
+    screen.hinge = false;
+    screen.landscape = true;
+    assert(folder_layout(10, screen).grid.columns == 3);
     struct folder_grid g = grid(0);
     assert(g.pages == 1 && g.size == 9 && g.width == 316 && g.height == 300);
     assert(grid(9).pages == 1 && grid(10).pages == 2);
@@ -248,7 +264,81 @@ static void placements(void) {
     assert(folder_moves(&g, 1, 47, 47, 0, true, false, out) == FOLDER_WORDS);
 }
 
+static void window_transitions(void) {
+    struct folder_window w = {.current = true, .attached = true, .measured = true,
+                              .source = true, .transparent = true};
+    int opening = folder_window_step(0, FW_SHOW, w);
+    assert(opening == (FW_OPEN | FW_ANIMATE | FW_RESET));
+    w.editing = true;
+    assert(folder_window_step(opening, FW_BACK, w) == FW_RENAME);
+    w.editing = false;
+    w.dragging = true;
+    assert(!folder_window_step(opening, FW_BACK, w));
+    w.transparent = false;
+    w.settling = true;
+    int leaving = folder_window_step(opening, FW_LEAVE, w);
+    assert(leaving == (FW_COLLAPSED | FW_CLOSE | FW_ANIMATE | FW_SNAP));
+    w.dragging = false;
+    int restore = folder_window_step(leaving, FW_CANCEL, w);
+    assert(restore == (FW_RESET_STRIP | FW_OPEN | FW_ANIMATE));
+    assert(!folder_window_step(restore, FW_ANIMATION_END, w));
+    int hidden = folder_window_step(leaving, FW_ANIMATION_END, w);
+    assert(hidden == (FW_HIDE | FW_COLLAPSED));
+    w.transparent = true;
+    assert(folder_window_step(hidden, FW_CANCEL, w) == (restore | FW_RESET));
+    assert(folder_window_step(hidden, FW_RELEASE, w) == FW_RESET_STRIP);
+    w.finishing = true;
+    assert(folder_window_step(hidden, FW_CANCEL, w) == FW_RESET_STRIP);
+    w.finishing = false;
+    int closing = folder_window_step(opening, FW_BACK, w);
+    assert(closing == (FW_CLOSING | FW_CLOSE | FW_ANIMATE | FW_SNAP));
+    assert(folder_window_step(closing, FW_SHOW, w) == FW_CLOSING);
+    assert(folder_window_step(closing, FW_BACK, w) == FW_CLOSING);
+    assert(folder_window_step(closing, FW_ANIMATION_END, w) == (FW_CLOSING | FW_DISMISS));
+    w.current = false;
+    assert(folder_window_step(closing, FW_ANIMATION_END, w) == FW_CLOSING);
+    assert(!folder_window_step(0, FW_BACK, w));
+    w.current = true;
+    w.reduced = true;
+    assert(folder_window_step(0, FW_BACK, w) == (FW_CLOSING | FW_CLOSE | FW_DISMISS));
+    assert(folder_window_step(leaving, FW_CANCEL, w) == (FW_RESET_STRIP | FW_OPEN));
+    w.reduced = false;
+    w.measured = false;
+    assert(folder_window_step(0, FW_SHOW, w) == FW_OPEN);
+    w.attached = false;
+    assert(!folder_window_step(0, FW_SHOW, w));
+    assert(folder_window_step(leaving, FW_CANCEL, w) == FW_RESET_STRIP);
+}
+
+static void edits(void) {
+    for (int slot = 0; slot < 8; ++slot)
+        for (int pins = 0; pins <= 10; ++pins)
+            for (int size = 1; size <= 5; ++size) {
+                struct folder_edit e = folder_member_edit(slot, 8, pins, size, size - 1, -1, false, 0, 0);
+                assert(e.kind == (size == 1 ? FE_REPLACE : size == 2 ? FE_SPLIT : FE_EXTRACT));
+                int after = pins > 8 ? 8 : pins;
+                assert(e.position == (size == 1 ? slot : after > slot ? after : slot + 1));
+            }
+    assert(folder_member_edit(-1, 3, 2, 2, -1, 1, true, 9, 320).kind == FE_DISMISS);
+    assert(folder_member_edit(0, 3, 2, 2, 1, 0, true, 9, 320).kind == FE_DISMISS);
+    assert(folder_member_edit(0, 3, 2, 2, 1, 2, false, 9, 320).kind == FE_IGNORE);
+    assert(folder_member_edit(0, 3, 2, 2, -1, 1, false, 9, 320).kind == FE_IGNORE);
+    for (int i = 0; i < 50; ++i) {
+        struct folder_edit e = folder_member_edit(1, 3, 1, 50, 3, i, false, 9, 320);
+        assert(e.kind == (i == 3 ? FE_MENU : FE_REORDER));
+        assert(e.position == i / 9 * 320);
+    }
+    assert(folder_saved_pins(PIN, 4, 6, 7, 1) == 5);
+    assert(folder_saved_pins(UNPIN, 4, 6, 2, -1) == 3);
+    assert(folder_saved_pins(SWAP, 4, 6, 3, 6) == 6);
+    assert(folder_saved_pins(SWAP, 4, 6, 3, 5) == 4);
+    assert(folder_saved_pins(APPEND, 4, 6, 4, -1) == 4);
+    assert(folder_saved_pins(APPEND, 4, 6, 6, -1) == 6);
+}
+
 int main(void) {
+    window_transitions();
+    edits();
     layout();
     positioning();
     viewports();

@@ -55,8 +55,10 @@ def check(path, machine, bits):
     names = set(re.findall(r"\bFUNC\s+GLOBAL\s+DEFAULT\s+\d+\s+(Java_org_glassyass_launcher_\w+)$",
                            symbols, re.M))
     exports = set(re.findall(r"\b(?:GLOBAL|WEAK)\s+\w+\s+(?!UND\b)\S+\s+(\S+)", symbols))
-    if exports != names:
-        raise SystemExit(f"{path}: unexpected exports {exports - names}")
+    # The VM calls both library hooks outside the javac-generated interface.
+    expected = names | {"JNI_OnLoad", "JNI_OnUnload"}
+    if exports != expected:
+        raise SystemExit(f"{path}: JNI exports differ by {exports ^ expected}")
     if not names or "__stack_chk_fail" not in symbols or "__stack_chk_guard" not in symbols:
         raise SystemExit(f"{path}: expected JNI exports and stack protection")
     print(f"{path}: GCC, {len(names)} JNI exports, Android dependencies, hardening and 16 KiB alignment verified")

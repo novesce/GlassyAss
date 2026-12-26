@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "prefsmodel.h"
+#include "look.h"
 #include <jni.h>
 #include <string.h>
 
@@ -12,17 +13,32 @@ static void write_ints(JNIEnv *env, jintArray out, const jint *values, jsize n) 
         (*env)->SetIntArrayRegion(env, out, 0, n, values);
 }
 
-JNIEXPORT jboolean JNICALL HUB(resolveMode)(JNIEnv *env, jclass, jint mode, jboolean system_dark,
-        jint now, jint light, jint night, jintArray theme) {
+static jboolean resolve(JNIEnv *env, jint mode, jboolean system_dark, jint now, jint light, jint night,
+                        jintArray theme, jintArray look) {
     bool dark = prefs_dark(mode, system_dark, now, light, night);
     if (theme) {
         struct prefs_theme t = prefs_theme(dark);
+        if (look && (*env)->GetArrayLength(env, look) == LK_COUNT) {
+            jint header[LK_OFFSET];
+            (*env)->GetIntArrayRegion(env, look, 0, LK_OFFSET, header);
+            look_theme(&t, header);
+        }
         jint data[] = {t.ink, t.background, t.fill, t.muted, t.rule, t.fade, t.tint, t.pane, t.stroke,
                        t.selected, t.track_on, t.track_off, t.detail, t.badge, t.preview, t.tabs,
                        t.tab, t.manual_mode};
         write_ints(env, theme, data, sizeof data / sizeof *data);
     }
     return dark;
+}
+
+JNIEXPORT jboolean JNICALL HUB(resolveMode)(JNIEnv *env, jclass, jint mode, jboolean system_dark,
+        jint now, jint light, jint night, jintArray theme) {
+    return resolve(env, mode, system_dark, now, light, night, theme, NULL);
+}
+
+JNIEXPORT jboolean JNICALL HUB(resolvePalette)(JNIEnv *env, jclass, jint mode, jboolean system_dark,
+        jint now, jint light, jint night, jintArray theme, jintArray look) {
+    return resolve(env, mode, system_dark, now, light, night, theme, look);
 }
 
 JNIEXPORT jint JNICALL HUB(scheduleTime)(JNIEnv *, jclass, jint hour, jint minute, jint other) {
@@ -78,4 +94,32 @@ JNIEXPORT jboolean JNICALL GLASS(editOptics)(JNIEnv *env, jclass, jintArray valu
     (*env)->SetIntArrayRegion(env, values, 0, PREFS_OPTICS, g.values);
     (*env)->SetIntArrayRegion(env, state, 0, WORDS, data);
     return reset_rims;
+}
+
+JNIEXPORT void JNICALL GLASS(planPanel)(JNIEnv *env, jclass, jintArray values, jintArray state,
+        jboolean lite, jboolean fine, jboolean pro, jintArray out) {
+    if (!values || !state || (*env)->GetArrayLength(env, values) != PREFS_OPTICS ||
+        (*env)->GetArrayLength(env, state) < 3) return;
+    jint flags[3];
+    (*env)->GetIntArrayRegion(env, state, 0, 3, flags);
+    struct prefs_glass g = {.preset = flags[0], .enabled = flags[1], .launcher = flags[2]};
+    (*env)->GetIntArrayRegion(env, values, 0, PREFS_OPTICS, g.values);
+    struct prefs_panel p = prefs_panel(&g, lite, fine, pro);
+    jint data[8 + PREFS_TUNING] = {
+        p.reset, p.enabled, p.launcher, p.reduced, p.style, p.first, p.second, p.count
+    };
+    memcpy(data + 8, p.sliders, sizeof p.sliders);
+    write_ints(env, out, data, 8 + PREFS_TUNING);
+}
+
+JNIEXPORT void JNICALL PREVIEW(planCard)(JNIEnv *env, jclass, jboolean style, jboolean first,
+        jintArray sky, jintArray colors, jfloatArray icons) {
+    struct prefs_card card = prefs_card(style, first);
+    jint data[PREFS_SWATCHES + 2] = {card.dock, card.stroke};
+    memcpy(data + 2, card.colors, sizeof card.colors);
+    jint stops[] = {card.sky[0], card.sky[1], card.sky[2]};
+    write_ints(env, sky, stops, style ? 3 : 2);
+    write_ints(env, colors, data, PREFS_SWATCHES + 2);
+    if (icons && (*env)->GetArrayLength(env, icons) >= PREFS_DOCK * 5)
+        (*env)->SetFloatArrayRegion(env, icons, 0, PREFS_DOCK * 5, card.icons);
 }

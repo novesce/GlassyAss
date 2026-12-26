@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "trace_scope.h"
 #include "memoryplan.h"
 #include "power.h"
 #include <android/bitmap.h>
@@ -47,6 +48,7 @@ JNIEXPORT jboolean JNICALL API(transfer)(JNIEnv *env, jclass, jlong handle, jlon
 enum { READ_BATCH = MEMORYPLAN_BATCH };
 JNIEXPORT jint JNICALL API(readBatch)(JNIEnv *env, jclass, jlong handle, jlongArray keys,
         jint requested, jobjectArray images, jint capacity) {
+    TRACE_SCOPE("Icon batch");
     struct icon_cache *cache = (struct icon_cache *)(intptr_t)handle;
     unsigned edge = icon_cache_edge(cache);
     if (!edge || !keys || !images || requested <= 0 || requested >= (1 << READ_BATCH) ||

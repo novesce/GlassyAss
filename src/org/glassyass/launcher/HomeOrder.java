@@ -15,6 +15,9 @@ final class HomeOrder {
     private static native int drop(int action, int count, int dock, boolean arrange, int from, int to,
         int fromMembers, int toMembers, int[] edit);
 
+    private static native int workspaceDrop(int action, int count, int dock, int capacity,
+        int saved, boolean arrange, int from, int to, int fromMembers, int toMembers, int[] edit);
+
     private final int[] keys, batch;
     private String source;
     private JSONArray slots;
@@ -140,7 +143,8 @@ final class HomeOrder {
 
     private static final int SWAP = 1, MOVE = 2, GROUP = 3;
     private static final int FROM = 0, TO = 1, TICK = 2, TITLE = 3, SIZE = 4, FIRST = 5, SECOND = 6;
-    private final int[] edit = new int[7];
+    private static final int SAVED_PINS = 7;
+    private final int[] edit = new int[8];
 
     private static int members(List<Item> items, int slot) {
         if (slot < 0 || slot >= items.size()) return -1;
@@ -160,9 +164,9 @@ final class HomeOrder {
     void move(Home h, int action, int from, int to, boolean gesture) {
         ArrayList<Item> items = h.items;
         int pins = h.surface.dockCount;
-        if (action == PIN && pins >= h.dockCapacity()) return;
-        int kind = drop(action, items.size(), pins, h.prefs.getBoolean("arrange", false),
-            from, to, members(items, from), members(items, to), edit);
+        int kind = workspaceDrop(action, items.size(), pins, action == PIN ? h.dockCapacity() : 0,
+            h.pinnedCount, h.prefs.getBoolean("arrange", false), from, to,
+            members(items, from), members(items, to), edit);
         switch (kind) {
             case SWAP:
                 Collections.swap(items, edit[FROM], edit[TO]);
@@ -183,11 +187,6 @@ final class HomeOrder {
         }
         if (gesture && edit[TICK] != 0)
             h.surface.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-        // Preserve temporarily overflowed pins for edits outside their range.
-        int saved = h.pinnedCount;
-        if (action == PIN) saved = pins + 1;
-        else if (action == UNPIN) saved = pins - 1;
-        else if ((from >= pins && from < saved) || (to >= pins && to < saved)) saved = pins;
-        h.save(false, saved);
+        h.save(false, edit[SAVED_PINS]);
     }
 }

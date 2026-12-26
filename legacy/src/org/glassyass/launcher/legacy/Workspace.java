@@ -37,8 +37,48 @@ public class Workspace {
     static native boolean arrange(ByteBuffer buffer);
     static native int select(ByteBuffer buffer, String text, boolean dock);
 
+    static native long input(int action, int state, int first, int size,
+            float dx, float dy, float horizontal, float vertical);
+    static native boolean frame(int[] plan);
+    static native int editDock(ByteBuffer catalog, int[] order, int count, int target, boolean library);
+    static native int effect(int stage, int flags, int a, int b, long ram,
+            float animator, float transition, int padding, int edge, int[] pivot);
+
+    // Only navigation commands use negative codes. Pointer actions retain
+    // their raw Android values, so a second pointer cannot complete a swipe.
+    static final int PREV=-1, NEXT=-2, CENTER=-3, BACK=-4, HOME=-5, TEXT=-6;
+    static final int LIBRARY=1, CANCELLED=2, FOCUSED=4, TYPED=8, RESETTING=16;
+    static final int TRACK=1, EAT=2, CANCEL_GRID=4, SHOW=8, VERTICAL=16, FOCUS=32,
+            HIDE_IME=64, CLEAR_TEXT=128, CLEAR_FOCUS=256, FOCUS_HOME=512;
+
+    static long javaInput(int action, int state, int first, int size,
+            float dx, float dy, float horizontal, float vertical) {
+        boolean library = (state & LIBRARY) != 0;
+        int flags = SHOW;
+        if (action == TEXT) return (state & RESETTING) != 0 ? 0 : SHOW | VERTICAL;
+        if (action == CENTER && !library) return SHOW | VERTICAL | FOCUS;
+        if (action == BACK && first == 0 && (state & (LIBRARY | TYPED | FOCUSED)) == 0) return 0;
+        if (action == HOME || action == BACK || action == CENTER)
+            return SHOW | FOCUS_HOME | (library ? HIDE_IME : 0)
+                    | ((state & TYPED) != 0 ? CLEAR_TEXT : 0)
+                    | ((state & FOCUSED) != 0 ? CLEAR_FOCUS : 0);
+        if (action != PREV && action != NEXT) {
+            if (action == MotionEvent.ACTION_DOWN) return TRACK;
+            if ((state & CANCELLED) != 0) return EAT;
+            if (library || (action != MotionEvent.ACTION_MOVE && action != MotionEvent.ACTION_UP)) return 0;
+            boolean swipe = Math.abs(dx) > horizontal && Math.abs(dx) > Math.abs(dy);
+            boolean up = dy < -vertical && -dy > Math.abs(dx);
+            if (!swipe && !up) return 0;
+            flags |= CANCEL_GRID | EAT;
+            if (up) return flags | VERTICAL;
+            action = dx < 0 ? NEXT : PREV;
+        }
+        return ((long)(action == NEXT ? first + size : first - size) << 32) | flags;
+    }
+
     // Keep the API 1 verifier away from property animation and launch options.
     interface Motion {
+        void useNative(boolean enabled);
         boolean ready(Activity home);
         void reveal(View view, int distance);
         void open(Activity home, Intent intent, View source, int edge);
@@ -121,22 +161,95 @@ public class Workspace {
         libraryHeight = measured[6];
         libraryTop = measured[7];
     }
+
+    // UI thread only. The first eleven slots supply the snapshot. Binding a
+    // recycled view reads the finished plan, including the label shadow.
+    static final int WAS_LIBRARY=2, HAS_APPS=4, LABELS=8, STAGE=16;
+    static final int FIRST=0, NUMBER=1, TOTAL=2, COUNT=3, PREVIOUS=4, FOLLOWING=5,
+            HEADER=6, TRAY=7, TITLE=8, EMPTY=9, REVEAL=10, HEIGHT=11, TOP=12,
+            INK=13, SHADOW=14, SHADE=15, BACKGROUND=16, ACCENT=17, HINT=18,
+            GLASS_TOP=19, GLASS_BOTTOM=20, BAKED=21, SCROLL=22, FRAME_WORDS=23;
+    private final int[] display = new int[FRAME_WORDS];
+    private static final String[] EMPTY_TEXT = {
+        "No apps installed", "No matching apps", "Hold a pin to unpin"
+    };
+
+    static void javaFrame(int[] v) {
+        int offset=v[0], old=v[1], size=v[2], count=v[3], state=v[4], palette=v[5];
+        int shadow=v[6], height=v[7], top=v[8], libraryHeight=v[9], libraryTop=v[10];
+        boolean vertical=(state & LIBRARY)!=0, changed=vertical!=((state & WAS_LIBRARY)!=0);
+        boolean labels=vertical || (state & LABELS)!=0;
+        int total=count==0 ? 1 : (count-1)/size+1;
+        int current=vertical ? 0 : Math.max(0, Math.min(total-1, offset/size));
+        int first=(state & STAGE)!=0 ? old : current*size;
+        v[FIRST]=first;
+        v[NUMBER]=current+1;
+        v[TOTAL]=total;
+        v[COUNT]=vertical ? count : Math.min(size, Math.max(0, count-first));
+        v[PREVIOUS]=current>0 ? View.VISIBLE : View.INVISIBLE;
+        v[FOLLOWING]=!vertical && current+1<total ? View.VISIBLE : View.INVISIBLE;
+        v[HEADER]=changed ? (vertical ? View.VISIBLE : View.GONE) : -1;
+        v[TRAY]=vertical ? View.GONE : View.VISIBLE;
+        v[TITLE]=vertical ? 2 : total==1 ? 0 : 1;
+        v[EMPTY]=(state & HAS_APPS)==0 ? 0 : vertical ? 1 : 2;
+        v[REVEAL]=changed || old!=first ? (count==0 ? 2 : 1) : 0;
+        v[HEIGHT]=vertical ? libraryHeight : height;
+        v[TOP]=vertical ? libraryTop : top;
+        v[INK]=labels ? Color.WHITE : Color.TRANSPARENT;
+        v[SHADOW]=labels ? shadow : 0;
+        v[SHADE]=labels ? 0x99000000 : 0;
+        v[BACKGROUND]=BASE[palette];
+        v[ACCENT]=LIGHT[palette];
+        v[HINT]=palette==0 ? 0xffc3e3ed : LIGHT[palette];
+        v[GLASS_TOP]=palette==0 ? 0x552d567b : 0x44ffffff;
+        v[GLASS_BOTTOM]=palette==0 ? 0x44305575 : BASE[palette];
+        v[BAKED]=palette==0 ? 1 : 0;
+        v[SCROLL]=vertical ? 1 : 0;
+    }
+
+    private void prepareFrame(int offset, boolean vertical, int count, boolean stage) {
+        int[] v=display;
+        v[0]=offset;
+        v[1]=first;
+        v[2]=pageSize;
+        v[3]=count;
+        v[4]=(vertical ? LIBRARY : 0) | (library ? WAS_LIBRARY : 0)
+                | (all.isEmpty() ? 0 : HAS_APPS) | (names ? LABELS : 0) | (stage ? STAGE : 0);
+        v[5]=palette;
+        v[6]=dp(2);
+        v[7]=cellHeight;
+        v[8]=cellTop;
+        v[9]=libraryHeight;
+        v[10]=libraryTop;
+        if (nativeReady) {
+            try {
+                if (frame(v)) return;
+            } catch (UnsatisfiedLinkError stale) {
+                // First paint precedes any touch events or package scans.
+                // A library predating the frame planner can still open Home.
+                nativeReady = false;
+            }
+        }
+        javaFrame(v);
+    }
+
     private void paintStyle() {
-        backdrop=palette==0?home.getResources().getDrawable(skyResource):
+        prepareFrame(first, library, matches.size(), true);
+        int base=display[BACKGROUND], light=display[ACCENT];
+        backdrop=display[BAKED]!=0 ? home.getResources().getDrawable(skyResource) :
             new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{BASE[palette],0xff0c0d16,BASE[palette]});
-        if (library) page.setBackgroundColor(BASE[palette]);
+                new int[]{base,0xff0c0d16,base});
+        if (library) page.setBackgroundColor(base);
         else page.setBackgroundDrawable(backdrop);
-        if (palette==0) tray.setBackgroundResource(stripResource);
-        else tray.setBackgroundDrawable(glass(23,0x38ffffff,BASE[palette]));
+        if (display[BAKED]!=0) tray.setBackgroundResource(stripResource);
+        else tray.setBackgroundDrawable(glass(23,0x38ffffff,base));
         tray.setPadding(dp(4),0,dp(4),0);
-        pages.setBackgroundDrawable(glass(16,palette==0?0x552d567b:0x44ffffff,
-            palette==0?0x44305575:BASE[palette]));
+        pages.setBackgroundDrawable(glass(16,display[GLASS_TOP],display[GLASS_BOTTOM]));
         pages.setPadding(dp(15),0,dp(15),0);
-        pages.setTextColor(LIGHT[palette]);
-        previous.setTextColor(LIGHT[palette]);
-        next.setTextColor(LIGHT[palette]);
-        search.setHintTextColor(palette==0?0xffc3e3ed:LIGHT[palette]);
+        pages.setTextColor(light);
+        previous.setTextColor(light);
+        next.setTextColor(light);
+        search.setHintTextColor(display[HINT]);
     }
     private void customize() {
         final SharedPreferences prefs=home.getPreferences(0);
@@ -185,6 +298,7 @@ public class Workspace {
         if (sdk < 21) return;
         try {
             Motion candidate = (Motion)Class.forName("org.glassyass.launcher.legacy.MotionEffects").newInstance();
+            candidate.useNative(nativeReady);
             if (candidate.ready(home)) motion = candidate;
         } catch (Exception unavailable) {
             // A missing platform service must never prevent Home opening.
@@ -389,9 +503,9 @@ public class Workspace {
         grid.setEmptyView(empty);
         LinearLayout rail = new LinearLayout(home);
         rail.setGravity(Gravity.CENTER);
-        previous = step("‹", -1);
-        next = step("›", 1);
-        pages = step("Search", 0);
+        previous = step("‹", PREV);
+        next = step("›", NEXT);
+        pages = step("Search", CENTER);
         rail.addView(previous, dp(52), -1);
         paintStyle();
         rail.addView(pages, -2, dp(32));
@@ -412,7 +526,7 @@ public class Workspace {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {}
             public void afterTextChanged(Editable text) {
-                if (!resetting) showPage(0, true);
+                navigate(TEXT);
             }
         });
         IntentFilter changes = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
@@ -465,26 +579,16 @@ public class Workspace {
         });
     }
 
-    private TextView step(String label, final int direction) {
+    private TextView step(String label, final int action) {
         TextView button = new TextView(home);
         button.setText(label);
-        button.setTextSize(direction == 0 ? 14 : 26);
+        button.setTextSize(action == CENTER ? 14 : 26);
         button.setTextColor(0xffe0f5ff);
         button.setGravity(Gravity.CENTER);
         button.setFocusable(true);
         button.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                if (direction != 0) showPage(first + direction * pageSize, false);
-                else if (library) reset();
-                else {
-                    showPage(0, true);
-                    search.requestFocus();
-                    search.post(new Runnable() {
-                        public void run() {
-                            if (library && search.hasFocus()) keyboard(true);
-                        }
-                    });
-                }
+                navigate(action);
             }
         });
         return button;
@@ -504,6 +608,7 @@ public class Workspace {
         }
         void measureRows(int h) {
             measureGrid(h);
+            prepareFrame(first, library, matches.size(), true);
             ui.post(new Runnable() {
                 public void run() { showPage(first, library); }
             });
@@ -511,27 +616,60 @@ public class Workspace {
 
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
             int action = ev.getAction();
-            if (action == MotionEvent.ACTION_DOWN) {
-                downX = ev.getX();
-                downY = ev.getY();
+            boolean sample = action == MotionEvent.ACTION_DOWN || (!cancelled && !library
+                    && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP));
+            float x = sample ? ev.getX() : 0, y = sample ? ev.getY() : 0;
+            long command = decide(action, cancelled ? CANCELLED : 0, x - downX, y - downY);
+            if ((command & TRACK) != 0) {
+                downX = x;
+                downY = y;
                 cancelled = false;
             }
-            if (cancelled) return true;
-            if (!library && (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)) {
-                float x = ev.getX() - downX, y = ev.getY() - downY;
-                boolean swipe = Math.abs(x) > dp(32) && Math.abs(x) > Math.abs(y);
-                boolean up = y < -dp(36) && -y > Math.abs(x);
-                if (swipe || up) {
-                    cancelled = true;
-                    MotionEvent stop = MotionEvent.obtain(ev);
-                    stop.setAction(MotionEvent.ACTION_CANCEL);
-                    super.dispatchTouchEvent(stop);
-                    stop.recycle();
-                    showPage(up ? 0 : first + (x < 0 ? pageSize : -pageSize), up);
-                    return true;
-                }
+            if ((command & CANCEL_GRID) != 0) {
+                cancelled = true;
+                MotionEvent stop = MotionEvent.obtain(ev);
+                stop.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(stop);
+                stop.recycle();
+                applyNavigation(command);
             }
-            return super.dispatchTouchEvent(ev);
+            return (command & EAT) != 0 || super.dispatchTouchEvent(ev);
+        }
+    }
+
+    private long decide(int action, int flags, float x, float y) {
+        if (library) flags |= LIBRARY;
+        // These are the exact rounded dp(32) and dp(36) from readStyle.
+        return nativeReady ? input(action, flags, first, pageSize, x, y, metrics[14], metrics[15])
+                : javaInput(action, flags, first, pageSize, x, y, metrics[14], metrics[15]);
+    }
+
+    private boolean navigate(int action) {
+        int flags = (resetting ? RESETTING : 0) | (search.hasFocus() ? FOCUSED : 0)
+                | (search.length() != 0 ? TYPED : 0);
+        long command = decide(action, flags, 0, 0);
+        if ((command & SHOW) == 0) return false;
+        applyNavigation(command);
+        return true;
+    }
+
+    private void applyNavigation(long command) {
+        if ((command & HIDE_IME) != 0) keyboard(false);
+        if ((command & CLEAR_TEXT) != 0) {
+            resetting = true;
+            search.getText().clear();
+            resetting = false;
+        }
+        if ((command & CLEAR_FOCUS) != 0) search.clearFocus();
+        if ((command & FOCUS_HOME) != 0) page.requestFocus();
+        showPage((int)(command >> 32), (command & VERTICAL) != 0);
+        if ((command & FOCUS) != 0) {
+            search.requestFocus();
+            search.post(new Runnable() {
+                public void run() {
+                    if (library && search.hasFocus()) keyboard(true);
+                }
+            });
         }
     }
 
@@ -551,25 +689,23 @@ public class Workspace {
     }
 
     private void showPage(int offset, boolean vertical) {
-        int old = first;
-        boolean changed = vertical != library;
-        if (changed) {
-            header.setVisibility(vertical ? View.VISIBLE : View.GONE);
-            tray.setVisibility(vertical ? View.GONE : View.VISIBLE);
-            if (vertical) page.setBackgroundColor(BASE[palette]);
+        ArrayList<App> results = vertical ? searchResults() : desktop;
+        prepareFrame(offset, vertical, results.size(), false);
+        if (display[HEADER] >= 0) {
+            header.setVisibility(display[HEADER]);
+            tray.setVisibility(display[TRAY]);
+            if (vertical) page.setBackgroundColor(display[BACKGROUND]);
             else page.setBackgroundDrawable(backdrop);
         }
         library = vertical;
-        matches = library ? searchResults() : desktop;
-        int total = Math.max(1, (matches.size() + pageSize - 1) / pageSize);
-        int current = library ? 0 : Math.max(0, Math.min(total - 1, offset / pageSize));
-        first = current * pageSize;
-        previous.setVisibility(current > 0 ? View.VISIBLE : View.INVISIBLE);
-        next.setVisibility(!library && current + 1 < total ? View.VISIBLE : View.INVISIBLE);
-        pages.setText(library ? "Back to Home" : total == 1 ? "Search" :
-                (current + 1) + " / " + total + "   ·   Search");
-        empty.setText(all.isEmpty() ? "No apps installed" : library ? "No matching apps" : "Hold a pin to unpin");
-        grid.setVerticalScrollBarEnabled(library);
+        matches = results;
+        first = display[FIRST];
+        previous.setVisibility(display[PREVIOUS]);
+        next.setVisibility(display[FOLLOWING]);
+        pages.setText(display[TITLE] == 2 ? "Back to Home" : display[TITLE] == 0 ? "Search" :
+                display[NUMBER] + " / " + display[TOTAL] + "   ·   Search");
+        empty.setText(EMPTY_TEXT[display[EMPTY]]);
+        grid.setVerticalScrollBarEnabled(display[SCROLL] != 0);
         adapter.notifyDataSetChanged();
         grid.setSelection(0);
         // The earliest software buffers can retain the previous page when
@@ -578,8 +714,8 @@ public class Workspace {
             ui.removeCallbacks(finishPage);
             ui.postDelayed(finishPage, 48);
         }
-        if (motion != null && (changed || old != first))
-            motion.reveal(matches.isEmpty() ? empty : grid, dp(6));
+        if (motion != null && display[REVEAL] != 0)
+            motion.reveal(display[REVEAL] == 2 ? empty : grid, dp(6));
     }
 
     private void launch(final App app, final View source) {
@@ -601,18 +737,38 @@ public class Workspace {
         }
     }
 
-    private void toggle(App app) {
+    static final int DOCK_FULL=8, PINNED=16, UNPINNED=24, REVEAL_DOCK=32;
+    private final int[] dockOrder = new int[4];
+    private boolean indexedDock;
+
+    private int editPins(App app) {
+        if (indexedDock) {
+            int edit = editDock(batch.data, dockOrder, pins.size(), all.indexOf(app), library);
+            if (edit == DOCK_FULL) return DOCK_FULL;
+            if (edit >= 0) {
+                pins.clear();
+                for (int i = 0; i < (edit & 7); ++i) pins.add(all.get(dockOrder[i]).key);
+                return edit & ~7;
+            }
+        }
         boolean remove = pins.remove(app.key);
-        if (!remove && pins.size() >= 4) {
+        if (!remove && pins.size() >= 4) return DOCK_FULL;
+        if (!remove) pins.add(app.key);
+        return !library ? REVEAL_DOCK : remove ? UNPINNED : PINNED;
+    }
+
+    private void toggle(App app) {
+        int feedback = editPins(app);
+        if (feedback == DOCK_FULL) {
             Toast.makeText(home, "Hold a pin to remove it first", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (!remove) pins.add(app.key);
         home.getPreferences(0).edit().putString("pins", TextUtils.join("\n", pins)).commit();
         showPins();
-        if (library)
-            Toast.makeText(home, remove ? "Removed from dock" : "Pinned to dock", Toast.LENGTH_SHORT).show();
-        else if (motion != null) motion.reveal(tray, dp(4));
+        if (feedback == REVEAL_DOCK) {
+            if (motion != null) motion.reveal(tray, dp(4));
+        } else Toast.makeText(home, feedback == UNPINNED ? "Removed from dock" : "Pinned to dock",
+                Toast.LENGTH_SHORT).show();
     }
 
     private void resolvePins(String saved) {
@@ -620,9 +776,11 @@ public class Workspace {
         dockApps.clear();
         desktop.clear();
         int count = batch == null ? -1 : select(batch.data, saved, true);
-        if (count >= 0) {
+        indexedDock = count >= 0;
+        if (indexedDock) {
             for (int i = 0; i < count; ++i) {
-                App app = all.get(batch.result(i));
+                dockOrder[i] = batch.result(i);
+                App app = all.get(dockOrder[i]);
                 pins.add(app.key);
                 dockApps.add(app);
             }
@@ -686,7 +844,7 @@ public class Workspace {
     }
 
     private final BaseAdapter adapter = new BaseAdapter() {
-        public int getCount() { return library ? matches.size() : Math.min(pageSize, matches.size() - first); }
+        public int getCount() { return display[COUNT]; }
         public App getItem(int i) { return matches.get(first + i); }
         public long getItemId(int i) { return i; }
         public View getView(int index, View old, ViewGroup parent) {
@@ -727,11 +885,10 @@ public class Workspace {
         }
         void bind(final App app) {
             if (!dock) {
-                setHeight(library ? libraryHeight : cellHeight);
-                boolean show=library || names;
-                setTextColor(show?Color.WHITE:Color.TRANSPARENT);
-                setShadowLayer(show?dp(2):0,0,1,show?0x99000000:0);
-                setPadding(dp(2), library ? libraryTop : cellTop, dp(2), 0);
+                setHeight(display[HEIGHT]);
+                setTextColor(display[INK]);
+                setShadowLayer(display[SHADOW], 0, 1, display[SHADE]);
+                setPadding(dp(2), display[TOP], dp(2), 0);
             }
             if (bound == app) return;
             bound = app;
@@ -792,21 +949,8 @@ public class Workspace {
         }
     }
 
-    public final void reset() {
-        if (library) keyboard(false);
-        resetting = true;
-        if (search.length() != 0) search.getText().clear();
-        resetting = false;
-        if (search.hasFocus()) search.clearFocus();
-        page.requestFocus();
-        showPage(0, false);
-    }
-
-    public final boolean back() {
-        if (!search.hasFocus() && search.length() == 0 && !library && first == 0) return false;
-        reset();
-        return true;
-    }
+    public final void reset() { navigate(HOME); }
+    public final boolean back() { return navigate(BACK); }
 
     public final void trim() { icons.clear(); }
     public final void destroy() {

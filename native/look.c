@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "look.h"
+#include "prefsmodel.h"
 #include <string.h>
 #include <limits.h>
 
@@ -16,9 +17,9 @@ static void finish(int32_t *p,int mode) {
     p[LK_SHINE]=mode==LK_GLOSS ? 62 : mode==LK_PEARL ? 35 : mode==LK_CLAY ? 58 : 0;
     p[LK_STROKE]=mode==LK_OUTLINE ? 15 : 0;
 }
-static void preset(int32_t *v,unsigned index) {
-    static constexpr int32_t base[LK_STRIDE]={LK_ORIGINAL,(int32_t)0xff257eaa,(int32_t)0xff6436ad,
+static constexpr int32_t base[LK_STRIDE]={LK_ORIGINAL,(int32_t)0xff257eaa,(int32_t)0xff6436ad,
         38,135,0,-1,0,14,100,0,35,0,0,0};
+static void preset(int32_t *v,unsigned index) {
     struct style { uint32_t accent,sky,end,mode; };
     static constexpr struct style styles[]={
         {0,0,0,0},{0xff42edd2,0xff09667a,0xff142d59,LK_GLASS},
@@ -184,4 +185,115 @@ size_t look_encode(const int32_t *restrict v,char *restrict code) {
     }
     *p=0;
     return (size_t)(p-code);
+}
+
+// Overlay only explicit preferences. The paired backgrounds and foreground
+// all resolve against the *original* overrides, never against each other.
+void look_theme(struct prefs_theme *t, const int32_t *v) {
+    t->ink=look_contrast(v,LK_TEXT,t->ink);
+    t->background=look_contrast(v,LK_PANEL,t->background);
+    t->fill=look_contrast(v,LK_CARD,t->fill);
+    if(v[LK_PANEL] || v[LK_CARD]) t->fade=t->background & 0xffffff;
+    if(v[LK_SUB]) t->detail=t->muted=v[LK_SUB];
+    if(v[LK_SWITCH]) t->track_on=v[LK_SWITCH];
+}
+
+struct look_step look_history(int cursor, int direction) {
+    unsigned next=(unsigned)cursor>>16, redo=cursor>>8&255, undo=cursor&255;
+    if(next>=LK_STEPS || undo+redo>LK_STEPS || (direction<0 && !undo) || (direction>0 && !redo))
+        return (struct look_step){cursor,-1};
+    if(direction<0) {
+        next=next ? next-1 : LK_STEPS-1;
+        undo--; redo++;
+    } else if(direction>0) {
+        redo--; undo++;
+    } else {
+        if(undo<LK_STEPS) undo++;
+        redo=0;
+    }
+    int index=next;
+    if(direction>=0) next=(next+1)%LK_STEPS;
+    return (struct look_step){next<<16|redo<<8|undo,index};
+}
+
+static int preview_target(struct look_action a,int focus) {
+    if(a.page==LK_MATERIALS) return a.area;
+    if(a.page==LK_WIDGETS) return LK_LEFT+a.slot;
+    if(a.page==LK_COLORS) switch(focus) {
+        case LK_PEBBLE: case LK_DOT: case LK_RESULT: return LK_SEARCH;
+        case LK_FOLDER: return LK_FOLDERS;
+        case LK_LIBRARY: return LK_SHELF;
+    }
+    return LK_DOCK;
+}
+
+void look_plan(struct look_editor *e, const int32_t *v, const int32_t *before, struct look_action a) {
+    if((unsigned)a.area>=LK_AREAS || (unsigned)a.slot>1) return;
+    int flags=memcmp(v,before,sizeof(LookValues)) ? LK_DIRTY : 0;
+    if(v[LK_SIZE]!=before[LK_SIZE] || v[LK_LABELS]!=before[LK_LABELS]) flags|=LK_REFLOW;
+    e->overrides=0;
+    for(int i=1;i<LK_AREAS;i++)
+        e->overrides+=v[LK_OFFSET+i*LK_STRIDE]>=0;
+    if(a.area && v[LK_OFFSET+a.area*LK_STRIDE]<0) flags|=LK_LINKED;
+    const int32_t *p=look_surface(v,a.area);
+    int mode=p[LK_MODE];
+    if(mode!=LK_ORIGINAL && mode!=LK_BARE) {
+        flags|=LK_EDGES;
+        if(mode!=LK_GLASS) flags|=LK_RADIUS;
+        if(mode!=LK_OUTLINE) {
+            flags|=LK_PALETTE;
+            if(mode!=LK_GLASS && mode!=LK_MATTE && mode!=LK_CLAY) flags|=LK_SECOND;
+            if(p[LK_PATTERN]) flags|=LK_HAS_TEXTURE;
+            if(p[LK_PATTERN] || (mode>=LK_METAL && mode<=LK_GRID)) flags|=LK_TILE_SIZE;
+        }
+    }
+    if(v[LK_DIAL]!=2) {
+        flags|=LK_CLOCK_FACE;
+        if(v[LK_SECONDS]) flags|=LK_SECOND_HAND;
+    }
+    if(v[LK_CAPTIONS]) {
+        flags|=LK_WIDGET_NAMES;
+        if(!v[LK_LABELS]) flags|=LK_LABEL_HINT;
+    }
+    if(v[LK_ICON_MODE]==2) flags|=LK_ICON_TINT;
+    if(v[LK_LABELS]) {
+        flags|=LK_ICON_NAMES;
+        if(v[LK_SHADOW]) flags|=LK_SHADOW_COLOR;
+    }
+    e->flags=flags;
+    e->target=preview_target(a,e->focus);
+}
+
+// Like the old insertion-ordered set, choosing an existing swatch does not
+// promote it. Recent colors are local to the session and survive undo/reset.
+static void remember(struct look_editor *e,int32_t color) {
+    for(int i=0;i<e->count;i++) if(e->recent[i]==color) return;
+    if(e->count==LK_RECENT) {
+        --e->count;
+        memmove(e->recent,e->recent+1,e->count*sizeof(*e->recent));
+    }
+    e->recent[e->count++]=color;
+}
+
+bool look_apply(struct look_editor *e,int32_t *v,struct look_action a,const int32_t *replacement) {
+    if((unsigned)a.area>=LK_AREAS || (unsigned)e->count>LK_RECENT) return false;
+    switch(a.op) {
+    case LK_REPLACE:
+        if(!replacement) return false;
+        memcpy(v,replacement,sizeof(LookValues));
+        break;
+    case LK_GLOBAL:
+        if((unsigned)a.key>=LK_OFFSET || !accept(v,a.key,a.value)) return false;
+        if(a.key>=LK_INK && a.key<LK_DIAL) e->focus=a.key;
+        break;
+    case LK_DEFAULT_FIELD:
+        if((unsigned)a.key>=LK_STRIDE) return false;
+        look_edit(v,LK_SET,a.area,a.key,base[a.key]);
+        break;
+    default:
+        if(!look_edit(v,a.op,a.area,a.key,a.value)) return false;
+        if(a.op==LK_MATCH) e->focus=LK_ACCENT;
+    }
+    if(a.remember) remember(e,a.value);
+    return true;
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "folder.h"
+#include "home.h"
+#include "launcher_math.h"
 #include "gnu23.h"
 #include <stdlib.h>
 
@@ -14,6 +16,20 @@ struct folder_grid folder_grid(int count, bool wide, int room, int available,
     int height = gnu_max(1, gnu_max(min_height, gnu_min(room, cell_h * rows)));
     int dots = gnu_min(pages, gnu_max(1, (width - 2 * dot_margin) / gnu_max(1, pitch)));
     return (struct folder_grid){cols, rows, size, pages, width, height, pad, dots};
+}
+
+struct folder_layout folder_layout(int count, struct folder_screen s) {
+    // A spread display keeps the compact three-column layout even if the
+    // unfolded width alone would put it in the tablet tier.
+    bool spread = s.landscape || (s.smallest_dp >= 600 && s.hinge);
+    bool wide = !spread && (s.smallest_dp >= 500 || s.width_dp >= 600);
+    float d = s.density;
+    int room = s.height - s.top - s.bottom - ga_dp(122, d);
+    int available = s.width - s.left - s.right - ga_dp(24, d);
+    int pitch = gnu_max(1, ga_dp(9, d));
+    struct folder_grid grid = folder_grid(count, wide, room, available, s.cell_w, s.cell_h,
+        ga_dp(8, d), ga_dp(56, d), ga_dp(64, d), ga_dp(12, d), pitch);
+    return (struct folder_layout){grid, pitch, ga_dp(grid.pages > 1 ? 5 : 10, d)};
 }
 
 int folder_first_dot(const struct folder_grid *g, int page) {
@@ -278,4 +294,69 @@ int folder_preview(const struct folder_grid *g, int current, int origin, int gap
         sizes += 2;
     }
     return n;
+}
+
+int folder_window_step(int state, enum folder_window_event event, struct folder_window w) {
+    int result = state & (FW_CLOSING | FW_COLLAPSED);
+    switch (event) {
+    case FW_SHOW:
+        if (!w.current || !w.attached || (result & FW_CLOSING)) return result;
+        result |= FW_OPEN;
+        break;
+    case FW_BACK:
+        if (w.editing) return result | FW_RENAME;
+        if ((result & FW_CLOSING) || w.dragging || !w.current) return result;
+        result |= FW_CLOSING | FW_CLOSE;
+        break;
+    case FW_LEAVE:
+        result |= FW_COLLAPSED | FW_CLOSE;
+        break;
+    case FW_CANCEL:
+    case FW_RELEASE:
+        if (!(result & FW_COLLAPSED)) return result;
+        result = (result & ~FW_COLLAPSED) | FW_RESET_STRIP;
+        if (event == FW_RELEASE || !w.attached || !w.current || w.finishing) return result;
+        result |= FW_OPEN;
+        break;
+    case FW_ANIMATION_END:
+        if ((result & FW_CLOSING) && w.current && !w.dragging) return result | FW_DISMISS;
+        return result & FW_COLLAPSED ? result | FW_HIDE : result;
+    default:
+        return result;
+    }
+    if (!w.measured || !w.source || w.reduced) {
+        if ((result & FW_CLOSING) && w.current) result |= FW_DISMISS;
+        return result;
+    }
+    // Reopening before the collapse finishes continues the live transform.
+    if ((result & FW_OPEN) && w.transparent) result |= FW_RESET;
+    if ((result & FW_CLOSE) && w.settling) result |= FW_SNAP;
+    return result | FW_ANIMATE;
+}
+
+struct folder_edit folder_member_edit(int slot, int slots, int pins, int members,
+        int from, int target, bool stale, int page_size, int width) {
+    if (stale) return (struct folder_edit){.kind = FE_DISMISS};
+    if (slot < 0 || slot >= slots || from < 0 || from >= members || target >= members)
+        return (struct folder_edit){};
+    if (target < 0) {
+        if (members == 1) return (struct folder_edit){FE_REPLACE, slot};
+        // An extracted icon goes after the folder but outside all saved
+        // pins, even when a smaller display temporarily hides some of them.
+        return (struct folder_edit){members == 2 ? FE_SPLIT : FE_EXTRACT,
+                                    gnu_clamp(pins, slot + 1, slots)};
+    }
+    if (target == from) return (struct folder_edit){.kind = FE_MENU};
+    if (page_size <= 0 || width <= 0 || target / page_size > INT32_MAX / width)
+        return (struct folder_edit){};
+    return (struct folder_edit){FE_REORDER, target / page_size * width};
+}
+
+// Use the original endpoints, including the APPEND sentinel. desk_drop
+// normalizes its destination to the last slot before applying the edit.
+int folder_saved_pins(int action, int dock, int saved, int from, int to) {
+    if (action == PIN) return dock + 1;
+    if (action == UNPIN) return dock - 1;
+    if ((from >= dock && from < saved) || (to >= dock && to < saved)) return dock;
+    return saved;
 }

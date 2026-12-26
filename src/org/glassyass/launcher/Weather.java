@@ -14,7 +14,6 @@ import android.widget.*;
 import java.io.*;
 import java.net.URL;
 import java.time.*;
-import java.time.format.*;
 import java.util.*;
 import java.util.concurrent.*;
 import javax.net.ssl.HttpsURLConnection;
@@ -47,8 +46,8 @@ public final class Weather extends Activity {
     private LinearLayout results;
     private EditText input;
     private TextView update;
-    private static final DateTimeFormatter HOUR=DateTimeFormatter.ofPattern("ha",Locale.US);
-    private static final DateTimeFormatter DAY=DateTimeFormatter.ofPattern("EEE",Locale.US);
+    private static final int HOURS=24, DAYS=10, STRIDE=5;
+    private static final int CONDITION=0, COMPACT=1, RANGE=2, DETAILS=3, HOUR=4, DAY=HOUR+HOURS;
 
     private int dp(float x) { return Mini.dp(this,x); }
     private TextView text(String s, int size, int color, boolean bold) {
@@ -210,11 +209,11 @@ public final class Weather extends Activity {
     private void cityRow(JSONObject city, boolean recent) {
         LinearLayout line=row(), names=Mini.column(this);
         line.setPadding(dp(16),dp(14),dp(10),dp(14));
-        Forecast f=recent?cached(city):null;
+        Forecast f=recent?cached(city,true):null;
         if (f==null) line.setBackground(Mini.glass(this,0xff1c1c1e,22));
         else {
             Bitmap mini=Bitmap.createBitmap(360,125,Bitmap.Config.ARGB_8888);
-            Mini.paintWeather(mini,f.day?f.plan[2]:1,true);
+            Mini.paintWeather(mini,f.plan[4],true);
             line.setBackground(new BitmapDrawable(getResources(),mini));
             line.setOutlineProvider(new ViewOutlineProvider() {
                 @Override public void getOutline(View v, Outline o) {
@@ -232,7 +231,7 @@ public final class Weather extends Activity {
         area.setGravity(Gravity.START);
         names.addView(area);
         if (f!=null) {
-            TextView condition=text(f.condition,15,WHITE,true);
+            TextView condition=text(f.labels[CONDITION],15,WHITE,true);
             condition.setPadding(0,dp(14),0,0);
             condition.setGravity(Gravity.START);
             names.addView(condition);
@@ -245,12 +244,11 @@ public final class Weather extends Activity {
                 TextView temp=text(f.plan[0]+"°",42,WHITE,false);
                 temp.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));
                 readings.addView(temp);
-                readings.addView(text("H:"+f.plan[126]+"° L:"+f.plan[125]+"°",14,WHITE,true));
+                readings.addView(text(f.labels[COMPACT],14,WHITE,true));
                 line.addView(readings,dp(98),-2);
             }
             line.addView(button("−","Remove "+city.optString("name"),() -> {
-                saved.remove(city);
-                prefs.edit().remove(key(city)).putString("cities",new JSONArray(saved).toString()).apply();
+                saveCities(city,true);
                 listCities();
             }));
         } else line.addView(text("＋",24,WHITE,false),dp(42),-2);
@@ -288,18 +286,30 @@ public final class Weather extends Activity {
         });
         ui.postDelayed(delayed,delay);
     }
+    private void saveCities(JSONObject city,boolean remove) {
+        int at=remove?saved.indexOf(city):-1;
+        if (remove && at<0) return;
+        long[] ids=new long[saved.size()];
+        for (int i=0;i<ids.length;i++) ids[i]=saved.get(i).optLong("id");
+        // First index is the evicted cache entry. Remaining indices are the
+        // new order, with -1 standing for the freshly selected JSON object.
+        int[] order=Mini.cityOrder(ids,city.optLong("id"),at);
+        SharedPreferences.Editor edit=prefs.edit();
+        if (order[0]>=0) edit.remove(key(saved.get(order[0])));
+        ArrayList<JSONObject> next=new ArrayList<>(order.length-1);
+        for (int i=1;i<order.length;i++) next.add(order[i]<0?city:saved.get(order[i]));
+        saved.clear();
+        saved.addAll(next);
+        edit.putString("cities",new JSONArray(saved).toString()).apply();
+    }
     private void select(JSONObject city) {
         cancel();
         if (input!=null) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);
         input=null;
         selecting=false;
         place=city;
-        saved.removeIf(c -> key(c).equals(key(city)));
-        saved.add(0,city);
-        SharedPreferences.Editor edit=prefs.edit();
-        if (saved.size()>8) edit.remove(key(saved.remove(8)));
-        edit.putString("cities",new JSONArray(saved).toString()).apply();
-        forecast=cached(city);
+        saveCities(city,false);
+        forecast=cached(city,false);
         if (forecast!=null) render();
         if (forecast==null || !forecast.fresh()) refresh();
     }
@@ -307,8 +317,8 @@ public final class Weather extends Activity {
         fahrenheit=!fahrenheit;
         prefs.edit().putBoolean("fahrenheit",fahrenheit).apply();
     }
-    private Forecast cached(JSONObject city) {
-        try { return new Forecast(new JSONObject(prefs.getString(key(city),""))); }
+    private Forecast cached(JSONObject city,boolean compact) {
+        try { return new Forecast(new JSONObject(prefs.getString(key(city),"")),compact,fahrenheit); }
         catch (JSONException | DateTimeException ignored) { return null; }
     }
     private void refresh() {
@@ -316,11 +326,12 @@ public final class Weather extends Activity {
         if (forecast==null) loading(false);
         else if (update!=null) { update.setEnabled(false); update.setText("Updating…"); }
         int id=generation;
+        boolean unit=fahrenheit;
         String address=BASE+"latitude="+place.optDouble("latitude")+"&longitude="+place.optDouble("longitude")+FIELDS;
         pending=worker.submit(() -> {
             try {
                 JSONObject data=get(address).put("fetched",System.currentTimeMillis());
-                Forecast fresh=new Forecast(data);
+                Forecast fresh=new Forecast(data,false,unit);
                 ui.post(() -> {
                     if (generation!=id) return;
                     prefs.edit().putString(key(place),data.toString()).apply();
@@ -341,50 +352,56 @@ public final class Weather extends Activity {
         });
     }
     private final class Forecast {
-        final float[] values=new float[35*5];
-        final int[] plan=new int[35*5];
-        final String[] hours=new String[24], days=new String[10];
+        final double[] values=new double[6+5*HOURS+4*DAYS];
+        final int[] plan=new int[(1+HOURS+DAYS)*STRIDE];
         final long fetched;
         final String time;
-        final int humidity, wind;
         final boolean day;
-        String condition;
-        Forecast(JSONObject json) throws JSONException {
+        String[] labels;
+        boolean unit;
+
+        Forecast(JSONObject json,boolean compact,boolean fahrenheit) throws JSONException {
             fetched=json.getLong("fetched");
             JSONObject current=json.getJSONObject("current"), hour=json.getJSONObject("hourly"),
                 daily=json.getJSONObject("daily");
             time=current.getString("time").replace('T',' ');
-            day=current.getInt("is_day")==1;
-            humidity=current.getInt("relative_humidity_2m");
-            wind=(int)Math.round(current.getDouble("wind_speed_10m"));
-            set(0,current.getDouble("temperature_2m"),current.getDouble("apparent_temperature"),
-                current.getInt("weather_code"),day?1:0,0);
-            for (int i=0;i<24;i++) {
-                hours[i]=LocalDateTime.parse(hour.getJSONArray("time").getString(i))
-                    .format(HOUR);
-                set(1+i,hour.getJSONArray("temperature_2m").getDouble(i),0,
-                    hour.getJSONArray("weather_code").getInt(i),hour.getJSONArray("is_day").getInt(i),
-                    hour.getJSONArray("precipitation_probability").optInt(i,0));
+            int k=0;
+            values[k++]=current.getDouble("temperature_2m");
+            values[k++]=current.getDouble("apparent_temperature");
+            values[k++]=current.getInt("weather_code");
+            values[k++]=current.getInt("is_day");
+            values[k++]=current.getInt("relative_humidity_2m");
+            values[k++]=current.getDouble("wind_speed_10m");
+            JSONArray temperatures=hour.getJSONArray("temperature_2m"), codes=hour.getJSONArray("weather_code"),
+                daylight=hour.getJSONArray("is_day"), rain=hour.getJSONArray("precipitation_probability"),
+                times=hour.getJSONArray("time");
+            for (int i=0;i<HOURS;i++) {
+                values[k++]=temperatures.getDouble(i);
+                values[k++]=codes.getInt(i);
+                values[k++]=daylight.getInt(i);
+                values[k++]=rain.optInt(i,0);
+                values[k++]=LocalDateTime.parse(times.getString(i)).getHour();
             }
-            for (int i=0;i<10;i++) {
-                days[i]=LocalDate.parse(daily.getJSONArray("time").getString(i))
-                    .format(DAY);
-                set(25+i,daily.getJSONArray("temperature_2m_min").getDouble(i),
-                    daily.getJSONArray("temperature_2m_max").getDouble(i),
-                    daily.getJSONArray("weather_code").getInt(i),1,0);
+            JSONArray low=daily.getJSONArray("temperature_2m_min"), high=daily.getJSONArray("temperature_2m_max");
+            codes=daily.getJSONArray("weather_code");
+            times=daily.getJSONArray("time");
+            for (int i=0;i<DAYS;i++) {
+                values[k++]=low.getDouble(i);
+                values[k++]=high.getDouble(i);
+                values[k++]=codes.getInt(i);
+                values[k++]=LocalDate.parse(times.getString(i)).getDayOfWeek().getValue();
             }
-            condition=Mini.forecast(values,fahrenheit,plan);
-            if (condition==null) throw new JSONException("Missing temperatures");
+            unit=fahrenheit;
+            labels=Mini.weatherReport(values,unit,fetched,System.currentTimeMillis(),plan,compact);
+            if (labels==null) throw new JSONException("Missing temperatures");
+            day=values[3]==1;
         }
-        private void set(int i,double temp,double high,int code,int day,int chance) {
-            int j=i*5;
-            values[j]=(float)temp; values[j+1]=(float)high; values[j+2]=code;
-            values[j+3]=day; values[j+4]=chance;
+        void updateUnit() {
+            if (unit==fahrenheit) return;
+            unit=fahrenheit;
+            labels=Mini.weatherReport(values,unit,fetched,System.currentTimeMillis(),plan,false);
         }
-        boolean fresh() {
-            long age=System.currentTimeMillis()-fetched;
-            return age>=0 && age<900000;
-        }
+        boolean fresh() { return plan[3]!=0; }
     }
     private void loading(boolean error) {
         root.removeAllViews();
@@ -430,8 +447,8 @@ public final class Weather extends Activity {
         root.removeAllViews();
         Forecast f=forecast;
         int[] p=f.plan;
-        Mini.forecast(f.values,fahrenheit,p);
-        background(f.day?p[2]:1);
+        f.updateUnit();
+        background(p[4]);
         ScrollView scroll=new ScrollView(this);
         scroll.setId(android.R.id.list);
         scroll.setVerticalScrollBarEnabled(false);
@@ -446,8 +463,8 @@ public final class Weather extends Activity {
         degrees.setTypeface(Typeface.create("sans-serif-thin",Typeface.NORMAL));
         degrees.setPadding(dp(20),0,0,0);
         page.addView(degrees);
-        page.addView(text(f.condition,21,WHITE,true));
-        TextView range=text("H:"+p[126]+"°  L:"+p[125]+"°",18,WHITE,true);
+        page.addView(text(f.labels[CONDITION],21,WHITE,true));
+        TextView range=text(f.labels[RANGE],18,WHITE,true);
         range.setPadding(0,dp(3),0,dp(38)); page.addView(range);
         if (!f.fresh()) {
             TextView stale=text("Saved forecast · "+f.time,15,WHITE,true);
@@ -458,26 +475,26 @@ public final class Weather extends Activity {
         HorizontalScrollView strip=new HorizontalScrollView(this);
         strip.setHorizontalScrollBarEnabled(false);
         LinearLayout cells=row();
-        for (int i=0;i<24;i++) {
-            int k=(i+1)*5;
+        for (int i=0;i<HOURS;i++) {
+            int k=(i+1)*STRIDE;
             LinearLayout cell=Mini.column(this);
             cell.setGravity(Gravity.CENTER);
-            cell.addView(text(i==0 && f.fresh()?"Now":f.hours[i],14,WHITE,true));
-            cell.addView(icon(i==0?p[2]:p[k+2]),dp(30),dp(36));
+            cell.addView(text(f.labels[HOUR+i],14,WHITE,true));
+            cell.addView(icon(p[k+2]),dp(30),dp(36));
             int rain=p[k+3];
-            if (rain>=20) cell.addView(text(rain+"%",12,BLUE,true));
+            if (rain>0) cell.addView(text(rain+"%",12,BLUE,true));
             else cell.addView(new Space(this),1,dp(14));
-            cell.addView(text((i==0?p[0]:p[k])+"°",19,WHITE,true));
+            cell.addView(text(p[k]+"°",19,WHITE,true));
             cells.addView(cell,dp(61),dp(112));
         }
         strip.addView(cells);
         hour.addView(strip);
         LinearLayout daily=card(page,"10-DAY FORECAST");
-        for (int i=0;i<10;i++) {
-            int k=(25+i)*5;
+        for (int i=0;i<DAYS;i++) {
+            int k=(1+HOURS+i)*STRIDE;
             divider(daily);
             LinearLayout line=row();
-            TextView dow=text(i==0 && f.fresh()?"Today":f.days[i],18,WHITE,true);
+            TextView dow=text(f.labels[DAY+i],18,WHITE,true);
             dow.setGravity(Gravity.START);
             line.addView(dow,dp(64),-2);
             line.addView(icon(p[k+2]),dp(28),dp(30));
@@ -488,7 +505,7 @@ public final class Weather extends Activity {
         }
         LinearLayout info=card(page,"CURRENT CONDITIONS");
         divider(info);
-        TextView details=text("Feels like "+p[1]+"°   ·   Humidity "+f.humidity+"%   ·   Wind "+f.wind+" km/h",16,WHITE,false);
+        TextView details=text(f.labels[DETAILS],16,WHITE,false);
         details.setPadding(0,dp(10),0,dp(10));
         info.addView(details);
         page.addView(text("Local time of forecast · "+f.time,14,SOFT,false));

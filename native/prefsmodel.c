@@ -164,3 +164,43 @@ struct prefs_material prefs_material(const struct prefs_glass *g) {
     }
     return result;
 }
+
+struct prefs_panel prefs_panel(const struct prefs_glass *g, bool lite, bool fine, bool pro) {
+    struct prefs_panel p = {
+        .reset = !lite, .enabled = !lite && g->enabled,
+        .launcher = !lite && g->enabled && g->launcher,
+        .reduced = g->values[REDUCED] != 0,
+        .style = (int)((unsigned)g->values[STYLE] - 2),
+        .first = g->preset, .second = (int)((unsigned)g->preset - PREFS_RECIPES / 2),
+    };
+    if (p.enabled && !p.launcher && fine) {
+        p.sliders[p.count++] = DIFFUSION;
+        p.sliders[p.count++] = 17; // Accent tint precedes roundness.
+        p.sliders[p.count++] = 3;
+        if (pro)
+            for (int i = 4; i <= 16; ++i) p.sliders[p.count++] = i;
+    }
+    return p;
+}
+
+// Geometry is in a 24-unit coordinate system. The Android canvas supplies
+// the pixel scale after measurement and draws the same nine-color sequence.
+struct prefs_card prefs_card(bool style, bool first) {
+    static constexpr uint32_t skies[2][2][3] = {
+        {{0xff354168, 0xff13152e}, {0xffbcdbff, 0xff90aafe}},
+        {{0xffffb853, 0xffe84b6d, 0xff5637b1}, {0xff539ad6, 0xff15507d, 0xff83d2e1}},
+    };
+    struct prefs_card card = {
+        .colors = {0xfff8f9fe, 0xff263552, 0xff2bc75d, 0xff3683ff, 0xfffe6a4c,
+                   0xfff4bb3a, 0xff8b63ed, 0xfff8f9fe, 0xff51bad6},
+        .dock = first ? 0x55ffffff : 0xb0d8dbe4,
+        .stroke = first ? 0xb0ffffff : 0,
+    };
+    memcpy(card.sky, skies[style][first], sizeof card.sky);
+    for (int i = 0; i < PREFS_DOCK; ++i) {
+        float x = 2.2f + i * 5.35f;
+        float tile[] = {x, .75f, x + 3.5f, 4.25f, .8f};
+        memcpy(card.icons + i * 5, tile, sizeof tile);
+    }
+    return card;
+}

@@ -6,7 +6,7 @@ import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 
-/** Run with -ea, android.jar and the compiled launcher on the host classpath. */
+/** Run with tools/test-bridge.sh after building the launcher. */
 public final class WidgetEditorTest {
     public static void main(String[] args) {
         Map<String, Integer> data = new HashMap<>();

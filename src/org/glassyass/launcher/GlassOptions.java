@@ -45,16 +45,19 @@ final class GlassOptions {
         edit(ENABLE, 0, on ? 1 : 0);
         save(refresh);
     }
-    boolean hasLens() { return active() && (launcher() || values[1] > 0); }
+    boolean hasLens() { return !h.lite() && state[RIMS] != 0; }
     boolean active() { return enabled && !h.lite(); }
     boolean launcher() { return !h.lite() && state[MODE_ACTIVE] != 0; }
     boolean controls() { return !h.lite() && state[CONTROLS] != 0; }
     private String iconKey() { return state[MODE_SELECTED] != 0 ? "launcherIconRims" : "pearIconRims"; }
     private boolean rimsSelected() { return h.prefs.getBoolean(iconKey(), true); }
     boolean iconRims() { return !h.lite() && state[RIMS] != 0 && rimsSelected(); }
-    int[] folderSnapshot() {
-        if (!h.blur()) return snapshot();
-        return Arrays.copyOfRange(state, FLAGS + 2 * values.length, state.length);
+    private static native boolean planPane(int[] state, int offset, int[] out,
+        int w, int height, float density, int flags, int color, int minTint);
+    boolean sample(int[] out, int w, int height, int flags, boolean folder, int color, int minTint) {
+        int record = !h.blur() ? 1 : folder ? 2 : 0;
+        return !h.lite() && planPane(state, FLAGS + record * values.length, out,
+            w, height, h.density, flags, color, minTint);
     }
     int[] snapshot() {
         // Callers can change diffusion on their own copies, including on workers.
@@ -102,14 +105,21 @@ final class GlassOptions {
         });
         box.addView(bar, -1, h.dp(38));
     }
+    private static final int FULL_MODE=0, SHOW_MODE=1, LAUNCHER_INFO=2, REDUCED=3,
+        STYLE_INDEX=4, FIRST_ROW=5, SECOND_ROW=6, TUNING_COUNT=7, TUNING_KEYS=8, EXTRA=3;
+    private static native void planPanel(int[] values, int[] state, boolean lite, boolean fine,
+        boolean pro, int[] out);
+
     void panel() {
+        int[] panel = new int[TUNING_KEYS + 16];
+        planPanel(values, state, h.lite(), fine, pro, panel);
         LinearLayout outer = h.column(), box = h.column();
         LinearLayout heading = new LinearLayout(h);
         heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView name = Mini.text(h,"Themes",34,Color.WHITE,true);
         name.setGravity(Gravity.START);
         heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        if (!h.lite()) heading.addView(Mini.button(h,"Reset","Reset Liquid Ass",() -> recipe(-1)));
+        if (panel[FULL_MODE] != 0) heading.addView(Mini.button(h,"Reset","Reset Liquid Ass",() -> recipe(-1)));
         heading.addView(new Space(h),h.dp(8),1);
         heading.addView(Mini.button(h,"×","Close themes", h::close));
         heading.setPadding(0,0,0,h.dp(14));
@@ -162,7 +172,7 @@ final class GlassOptions {
                 .setMessage("Get a simpler Home with a four-app dock. Your regular layout stays saved. Swipe up and tap Regular Home to return.")
                 .setPositiveButton("Switch", (dialog, which) -> h.useLegacy(true))
                 .setNegativeButton("Cancel", null).show());
-        if (h.lite()) {
+        if (panel[FULL_MODE] == 0) {
             outer.setPadding(h.dp(18),h.dp(10),h.dp(18),h.dp(6));
             Mini.full(h,outer,0xff000000);
             return;
@@ -178,14 +188,14 @@ final class GlassOptions {
         sw.setChecked(enabled);
         sw.setOnCheckedChangeListener((v, b) -> setEnabled(b, true));
         options.addView(SettingsHub.styleSwitch(h,sw,theme));
-        if (enabled) {
+        if (panel[SHOW_MODE] != 0) {
             Switch mode = new Switch(h);
             mode.setText("Launcher glass");
             mode.setTypeface(h.art.font);
             mode.setTextColor(Home.INK);
             mode.setTextSize(16);
             mode.setMinHeight(h.dp(48));
-            mode.setChecked(launcher());
+            mode.setChecked(panel[LAUNCHER_INFO] != 0);
             mode.setOnCheckedChangeListener((v, checked) -> {
                 edit(MODE, 0, checked ? 1 : 0);
                 h.prefs.edit().putBoolean("launcherGlass", checked).apply();
@@ -207,15 +217,15 @@ final class GlassOptions {
             });
             options.addView(SettingsHub.styleSwitch(h,rims,theme));
         }
-        if (launcher()) {
+        if (panel[LAUNCHER_INFO] != 0) {
             TextView info = h.title("A thin, directional rim with wallpaper refraction. Turn this off to return to your previous style.", 14);
             info.setTextColor(Home.DIM);
             info.setSingleLine(false);
             info.setPadding(0, h.dp(6), 0, h.dp(12));
             box.addView(info);
-        } else if (enabled) {
+        } else if (panel[SHOW_MODE] != 0) {
             h.group(box, "Style", new String[] {"Regular", "Clear", "Frosted", "Vivid", "Crystal"},
-                values[0] - 2, i -> {
+                panel[STYLE_INDEX], i -> {
                     edit(STYLE, 0, i);
                     save(true);
                 });
@@ -225,7 +235,7 @@ final class GlassOptions {
             small.setText("Reduce glass on controls");
             small.setTextColor(Home.INK);
             small.setMinHeight(h.dp(46));
-            small.setChecked(values[18] != 0);
+            small.setChecked(panel[REDUCED] != 0);
             small.setOnCheckedChangeListener((v, b) -> {
                 edit(REDUCE, 0, b ? 1 : 0);
                 save(false);
@@ -236,18 +246,15 @@ final class GlassOptions {
                 fine = !fine;
                 panel();
             });
-            if (fine) {
-                slider(box, 2);
-                slider(box, 17);
-                slider(box, 3);
-                h.group(box, "Recipes", Arrays.copyOfRange(names, 0, 3), state[PRESET], this::recipe);
-                h.group(box, "", Arrays.copyOfRange(names, 3, 6), state[PRESET] - 3, i -> recipe(i + 3));
+            if (panel[TUNING_COUNT] != 0) {
+                for (int i = 0; i < EXTRA; i++) slider(box, panel[TUNING_KEYS + i]);
+                h.group(box, "Recipes", Arrays.copyOfRange(names, 0, 3), panel[FIRST_ROW], this::recipe);
+                h.group(box, "", Arrays.copyOfRange(names, 3, 6), panel[SECOND_ROW], i -> recipe(i + 3));
                 h.row(box, pro ? "Hide full optics" : "Full optics", () -> {
                     pro = !pro;
                     panel();
                 });
-                if (pro)
-                    for (int i = 4; i <= 16; i++) slider(box, i);
+                for (int i = EXTRA; i < panel[TUNING_COUNT]; i++) slider(box, panel[TUNING_KEYS + i]);
             }
         }
         outer.setPadding(h.dp(18),h.dp(10),h.dp(18),h.dp(6));

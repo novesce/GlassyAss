@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "material.h"
+#include "power.h"
 #include "wallpaper.h"
 #include <assert.h>
 #include <math.h>
@@ -12,7 +13,35 @@ static uint32_t blend(uint32_t a,uint32_t b,unsigned mix) {
         value|=(((a>>shift&255)*(100-mix)+(b>>shift&255)*mix)/100)<<shift;
     return value;
 }
+static void ink_plans(void) {
+    LookValues v = {};
+    int32_t base[HOME_COLORS], ink[INK_COUNT];
+    for (int mask = 0; mask < 256; ++mask) {
+        struct home_theme t = {.night=mask&1, .light=mask&2, .lens=mask&4,
+            .launcher=mask&8, .reduced=mask&16, .render_mode=1+(mask>>5&3),
+            .palette=mask%5, .fill=mask%101, .accent=mask%35, .density=2.8125f};
+        v[LK_SHADOW] = mask % 4;
+        v[LK_INK] = mask&128 ? (int32_t)0xffbbaadd : 0;
+        home_colors(base, t.night, t.light, t.fill);
+        home_ink(ink, base, v, t);
+        bool solid = t.render_mode==FAST || (t.render_mode==FULL &&
+                     (!t.lens || (t.reduced && !t.launcher)));
+        bool dark = solid || t.render_mode==AERO ? t.night : !t.light;
+        assert(ink[INK_CAPTION] == (v[LK_INK] ? v[LK_INK] : base[HOME_INK]));
+        assert((uint32_t)ink[INK_SEARCH] == (dark ? UINT32_MAX : 0xff16171bu));
+        assert(ink[INK_DOT] == ink[INK_SEARCH]);
+        assert((ink[INK_SHADOW] != 0) == (v[LK_SHADOW] != 0));
+        assert((uint32_t)ink[INK_DOCK] >> 24 == ((uint32_t)base[HOME_DOCK] >> 24)*t.fill/45);
+        assert((uint32_t)ink[INK_PILL] >> 24 == ((uint32_t)base[HOME_PILL] >> 24)*t.fill/45);
+        assert((uint32_t)ink[INK_ACCENT] >> 24 == (uint32_t)t.accent);
+    }
+    v[LK_PEBBLE] = 0x7f112244;
+    v[LK_DOT] = 0x7f776655;
+    home_ink(ink, base, v, (struct home_theme){.density=1});
+    assert(ink[INK_SEARCH]==v[LK_PEBBLE] && ink[INK_DOT]==v[LK_DOT]);
+}
 int main(void) {
+    ink_plans();
     int32_t colors[HOME_COLORS];
     for (unsigned fill=0;fill<=100;fill++) {
         home_colors(colors,false,true,fill);

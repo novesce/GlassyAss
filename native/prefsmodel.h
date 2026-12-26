@@ -48,3 +48,19 @@ struct prefs_material {
 // Returns whether both independent icon rim preferences should be removed.
 bool prefs_edit(struct prefs_glass *glass, enum prefs_edit action, int key, int value);
 struct prefs_material prefs_material(const struct prefs_glass *glass);
+
+// The two recipe rows retain their original (possibly negative) selected
+// indices so an unselected row never highlights the first button.
+enum { PREFS_TUNING = 16, PREFS_EXTRA = 3 };
+struct prefs_panel {
+    int style, first, second, count, sliders[PREFS_TUNING];
+    bool reset, enabled, launcher, reduced;
+};
+struct prefs_panel prefs_panel(const struct prefs_glass *g, bool lite, bool fine, bool pro);
+
+enum { PREFS_SWATCHES = 9, PREFS_DOCK = 4 };
+struct prefs_card {
+    uint32_t sky[3], colors[PREFS_SWATCHES], dock, stroke;
+    float icons[PREFS_DOCK * 5];
+};
+struct prefs_card prefs_card(bool style, bool first);

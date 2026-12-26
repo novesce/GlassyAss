@@ -8,14 +8,13 @@ import android.text.*;
 import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.*;
-import java.util.*;
+import java.util.Locale;
 
 // Search never changes the indices held by the editor, even during replacement.
 final class ControlEditorPicker extends Dialog {
     private final Home h;
     private final ControlEditor editor;
-    private final ArrayList<Integer> available = new ArrayList<>(), matches = new ArrayList<>();
-    private final String[] folded;
+    private final ControlCatalog matches;
     private final GridView grid;
     private final EditText query;
     private final TextView clear;
@@ -31,14 +30,8 @@ final class ControlEditorPicker extends Dialog {
         w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         w.setDimAmount(.32f);
         w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        boolean[] used = new boolean[owner.catalog.size()];
-        for (int i = 0; i < owner.count; i++) used[owner.order[i]] = true;
-        folded = new String[used.length];
-        for (int i = 0; i < used.length; i++) {
-            if (used[i]) continue;
-            available.add(i);
-            folded[i] = editor.names.get(i).trim().toLowerCase(Locale.ROOT);
-        }
+        matches = new ControlCatalog(owner.catalog.size(),
+            i -> editor.names.get(i).trim().toLowerCase(Locale.ROOT));
         LinearLayout box = h.column();
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         float r = h.dp(36);
@@ -131,15 +124,14 @@ final class ControlEditorPicker extends Dialog {
     private void filter(String text) {
         String needle = text.trim().toLowerCase(Locale.ROOT);
         clear.setVisibility(text.isEmpty() ? View.INVISIBLE : View.VISIBLE);
-        matches.clear();
-        for (int i : available) if (folded[i].contains(needle)) matches.add(i);
+        matches.filter(needle, editor.order, editor.count);
         choices.notifyDataSetChanged();
         grid.setSelection(0);
     }
     private final class Choices extends BaseAdapter {
         public int getCount() { return matches.size(); }
         public Integer getItem(int i) { return matches.get(i); }
-        public long getItemId(int i) { return getItem(i); }
+        public long getItemId(int i) { return matches.get(i); }
         public View getView(int position, View recycled, ViewGroup parent) {
             LinearLayout cell = (LinearLayout)recycled;
             if (cell == null) {
@@ -162,7 +154,7 @@ final class ControlEditorPicker extends Dialog {
                 name.setPadding(0, h.dp(4), 0, 0);
                 cell.addView(name, -1, -2);
             }
-            int index = getItem(position);
+            int index = matches.get(position);
             ControlEditor.setIcon(h, (ImageView)cell.getChildAt(0), editor.catalog.get(index));
             ((TextView)cell.getChildAt(1)).setText(editor.names.get(index));
             return cell;

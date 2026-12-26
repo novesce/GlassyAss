@@ -97,6 +97,59 @@ static void forecast(void) {
     in[daily]=NAN;
     assert(!weather_plan(in,out,false));
 }
+static void report(void) {
+    double raw[WEATHER_INPUTS]={-2.5,-8.25,61,0,79,12.5};
+    for (int i=0;i<FORECAST_HOURS;i++) {
+        double *row=raw+6+5*i;
+        row[0]=i; row[1]=1; row[2]=1; row[3]=i==0?120:i+18; row[4]=i;
+    }
+    for (int i=0;i<FORECAST_DAYS;i++) {
+        double *row=raw+6+5*FORECAST_HOURS+4*i;
+        row[0]=-5+i; row[1]=6+i; row[2]=0; row[3]=i%7+1;
+    }
+    struct weather_report r;
+    assert(weather_report(raw,false,100,900099,&r));
+    assert(r.rows[3]==1 && r.rows[4]==MOON && !strcmp(r.condition,"Light Rain"));
+    assert(!strcmp(r.hours[0],"Now") && !strcmp(r.hours[12],"12PM") && !strcmp(r.hours[23],"11PM"));
+    assert(!strcmp(r.days[0],"Today") && !strcmp(r.days[6],"Sun"));
+    assert(!strcmp(r.compact,"H:6° L:-5°") && !strcmp(r.range,"H:6°  L:-5°"));
+    assert(!strcmp(r.details,"Feels like -8°   ·   Humidity 79%   ·   Wind 13 km/h"));
+    assert(r.rows[5]==-3 && r.rows[7]==RAIN && r.rows[8]==100);
+    assert(r.rows[10]==1 && r.rows[12]==PARTLY && !r.rows[13] && r.rows[18]==20);
+    assert(r.rows[128]==0 && r.rows[129]==550 && r.rows[174]==1000);
+    raw[3]=1;
+    raw[5]=-2.5;
+    assert(weather_report(raw,true,100,900100,&r));
+    assert(!r.rows[3] && r.rows[4]==RAIN && r.rows[0]==28 && r.rows[5]==28);
+    assert(!strcmp(r.hours[0],"12AM") && !strcmp(r.days[0],"Mon"));
+    assert(!strcmp(r.details,"Feels like 17°   ·   Humidity 79%   ·   Wind -2 km/h"));
+    assert(weather_report(raw,false,100,99,&r) && !r.rows[3]);
+    raw[WEATHER_INPUTS-1]=0;
+    assert(!weather_report(raw,false,0,0,&r));
+    raw[WEATHER_INPUTS-1]=3;
+    raw[10]=24;
+    assert(!weather_report(raw,false,0,0,&r));
+    raw[10]=0;
+    raw[0]=NAN;
+    assert(!weather_report(raw,false,0,0,&r));
+}
+
+static void cities(void) {
+    int64_t ids[]={1,INT64_MAX,INT64_MIN,2,3,4,5,6};
+    int order[8], drop;
+    assert(weather_cities(nullptr,0,1,-1,order,&drop)==1 && order[0]==-1 && drop==-1);
+    assert(weather_cities(ids,8,7,-1,order,&drop)==8 && drop==7);
+    for (int i=0;i<8;i++) assert(order[i]==i-1);
+    assert(weather_cities(ids,8,INT64_MIN,-1,order,&drop)==8 && drop==-1);
+    assert(order[2]==1 && order[3]==3 && order[7]==7);
+    ids[6]=ids[2];
+    assert(weather_cities(ids,8,INT64_MIN,-1,order,&drop)==7 && drop==-1 && order[6]==7);
+    assert(weather_cities(ids,8,INT64_MIN,2,order,&drop)==7 && drop==2 && order[5]==6);
+    assert(weather_cities(ids,1,1,0,order,&drop)==0 && drop==0);
+    assert(weather_cities(ids,8,1,8,order,&drop)==-1);
+    assert(weather_cities(ids,9,1,-1,order,&drop)==-1);
+}
+
 static void paint(void) {
     enum { N=40, STRIDE=N+1 };
     uint32_t bitmap[STRIDE*N];
@@ -136,10 +189,25 @@ static void paint(void) {
         }
     }
 }
+static void tasks(void) {
+    int attach=MINI_READY|MINI_ATTACH;
+    assert(mini_task(false,2,false,1,0,false,0,-1)==MINI_WAIT);
+    assert(mini_task(true,1,true,3,2,true,0,-1)==MINI_READY);
+    assert(mini_task(true,2,true,3,3,true,2,-1)==(attach|MINI_PARK|MINI_RESTORE));
+    assert(mini_task(true,0,true,3,3,true,1,-1)==(attach|MINI_OPEN));
+    assert(mini_task(true,2,true,4,3,true,2,-1)==(attach|MINI_PARK|MINI_RELEASE|MINI_OPEN));
+    assert(mini_task(true,0,false,3,3,true,2,-1)==(attach|MINI_RELEASE|MINI_OPEN));
+    assert(mini_task(true,0,true,3,3,false,0,1)==(attach|MINI_SETUP));
+    assert(mini_task(true,1,true,3,3,true,0,0)==(MINI_READY|MINI_CLOSE));
+    assert(mini_task(true,1,true,3,3,false,0,2)==(MINI_READY|MINI_OPEN));
+}
 int main(void) {
+    tasks();
     controls();
     library();
     forecast();
+    report();
+    cities();
     paint();
-    puts("Mini Apps: keypad geometry, photo albums, weather plans and bitmaps passed");
+    puts("Mini Apps: task handoff, keypad, albums, weather reports, saved cities and bitmaps passed");
 }

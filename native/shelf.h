@@ -107,4 +107,27 @@ struct shelf_search {
 struct shelf_search shelf_search_frame(bool listing, float progress, float mode, float body,
                                        int initial, int span, int cancel, int hint, int inset, bool rtl);
 
+// Only a new DOWN needs view geometry. The category can be translated by
+// an unfinished spring. The alphabet's occupied height excludes its gutter.
+struct shelf_hit {
+    bool closing, category, panel, listing, body, results, rail;
+    int bar_bottom;
+    float left, top, right, bottom;
+};
+enum shelf_target shelf_target_at(struct shelf_hit hit, float x, float y);
+
+// ScrollView's provisional contact ends independently of edge pulling.
+// A real scroll commits the current position. A tap rolls back a preview.
+enum shelf_contact_event { SC_BEGIN, SC_SAMPLE, SC_INTERCEPT, SC_FINISH, SC_SCROLLED };
+enum shelf_contact_action {
+    SC_ACTIVE = 1, SC_FOLLOW = 2, SC_END = 4, SC_SCROLL_TO = 8, SC_SCROLL_BY = 16
+};
+struct shelf_contact {
+    int x, y, scroll, previous;
+    bool active, following;
+};
+struct shelf_adjustment { int actions, value; };
+struct shelf_adjustment shelf_contact_step(struct shelf_contact *contact,
+    enum shelf_contact_event event, int x, int y, int scroll, int slop, int height, bool follow);
+
 #endif

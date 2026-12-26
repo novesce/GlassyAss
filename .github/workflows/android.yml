@@ -125,11 +125,8 @@ jobs:
                     java -ea -cp build/icon-test org.glassyass.launcher.IconPackTest || status=1
                 fi
                 bash build.sh || status=1
-                if [[ -f tests/WidgetEditorTest.java ]]; then
-                  mkdir -p build/widget-test
-                  cp_widget="build/widget-test:build/classes:$ANDROID_JAR"
-                  javac -cp "$cp_widget" -d build/widget-test tests/WidgetEditorTest.java &&
-                    java -ea -cp "$cp_widget" org.glassyass.launcher.WidgetEditorTest || status=1
+                if [[ -f tools/test-bridge.sh ]]; then
+                  bash tools/test-bridge.sh || status=1
                 fi
                 (( status == 0 )) || exit 1
                 if [[ -f legacy/build.sh ]]; then

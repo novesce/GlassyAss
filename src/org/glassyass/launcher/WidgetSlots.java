@@ -32,6 +32,9 @@ final class WidgetSlots extends FrameLayout {
     private static final int PHOTO = 285;
     private final int[] versions = new int[2];
     private static native void bindSize(long ptr, int slot, int mask, int[] dims);
+    private static final int WRITE_MASK = 1, CLEAR_CELLS = 2, DELETE_PHOTO = 4, RELEASE_ID = 8;
+    private static native int replacement(int slot, int previous, int current, int other, int mask, int next);
+    private static native int matches(String labels, int[] ends, String query, byte[] visible);
     private int picking = -1, allocated = -1, pending;
     private ComponentName requested;
     private MotionEvent widgetDown;
@@ -317,7 +320,6 @@ final class WidgetSlots extends FrameLayout {
             if (index < 0) chooseSlot(null, "Photos");
             else choosePhoto(index);
         });
-        TextView photo = (TextView) rows.getChildAt(1);
         if (index < 0) {
             LinearLayout slots = new LinearLayout(home);
             for (int i = 0; i < ids.length; i++) {
@@ -362,18 +364,14 @@ final class WidgetSlots extends FrameLayout {
                         else
                             request(index, choice.info);
                     });
+                PickerFilter labels = new PickerFilter(choices.size() + 1);
+                labels.add("photos gallery choose a photo");
+                for (Choice choice : choices) labels.add(choice.filter);
                 TextWatcher filter = new TextWatcher() {
                     public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                     public void afterTextChanged(Editable s) {}
                     public void onTextChanged(CharSequence s, int start, int before, int count) {
-                        String query = Home.fold(s.toString().trim());
-                        boolean any = "photos gallery choose a photo".contains(query);
-                        photo.setVisibility(any ? VISIBLE : GONE);
-                        for (int i = 0; i < choices.size(); i++) {
-                            boolean match = choices.get(i).filter.contains(query);
-                            rows.getChildAt(i + 2).setVisibility(match ? VISIBLE : GONE);
-                            any |= match;
-                        }
+                        boolean any = labels.apply(rows, 1, s);
                         status.setText("No matching widgets");
                         status.setVisibility(any ? GONE : VISIBLE);
                         scroll.scrollTo(0, 0);
@@ -384,6 +382,35 @@ final class WidgetSlots extends FrameLayout {
             });
         });
     }
+    // Keep locale folding on Android. Both pickers reuse the folded
+    // labels, boundaries and result buffer across all keystrokes.
+    static final class PickerFilter {
+        private StringBuilder text = new StringBuilder();
+        private final int[] ends;
+        private final byte[] visible;
+        private int used;
+        private String labels;
+
+        PickerFilter(int count) {
+            ends = new int[count];
+            visible = new byte[count];
+        }
+        void add(String folded) {
+            text.append(folded);
+            ends[used++] = text.length();
+        }
+        boolean apply(LinearLayout rows, int offset, CharSequence input) {
+            if (labels == null) {
+                labels = text.toString();
+                text = null;
+            }
+            int count = matches(labels, ends, Home.fold(input.toString().trim()), visible);
+            for (int i = 0; i < used; ++i)
+                rows.getChildAt(offset + i).setVisibility(visible[i] != 0 ? VISIBLE : GONE);
+            return count > 0;
+        }
+    }
+
     private static final class Choice {
         final AppWidgetProviderInfo info;
         final String title, filter;
@@ -524,19 +551,15 @@ final class WidgetSlots extends FrameLayout {
         versions[index]++;
         ids[index] = slot == null ? -1 : slot.provider == null ? PhotoWidget.ID : slot.provider.getAppWidgetId();
         SharedPreferences.Editor prefs = home.prefs.edit().putInt("slot" + index, ids[index]);
-        // If a provider disappears while Home widgets are switched off, keep
-        // the saved visibility of the other slot for when they are enabled.
-        if (nextMask != mask()) {
+        int actions = replacement(index, previous, ids[index], ids[1 - index], mask(), nextMask);
+        if ((actions & WRITE_MASK) != 0) {
             home.widgets = nextMask != 0;
             prefs.putInt("widgetMask", nextMask).putBoolean("widgets", home.widgets);
         }
-        // An in-place replacement keeps the chosen slot. Removing the slot
-        // releases its cells, including any previous custom span.
-        if ((nextMask & (1 << index)) == 0 && slot == null)
-            prefs.remove("widgetCells" + index);
+        if ((actions & CLEAR_CELLS) != 0) prefs.remove("widgetCells" + index);
         prefs.apply();
-        if (previous == PhotoWidget.ID && ids[index] != PhotoWidget.ID) PhotoWidget.remove(home, index);
-        release(previous);
+        if ((actions & DELETE_PHOTO) != 0) PhotoWidget.remove(home, index);
+        if ((actions & RELEASE_ID) != 0) release(previous);
         home.surface.layoutScene(false);
     }
     boolean active(int index) {

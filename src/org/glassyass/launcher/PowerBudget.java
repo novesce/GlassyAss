@@ -32,20 +32,25 @@ final class PowerBudget {
     int choice;
     volatile int mode;
 
-    private void select(int selected) {
-        choice = selected >= AUTO && selected <= FAST ? selected : AUTO;
-        mode = choice == AUTO ? automatic : choice;
-        // Keep small scratch and icon staging limits even when the
-        // user selects full glass on a memory-constrained device.
-        lowRam = reportedLow || automatic == AERO || automatic == FAST || mode != FULL;
+    private static native int renderPlan(int choice, int automatic, boolean low, boolean virtualDevice);
+    private boolean autoLegacy;
+
+    private boolean select(int selected) {
+        int plan = renderPlan(selected, automatic, reportedLow,
+                Build.HARDWARE.equals("ranchu") || Build.HARDWARE.equals("goldfish"));
+        choice = plan & 7;
+        mode = (plan >> 3) & 7;
+        lowRam = (plan & 64) != 0;
+        autoLegacy = (plan & 128) != 0;
         configure(lowRam, hot, hidden);
+        return (plan & 256) != 0;
     }
 
     boolean preloadScene() { return !lowRam && !hot && !hidden; }
 
     // FAST is the smallest hardware tier. Explicit Fast keeps the regular
     // layout. A manual Legacy session leaves the previous renderer intact.
-    boolean automaticLegacy() { return choice == AUTO && automatic == FAST; }
+    boolean automaticLegacy() { return autoLegacy; }
 
     void regular(Home h) {
         android.content.SharedPreferences.Editor edit = h.prefs.edit().remove("legacyHome");
@@ -89,9 +94,7 @@ final class PowerBudget {
         int profile = detect(reportedLow, am.getMemoryClass(), Build.VERSION.SDK_INT);
         tiny = (profile & 8) != 0;
         automatic = profile & 7;
-        select(home.prefs.getInt(PROFILE, AUTO));
-        // No EGL context probe is needed for the smallest Home.
-        direct = automaticLegacy() || SoftwareDisplay.useCanvas(automatic != FULL);
+        direct = select(home.prefs.getInt(PROFILE, AUTO));
         if (home.traceLoad)
             android.util.Log.d("GlassyLoad", "profile " + mode + " automatic " + automatic + " tiny " + tiny
                 + " direct canvas " + direct);

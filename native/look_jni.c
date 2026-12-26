@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <jni.h>
+#include <string.h>
 #include "look.h"
 
 #define LOOK(method) Java_org_glassyass_launcher_Look_##method
@@ -21,23 +22,29 @@ JNIEXPORT jint JNICALL LOOK(contrast)(JNIEnv *env,UNUSED,jintArray a,jint key,ji
 }
 // One crossing to prepare a whole page of thumbnails. No Java calls from the
 // model or stored references to the mutable editor draft.
-JNIEXPORT void JNICALL LOOK(variants)(JNIEnv *env,UNUSED,jintArray a,jint op,jint area,jobjectArray out) {
-    if(!valid(env,a) || !out || (unsigned)area>=LK_AREAS) return;
+static int variants(JNIEnv *env,jintArray a,jint op,jint area,jobjectArray out) {
+    if(!valid(env,a) || !out || (unsigned)area>=LK_AREAS) return -1;
     int count=op==LK_STYLE_SAMPLE?LK_PRESETS:op==LK_FINISH?LK_CLAY+1:op==LK_TEXTURE_SAMPLE?LK_IMAGE:0;
-    if(count!=(*env)->GetArrayLength(env,out)) return;
+    if(count!=(*env)->GetArrayLength(env,out)) return -1;
+    int selected=-1;
     LookValues src,row;
     (*env)->GetIntArrayRegion(env,a,0,LK_COUNT,src);
     for(int i=0;i<count;i++) {
         jintArray dest=(*env)->GetObjectArrayElement(env,out,i);
-        if(!valid(env,dest)) return;
+        if(!valid(env,dest)) return -1;
         __builtin_memcpy(row,src,sizeof row);
         look_edit(row,op,area,0,i);
+        if(op==LK_STYLE_SAMPLE && !memcmp(row,src,sizeof row)) selected=i;
         (*env)->SetIntArrayRegion(env,dest,0,LK_COUNT,row);
         (*env)->DeleteLocalRef(env,dest);
     }
+    return selected;
 }
-JNIEXPORT jboolean JNICALL LOOK(decode)(JNIEnv *env,UNUSED,jintArray a,jstring input) {
-    if(!valid(env,a) || !input) return JNI_FALSE;
+JNIEXPORT void JNICALL LOOK(variants)(JNIEnv *env,UNUSED,jintArray a,jint op,jint area,jobjectArray out) {
+    variants(env,a,op,area,out);
+}
+static bool decode(JNIEnv *env,jstring input,int32_t *v) {
+    if(!input) return false;
     jsize length=(*env)->GetStringLength(env,input);
     if(length>LK_LIMIT || length<3+2*LK_COUNT) return JNI_FALSE;
     jchar chars[LK_LIMIT];
@@ -47,10 +54,38 @@ JNIEXPORT jboolean JNICALL LOOK(decode)(JNIEnv *env,UNUSED,jintArray a,jstring i
         if(chars[i]>127) return JNI_FALSE;
         ascii[i]=(char)chars[i];
     }
+    return look_decode(v,ascii,length);
+}
+JNIEXPORT jboolean JNICALL LOOK(decode)(JNIEnv *env,UNUSED,jintArray a,jstring input) {
     LookValues v;
-    if(!look_decode(v,ascii,length)) return JNI_FALSE;
+    if(!valid(env,a) || !decode(env,input,v)) return JNI_FALSE;
     (*env)->SetIntArrayRegion(env,a,0,LK_COUNT,v);
     return JNI_TRUE;
+}
+
+// The Looks page needs seven samples and up to eight saved drafts. Keep
+// holes in place so Replace and Delete always use the original preference ID.
+JNIEXPORT jint JNICALL LOOK(gallery)(JNIEnv *env,UNUSED,jintArray a,jobjectArray styles,
+        jobjectArray codes,jobjectArray saved) {
+    int selected=variants(env,a,LK_STYLE_SAMPLE,LK_ALL,styles);
+    if((*env)->ExceptionCheck(env) || !codes || !saved ||
+       (*env)->GetArrayLength(env,codes)!=8 || (*env)->GetArrayLength(env,saved)!=8) return selected;
+    LookValues v;
+    for(int i=0;i<8;i++) {
+        jstring code=(*env)->GetObjectArrayElement(env,codes,i);
+        if((*env)->ExceptionCheck(env)) break;
+        if(!code) continue;
+        bool ok=decode(env,code,v);
+        (*env)->DeleteLocalRef(env,code);
+        if(!ok) continue;
+        jintArray row=(*env)->NewIntArray(env,LK_COUNT);
+        if(!row) break;
+        (*env)->SetIntArrayRegion(env,row,0,LK_COUNT,v);
+        (*env)->SetObjectArrayElement(env,saved,i,row);
+        (*env)->DeleteLocalRef(env,row);
+        if((*env)->ExceptionCheck(env)) break;
+    }
+    return selected;
 }
 JNIEXPORT jstring JNICALL LOOK(serialize)(JNIEnv *env,UNUSED,jintArray a) {
     if(!valid(env,a)) return NULL;
@@ -61,31 +96,61 @@ JNIEXPORT jstring JNICALL LOOK(serialize)(JNIEnv *env,UNUSED,jintArray a) {
     return (*env)->NewStringUTF(env,code);
 }
 
-// The cursor points to the next redo slot. Swap the live draft with one
-// snapshot on undo/redo. A new edit truncates redo, no memmove or per-edit GC.
-JNIEXPORT jint JNICALL LOOK(history)(JNIEnv *env,UNUSED,jintArray a,jintArray slots,jint state,jint direction) {
-    unsigned next=(unsigned)state>>16,redo=state>>8&255,undo=state&255;
-    if(!valid(env,a) || !slots || (*env)->GetArrayLength(env,slots)!=LK_STEPS*LK_COUNT ||
-       next>=LK_STEPS || undo+redo>LK_STEPS) return state;
-    LookValues live,previous;
-    (*env)->GetIntArrayRegion(env,a,0,LK_COUNT,live);
-    if(direction<0) {
-        if(!undo) return state;
-        next=next ? next-1 : LK_STEPS-1;
-        undo--; redo++;
-    } else if(direction>0) {
-        if(!redo) return state;
-        redo--; undo++;
-    } else {
-        if(undo<LK_STEPS) undo++;
-        redo=0;
-    }
-    int pos=next*LK_COUNT;
-    if(direction) {
-        (*env)->GetIntArrayRegion(env,slots,pos,LK_COUNT,previous);
-        (*env)->SetIntArrayRegion(env,a,0,LK_COUNT,previous);
-    }
+// Swap just one snapshot, including at ring wrap. No pinning or copying the
+// full 40-entry history for an edit, and no native allocation tied to a View.
+static bool valid_slots(JNIEnv *env,jintArray slots) {
+    return slots && (*env)->GetArrayLength(env,slots)==LK_STEPS*LK_COUNT;
+}
+static int swap_slot(JNIEnv *env,jintArray slots,int cursor,int direction,int32_t *live) {
+    struct look_step step=look_history(cursor,direction);
+    if(step.index<0) return cursor;
+    int pos=step.index*LK_COUNT;
+    LookValues previous;
+    if(direction) (*env)->GetIntArrayRegion(env,slots,pos,LK_COUNT,previous);
     (*env)->SetIntArrayRegion(env,slots,pos,LK_COUNT,live);
-    if(direction>=0) next=(next+1)%LK_STEPS;
-    return (jint)(next<<16|redo<<8|undo);
+    if(direction) __builtin_memcpy(live,previous,sizeof previous);
+    return step.cursor;
+}
+JNIEXPORT jint JNICALL LOOK(history)(JNIEnv *env,UNUSED,jintArray a,jintArray slots,jint state,jint direction) {
+    if(!valid(env,a) || !valid_slots(env,slots)) return state;
+    LookValues live;
+    (*env)->GetIntArrayRegion(env,a,0,LK_COUNT,live);
+    int cursor=swap_slot(env,slots,state,direction,live);
+    if(direction && cursor!=state) (*env)->SetIntArrayRegion(env,a,0,LK_COUNT,live);
+    return cursor;
+}
+
+// A single crossing includes the edit, history mark, preview routing, dirty
+// state and control visibility. Java keeps the draft available to the renderer.
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_applyDraft(JNIEnv *env,UNUSED,
+        jintArray draft,jintArray base,jintArray slots,jintArray session,jint page,jint area,jint slot,
+        jint op,jint key,jint value,jboolean continuing,jboolean remember,jintArray replacement) {
+    enum { WORDS=6+LK_RECENT };
+    static_assert(sizeof(struct look_editor)==WORDS*sizeof(jint));
+    if(!valid(env,draft) || !valid(env,base) || !session || (*env)->GetArrayLength(env,session)!=WORDS ||
+       (unsigned)area>=LK_AREAS || (unsigned)slot>1 || (op!=LK_PLAN && !valid_slots(env,slots))) return;
+    jint data[WORDS];
+    struct look_editor editor;
+    (*env)->GetIntArrayRegion(env,session,0,WORDS,data);
+    __builtin_memcpy(&editor,data,sizeof editor);
+    struct look_action action={page,area,slot,op,key,value,remember};
+    LookValues live,before,source;
+    (*env)->GetIntArrayRegion(env,draft,0,LK_COUNT,live);
+    (*env)->GetIntArrayRegion(env,base,0,LK_COUNT,before);
+    if(op==LK_UNDO || op==LK_REDO) {
+        editor.cursor=swap_slot(env,slots,editor.cursor,op==LK_REDO?1:-1,live);
+    } else if(op!=LK_PLAN) {
+        if(op==LK_REPLACE) {
+            if(!valid(env,replacement)) return;
+            (*env)->GetIntArrayRegion(env,replacement,0,LK_COUNT,source);
+        }
+        LookValues old;
+        if(!continuing) __builtin_memcpy(old,live,sizeof old);
+        if(!look_apply(&editor,live,action,op==LK_REPLACE ? source : NULL)) return;
+        if(!continuing) editor.cursor=swap_slot(env,slots,editor.cursor,0,old);
+    }
+    look_plan(&editor,live,before,action);
+    if(op!=LK_PLAN) (*env)->SetIntArrayRegion(env,draft,0,LK_COUNT,live);
+    __builtin_memcpy(data,&editor,sizeof editor);
+    (*env)->SetIntArrayRegion(env,session,0,WORDS,data);
 }

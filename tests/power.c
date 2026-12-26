@@ -3,6 +3,21 @@
 #include <assert.h>
 #include <stdio.h>
 int main(void) {
+    for (int automatic = FULL; automatic <= FAST; ++automatic)
+        for (int choice = -1; choice <= FAST + 1; ++choice)
+            for (int low = 0; low <= 1; ++low) {
+                int plan = render_plan(choice, automatic, low);
+                int saved = choice < 0 || choice > FAST ? AUTOMATIC : choice;
+                int mode = saved ? saved : automatic;
+                assert((plan & 7) == saved && ((plan >> 3) & 7) == mode);
+                assert(!!(plan & RENDER_LEGACY) == (automatic == FAST && !saved));
+                assert(!!(plan & RENDER_LOW) == (low || mode != FULL || automatic >= AERO));
+            }
+    assert(software_renderer("ANGLE (Google, Vulkan SwiftShader Device)"));
+    assert(software_renderer("llvmpipe (LLVM 17)"));
+    assert(software_renderer("SoFtPiPe"));
+    assert(software_renderer("Software Rasterizer"));
+    assert(!software_renderer(nullptr) && !software_renderer("Adreno 640"));
     const uint64_t mb = UINT64_C(1) << 20;
     assert(automatic_mode(false, 0, -1, 0, 26) == FULL);
     assert(automatic_mode(false, 2048*mb, 8, 256, 35) == AERO);

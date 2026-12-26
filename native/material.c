@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "material.h"
 #include "gnu23.h"
+#include "power.h"
 #include <math.h>
 #include <string.h>
 
@@ -91,4 +92,35 @@ void home_colors(int32_t out[static HOME_COLORS], bool night, bool light_photo, 
     out[HOME_FLAT]=(int32_t)(night?0xec22232bu:0xecfcfcffu);
     out[HOME_FROST]=(int32_t)(night?0x783b4050u:0x59f5f8ffu);
     out[HOME_INK]=(int32_t)(light_photo?0xff16171bu:0xffffffffu);
+}
+
+
+static int32_t pane_tint(uint32_t color, unsigned strength) {
+    unsigned alpha = gnu_min(245u, (color >> 24) * strength / 45);
+    return (int32_t)((color & 0xffffff) | (alpha << 24));
+}
+
+void home_ink(int32_t out[static INK_COUNT], const int32_t base[static HOME_COLORS],
+              const int32_t v[static LK_COUNT], struct home_theme t) {
+    bool solid = t.render_mode == FAST || t.render_mode == AERO ||
+                 (t.render_mode == FULL && (!t.lens || (t.reduced && !t.launcher)));
+    bool dark = look_contrast(v, -1-LK_SEARCH, solid ? t.night : !t.light);
+    int32_t ink = dark ? -1 : (int32_t)0xff16171b;
+    out[INK_CAPTION] = v[LK_INK] ?: base[HOME_INK];
+    out[INK_SEARCH] = v[LK_PEBBLE] ?: ink;
+    out[INK_DOT] = v[LK_DOT] ?: ink;
+    int shadow = v[LK_SHADOW];
+    uint32_t shade = v[LK_SHADE] ?: (t.light && !v[LK_INK] ? -1 : (int32_t)0xff000000);
+    out[INK_SHADOW] = shadow ? (int32_t)((shade & 0xffffff) |
+                         (shadow == 1 ? 0xa0000000u : 0xee000000u)) : 0;
+    float radius = t.density * (shadow == 1 ? 1.1f : shadow == 2 ? 2.4f : 4.f);
+    float offset = t.density * .45f;
+    memcpy(out+INK_RADIUS, &radius, sizeof radius);
+    memcpy(out+INK_OFFSET, &offset, sizeof offset);
+    unsigned strength = gnu_clamp(t.fill, 0, 100);
+    out[INK_DOCK] = pane_tint(base[HOME_DOCK], strength);
+    out[INK_PILL] = pane_tint(base[HOME_PILL], strength);
+    static constexpr unsigned colors[] = {0x84acff, 0xff9652, 0x68deac, 0xe599ff};
+    unsigned color = colors[(unsigned)t.palette < gnu_countof(colors) ? t.palette : 0];
+    out[INK_ACCENT] = t.accent ? (int32_t)(((unsigned)t.accent << 24) | color) : 0;
 }

@@ -9,6 +9,7 @@
 // One direct buffer per EdgeFrame, owned by the view and confined to the UI thread.
 struct edge_state {
     struct shelf_edge edge;
+    struct shelf_contact contact;
     int64_t released;
 };
 
@@ -82,7 +83,7 @@ JNIEXPORT jfloat JNICALL API(rebound)(JNIEnv *env, jclass, jobject buffer, jbool
     return shelf_rebound(&s->edge, attached ? now - s->released : 0, attached);
 }
 
-JNIEXPORT jlong JNICALL API(canvasBand)(JNIEnv *env, jclass cls, jint count, jint pitch,
+JNIEXPORT jlong JNICALL API(canvasBand)(JNIEnv *, jclass, jint count, jint pitch,
                                         jint capacity, jint top, jint height, jint previous) {
     int first = canvas_first(count, pitch, capacity, top, top + height, previous);
     return ((jlong)first << 32) | canvas_margin(pitch, capacity, height);
@@ -102,4 +103,19 @@ JNIEXPORT jint JNICALL API(searchFrame)(JNIEnv *env, jclass, jfloatArray out, jb
     jfloat frame[] = {r.mode, r.body, r.hint_x};
     (*env)->SetFloatArrayRegion(env, out, 0, 3, frame);
     return r.width;
+}
+
+JNIEXPORT jint JNICALL API(targetAt)(JNIEnv *, jclass, jfloat x, jfloat y, jboolean closing,
+        jboolean category, jboolean panel, jboolean listing, jboolean body, jboolean results,
+        jboolean rail, jint bar_bottom, jfloat left, jfloat top, jfloat right, jfloat bottom) {
+    return shelf_target_at((struct shelf_hit){closing, category, panel, listing, body,
+        results, rail, bar_bottom, left, top, right, bottom}, x, y);
+}
+
+JNIEXPORT jlong JNICALL API(contactStep)(JNIEnv *env, jclass, jobject buffer, jint event,
+        jint x, jint y, jint scroll, jint slop, jint height, jboolean follow) {
+    struct edge_state *s = state(env, buffer);
+    if (!s) return 0;
+    struct shelf_adjustment r = shelf_contact_step(&s->contact, event, x, y, scroll, slop, height, follow);
+    return ((jlong)r.actions << 32) | (uint32_t)r.value;
 }

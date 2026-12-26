@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Host tests only. No APK, SDK mutation, emulator or device required.
 set -euo pipefail
+export JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS:--XX:ActiveProcessorCount=2}
 cd "$(dirname "$0")/../.."
 sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.local/share/pear-music/android-player/sdk}}
 jar=${ANDROID_JAR:-"$sdk/platforms/android-36/android.jar"}
@@ -21,6 +22,8 @@ javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -source 8 -target 8 -Xlint:-opti
 "${CC:-gcc}" -std=gnu23 -O2 -Wall -Wextra -Werror -shared -fPIC \
     -I "$jdk/include" -I "$jdk/include/linux" -include "$work/jni/org_glassyass_launcher_legacy_Workspace.h" \
     legacy/native/fast.c -o "$work/fast.so"
+javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
+    -bootclasspath "$jar" -cp "$work/classes" -d "$work/classes" legacy/modern/*.java
 javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -cp "$work/classes:$jar" -d "$work/classes" \
     legacy/tests/PlanTest.java tests/legacy_port.java
 for test in PlanTest legacy_port; do

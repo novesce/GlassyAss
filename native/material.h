@@ -19,3 +19,17 @@ bool material_compile(const int32_t *restrict p,float density,Material *restrict
 enum { HOME_DOCK, HOME_PILL, HOME_FOLDER, HOME_CELL, HOME_FLAT, HOME_FROST,
        HOME_RIM, HOME_INK, HOME_COLORS };
 void home_colors(int32_t out[static HOME_COLORS], bool night, bool light_photo, unsigned fill);
+
+// Resolve text, shadows and fixed pane coats at layout / glass publication.
+// The geometry in dialplan.c changes on a swipe. The paints here do not.
+enum {
+    INK_CAPTION, INK_SEARCH, INK_DOT, INK_SHADOW, INK_RADIUS, INK_OFFSET,
+    INK_DOCK, INK_PILL, INK_ACCENT, INK_COUNT
+};
+struct home_theme {
+    bool night, light, lens, launcher, reduced;
+    int render_mode, palette, fill, accent;
+    float density;
+};
+void home_ink(int32_t out[static INK_COUNT], const int32_t base[static HOME_COLORS],
+              const int32_t look[static LK_COUNT], struct home_theme theme);

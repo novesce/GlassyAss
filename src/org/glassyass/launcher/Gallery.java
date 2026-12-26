@@ -47,6 +47,7 @@ public final class Gallery extends Activity {
     private int mode, zoom, album;
     private int[] buckets, groups;
     private String query="";
+    private volatile int searchId;
     private boolean selectedOnly;
     private Photo[] library;
     private Viewer viewer;
@@ -344,6 +345,7 @@ public final class Gallery extends Activity {
         worker.removeCallbacksAndMessages(null);
         main.removeCallbacksAndMessages(null);
         grid.setAdapter(null);
+        ++searchId;
         library = photos = null;
         buckets = groups = null;
         tabs.setVisibility(GONE);
@@ -498,6 +500,7 @@ public final class Gallery extends Activity {
 
     private void browse(int page) {
         if (library==null) return;
+        int request=++searchId;
         if (page!=mode) first=0;
         grid.setAdapter(null);
         body.removeAllViews();
@@ -543,17 +546,56 @@ public final class Gallery extends Activity {
             for (int i=0;i<subset.length;i++) photos[i]=library[subset[i]];
             title.setText(photos[0].folder);
         } else if (mode==RESULTS) {
-            String needle=query.toLowerCase(java.util.Locale.ROOT);
-            java.util.ArrayList<Photo> matches=new java.util.ArrayList<>();
-            for(Photo photo:library)
-                if (photo.name.toLowerCase(java.util.Locale.ROOT).contains(needle)
-                    || photo.folder.toLowerCase(java.util.Locale.ROOT).contains(needle)) matches.add(photo);
-            photos=matches.toArray(new Photo[0]);
             title.setText("Search");
+            photos=null;
+            subtitle.setText("Searching…");
+            Photo[] source=library;
+            String needle=query.toLowerCase(java.util.Locale.ROOT);
+            worker.post(() -> searchPhotos(request,source,needle));
+            return;
         } else {
             title.setText("Library");
             photos=library;
         }
+        showPhotos();
+    }
+
+    // Keep ROOT case folding (including expansions) on Android. Bound temporary
+    // UTF-16 storage and check for a newer search between batches.
+    private void searchPhotos(int request,Photo[] source,String needle) {
+        final int batch=512;
+        int[] ends=new int[batch*2];
+        StringBuilder names=new StringBuilder();
+        java.util.ArrayList<Photo> matches=new java.util.ArrayList<>();
+        for (int start=0;start<source.length;start+=batch) {
+            if (request!=searchId) return;
+            int rows=Math.min(batch,source.length-start);
+            names.setLength(0);
+            for (int i=0;i<rows;i++) {
+                Photo item=source[start+i];
+                names.append(item.name.toLowerCase(java.util.Locale.ROOT));
+                ends[2*i]=names.length();
+                names.append(item.folder.toLowerCase(java.util.Locale.ROOT));
+                ends[2*i+1]=names.length();
+            }
+            int count=Mini.photoMatches(names.toString(),ends,rows,needle);
+            if (count<0) {
+                main.post(() -> {
+                    if (request==searchId) message("Can’t load photos","Try again.","Search",this::search);
+                });
+                return;
+            }
+            for (int i=0;i<count;i++) matches.add(source[start+ends[i]]);
+        }
+        Photo[] result=matches.toArray(new Photo[0]);
+        main.post(() -> {
+            if (request!=searchId || isFinishing()) return;
+            photos=result;
+            showPhotos();
+        });
+    }
+
+    private void showPhotos() {
         final Photo[] found=photos;
         int count=photos.length;
         subtitle.setText(countText(count)+(selectedOnly?" · Selected only":""));
@@ -678,10 +720,8 @@ public final class Gallery extends Activity {
             if (SDK_INT >= 28) {
                 return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri), (d, info, src) -> {
                     Size s = info.getSize();
-                    int w = s.getWidth(), h = s.getHeight();
-                    float ratio = (float) edge / Math.max(w, h);
-                    if (ratio < 1) d.setTargetSize(Math.max(1, Math.round(w * ratio)),
-                        Math.max(1, Math.round(h * ratio)));
+                    int[] target = Mini.photoDecode(s.getWidth(),s.getHeight(),edge,false);
+                    if (target != null) d.setTargetSize(target[0],target[1]);
                 });
             }
             BitmapFactory.Options opts = new BitmapFactory.Options();
@@ -691,9 +731,7 @@ public final class Gallery extends Activity {
             }
             if (opts.outWidth <= 0 || opts.outHeight <= 0 || signal.isCanceled()) return null;
             opts.inJustDecodeBounds = false;
-            opts.inSampleSize = 1;
-            while (Math.max(opts.outWidth, opts.outHeight) / opts.inSampleSize > edge)
-                opts.inSampleSize *= 2;
+            opts.inSampleSize = Mini.photoDecode(opts.outWidth,opts.outHeight,edge,true)[0];
             try (InputStream in = resolver.openInputStream(uri)) {
                 Bitmap b = BitmapFactory.decodeStream(in, null, opts);
                 if (b == null || photo.rotation == 0) return b;
@@ -730,8 +768,9 @@ public final class Gallery extends Activity {
         Bitmap bitmap;
         Runnable pending;
         int index = -1, start;
-        float factor = 1, x, y, downX, downY;
-        boolean swipe;
+        // Same event and state order as gallery.h. No allocations on MOVE or DRAW.
+        static final int RESET=0, DOWN=1, CANCEL=2, UP=3, PAN=4, SCALE=5, TOGGLE=6, DRAW=7;
+        final float[] viewport=new float[10];
 
         Viewer() {
             super(Gallery.this);
@@ -792,7 +831,7 @@ public final class Gallery extends Activity {
             setOnClickListener(v -> toggleControls());
             scale = new ScaleGestureDetector(Gallery.this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override public boolean onScale(ScaleGestureDetector d) {
-                    magnify(factor * d.getScaleFactor(), d.getFocusX(), d.getFocusY());
+                    magnify(SCALE,d.getFocusX(),d.getFocusY(),d.getScaleFactor());
                     return true;
                 }
             });
@@ -805,11 +844,8 @@ public final class Gallery extends Activity {
                     return true;
                 }
                 @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
-                    if (factor > 1 && b.getPointerCount() == 1) {
-                        x -= dx;
-                        y -= dy;
-                        invalidate();
-                    }
+                    event(PAN,dx,dy,b.getPointerCount());
+                    if (viewport[0]>1) invalidate();
                     return true;
                 }
             });
@@ -852,8 +888,7 @@ public final class Gallery extends Activity {
             previous.setVisibility(i == 0 ? INVISIBLE : VISIBLE);
             next.setVisibility(i + 1 == photos.length ? INVISIBLE : VISIBLE);
             zoom.setText("2×");
-            factor = 1;
-            x = y = 0;
+            event(RESET,0,0,0);
             bitmap = thumbs.get(item.id);
             status.setText(bitmap == null ? "Loading…" : "");
             invalidate();
@@ -880,47 +915,40 @@ public final class Gallery extends Activity {
             taps.onTouchEvent(e);
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    swipe = factor == 1;
-                    downX = e.getX();
-                    downY = e.getY();
+                    event(DOWN,e.getX(),e.getY(),0);
                     break;
+                case MotionEvent.ACTION_CANCEL:
                 case MotionEvent.ACTION_POINTER_DOWN:
-                    swipe = false;
+                    event(CANCEL,0,0,0);
                     break;
                 case MotionEvent.ACTION_UP:
-                    float dx = e.getX() - downX;
-                    if (swipe && Math.abs(dx) > Math.max(dp(48), Math.abs(e.getY() - downY)))
-                        go(index + (dx < 0 ? 1 : -1));
+                    int step=event(UP,e.getX(),e.getY(),dp(48));
+                    if (step!=0) go(index+step);
                     break;
             }
             return true;
         }
 
-        private void toggleZoom(float fx, float fy) {
-            magnify(factor > 1 ? 1 : 2, fx, fy);
+        private int event(int action,float x,float y,float value) {
+            return Mini.photoEvent(viewport,action,x,y,value,getWidth(),getHeight());
         }
 
-        private void magnify(float value, float fx, float fy) {
+        private void toggleZoom(float fx, float fy) {
+            magnify(TOGGLE,fx,fy,0);
+        }
+
+        private void magnify(int action,float fx,float fy,float scale) {
             if (bitmap == null) return;
-            float target = Math.max(1, Math.min(6, value));
-            float ratio = target / factor;
-            x = ratio * x + (1 - ratio) * (fx - getWidth() / 2f);
-            y = ratio * y + (1 - ratio) * (fy - getHeight() / 2f);
-            if ((factor > 1) != (target > 1)) zoom.setText(target > 1 ? "Fit" : "2×");
-            factor = target;
+            boolean enlarged=viewport[0]>1;
+            event(action,fx,fy,scale);
+            if (enlarged!=(viewport[0]>1)) zoom.setText(enlarged ? "2×" : "Fit");
             invalidate();
         }
 
         @Override protected void onDraw(Canvas c) {
             if (bitmap == null) return;
-            float w = getWidth(), h = getHeight();
-            float fit = Math.min(w / bitmap.getWidth(), h / bitmap.getHeight()) * factor;
-            float dw = fit * bitmap.getWidth(), dh = fit * bitmap.getHeight();
-            float limitX = Math.max(0, (dw - w) / 2), limitY = Math.max(0, (dh - h) / 2);
-            x = Math.max(-limitX, Math.min(limitX, x));
-            y = Math.max(-limitY, Math.min(limitY, y));
-            float left = (w - dw) / 2 + x, top = (h - dh) / 2 + y;
-            bounds.set(left, top, left + dw, top + dh);
+            event(DRAW,bitmap.getWidth(),bitmap.getHeight(),0);
+            bounds.set(viewport[6],viewport[7],viewport[8],viewport[9]);
             c.drawBitmap(bitmap, null, bounds, paint);
         }
     }

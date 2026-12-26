@@ -18,6 +18,8 @@ final class PhotoWidget extends ImageView {
     static final String EXTRA = "org.glassyass.launcher.PHOTO_SLOT";
     private static native void size(int width, int height, int[] dimensions);
 
+    private static native float[] orientation(int exif);
+
     static void pick(Home h, int code) {
         h.close();
         if (Build.VERSION.SDK_INT >= 33) {
@@ -137,23 +139,16 @@ final class PhotoWidget extends ImageView {
         }
         if (image == null) return null;
         // API 26/27 BitmapFactory does not apply the camera orientation.
-        int orientation;
+        int exif;
         try (InputStream in = resolver.openInputStream(uri)) {
-            orientation = new ExifInterface(in).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1);
+            exif = new ExifInterface(in).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1);
         } catch (IOException | RuntimeException ignored) {
             return image;
         }
+        float[] values = orientation(exif);
+        if (values == null) return image;
         Matrix m = new Matrix();
-        switch (orientation) {
-        case ExifInterface.ORIENTATION_FLIP_HORIZONTAL: m.setScale(-1, 1); break;
-        case ExifInterface.ORIENTATION_FLIP_VERTICAL: m.setScale(1, -1); break;
-        case ExifInterface.ORIENTATION_ROTATE_180: m.setRotate(180); break;
-        case ExifInterface.ORIENTATION_ROTATE_90: m.setRotate(90); break;
-        case ExifInterface.ORIENTATION_ROTATE_270: m.setRotate(-90); break;
-        case ExifInterface.ORIENTATION_TRANSPOSE: m.setRotate(90); m.postScale(-1, 1); break;
-        case ExifInterface.ORIENTATION_TRANSVERSE: m.setRotate(-90); m.postScale(-1, 1); break;
-        default: return image;
-        }
+        m.setValues(values);
         return Bitmap.createBitmap(image, 0, 0, image.getWidth(), image.getHeight(), m, true);
     }
 }

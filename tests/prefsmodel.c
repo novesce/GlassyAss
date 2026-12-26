@@ -183,7 +183,41 @@ static void glass(void) {
     assert(!memcmp(g.values, (int[19]){0}, sizeof g.values));
 }
 
+static void panels(void) {
+    static constexpr int keys[] = {2,17,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+    for (int bits = 0; bits < 64; ++bits) {
+        bool lite = bits & 1, fine = bits & 2, pro = bits & 4;
+        bool enabled = bits & 8, launcher = bits & 16, reduced = bits & 32;
+        for (int i = -1; i < 6; ++i) {
+            struct prefs_glass g = {.preset=i, .enabled=enabled, .launcher=launcher};
+            g.values[0] = i + 2;
+            g.values[18] = reduced;
+            struct prefs_panel p = prefs_panel(&g, lite, fine, pro);
+            assert(p.reset == !lite && p.enabled == (!lite && enabled));
+            assert(p.launcher == (!lite && enabled && launcher));
+            assert(p.style == i && p.reduced == reduced && p.first == i && p.second == i - 3);
+            int n = !lite && enabled && !launcher && fine ? (pro ? 16 : 3) : 0;
+            assert(p.count == n && !memcmp(keys, p.sliders, n * sizeof(int)));
+        }
+    }
+    for (int first = 0; first <= 1; ++first) {
+        struct prefs_card mode = prefs_card(false, first), style = prefs_card(true, first);
+        assert(mode.sky[0] == (first ? 0xffbcdbff : 0xff354168) && mode.sky[2] == 0);
+        assert(style.sky[0] == (first ? 0xff539ad6 : 0xffffb853));
+        assert(style.sky[2] == (first ? 0xff83d2e1 : 0xff5637b1));
+        assert(style.dock == (first ? 0x55ffffff : 0xb0d8dbe4));
+        assert(style.stroke == (first ? 0xb0ffffffu : 0u));
+        assert(style.colors[2] == 0xff2bc75d && style.colors[5] == 0xfff4bb3a);
+        for (int i = 0; i < 4; ++i) {
+            float *icon = style.icons + i * 5;
+            assert(icon[0] == 2.2f + i * 5.35f && icon[2] == icon[0] + 3.5f);
+            assert(icon[1] == .75f && icon[3] == 4.25f && icon[4] == .8f);
+        }
+    }
+}
+
 int main(void) {
+    panels();
     appearance();
     layouts();
     grids();

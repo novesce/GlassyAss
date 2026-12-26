@@ -27,3 +27,21 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Surface_planColors(
     home_colors(colors,night,light,fill<0?0:(unsigned)fill);
     (*env)->SetIntArrayRegion(env,result,0,HOME_COLORS,colors);
 }
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Surface_planInk(
+        JNIEnv *env, jclass, jintArray result, jintArray base, jintArray look,
+        jboolean night, jboolean light, jboolean lens, jboolean launcher, jboolean reduced,
+        jint mode, jint palette, jint fill, jint accent, jfloat density) {
+    if (!result || (*env)->GetArrayLength(env, result) != INK_COUNT ||
+        !base || (*env)->GetArrayLength(env, base) != HOME_COLORS ||
+        !look || (*env)->GetArrayLength(env, look) != LK_COUNT) return;
+    jint colors[HOME_COLORS], out[INK_COUNT];
+    LookValues v;
+    (*env)->GetIntArrayRegion(env, base, 0, HOME_COLORS, colors);
+    (*env)->GetIntArrayRegion(env, look, 0, LK_COUNT, v);
+    home_ink(out, colors, v, (struct home_theme){
+        .night=night, .light=light, .lens=lens, .launcher=launcher, .reduced=reduced,
+        .render_mode=mode, .palette=palette, .fill=fill, .accent=accent, .density=density
+    });
+    (*env)->SetIntArrayRegion(env, result, 0, INK_COUNT, out);
+}

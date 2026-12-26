@@ -19,18 +19,26 @@ final class Customize {
     private final Home h;
     private final SettingsHub hub;
     private final Look before;
-    private Look look;
-    private final Look.History history=new Look.History();
-    private final LinkedHashSet<Integer> recent=new LinkedHashSet<>();
+    private final Look look;
+    // One native transaction per edit. Keep the arrays local to this sheet.
+    private static final int GLOBAL=11, DEFAULT_FIELD=12, REPLACE=13, PLAN=14, UNDO=15, REDO=16;
+    private static final int CURSOR=0, FOCUS=1, TARGET=2, FLAGS=3, OVERRIDES=4, COUNT_RECENT=5, RECENT=6;
+    private static final int DIRTY=1, REFLOW=2, LINKED=4, PALETTE=8, SECOND=16,
+        EDGES=32, RADIUS=64, TILE_SIZE=128, HAS_TEXTURE=256, CLOCK_FACE=512, SECOND_HAND=1024,
+        WIDGET_NAMES=2048, LABEL_HINT=4096, ICON_TINT=8192, ICON_NAMES=16384, SHADOW_COLOR=32768;
+    private final int[] session=new int[RECENT+6];
+    private int[] slots;
+    private static native void applyDraft(int[] draft,int[] before,int[] slots,int[] session,
+        int page,int area,int slot,int op,int key,int value,boolean continuing,boolean remember,int[] replacement);
     private final TextView[] headings=new TextView[tabs.length];
     private TextView back,forward,apply;
     private LookPreview preview;
     private LinearLayout body;
     private ScrollView scroll;
     private HorizontalScrollView nav;
-    private int page,area,slot,focus=-1;
-    private boolean pinned;
-    private final int columns;
+    private int page,area,slot;
+    private int columns;
+    private static native void measureEditor(int[] out,int width,int height,int insets,float density,float fontScale);
     Customize(Home h) {
         this.h=h;
         hub=new SettingsHub(h);
@@ -40,7 +48,6 @@ final class Customize {
         before.v[TRANSITION]=h.prefs.getInt("transition",1);
         before.v[REDUCED]=h.prefs.getBoolean("reduced",false)?1:0;
         look=before.copy();
-        columns=h.surface.getWidth()<h.dp(340) || h.getResources().getConfiguration().fontScale>1.2 ? 2:3;
     }
     void materials() { page=MATERIALS; show(); }
     void widget(int index) { page=WIDGETS; slot=index; show(); }
@@ -92,10 +99,13 @@ final class Customize {
         shell.addView(header);
         preview=new LookPreview(h,false);
         preview.setContentDescription("Look preview");
-        pinned=h.surface.getHeight()-h.surface.top-h.surface.bottom>=dp(490);
+        int[] layout=new int[3];
+        measureEditor(layout,h.surface.getWidth(),h.surface.getHeight(),h.surface.top+h.surface.bottom,
+            h.density,h.getResources().getConfiguration().fontScale);
+        columns=layout[0];
+        boolean pinned=layout[1]!=0;
         if (pinned) {
-            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,
-                Math.min(dp(132),h.surface.getHeight()/6));
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,layout[2]);
             p.topMargin=dp(8); shell.addView(preview,p);
         }
         LinearLayout history=bar();
@@ -130,7 +140,7 @@ final class Customize {
         shell.addView(sections);
         scroll=new ScrollView(h);
         LinearLayout content=h.column();
-        if (!pinned) { content.addView(preview,-1,dp(106)); content.addView(history); }
+        if (!pinned) { content.addView(preview,-1,layout[2]); content.addView(history); }
         body=h.column();
         content.addView(body);
         scroll.addView(content);
@@ -139,7 +149,7 @@ final class Customize {
         h.sheet(shell,true,null);
     }
     private void select(int k) {
-        page=k; focus=-1;
+        page=k; session[FOCUS]=-1;
         for(int i=0;i<tabs.length;i++) {
             TextView v=headings[i];
             v.setSelected(k==i);
@@ -150,10 +160,10 @@ final class Customize {
         nav.post(()->nav.smoothScrollTo(headings[k].getLeft()-(nav.getWidth()-headings[k].getWidth())/2,0));
         render(0);
     }
-    private boolean dirty() { return !Arrays.equals(look.v,before.v); }
+    private boolean has(int flag) { return (session[FLAGS]&flag)!=0; }
     private void commit(Runnable next) {
         if (h.ptr==0) return;
-        if (dirty()) {
+        if (has(DIRTY)) {
             h.look=look.copy();
             h.percent=look.v[SIZE];
             h.labels=look.v[LABELS]!=0;
@@ -161,44 +171,42 @@ final class Customize {
                 .putBoolean("labels",h.labels).putInt("transition",look.v[TRANSITION])
                 .putBoolean("reduced",look.v[REDUCED]!=0).apply();
             h.refreshMotion();
-            h.surface.changeLook(before.v[SIZE]!=h.percent || before.v[LABELS]!=look.v[LABELS]);
+            h.surface.changeLook(has(REFLOW));
         }
         next.run();
     }
     private void leave(Runnable next) {
-        if (!dirty()) { next.run(); return; }
+        if (!has(DIRTY)) { next.run(); return; }
         new AlertDialog.Builder(h.owner()).setTitle("Apply your changes first?")
             .setPositiveButton("Apply and open",(d,w)->commit(next))
             .setNegativeButton("Stay here",null).show();
     }
-    private void mark() {
-        history.mark(look);
+    private void transact(int op,int key,int value,boolean continuing,boolean remember,Look source) {
+        if (slots==null && op!=PLAN) slots=new int[HISTORY_WORDS];
+        applyDraft(look.v,before.v,slots,session,page,area,slot,op,key,value,continuing,remember,
+            source==null?null:source.v);
     }
-    private void restore(boolean redo) {
-        history.restore(look,redo);
-        render(scroll.getScrollY());
-    }
-    private void edit(Runnable change) {
-        mark();
-        change.run();
-        render(scroll.getScrollY());
+    private void restore(boolean redo) { edit(redo?REDO:UNDO,0,0); }
+    private void edit(int op,int key,int value) { edit(op,key,value,false,null); }
+    private void edit(int op,int key,int value,boolean remember,Look source) {
+        transact(op,key,value,false,remember,source);
+        populate(scroll.getScrollY());
     }
     private void sample(Look draft) {
-        int target=page==MATERIALS?area:page==WIDGETS?LEFT+slot:DOCK;
-        if (page==COLORS) {
-            if (focus==PEBBLE || focus==DOT || focus==RESULT) target=SEARCH;
-            if (focus==FOLDER) target=FOLDERS;
-            if (focus==LIBRARY) target=SHELF;
-        }
-        preview.update(draft,target,focus);
+        preview.update(draft,session[TARGET],session[FOCUS]);
     }
     private void refresh() {
         sample(look);
-        back.setEnabled(history.canUndo()); forward.setEnabled(history.canRedo());
-        back.setAlpha(history.canUndo()?1:.45f); forward.setAlpha(history.canRedo()?1:.45f);
-        apply.setText(dirty()?"Apply":"Done");
+        back.setEnabled((session[CURSOR]&255)!=0);
+        forward.setEnabled((session[CURSOR]&0xff00)!=0);
+        back.setAlpha(back.isEnabled()?1:.45f); forward.setAlpha(forward.isEnabled()?1:.45f);
+        apply.setText(has(DIRTY)?"Apply":"Done");
     }
     private void render(int y) {
+        transact(PLAN,0,0,false,false,null);
+        populate(y);
+    }
+    private void populate(int y) {
         body.removeAllViews();
         switch(page) {
         case LOOKS: looks(); break;
@@ -245,9 +253,10 @@ final class Customize {
     }
     private void options(String name,int key,String... names) {
         section(name);
-        choices(names,look.v[key],Math.min(names.length,columns),i->edit(()->look.v[key]=i));
+        choices(names,look.v[key],Math.min(names.length,columns),i->edit(GLOBAL,key,i));
     }
-    private void slider(String name,int min,int max,int value,String unit,IntConsumer set) {
+    private void slider(String name,int min,int max,int op,int key,String unit) {
+        int value=op==GLOBAL?look.v[key]:look.get(area,key);
         LinearLayout row=bar();
         flex(row,label(name,14,Color.WHITE),1);
         TextView number=label(value+unit,14,MINT);
@@ -264,15 +273,15 @@ final class Customize {
             public void onStopTrackingTouch(SeekBar v) { drag=false; }
             public void onProgressChanged(SeekBar v,int progress,boolean user) {
                 if(!user) return;
-                if(!drag || !recorded) { mark(); recorded=true; }
-                set.accept(min+progress);
+                transact(op,key,min+progress,drag && recorded,false,null);
+                recorded=true;
                 number.setText((min+progress)+unit);
                 refresh();
             }
         });
         body.addView(seek,-1,dp(40));
     }
-    private void color(String name,int value,boolean auto,IntConsumer set,Runnable reset) {
+    private void color(String name,int value,boolean auto,int op,int key) {
         LinearLayout row=bar();
         row.setBackground(h.rounded(TILE,13));
         row.setPadding(dp(10),dp(7),dp(10),dp(7));
@@ -286,15 +295,14 @@ final class Customize {
         flex(row,title,1);
         row.addView(label(auto?"Auto":ColorPicker.code(value),13,MUTED));
         row.setFocusable(true);
-        row.setOnClickListener(v->new ColorPicker(h,name,value,recent.stream().mapToInt(x->x).toArray(),
-            c->{recent.add(c); if(recent.size()>6) recent.remove(recent.iterator().next()); edit(()->set.accept(c));},
-            ()->edit(reset)));
+        row.setOnClickListener(v->new ColorPicker(h,name,value,
+            Arrays.copyOfRange(session,RECENT,RECENT+session[COUNT_RECENT]),
+            c->edit(op,key,c,true,null),()->edit(op==SET?DEFAULT_FIELD:op,key,0)));
         body.addView(row);
         body.addView(new Space(h),-1,dp(4));
     }
     private void ink(String name,int key) {
-        color(name,look.color(key),look.v[key]==0,c->{focus=key;look.v[key]=c;},
-            ()->{focus=key;look.v[key]=0;});
+        color(name,look.color(key),look.v[key]==0,GLOBAL,key);
     }
     private void tiles(String[] names,Look[] samples,int target,int selected,IntConsumer change) {
         LinearLayout row=null;
@@ -321,23 +329,22 @@ final class Customize {
     }
     private void looks() {
         section("Start with a look");
-        Look[] samples=look.styles();
-        int selected=-1;
-        for(int i=0;i<samples.length;i++) if(Arrays.equals(samples[i].v,look.v)) selected=i;
-        tiles(presets,samples,ALL,selected,i->edit(()->look=samples[i]));
+        String[] codes=new String[8];
+        for(int i=0;i<codes.length;i++) codes[i]=h.prefs.getString("look."+i,null);
+        Look.Gallery gallery=look.new Gallery(codes);
+        tiles(presets,gallery.styles,ALL,gallery.selected,i->edit(STYLE_SAMPLE,0,i));
         note("Looks change colors and finishes. Your layout, swipes and widget choices stay in place.");
         section("My looks");
-        int empty=-1;
-        for(int i=0;i<8;i++) {
+        for(int i=0;i<gallery.saved.length;i++) {
             int id=i;
-            Look l=Look.read(h.prefs.getString("look."+i,null));
-            if (l==null) { if (empty<0) empty=i; continue; }
+            Look l=gallery.saved[i];
+            if (l==null) continue;
             String name=h.prefs.getString("lookName."+i,"My look");
             LinearLayout row=bar();
             LookPreview mini=new LookPreview(h,true);
             mini.update(l,DOCK,-1);
             row.addView(mini,dp(58),dp(42));
-            flex(row,button(name,()->edit(()->look=l.copy())),1);
+            flex(row,button(name,()->edit(REPLACE,0,0,false,l)),1);
             TextView manage=button("•••",()->new AlertDialog.Builder(h.owner()).setTitle(name)
                 .setItems(new String[]{"Replace with current draft","Delete saved look"},(d,which)->{
                     if(which==0) save(id,name);
@@ -351,11 +358,11 @@ final class Customize {
             row.addView(manage,dp(46),-2);
             body.addView(row);
         }
-        int id=empty;
+        int id=gallery.empty;
         if(id>=0) body.addView(button("＋  Save this draft",()->save(id,"Look "+(id+1))),-1,-2);
         note("Save up to eight looks, including icon sizes, widget styling and gestures. Tap a name to try it.");
         section("Start over");
-        body.addView(button("Reset customization",()->edit(()->look=new Look())),-1,-2);
+        body.addView(button("Reset customization",()->edit(PRESET,0,0)),-1,-2);
         note("Reset only changes this draft. Saved looks, textures, apps and widget positions are kept.");
     }
     private void save(int id,String name) {
@@ -383,13 +390,12 @@ final class Customize {
         target.setTextColor(MINT);
         body.addView(target,-1,-2);
         if (area!=ALL) {
-            if (look.linked(area)) note("Uses All surfaces. Edit here to give this one its own finish.");
-            else body.addView(button("Use All surfaces again",()->edit(()->look.link(area))),-1,-2);
+            if (has(LINKED)) note("Uses All surfaces. Edit here to give this one its own finish.");
+            else body.addView(button("Use All surfaces again",()->edit(LINK,0,0)),-1,-2);
         } else {
-            int overrides=0;
-            for(int i=1;i<names.length;i++) if(!look.linked(i)) overrides++;
+            int overrides=session[OVERRIDES];
             if(overrides>0)
-                body.addView(button("Link all surfaces again ("+overrides+" custom)",()->edit(look::linkAll)),-1,-2);
+                body.addView(button("Link all surfaces again ("+overrides+" custom)",()->edit(LINK_ALL,0,0)),-1,-2);
             else note("Choose a surface above to customize it separately.");
         }
         int mode=look.get(area,MODE);
@@ -400,23 +406,23 @@ final class Customize {
         body.addView(shortcuts);
         section("Finish");
         Look[] samples=look.materials(area);
-        tiles(finishes,samples,area,mode,i->{ if(i!=mode) edit(()->look.finish(area,i)); });
-        if(mode==ORIGINAL || mode==BARE) {
+        tiles(finishes,samples,area,mode,i->{ if(i!=mode) edit(FINISH,0,i); });
+        if(!has(EDGES)) {
             note(mode==BARE?"Hides the plate. Icons and controls keep their touch areas."
                 :"Original uses your rendering settings. Choose Tinted glass to layer color or texture over it.");
             body.addView(button("Add a texture",()->jump(true)),-1,-2);
             link("Liquid Ass optics & rendering",h.glass::panel);
             return;
         }
-        if(mode!=OUTLINE) {
+        if(has(PALETTE)) {
             section(mode==GLASS?"Glass tint":"Palette");
             paletteTitle=body.getChildAt(body.getChildCount()-1);
             finishColor("Base color",TINT);
-            if(mode!=GLASS && mode!=MATTE && mode!=CLAY) finishColor("Second color",END);
+            if(has(SECOND)) finishColor("Second color",END);
             if(mode==GLASS) note("Tint overlays your current material. Full rendering with Liquid Ass enabled keeps refraction.");
         }
         adjust(mode==GLASS?"Tint strength":"Opacity",OPACITY,0,100,"%");
-        if(mode!=OUTLINE) {
+        if(has(PALETTE)) {
             textures();
             section("Lighting");
             lightColor("Highlight color",LIGHT);
@@ -425,23 +431,21 @@ final class Customize {
         }
         section("Edges");
         edgesTitle=body.getChildAt(body.getChildCount()-1);
-        if(mode==OUTLINE) paletteTitle=edgesTitle;
-        if(mode!=GLASS) adjust("Corner radius",CURVE,0,100,"%");
+        if(!has(PALETTE)) paletteTitle=edgesTitle;
+        if(has(RADIUS)) adjust("Corner radius",CURVE,0,100,"%");
         finishColor("Rim color",EDGE);
         adjust("Rim width",STROKE,mode==OUTLINE?1:0,50," × 0.1 dp");
         link("Liquid Ass optics & rendering",h.glass::panel);
     }
     private void finishColor(String name,int field) {
-        color(name,look.get(area,field),false,c->look.set(area,field,c),
-            ()->look.set(area,field,new Look().get(ALL,field)));
+        color(name,look.get(area,field),false,SET,field);
     }
     private void lightColor(String name,int field) {
         int current=look.get(area,field);
-        color(name,current==0?Color.WHITE:current,current==0,c->look.set(area,field,c),
-            ()->look.set(area,field,0));
+        color(name,current==0?Color.WHITE:current,current==0,SET,field);
     }
     private void adjust(String name,int field,int low,int high,String unit) {
-        slider(name,low,high,look.get(area,field),unit,i->look.set(area,field,i));
+        slider(name,low,high,SET,field,unit);
     }
     private View textureTitle, paletteTitle, edgesTitle;
     private void jumpTo(View title) {
@@ -451,26 +455,25 @@ final class Customize {
         jump(texture,false);
     }
     private void jump(boolean texture,boolean edges) {
-        int mode=look.get(area,MODE);
-        if(mode==ORIGINAL || mode==BARE || (texture && mode==OUTLINE)) {
+        if(!has(EDGES) || (texture && !has(PALETTE))) {
             new AlertDialog.Builder(h.owner()).setTitle("Start with tinted glass?")
                 .setMessage("Try a colored layer over the original finish for "+targets()[area]+". You can switch materials before applying.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Try it",(d,w)->{
-                    edit(()->look.finish(area,GLASS));
+                    edit(FINISH,0,GLASS);
                     jumpTo(edges?edgesTitle:texture?textureTitle:paletteTitle);
                 }).show();
         } else jumpTo(edges?edgesTitle:texture?textureTitle:paletteTitle);
     }
     private void photo(int id) {
         if(!body.isAttachedToWindow()) return;
-        edit(()->look.picture(area,id));
+        edit(PICTURE,0,id);
     }
     private void textures() {
         section("Texture");
         textureTitle=body.getChildAt(body.getChildCount()-1);
         int current=look.get(area,PATTERN);
         tiles(Arrays.copyOf(patterns,IMAGE),look.textures(area),area,current,
-            i->edit(()->look.texture(area,i)));
+            i->edit(TEXTURE,0,i));
         section("My textures");
         if (current==IMAGE && h.textures.images.get(look.get(area,PHOTO))==null)
             note("This texture is missing. Choose an image below.");
@@ -501,11 +504,11 @@ final class Customize {
         }
         body.addView(button("＋  Import texture",()->h.textures.pick(h,this::photo)),-1,-2);
         note("Add up to eight images. Small private copies stay here. Press and hold one to delete it.");
-        if(current!=0) {
+        if(has(HAS_TEXTURE)) {
             lightColor(current==IMAGE?"Image tint":"Texture color",PIGMENT);
             adjust("Texture strength",DEPTH,0,100,"%");
         }
-        if(current!=0 || look.get(area,MODE)>=METAL && look.get(area,MODE)<=GRID)
+        if(has(TILE_SIZE))
             adjust("Tile size",GRAIN,3,128," dp");
     }
     private void colors() {
@@ -514,12 +517,11 @@ final class Customize {
             jump(false);
         }),-1,-2);
         section("Quick palette");
-        color("Match accents",look.color(ACCENT),false,c->{look.accent(c);focus=ACCENT;},
-            ()->{look.accent(0); focus=ACCENT;});
+        color("Match accents",look.color(ACCENT),false,MATCH,0);
         note("Sets highlights, switches, dots, Control Center, calendar and second hand together. Fine-tune them below.");
         section("Home");
         ink("Wallpaper wash",SKY);
-        slider("Wash strength",0,100,look.v[WASH],"%",i->look.v[WASH]=i);
+        slider("Wash strength",0,100,GLOBAL,WASH,"%");
         ink("Icon names",INK); ink("Label shadow",SHADE);
         ink("Search pill",PEBBLE); ink("Page dots",DOT);
         ink("Folder title",FOLDER); ink("Library labels",LIBRARY); ink("Search results",RESULT);
@@ -529,7 +531,7 @@ final class Customize {
         ink("Accent",ACCENT); ink("Switches",SWITCH); ink("Background",PANEL);
         ink("Cards",CARD); ink("Headings & text",TEXT); ink("Secondary text",SUB);
         note("Auto follows the current theme. Reset any color in its picker.");
-        body.addView(button("Reset these colors",()->edit(look::resetColors)),-1,-2);
+        body.addView(button("Reset these colors",()->edit(RESET_COLORS,0,0)),-1,-2);
     }
     private void widgets() {
         String[] names={h.slots.label(0),h.slots.label(1)};
@@ -545,13 +547,13 @@ final class Customize {
         body.addView(direct);
         if (h.slots.active(slot)) {
             note("A finish frames your photo or installed widget. Apps control the contents inside their frames.");
-            slider("Frame padding",0,16,look.v[FRAME]," dp",i->look.v[FRAME]=i);
+            slider("Frame padding",0,16,GLOBAL,FRAME," dp");
         } else if(slot==0) {
             options("Clock",DIAL,"Analog","Minimal","Digital");
-            if (look.v[DIAL]!=2) {
+            if (has(CLOCK_FACE)) {
                 ink("Face",FACE); ink("Dial markings",MARK); ink("Hands",CLOCK);
                 options("Second hand",SECONDS,"Off","On");
-                if (look.v[SECONDS]!=0) ink("Second hand color",HAND);
+                if (has(SECOND_HAND)) ink("Second hand color",HAND);
                 if (h.lite()) note("Lightweight rendering pauses the second hand.");
             } else ink("Time",CLOCK);
         } else {
@@ -560,8 +562,8 @@ final class Customize {
             ink("Dates",DAY); ink("Weekends",WEEKEND);
         }
         options("Widget names",CAPTIONS,"Hidden","Show");
-        if (look.v[CAPTIONS]!=0) {
-            if(look.v[LABELS]==0) note("Turn on icon names to make room for widget names.");
+        if (has(WIDGET_NAMES)) {
+            if(has(LABEL_HINT)) note("Turn on icon names to make room for widget names.");
             ink("Widget names",WIDGET_INK);
         }
         section("Placement");
@@ -570,16 +572,16 @@ final class Customize {
     }
     private void icons() {
         section("Icon size");
-        slider("Size",80,120,look.v[SIZE],"%",i->look.v[SIZE]=i);
+        slider("Size",80,120,GLOBAL,SIZE,"%");
         options("Icon colors",ICON_MODE,"Original","Mono","Tint");
-        if (look.v[ICON_MODE]==2) ink("Icon tint",ICON);
+        if (has(ICON_TINT)) ink("Icon tint",ICON);
         options("Icon names",LABELS,"Hidden","Show");
-        if (look.v[LABELS]!=0) {
-            slider("Text size",80,115,look.v[FONT],"%",i->look.v[FONT]=i);
+        if (has(ICON_NAMES)) {
+            slider("Text size",80,115,GLOBAL,FONT,"%");
             options("Weight",WEIGHT,"Default","Regular","Bold");
             ink("Text color",INK);
             options("Shadow",SHADOW,"Off","Soft","Strong","Glow");
-            if (look.v[SHADOW]!=0) ink("Shadow color",SHADE);
+            if (has(SHADOW_COLOR)) ink("Shadow color",SHADE);
         }
         section("Apps");
         if(h.themed) link("Change individual icons",()->hub.choose(true));
@@ -593,7 +595,7 @@ final class Customize {
         note("On Home, the default downward swipe opens Search. Widgets and the Control Center edge keep their own gestures.");
         section("Page transition");
         choices(new String[]{"Default","Rotate","Flip","Zoom","Fade"},look.v[TRANSITION]-1,columns,
-            i->edit(()->look.v[TRANSITION]=i+1));
+            i->edit(GLOBAL,TRANSITION,i+1));
         options("Motion",REDUCED,"Normal","Reduced");
         note("System and lightweight rendering preferences can also reduce motion.");
         link("App launch animations",hub::animations);

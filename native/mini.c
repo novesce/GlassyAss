@@ -2,6 +2,7 @@
 #include "gnu23.h"
 #include "mini.h"
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -174,6 +175,71 @@ bool weather_plan(const float *in, int *out, bool fahrenheit) {
         }
     }
     return true;
+}
+
+// Match the platform's narrowing of Math.round(double) to int, including
+// decimal values immediately below a half and non-finite JSON strings.
+static int weather_wind(double speed) {
+    if (isnan(speed) || speed <= -0x1p63) return 0;
+    if (speed >= 0x1p63) return -1;
+    double whole = floor(speed);
+    return (int)(int64_t)(whole + (speed - whole >= .5));
+}
+
+bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
+                    struct weather_report *r) {
+    if (!source || !r) return false;
+    bool fresh = (uint64_t)now - (uint64_t)fetched < 900000;
+    bool day = source[3] == 1;
+    float raw[FORECAST_ROWS * WEATHER_FIELDS] = {source[0],source[1],source[2],day,0};
+    static const char *const weekdays[] = {"Mon","Tue","Wed","Thu","Fri","Sat","Sun"};
+    const double *p = source + 6;
+    float *row = raw + WEATHER_FIELDS;
+    for (int i=0; i<FORECAST_HOURS; ++i, p+=5, row+=WEATHER_FIELDS) {
+        if (!(p[4]>=0 && p[4]<24) || p[4]!=floor(p[4])) return false;
+        int hour = (int)p[4];
+        if (i==0 && fresh) strcpy(r->hours[i],"Now");
+        else snprintf(r->hours[i],sizeof r->hours[i],"%d%s",hour%12 ? hour%12 : 12,hour<12?"AM":"PM");
+        row[0]=p[0]; row[1]=0; row[2]=p[1]; row[3]=p[2]; row[4]=p[3];
+    }
+    for (int i=0; i<FORECAST_DAYS; ++i, p+=4, row+=WEATHER_FIELDS) {
+        if (!(p[3]>=1 && p[3]<=7) || p[3]!=floor(p[3])) return false;
+        r->days[i] = i==0 && fresh ? "Today" : weekdays[(int)p[3]-1];
+        row[0]=p[0]; row[1]=p[1]; row[2]=p[2]; row[3]=1; row[4]=0;
+    }
+    int *out = r->rows;
+    if (!weather_plan(raw,out,fahrenheit) || !(source[4]>=INT32_MIN && source[4]<=INT32_MAX))
+        return false;
+    r->condition = weather_name((int)raw[2],day);
+    out[3] = fresh;
+    out[4] = day ? out[2] : MOON;
+    out[WEATHER_FIELDS] = out[0];
+    out[WEATHER_FIELDS+2] = out[2];
+    for (int i=1; i<=FORECAST_HOURS; ++i) {
+        int *chance = out + i*WEATHER_FIELDS + 3;
+        if (*chance < 20) *chance = 0;
+    }
+    int *today = out + (1+FORECAST_HOURS)*WEATHER_FIELDS;
+    snprintf(r->compact,sizeof r->compact,"H:%d° L:%d°",today[1],today[0]);
+    snprintf(r->range,sizeof r->range,"H:%d°  L:%d°",today[1],today[0]);
+    snprintf(r->details,sizeof r->details,"Feels like %d°   ·   Humidity %d%%   ·   Wind %d km/h",
+             out[1],(int)source[4],weather_wind(source[5]));
+    return true;
+}
+
+int weather_cities(const int64_t *ids, int count, int64_t selected, int remove_at,
+                   int *order, int *evict) {
+    if (count<0 || count>WEATHER_CITIES || (count && !ids) || !order || !evict ||
+        remove_at < -1 || remove_at >= count) return -1;
+    *evict = remove_at;
+    int n = 0;
+    if (remove_at<0) order[n++] = -1;
+    for (int i=0; i<count; ++i) {
+        if (remove_at<0 ? ids[i]==selected : i==remove_at) continue;
+        if (n<WEATHER_CITIES) order[n++] = i;
+        else *evict = i;
+    }
+    return n;
 }
 
 // Android RGBA bitmap, little endian. sRGB stops sampled from Apple's sunny forecast.
@@ -401,4 +467,27 @@ bool setting_icon(uint32_t *p,int size,int stride,const char *name) {
         }
     }
     return true;
+}
+
+// Results may acquire a task before onResume. Keep attachment separate from
+// opening a panel, and never reuse a dialog across a catalog revision.
+int mini_task(bool ready, int owner, bool same_home, int revision, int prior_revision,
+              bool opened, int parked, int controls) {
+    if (!ready) return MINI_WAIT;
+    int actions=MINI_READY;
+    if (owner!=1) {
+        actions|=MINI_ATTACH;
+        if (owner==2) actions|=MINI_PARK;
+        if (!same_home || revision!=prior_revision) {
+            actions|=MINI_RELEASE;
+            opened=false;
+        } else if (parked==2) {
+            actions|=MINI_RESTORE;
+        } else if (parked==1) {
+            opened=false;
+        }
+    }
+    if (controls==0) return actions|MINI_CLOSE;
+    if (!opened) actions|=controls==1 ? MINI_SETUP : MINI_OPEN;
+    return actions;
 }

@@ -81,3 +81,209 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_select(
     if (text) (*env)->ReleaseStringChars(env, text, p);
     return count;
 }
+
+// Touch uses the full MotionEvent action, including pointer index bits. The
+// other input sources use negative numbers. Return the requested offset in
+// the high word, leaving the low word for ordered Android side effects.
+enum {
+    INPUT_PREV = -1, INPUT_NEXT = -2, INPUT_CENTER = -3, INPUT_BACK = -4,
+    INPUT_HOME = -5, INPUT_TEXT = -6,
+    LEGACY_DOWN = 0, LEGACY_UP = 1, LEGACY_MOVE = 2,
+    LIBRARY = 1, CANCELLED = 2, FOCUSED = 4, TYPED = 8, RESETTING = 16,
+    TRACK = 1, EAT = 2, CANCEL_GRID = 4, SHOW = 8, VERTICAL = 16, FOCUS = 32,
+    HIDE_IME = 64, CLEAR_TEXT = 128, CLEAR_FOCUS = 256, FOCUS_HOME = 512
+};
+
+// Absolute IEEE binary32 bit patterns sort like non-negative floats.
+// Java supplies the actual float deltas, including fractional pixels. No
+// rounding, libm, or ARM soft-float comparisons are needed in libfast.
+static unsigned float_bits(jfloat f) {
+    union { jfloat f; uint32_t bits; } value = {.f = f};
+    return value.bits;
+}
+
+static bool exceeds(unsigned magnitude, jfloat limit) {
+    unsigned bits = float_bits(limit);
+    if ((bits & 0x7fffffffu) > 0x7f800000u) return false;
+    return bits > 0x80000000u || magnitude > (bits & 0x7fffffffu);
+}
+
+JNIEXPORT jlong JNICALL Java_org_glassyass_launcher_legacy_Workspace_input(
+        JNIEnv *, jclass, jint action, jint state, jint first, jint size,
+        jfloat dx, jfloat dy, jfloat horizontal, jfloat vertical) {
+    unsigned flags = SHOW;
+    switch (action) {
+    case INPUT_TEXT:
+        return state & RESETTING ? 0 : SHOW | VERTICAL;
+    case INPUT_CENTER:
+        if (!(state & LIBRARY)) return SHOW | VERTICAL | FOCUS;
+        break;
+    case INPUT_BACK:
+        if (!(state & (LIBRARY | TYPED | FOCUSED)) && !first) return 0;
+        break;
+    case INPUT_HOME:
+        break;
+    case LEGACY_DOWN:
+        return TRACK;
+    default: {
+        if (state & CANCELLED) return EAT;
+        if ((state & LIBRARY) || (action != LEGACY_MOVE && action != LEGACY_UP)) return 0;
+        unsigned x = float_bits(dx) & 0x7fffffffu, y = float_bits(dy) & 0x7fffffffu;
+        if (x > 0x7f800000u || y > 0x7f800000u) return 0;
+        flags |= CANCEL_GRID | EAT;
+        if (y > x && (float_bits(dy) >> 31) && exceeds(y, vertical))
+            return flags | VERTICAL;
+        if (x <= y || !exceeds(x, horizontal)) return 0;
+        action = float_bits(dx) >> 31 ? INPUT_NEXT : INPUT_PREV;
+        [[fallthrough]];
+    }
+    case INPUT_NEXT:
+    case INPUT_PREV: {
+        // Mirror Java int wrapping, even for an imported oversized grid.
+        unsigned offset = action == INPUT_NEXT ? (unsigned)first + size : (unsigned)first - size;
+        return (jlong)(((uint64_t)offset << 32) | flags);
+    }
+    }
+    return SHOW | FOCUS_HOME | (state & LIBRARY ? HIDE_IME : 0)
+        | (state & TYPED ? CLEAR_TEXT : 0) | (state & FOCUSED ? CLEAR_FOCUS : 0);
+}
+
+// One plan per layout/page change, never one JNI crossing per bound cell.
+// Slots and flags match Workspace.javaFrame. A remeasure stages the new
+// cell geometry immediately but leaves the anchor alone until the posted
+// page change, just as GridView expects during onSizeChanged.
+enum {
+    F_FIRST, F_NUMBER, F_TOTAL, F_COUNT, F_PREVIOUS,
+    F_FOLLOWING, F_HEADER, F_TRAY, F_TITLE, F_EMPTY,
+    F_REVEAL, F_HEIGHT, F_TOP, F_INK, F_SHADOW,
+    F_SHADE, F_BACKGROUND, F_ACCENT, F_HINT, F_GLASS_TOP,
+    F_GLASS_BOTTOM, F_BAKED, F_SCROLL, FRAME_WORDS,
+    FRAME_INPUTS = 11,
+    WAS_LIBRARY = 2, HAS_APPS = 4, LABELS = 8, STAGE = 16,
+    VISIBLE = 0, INVISIBLE = 4, GONE = 8
+};
+static bool frame(jint *v) {
+    const int offset = v[0], old = v[1], size = v[2], count = v[3], state = v[4];
+    const int palette = v[5], shadow = v[6], height = v[7], top = v[8];
+    const int libraryHeight = v[9], libraryTop = v[10];
+    if (size <= 0 || old < 0 || count < 0 || palette < 0 || palette > 5) return false;
+    const bool library = state & LIBRARY, changed = library != !!(state & WAS_LIBRARY);
+    const bool labels = library || (state & LABELS);
+    const int total = count ? 1 + (int)legacy_div(count - 1, size) : 1;
+    int current = library || offset <= 0 ? 0 : (int)legacy_div(offset, size);
+    if (current >= total) current = total - 1;
+    const int first = state & STAGE ? old : current * size;
+    const int remaining = first < count ? count - first : 0;
+    v[F_FIRST] = first;
+    v[F_NUMBER] = current + 1;
+    v[F_TOTAL] = total;
+    v[F_COUNT] = library ? count : remaining < size ? remaining : size;
+    v[F_PREVIOUS] = current ? VISIBLE : INVISIBLE;
+    v[F_FOLLOWING] = !library && current + 1 < total ? VISIBLE : INVISIBLE;
+    v[F_HEADER] = changed ? (library ? VISIBLE : GONE) : -1;
+    v[F_TRAY] = library ? GONE : VISIBLE;
+    v[F_TITLE] = library ? 2 : total == 1 ? 0 : 1;
+    v[F_EMPTY] = !(state & HAS_APPS) ? 0 : library ? 1 : 2;
+    v[F_REVEAL] = changed || old != first ? (count ? 1 : 2) : 0;
+    v[F_HEIGHT] = library ? libraryHeight : height;
+    v[F_TOP] = library ? libraryTop : top;
+    v[F_INK] = labels ? -1 : 0;
+    v[F_SHADOW] = labels ? shadow : 0;
+    v[F_SHADE] = labels ? (jint)0x99000000u : 0;
+    static const unsigned base[] = {
+        0xff0a142c, 0xff101932, 0xff093a39, 0xff392456, 0xff572d27, 0xff17181d
+    };
+    static const unsigned light[] = {
+        0xffe0f5ff, 0xffa3c7ff, 0xff9aefd4, 0xffe2c5ff, 0xffffc49b, 0xffd0d4df
+    };
+    v[F_BACKGROUND] = base[palette];
+    v[F_ACCENT] = light[palette];
+    v[F_HINT] = palette ? light[palette] : 0xffc3e3ed;
+    v[F_GLASS_TOP] = palette ? 0x44ffffff : 0x552d567b;
+    v[F_GLASS_BOTTOM] = palette ? base[palette] : 0x44305575;
+    v[F_BAKED] = !palette; // baked sky and glass strip
+    v[F_SCROLL] = library;
+    return true;
+}
+
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_frame(
+        JNIEnv *env, jclass, jintArray plan) {
+    if (!plan || (*env)->GetArrayLength(env, plan) < FRAME_WORDS) return JNI_FALSE;
+    jint v[FRAME_WORDS];
+    (*env)->GetIntArrayRegion(env, plan, 0, FRAME_INPUTS, v);
+    if ((*env)->ExceptionCheck(env) || !frame(v)) return JNI_FALSE;
+    (*env)->SetIntArrayRegion(env, plan, 0, FRAME_WORDS, v);
+    return JNI_TRUE;
+}
+
+// Keep service probes staged. An ineligible device never needs the memory
+// snapshot or power service. Runtime decisions include both system scales
+// and compute the exact ActivityOptions pivot in the same call.
+enum {
+    DEVICE = 0, MEMORY = 1, REVEAL = 2, OPEN = 3,
+    LOW_RAM = 1, LOW_MEMORY = 2, POWER_SERVICE = 4,
+    ACCELERATED = 8, SHOWN = 16, SAVING = 32
+};
+
+static bool positive(jfloat f) {
+    unsigned bits = float_bits(f);
+    return bits && bits <= 0x7f800000u;
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_effect(
+        JNIEnv *env, jclass, jint stage, jint flags, jint a, jint b, jlong ram,
+        jfloat animator, jfloat transition, jint padding, jint edge, jintArray pivot) {
+    switch (stage) {
+    case DEVICE:
+        return !(flags & LOW_RAM) && a >= 96 && b >= 2;
+    case MEMORY:
+        return (flags & (POWER_SERVICE | LOW_MEMORY)) == POWER_SERVICE && ram > (1LL << 30);
+    case REVEAL:
+    case OPEN:
+        if ((flags & (ACCELERATED | SHOWN | SAVING)) != (ACCELERATED | SHOWN)
+                || !positive(animator)) return 0;
+        if (stage == REVEAL) return 145;
+        if (!positive(transition) || a < edge || b < edge ||
+                !pivot || (*env)->GetArrayLength(env, pivot) < 2) return 0;
+        // Java subtraction wraps if a corrupt icon preference gives a
+        // negative edge. The normal case is a centered, top-padded tile.
+        jint width = (jint)((unsigned)a - edge), height = (jint)((unsigned)b - edge);
+        jint xy[] = {width / 2, padding < height ? padding : height};
+        (*env)->SetIntArrayRegion(env, pivot, 0, 2, xy);
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+// The UI snapshots the sorted dock indices when resolving preferences.
+// Catalog scratch can then be reused by arbitrary intervening searches.
+// Compare component keys, not indices: duplicate activities are legal.
+// Return new count in bits 0..2 and feedback in the high bits. An imported
+// dock with more than four entries still uses the unbounded Java fallback.
+enum { DOCK_FULL = 8, PINNED = 16, UNPINNED = 24, REVEAL_DOCK = 32 };
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_editDock(
+        JNIEnv *env, jclass, jobject buffer, jintArray order, jint count, jint target,
+        jboolean library) {
+    LegacyCatalog c;
+    if (count < 0 || count > 4 || !order || (*env)->GetArrayLength(env, order) < 4 ||
+            !batch(env, buffer, &c, true) || (unsigned)target >= c.n) return -1;
+    jint ids[4];
+    (*env)->GetIntArrayRegion(env, order, 0, count, ids);
+    if ((*env)->ExceptionCheck(env)) return -1;
+    LegacyText key = legacy_key(&c, target);
+    int match = -1;
+    for (int i = 0; i < count; ++i) {
+        if ((unsigned)ids[i] >= c.n) return -1;
+        if (match < 0 && !legacy_compare(key, legacy_key(&c, ids[i]))) match = i;
+    }
+    if (match >= 0) {
+        --count;
+        for (int i = match; i < count; ++i) ids[i] = ids[i + 1];
+    } else {
+        if (count == 4) return DOCK_FULL;
+        ids[count++] = target;
+    }
+    (*env)->SetIntArrayRegion(env, order, 0, count, ids);
+    return count | (!library ? REVEAL_DOCK : match >= 0 ? UNPINNED : PINNED);
+}

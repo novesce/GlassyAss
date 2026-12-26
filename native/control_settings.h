@@ -15,4 +15,12 @@ struct control_switch {
 struct control_switch control_switch_frame(int width, int height, float density,
                                            bool dark, bool rtl, float start, bool on, float fraction);
 
+// Setup can be interrupted by authentication and Android's permission page.
+// Keep the pending choice separate from the grant that can actually be saved.
+enum control_setup_event { SETUP_OPEN, SETUP_CHECK, SETUP_TOGGLE };
+enum control_setup_flag {
+    SETUP_ENABLED = 1, SETUP_WANTED = 2, SETUP_GRANTED = 4, SETUP_PROMPT = 8
+};
+int control_setup(int event, bool enable, bool enabled, bool wanted, bool granted);
+
 #endif

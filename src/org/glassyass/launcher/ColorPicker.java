@@ -7,13 +7,17 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.*;
 import android.view.*;
 import android.widget.*;
-import java.util.Locale;
 import java.util.function.IntConsumer;
 
 // No clipboard reads. The editable RGB field also supports paste and selection.
 final class ColorPicker {
     private final Home h;
-    private final float[] hsv=new float[3];
+    private final float[] hsv=new float[3], saturation=new float[3], brightness=new float[3];
+    private final int[] progress=new int[3];
+    private static native void planColor(float[] hsv,int channel,int value,int[] bars,
+        float[] saturation,float[] brightness);
+    private static native int parseHex(String text);
+    private static native void descriptions(int[] colors,String[] out);
     private final EditText hex;
     private final View swatch;
     private final SeekBar[] bars=new SeekBar[3];
@@ -21,7 +25,7 @@ final class ColorPicker {
     private final AlertDialog dialog;
     private boolean updating;
     private int color;
-    static String code(int c) { return String.format(Locale.ROOT,"#%06X",c&0xffffff); }
+    static native String code(int c);
     private int dp(float x) { return h.dp(x); }
     ColorPicker(Home h,String title,int initial,int[] recent,IntConsumer accept,Runnable reset) {
         this.h=h;
@@ -61,8 +65,8 @@ final class ColorPicker {
                 public void onStopTrackingTouch(SeekBar b) {}
                 public void onProgressChanged(SeekBar b,int value,boolean user) {
                     if (!user || updating) return;
-                    hsv[k]=k==0?value:value/100f;
-                    render(Color.HSVToColor(hsv),false);
+                    planColor(hsv,k,value,progress,saturation,brightness);
+                    setColor(Color.HSVToColor(hsv),true);
                 }
             });
             box.addView(bar,-1,dp(36));
@@ -84,14 +88,9 @@ final class ColorPicker {
             public void onTextChanged(CharSequence s,int a,int b,int c) {}
             public void afterTextChanged(Editable text) {
                 if (updating) return;
-                String value=text.toString();
-                boolean valid=value.matches("#?[A-Fa-f0-9]{6}");
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(valid);
-                if (valid) {
-                    int rgb=Color.parseColor(value.startsWith("#")?value:"#"+value);
-                    Color.colorToHSV(rgb,hsv);
-                    setColor(rgb,false);
-                }
+                int rgb=parseHex(text.toString());
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(rgb!=0);
+                if (rgb!=0) render(rgb,false);
             }
         });
         dialog.show();
@@ -99,12 +98,14 @@ final class ColorPicker {
             | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
     private void palette(LinearLayout box,int[] colors) {
+        String[] labels=new String[colors.length];
+        descriptions(colors,labels);
         LinearLayout row=null;
         for(int i=0;i<colors.length;i++) {
             if (i%6==0) { row=new LinearLayout(h); box.addView(row); }
             int c=colors[i];
             View choice=new View(h);
-            choice.setContentDescription(code(c));
+            choice.setContentDescription(labels[i]);
             choice.setOnClickListener(v->render(c,true));
             GradientDrawable bg=h.rounded(c,10);
             bg.setStroke(1,0x80ffffff);
@@ -116,9 +117,10 @@ final class ColorPicker {
         if(row!=null && colors.length%6!=0)
             row.addView(new Space(h),new LinearLayout.LayoutParams(0,1,6-colors.length%6));
     }
-    private void render(int c,boolean convert) {
-        if (convert) Color.colorToHSV(c,hsv);
-        setColor(c,true);
+    private void render(int c,boolean write) {
+        Color.colorToHSV(c,hsv);
+        planColor(hsv,-1,0,progress,saturation,brightness);
+        setColor(c,write);
     }
     private void setColor(int c,boolean write) {
         updating=true;
@@ -126,13 +128,13 @@ final class ColorPicker {
         if(write) hex.setText(code(c));
         if(dialog.isShowing()) dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
         swatch.setBackground(h.rounded(c,12));
-        for(int i=0;i<3;i++) bars[i].setProgress(Math.round(i==0?hsv[0]:hsv[i]*100));
+        for(int i=0;i<3;i++) bars[i].setProgress(progress[i]);
         values[0].setText("Hue   "+bars[0].getProgress()+"°");
         values[1].setText("Saturation   "+bars[1].getProgress()+"%");
         values[2].setText("Brightness   "+bars[2].getProgress()+"%");
         ramp(0,Color.RED,Color.YELLOW,Color.GREEN,Color.CYAN,Color.BLUE,Color.MAGENTA,Color.RED);
-        ramp(1,Color.WHITE,Color.HSVToColor(new float[]{hsv[0],1,1}));
-        ramp(2,Color.BLACK,Color.HSVToColor(new float[]{hsv[0],hsv[1],1}));
+        ramp(1,Color.WHITE,Color.HSVToColor(saturation));
+        ramp(2,Color.BLACK,Color.HSVToColor(brightness));
         updating=false;
     }
     private void ramp(int i,int... colors) {

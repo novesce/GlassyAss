@@ -44,10 +44,18 @@ final class ZeroPage {
     }
     private final ScrollView viewport;
     private final View panel;
-    private boolean editing, clock;
+    // feed.h events and view effects. Model words are columns, clock,
+    // mode (view/edit/picker) and the visible ranked tile count.
+    private static final int SHOW = 0, BEGIN = 1, PICK = 2, BACK = 3, RESET = 4,
+        TWO = 5, FOUR = 6, CLOCK = 7, CLEAR_APPS = 8, CLEAR_CLOCK = 9;
+    private static final int RENDER = 1, OPEN = 2, HIDE = 4, SAVE = 8, TOP = 16,
+        FADE_IN = 32, FADE_OUT = 64, WRAP = 128, EMPTY = 256;
+    private static final int ALARMS = -1, SEARCH = -2;
+    private static native int step(int[] model, int event, boolean reduced);
+    private static native int tiles(int[] model, int ranked, int capacity, byte[] clockApps);
+    private final int[] model = new int[4];
     private EditText filter;
     private View bar;
-    private int columns;
 
     static void populate(Home h, LinearLayout box) {
         attach(h, box);
@@ -55,7 +63,7 @@ final class ZeroPage {
 
     static ZeroPage attach(Home h, LinearLayout box) {
         ZeroPage page = new ZeroPage(h, box);
-        page.render();
+        page.dispatch(SHOW);
         return page;
     }
 
@@ -76,7 +84,7 @@ final class ZeroPage {
         buttonW = layout.getInt();
         buttonH = layout.getInt();
         top = layout.getInt();
-        columns = layout.getInt();
+        model[0] = layout.getInt();
         int tail = layout.getInt(), alpha = layout.getInt();
         editTop = layout.getInt();
         height = layout.getInt();
@@ -88,7 +96,7 @@ final class ZeroPage {
         radius = layout.getFloat();
         two = new Span(layout);
         four = new Span(layout);
-        clock = h.prefs.getBoolean("zero.clock", false);
+        model[1] = h.prefs.getBoolean("zero.clock", false) ? 1 : 0;
         stack = h.column();
         stack.setPadding(0, 0, 0, h.dp(60));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(four.width, -2);
@@ -117,47 +125,48 @@ final class ZeroPage {
     }
 
     boolean canDismissLeft() {
-        return filter == null;
+        return model[2] != 2;
+    }
+
+    private boolean editing() {
+        return model[2] != 0;
     }
 
     boolean back() {
-        if (filter != null) {
-            hidePicker();
-            render();
-            return true;
-        }
-        if (!editing)
-            return false;
-        editing = false;
-        if (h.reduced)
-            render();
-        else
-            bar.animate().alpha(0).setDuration(100).withEndAction(this::render).start();
-        return true;
+        return dispatch(BACK);
     }
 
     void reset() {
-        hidePicker();
-        editing = false;
-        if (bar != null)
-            bar.animate().cancel();
-        if (viewport != null)
-            viewport.scrollTo(0, 0);
+        dispatch(RESET);
     }
 
     private boolean edit(View v) {
-        if (editing)
-            return true;
-        if (viewport != null)
-            viewport.smoothScrollTo(0, 0);
-        editing = true;
-        render();
+        dispatch(BEGIN);
         return true;
     }
 
-    private void save() {
-        h.prefs.edit().putInt("zero.columns", columns).putBoolean("zero.clock", clock).apply();
-        render();
+    private boolean dispatch(int event) {
+        int effects = step(model, event, h.reduced);
+        if (effects == 0) return false;
+        if ((effects & HIDE) != 0) hidePicker();
+        if (event == RESET && bar != null) bar.animate().cancel();
+        if ((effects & TOP) != 0 && viewport != null) {
+            if (event == RESET) viewport.scrollTo(0, 0);
+            else viewport.smoothScrollTo(0, 0);
+        }
+        if ((effects & SAVE) != 0)
+            h.prefs.edit().putInt("zero.columns", model[0]).putBoolean("zero.clock", model[1] != 0).apply();
+        if ((effects & OPEN) != 0) picker();
+        if ((effects & FADE_OUT) != 0) {
+            View closing = bar;
+            closing.animate().alpha(0).setDuration(100).withEndAction(() -> {
+                // A new edit may have replaced this bar during its fade.
+                if (bar == closing) render(effects);
+            }).start();
+        } else if ((effects & RENDER) != 0) {
+            render(effects);
+        }
+        return true;
     }
 
     private TextView control(String label, Runnable run) {
@@ -179,8 +188,6 @@ final class ZeroPage {
     }
 
     private void picker() {
-        if (!editing || filter != null)
-            return;
         stack.removeAllViews();
         LinearLayout sheet = h.column();
         sheet.setBackground(GlassPane.wallpaper(h, sheet, 0xda252529, h.dp(22), .1f));
@@ -203,26 +210,22 @@ final class ZeroPage {
         sheet.addView(header, -1, -2);
         LinearLayout choices = h.column();
         sheet.addView(choices, -1, -2);
-        h.row(choices, "App suggestions · 4 × 2", () -> choose(4));
-        h.row(choices, "App suggestions · 2 × 2", () -> choose(2));
-        if (!clock)
-            h.row(choices, "Digital clock", () -> choose(17));
+        h.row(choices, "App suggestions · 4 × 2", () -> dispatch(FOUR));
+        h.row(choices, "App suggestions · 2 × 2", () -> dispatch(TWO));
+        if (model[1] == 0)
+            h.row(choices, "Digital clock", () -> dispatch(CLOCK));
         TextView empty = h.title("No matching widgets", 16);
         empty.setGravity(Gravity.CENTER);
         empty.setVisibility(View.GONE);
         sheet.addView(empty, -1, h.dp(60));
+        WidgetSlots.PickerFilter labels = new WidgetSlots.PickerFilter(choices.getChildCount());
+        for (int i = 0; i < choices.getChildCount(); ++i)
+            labels.add(Home.fold(((TextView) choices.getChildAt(i)).getText().toString()));
         filter.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void afterTextChanged(Editable s) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {
-                String query = Home.fold(s.toString().trim());
-                boolean any = false;
-                for (int i = 0; i < choices.getChildCount(); i++) {
-                    TextView choice = (TextView) choices.getChildAt(i);
-                    boolean match = Home.fold(choice.getText().toString()).contains(query);
-                    choice.setVisibility(match ? View.VISIBLE : View.GONE);
-                    any |= match;
-                }
+                boolean any = labels.apply(choices, 0, s);
                 empty.setVisibility(any ? View.GONE : View.VISIBLE);
             }
         });
@@ -230,41 +233,43 @@ final class ZeroPage {
             viewport.scrollTo(0, 0);
     }
 
-    private void choose(int type) {
-        hidePicker();
-        if (type == 17)
-            clock = true;
-        else
-            columns = type;
-        save();
-    }
-
-    private void render() {
+    private void render(int effects) {
         stack.removeAllViews();
         LinearLayout bar = new LinearLayout(h);
         this.bar = bar;
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(pad, 0, pad, 0);
-        stack.addView(bar, -1, editing ? editTop : top);
-        if (editing) {
-            TextView add = control("+", this::picker);
+        stack.addView(bar, -1, editing() ? editTop : top);
+        if (editing()) {
+            TextView add = control("+", () -> dispatch(PICK));
             add.setContentDescription("Add widget");
             bar.addView(add, buttonW, buttonH);
             bar.addView(new View(h), new LinearLayout.LayoutParams(0, 1, 1));
             bar.addView(control("Done", this::back), buttonW, buttonH);
-            if (!h.reduced) {
+            if ((effects & FADE_IN) != 0) {
                 bar.setAlpha(0);
                 bar.animate().alpha(1).setDuration(100).start();
             }
         }
         LinearLayout line = new LinearLayout(h);
         stack.addView(line, -1, -2);
-        if (columns > 0) {
-            Span span = columns == 4 ? four : two;
-            line.addView(widget(suggestions(span), span, false), span.width, height);
+        Span span = model[0] == 4 ? four : two;
+        java.util.List<Home.Item> ranked = model[0] > 0 && h.prefs.getBoolean("suggest", true)
+            ? h.catalog.available(true) : java.util.Collections.emptyList();
+        byte[] clocks = null;
+        if (model[1] != 0) {
+            clocks = new byte[h.apps.size()];
+            for (int i = 0; i < clocks.length; i++) {
+                Home.Item app = h.apps.get(i);
+                if ("ic_clock_adaptive".equals(app.style))
+                    clocks[i] = (byte) (h.visible(app) && !h.hidden.contains(app.key) ? 2 : 1);
+            }
         }
-        if (clock) {
-            if (columns == 4) {
+        int target = tiles(model, ranked.size(), span.count, clocks);
+        if (model[0] > 0)
+            line.addView(widget(suggestions(span, ranked), span, false), span.width, height);
+        if (model[1] != 0) {
+            if ((effects & WRAP) != 0) {
                 line = new LinearLayout(h);
                 stack.addView(line, -1, -2);
             }
@@ -279,23 +284,21 @@ final class ZeroPage {
                 time.setAutoSizeTextTypeUniformWithConfiguration(1, (int) Math.ceil(clockText), 1,
                     TypedValue.COMPLEX_UNIT_PX);
             time.setGravity(Gravity.CENTER);
-            time.setOnClickListener(v -> {
-                if (editing) return;
-                h.close();
-                h.safe(new android.content.Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS));
-            });
-            for (Home.Item app : h.apps)
-                if ("ic_clock_adaptive".equals(app.style)) {
-                    if (!h.visible(app) || h.hidden.contains(app.key)) {
-                        time.setOnClickListener(v -> search());
-                        continue;
-                    }
-                    time.setOnClickListener(v -> launch(app, v));
-                    break;
-                }
+            if (target == ALARMS) {
+                time.setOnClickListener(v -> {
+                    if (editing()) return;
+                    h.close();
+                    h.safe(new android.content.Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS));
+                });
+            } else if (target == SEARCH) {
+                time.setOnClickListener(v -> search());
+            } else {
+                Home.Item app = h.apps.get(target);
+                time.setOnClickListener(v -> launch(app, v));
+            }
             line.addView(widget(time, two, true), two.width, height);
         }
-        if (!editing && columns == 0 && !clock)
+        if ((effects & EMPTY) != 0)
             stack.addView(control("Add widget", () -> edit(stack)), -1, h.dp(44));
     }
 
@@ -312,14 +315,8 @@ final class ZeroPage {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(span.inner, innerHeight);
         lp.setMargins(pad, pad, pad, pad);
         frame.addView(content, lp);
-        if (editing) {
-            TextView remove = control("−", () -> {
-                if (isClock)
-                    clock = false;
-                else
-                    columns = 0;
-                save();
-            });
+        if (editing()) {
+            TextView remove = control("−", () -> dispatch(isClock ? CLEAR_CLOCK : CLEAR_APPS));
             remove.setTextColor(0xff242426);
             remove.setBackground(h.rounded(0xffeeeeee, 20));
             remove.setContentDescription(isClock ? "Remove clock" : "Remove app suggestions");
@@ -332,12 +329,10 @@ final class ZeroPage {
         return frame;
     }
 
-    private View suggestions(Span span) {
+    private View suggestions(Span span, java.util.List<Home.Item> ranked) {
         FrameLayout grid = new FrameLayout(h);
-        int index = 0;
-        java.util.List<Home.Item> ranked = h.prefs.getBoolean("suggest", true)
-            ? h.catalog.available(true) : java.util.Collections.emptyList();
-        for (Home.Item item : ranked) {
+        for (int index = 0; index < model[3]; ++index) {
+            Home.Item item = ranked.get(index);
             FrameLayout slot = new FrameLayout(h);
             Home.Tile tile = h.new Tile();
             tile.item = item;
@@ -350,10 +345,8 @@ final class ZeroPage {
             lp.setMarginStart(span.offsets[2 * index]);
             lp.topMargin = span.offsets[2 * index + 1];
             grid.addView(slot, lp);
-            if (++index == span.count)
-                break;
         }
-        if (index == 0) {
+        if (model[3] == 0) {
             TextView empty = control("Search", this::search);
             empty.setOnLongClickListener(this::edit);
             grid.addView(empty, new FrameLayout.LayoutParams(-1, -1));
@@ -362,13 +355,13 @@ final class ZeroPage {
     }
 
     private void launch(Home.Item item, View source) {
-        if (!editing && h.visible(item) && !h.hidden.contains(item.key) && h.apps.contains(item)) {
+        if (!editing() && h.visible(item) && !h.hidden.contains(item.key) && h.apps.contains(item)) {
             h.launchFrom(item, source);
         }
     }
 
     private void search() {
-        if (!editing) {
+        if (!editing()) {
             h.close();
             h.library(true, null);
         }

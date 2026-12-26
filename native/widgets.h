@@ -19,3 +19,51 @@ void clock_dial(bool icon, float out[DIAL_FLOATS]);
 // Seven weekday headings, then up to 31 day centers and the highlight radius.
 bool month_layout(int offset, int days, float header, int width, int height, float out[MONTH_FLOATS]);
 void edit_pose(int slot, bool widget, int64_t elapsed_ms, float out[3]);
+
+// The first eight words of the editor preview are the two cell requests.
+// Word nine is Home.size's collision priority on input (0 left, -1 right).
+struct widget_request {
+    struct widget_cells cells[2];
+    int priority;
+};
+struct widget_request widget_requests(unsigned mask, uint32_t left, uint32_t right,
+                                      int left_id, int right_id);
+unsigned widget_save(unsigned mask, const uint32_t initial[2], const struct widget_cells fitted[2],
+                     uint32_t out[2]);
+
+struct widget_editor {
+    struct widget_request preview, before;
+    struct widget_cells start, target;
+    int selected, handle;
+};
+enum widget_change { WIDGET_CAPTURE, WIDGET_SWAP, WIDGET_RESIZE, WIDGET_DRAG, WIDGET_CANCEL };
+bool widget_begin(struct widget_editor *, const struct widget_cells fitted[2], int slot,
+                  uint32_t initial[2]);
+bool widget_change(struct widget_editor *, const struct widget_cells fitted[2],
+                   enum widget_change action, int preset, const struct grid *, float dx, float dy);
+
+enum { WIDGET_PRESETS = 4 };
+struct widget_toolbar {
+    int side, width, hint, swap; // -1 left, 0 bottom, +1 right
+    struct { int cols, rows, enabled; } sizes[WIDGET_PRESETS];
+};
+struct widget_view {
+    int x, y, pitch, row, icon;
+    float density;
+};
+struct widget_toolbar widget_toolbar(struct widget_view, int cols, int rows, unsigned mask,
+                                     int width, int height, int left, int right, int bottom);
+struct widget_frame { float left, top, right, bottom; };
+struct widget_frame widget_bounds(struct widget_view, struct widget_cells);
+int widget_select(struct widget_editor *, const struct widget_cells fitted[2],
+                  struct widget_view, float x, float y);
+
+// One batch of folded UTF-16 picker labels, with exclusive end offsets.
+int widget_filter(const uint16_t *labels, int units, const int *ends, int count,
+                  const uint16_t *query, int length, uint8_t *visible);
+bool widget_orientation(int exif, float matrix[9]);
+
+enum widget_replace {
+    WIDGET_WRITE_MASK = 1, WIDGET_CLEAR_CELLS = 2, WIDGET_DELETE_PHOTO = 4, WIDGET_RELEASE_ID = 8
+};
+unsigned widget_replace(int slot, int old_id, int new_id, int other_id, unsigned mask, unsigned next);

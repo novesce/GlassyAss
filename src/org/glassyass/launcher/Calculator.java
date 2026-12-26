@@ -14,8 +14,8 @@ import android.widget.*;
 import java.util.ArrayList;
 import static android.view.ViewGroup.LayoutParams.*;
 
-// C owns the arithmetic, entry state, expression and layout. Android owns the
-// accessible controls and the transient history for this activity.
+// C owns arithmetic, entry state, layout and bounded history. Android keeps
+// the accessible controls and the original saved-instance-state format.
 public final class Calculator extends Activity {
     static { System.loadLibrary("glassyass"); }
     private static native byte[] newState();
@@ -25,8 +25,8 @@ public final class Calculator extends Activity {
     private static final int OP = 0xffff9200, NUM = 0xff2f2f2f, FN = 0xff5a5a5a;
     private byte[] state;
     private String frame;
-    private final ArrayList<String> lines = new ArrayList<>();
-    private final ArrayList<byte[]> saved = new ArrayList<>();
+    private static final int HISTORY_LIMIT=50;
+    private byte[] history;
     private final TextView[] keys = new TextView[20];
     private TextView expression, value;
     private Dialog historyDialog;
@@ -37,10 +37,10 @@ public final class Calculator extends Activity {
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         state = b == null ? newState() : b.getByteArray("state");
         frame = b == null ? "C\n0" : b.getString("frame");
-        if (b != null) {
-            lines.addAll(b.getStringArrayList("lines"));
-            for (int i=0; i<lines.size(); ++i) saved.add(b.getByteArray("at"+i));
-        }
+        ArrayList<String> lines=b==null?null:b.getStringArrayList("lines");
+        byte[][] saved=new byte[lines==null?0:Math.min(HISTORY_LIMIT,lines.size())][];
+        for (int i=0;i<saved.length;i++) saved[i]=b.getByteArray("at"+i);
+        history=Mini.historyBuffer(saved);
         FrameLayout root = new FrameLayout(this);
         root.addView(new Keypad(),MATCH_PARENT,MATCH_PARENT);
         Mini.insets(getWindow(),root,false);
@@ -52,24 +52,20 @@ public final class Calculator extends Activity {
         super.onSaveInstanceState(b);
         b.putByteArray("state",state);
         b.putString("frame",frame);
-        b.putStringArrayList("lines",lines);
+        byte[][] saved=new byte[HISTORY_LIMIT][];
+        String[] lines=Mini.historyRows(history,saved);
+        b.putStringArrayList("lines",new ArrayList<>(java.util.Arrays.asList(lines)));
         b.putBoolean("history",historyDialog!=null && historyDialog.isShowing());
-        for (int i=0;i<saved.size();i++) b.putByteArray("at"+i,saved.get(i));
+        for (int i=0;i<lines.length;i++) b.putByteArray("at"+i,saved[i]);
     }
     @Override protected void onDestroy() {
         if (historyDialog!=null) historyDialog.dismiss();
         super.onDestroy();
     }
     private void key(char ch) {
-        if (ch=='C') ch=frame.charAt(0);
-        String next=press(state,ch);
+        String next=Mini.calculate(state,history,ch);
         if (next==null) return;
         frame=next;
-        if (ch=='=' && frame.contains("=") && !frame.endsWith("Error")) {
-            if (saved.size()==50) { lines.remove(0); saved.remove(0); }
-            lines.add(frame);
-            saved.add(state.clone());
-        }
         update();
     }
     private static String display(String s) {
@@ -105,27 +101,29 @@ public final class Calculator extends Activity {
         heading.setAutoSizeTextTypeUniformWithConfiguration(12,32,1,TypedValue.COMPLEX_UNIT_SP);
         heading.setGravity(Gravity.START);
         bar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        if (!saved.isEmpty())
+        byte[][] saved=new byte[HISTORY_LIMIT][];
+        String[] lines=Mini.historyRows(history,saved);
+        if (lines.length>0)
             bar.addView(Mini.button(this,"Clear","Clear history",() -> {
-                saved.clear(); lines.clear(); dialog.dismiss();
+                history=Mini.historyBuffer(null); dialog.dismiss();
             }));
         bar.addView(Mini.button(this,"×","Close history",dialog::dismiss));
         page.addView(bar);
         ScrollView scroll=new ScrollView(this);
         LinearLayout list=Mini.column(this);
-        if (saved.isEmpty()) {
+        if (lines.length==0) {
             TextView empty=Mini.text(this,"No calculations yet",18,0xffadadaf,false);
             empty.setPadding(0,pad*4,0,0);
             list.addView(empty);
         }
-        for (int i=lines.size()-1; i>=0; --i) {
+        for (int i=lines.length-1; i>=0; --i) {
             int at=i;
-            String line=lines.get(i);
+            String line=lines[i];
             TextView row=Mini.text(this,display(line.substring(1)),24,Color.WHITE,false);
             row.setGravity(Gravity.END);
             row.setPadding(0,pad,0,pad);
             row.setOnClickListener(v -> {
-                frame=line; state=saved.get(at).clone(); update(); dialog.dismiss();
+                frame=line; state=saved[at]; update(); dialog.dismiss();
             });
             row.setOnLongClickListener(v -> { copy(line.substring(line.indexOf('\n')+1)); return true; });
             list.addView(row);
@@ -152,7 +150,7 @@ public final class Calculator extends Activity {
                 v.setFocusable(true);
                 if (i==0) v.setContentDescription("Delete digit");
                 if (i<2) v.setOnLongClickListener(b -> {
-                    frame="C\n0"; key('C'); return true;
+                    key('!'); return true;
                 });
                 if (i==17) v.setOnLongClickListener(b -> { key('Z'); return true; });
                 addView(v);
