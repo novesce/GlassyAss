@@ -89,6 +89,7 @@ public final class ShelfRound {
                     long packed = (long)glass("batch").invoke(null, mesh, positions, 0, 0, top,
                         320, 320, vertices, coords, full);
                     int n = (int)(packed >>> 16) & 65535, used = LibraryGlass.exposed(mesh, masks, reduced);
+                    if (mesh.get(0) != 1 || mesh.get(1) != 0) throw new AssertionError("coverage slots");
                     if (used < 0 || used >= n || LibraryGlass.exposed(mesh, masks, new short[1]) != -1)
                         throw new AssertionError("indices " + n + " / " + used);
                     for (Bitmap target : new Bitmap[]{a, b}) {
@@ -111,8 +112,37 @@ public final class ShelfRound {
         System.out.println(trials + " byte-identical covered Android frames");
     }
 
+    // Use the same dim filter and software cache as PanelHost. An opaque
+    // sample must replace every destination pixel, even under a tight clip.
+    private static void backdrop() {
+        Random r = new Random(714);
+        Paint copy = new Paint();
+        copy.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
+        Paint dim = new Paint(Paint.FILTER_BITMAP_FLAG);
+        dim.setColorFilter(new PorterDuffColorFilter(0x66000000, PorterDuff.Mode.SRC_ATOP));
+        for (int i = 0; i < 24; ++i) {
+            int w = 64 + r.nextInt(277), h = 64 + r.nextInt(437);
+            Bitmap src = pixels(1 + r.nextInt(w), 1 + r.nextInt(h), r);
+            src.setHasAlpha(false);
+            Bitmap cache = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            new Canvas(cache).drawBitmap(src, null, new Rect(0,0,w,h), dim);
+            Bitmap a = pixels(w, h, r).copy(Bitmap.Config.ARGB_8888, true);
+            Bitmap b = a.copy(Bitmap.Config.ARGB_8888, true);
+            Canvas ca = new Canvas(a), cb = new Canvas(b);
+            if ((i & 1) != 0) {
+                ca.clipRect(1, 27, w-3, h-8);
+                cb.clipRect(1, 27, w-3, h-8);
+            }
+            ca.drawBitmap(cache, 0, 0, null);
+            cb.drawBitmap(cache, 0, 0, copy);
+            if (!a.sameAs(b)) throw new AssertionError("Backdrop alpha changed " + i);
+        }
+        System.out.println("24 byte-identical opaque backdrop copies");
+    }
+
     public static void main(String[] args) throws Exception {
         buffers();
+        backdrop();
         Field result = LibraryGlass.Texture.class.getDeclaredField("ready");
         result.setAccessible(true);
         Random rng = new Random(187);

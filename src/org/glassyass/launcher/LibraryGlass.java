@@ -118,8 +118,15 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private boolean canSkip() {
         if (!covered || scale != 1 || subpixelX != 0 || shiftY != 0 || !shelf.steady() ||
                 home.surface.iconFilter != null || visibleFaces.length < faces.length) return false;
-        for (int i = 0; i < cards.size(); ++i)
-            if (!shelf.stableIcons(cards.get(i), icons, 4 * i)) return false;
+        if (exposedIndices < 0) exposedIndices = exposed(state, masks, visibleFaces);
+        if (exposedIndices < 0) return false;
+        // The native batch reports only cards where a face was removed.
+        // A recycled or animated tile restores the full mesh immediately.
+        for (int i = 0; i < 16; ++i) {
+            int slot = state.get(i) & 255;
+            if (slot == 0) break;
+            if (!shelf.stableIcons(cards.get(slot - 1), icons, 4 * (slot - 1))) return false;
+        }
         return true;
     }
 
@@ -407,7 +414,6 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         }
         // At rest only. No geometry edits or Bitmap locks in a scroll frame.
         boolean skip = !flat && !canvas.isHardwareAccelerated() && (result >>> 32) == 0 && canSkip();
-        if (skip && exposedIndices < 0) exposedIndices = exposed(state, masks, visibleFaces);
         for (;;) {
             int floats = (int) result & 0xffff, indices = (int) (result >>> 16) & 0xffff;
             if (flat) {

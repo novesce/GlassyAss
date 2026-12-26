@@ -41,7 +41,23 @@ final class PanelHost extends FrameLayout {
     private final ControlPosition edge;
     private final Paint filter = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint dimmed = new Paint(Paint.FILTER_BITMAP_FLAG);
-    private boolean obscured;
+    private boolean obscured, copying;
+    private Paint copyPaint;
+
+    // A settled full-opacity software layer over an opaque wallpaper can
+    // replace the destination. Keep SRC_OVER for every slide and fallback.
+    private void updateCopy() {
+        Bitmap source = h.surface.softened;
+        boolean copy = obscured && shelf != null && !h.lite() && blur
+            && source != null && !source.hasAlpha() && backdrop.getAlpha() == 1;
+        if (copy == copying) return;
+        if (copy && copyPaint == null) {
+            copyPaint = new Paint();
+            copyPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
+        }
+        backdrop.setLayerPaint(copy ? copyPaint : null);
+        copying = copy;
+    }
     private final Rect area = new Rect();
     private LinearLayout panel;
     private LibraryShelf shelf;
@@ -155,6 +171,7 @@ final class PanelHost extends FrameLayout {
             shelf == null ? 0 : shelf.span, shelf == null ? 0 : shelf.rowPitch(), false);
         if (blur && (plan & PowerBudget.BACKDROP) != 0)
             backdrop.setLayerType(LAYER_TYPE_SOFTWARE, null);
+        if (cachedBackdrop()) updateCopy();
         if (shelf != null) shelf.cacheRows(plan & 0xffff);
     }
     void trimCanvas(boolean running) {
@@ -171,6 +188,7 @@ final class PanelHost extends FrameLayout {
         if (running && shelf != null && backdrop.isShown() && !isHardwareAccelerated()
                 && h.powerBudget.layersForCanvas(getWidth(), getHeight(), 0, 0, true) != 0)
             return;
+        copying = false;
         backdrop.setLayerType(LAYER_TYPE_NONE, null);
     }
     @Override protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
@@ -287,6 +305,7 @@ final class PanelHost extends FrameLayout {
             obscured = covered;
             invalidate();
         }
+        if (cachedBackdrop()) updateCopy();
     }
     private void stop() {
         if (animating) {

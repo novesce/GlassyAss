@@ -1,0 +1,62 @@
+# Checking Java arithmetic against GNU23 and CUDA
+
+Run `bash tools/port/migrate.sh` from this checkout. It needs the Android
+build environment, a JDK supporting release 17, GCC with GNU23, Python 3,
+binutils, nvcc and a local NVIDIA GPU. Use `--cpu-only` to run the Java
+and GCC checks on a machine without CUDA.
+
+To include launcher behavior and pixel checks, first build the regular
+APK from the same checkout. Select a disposable emulator with ANDROID_SERIAL
+and supply a trusted local revision and its matching regular APK.
+
+```sh
+bash build.sh
+bash tools/port/migrate.sh --against "$base_commit" "$base_apk"
+```
+
+Omit the APK for host tests only. To rerun the behavior and pixel tests
+without regenerating code, run `bash tools/port/check.sh "$base_commit" "$base_apk"`.
+The emulator runner uses temporary files and never installs a package.
+
+## What gets generated
+
+The scanner resolves types with javac, using both Android resource namespaces.
+It walks src, legacy/src and legacy/modern. Results stay in build/gnu23-port.
+
+* `methods.tsv` distinguishes native declarations, convertible return bodies,
+  partially extracted methods and methods needing manual work.
+* `kernels.tsv` maps each function to a file, line, method, ordered inputs
+  and the original expression. Repeated expressions have separate entries.
+* `include/candidates.h` contains inline functions for review. The Java
+  reference in `Samples.java` uses the original expressions and declared
+  input types. The reference and native evaluator share the same input words.
+* `sweep.json` records the tested GCC options, CPU timings, executable text
+  sizes and Pareto membership. CUDA verifies the CPU ranking in GPU runs.
+
+The extractor handles up to eight boolean, int and float inputs. It handles
+Java wraparound, masked shifts, saturating float casts, signed zero and
+selected Math overloads. It declines volatile access, general method calls,
+array dereferences, writes and potentially throwing integer division. A
+fragment inside a callback is a candidate with explicit scalar inputs.
+Its owning Android object, control flow and side effects stay in Java.
+Even a complete return expression still needs its calling convention.
+
+## What counts as evidence
+
+Each expression gets 16,384 inputs including integer limits, float bit
+patterns, small coordinates, infinities and NaNs. Float results use Java's
+canonical NaN representation. The verifier streams up to 256 rows at once.
+The harness checks every timed output too. A failed comparison stops the run.
+The original `bash tools/port.sh` still checks the reviewed math in native/.
+
+The six host profiles use the same synthetic workload. Timings exclude disk
+reads and result checks. They do not include Android dispatch or JNI.
+Host-specific flags and generated candidates never enter an APK automatically.
+Keep small operations together in an existing batch before testing on Android.
+
+The optional integration checks exercise launcher behavior, JNI, complete
+glass planes, Android lens hashes, foreground occlusion, opaque copies and
+texture handoff. They cover specific inputs. They cannot certify every
+screen, gesture or phone. Use matched swipe captures with
+[the Android pacing comparison](../cuda_opt/README.md) to check frame tails
+and PSS. Battery claims require separate energy measurements on hardware.

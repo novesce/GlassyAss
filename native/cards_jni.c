@@ -145,7 +145,7 @@ JNIEXPORT jboolean JNICALL API(coverage)(JNIEnv *env, jclass, jobject buffer,
 }
 
 JNIEXPORT jint JNICALL API(exposed)(JNIEnv *env, jclass, jobject buffer, jobject masks, jshortArray faces) {
-    const struct card_mesh *m = state(env, buffer);
+    struct card_mesh *m = state(env, buffer);
     if (!m || !masks || !faces) return -1;
     jlong bytes = (*env)->GetDirectBufferCapacity(env, masks);
     if (bytes <= 0 || bytes > 1024 * (jlong)sizeof(struct card_cover)) return -1;

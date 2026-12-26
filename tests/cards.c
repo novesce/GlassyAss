@@ -159,6 +159,7 @@ static void coverage(void) {
     cards_faces(full, &m, batch);
     assert(cards_exposed(clipped, batch.indices, &m, cover, 2) == -1);
     int n = cards_exposed(clipped, batch.indices, &m, cover, 3);
+    assert(m.verify[0] == 2 && m.verify[1] == 0);
     assert(n > CARD_INDICES && n < batch.indices && !(n % 6));
     assert(!memcmp(clipped + n - CARD_INDICES, full + CARD_INDICES, sizeof full / 2));
     assert(cards_exposed(clipped, n - 1, &m, cover, 3) == -1);
@@ -166,7 +167,23 @@ static void coverage(void) {
     for (unsigned i = 0; i < sizeof data / sizeof *data; ++i) data[i] = 0xfeffffff;
     assert(!cards_cover(&cover[1], &m, tile, data, 128, 128, 140));
     assert(cards_exposed(clipped, batch.indices, &m, cover, 3) == batch.indices);
+    assert(m.verify[0] == 0);
     assert(!memcmp(full, clipped, sizeof full));
+
+    // The first band is hidden by the viewport. Only the second icon can
+    // affect this frame. Reusing the old list would miss the new binding.
+    memset(cover, 0, sizeof cover);
+    cover[1].row[0] = 1;
+    cover[2].row[CARD_GRID - 1] = 1;
+    batch = cards_visible(&m, positions, 3, 0, 0, -80, 530, 256);
+    assert(m.part[0].first > 0);
+    cards_faces(full, &m, (struct card_draw){.count = batch.count});
+    n = cards_exposed(clipped, batch.indices, &m, cover, 3);
+    assert(n == batch.indices - 6 && m.verify[0] == 3 && m.verify[1] == 0);
+    int cut = batch.indices - 6 * CARD_GRID;
+    assert(!memcmp(full, clipped, cut * sizeof *full));
+    assert(!memcmp(full + cut + 6, clipped + cut, (n - cut) * sizeof *full));
+    assert(cards_exposed(clipped, n - 1, &m, cover, 3) == -1);
 }
 
 int main(void) {

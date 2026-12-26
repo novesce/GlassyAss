@@ -200,18 +200,33 @@ bool cards_cover(struct card_cover *out, const struct card_mesh *m, const int32_
 
 // Preserve index ordering, vertex offsets and UVs. Only the index buffer
 // changes. The full buffer remains available throughout every transition.
-int cards_exposed(int16_t *restrict dst, int capacity, const struct card_mesh *m,
+int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *m,
                   const struct card_cover *covers, int count) {
     if (!dst || !m || !covers || m->valid < 1 || m->valid > CARD_BATCH) return -1;
-    int n = 0;
+    static_assert(CARD_BATCH == 16, "LibraryGlass verification buffer");
+    static_assert(CARD_GRID < 32);
+    // Only bindings actually hiding triangles can invalidate this batch.
+    // A partial edge row often has no covered triangles at all.
+    int n = 0, checks = 0;
     for (int i = 0; i < m->valid; ++i) {
+        int start = n;
         int slot = m->slot[i];
         struct card_part p = m->part[i];
         if (slot < 0 || slot >= count || p.first + p.bands > CARD_GRID ||
             p.line + p.bands >= CARD_BATCH * CARD_ROW) return -1;
         for (int j = 0; j < p.bands; ++j) {
-            unsigned bits = (~covers[slot].row[p.first + j]) & ((1u << CARD_GRID) - 1);
+            constexpr unsigned all = (1u << CARD_GRID) - 1;
+            unsigned bits = (~covers[slot].row[p.first + j]) & all;
             int offset = (p.line + j) * CARD_ROW;
+            // Whole uncovered bands are the common case near both rims.
+            // A contiguous run lets GCC vectorize the index rebase.
+            if (bits == all) {
+                if (capacity - n < CARD_GRID * 6) return -1;
+                for (int k = 0; k < CARD_GRID * 6; ++k)
+                    dst[n + k] = m->triangles[k] + offset;
+                n += CARD_GRID * 6;
+                continue;
+            }
             while (bits) {
                 if (capacity - n < 6) return -1;
                 int x = __builtin_ctz(bits);
@@ -220,6 +235,11 @@ int cards_exposed(int16_t *restrict dst, int capacity, const struct card_mesh *m
                 bits &= bits - 1;
             }
         }
+        if (n - start < p.bands * 6 * CARD_GRID) {
+            if (slot >= UINT8_MAX) return -1;
+            m->verify[checks++] = slot + 1;
+        }
     }
+    if (checks < CARD_BATCH) m->verify[checks] = 0;
     return n;
 }

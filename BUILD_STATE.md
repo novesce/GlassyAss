@@ -1,5 +1,33 @@
 # GNU23 migration and Home appearance
 
+## App Library and source migration since 8c543a0
+
+The Android libraries still use GCC with GNU23 for all seven targets. The
+[host migration harness](tools/port/README.md) scans 62 Java sources across
+the regular and Legacy apps. It extracts 2,270 scalar expressions including
+four complete return bodies. 318 methods are native declarations. 588
+methods have partial candidates and 1,055 require manual work. Nothing in
+the candidate directory goes into a release automatically.
+
+The Java corpus yielded 37,191,680 matches each for GCC and CUDA, including
+edge values and signed-zero cases. Changing one expected result made both
+checks fail. Six host compiler configurations passed the same corpus. The
+ranking measures synthetic host code. It cannot predict phone battery life.
+
+The software App Library checks only the cards that actually remove mesh
+faces from this frame. A 16-byte list shares the native direct buffer.
+Uncovered bands use a contiguous index rebase. Partial bands retain their
+original ordering. A fully opaque, stationary cached backdrop can replace
+destination pixels directly. Alpha transitions keep their original blend.
+There is no new bitmap cache or device CUDA requirement.
+
+Host geometry tests cover 6,000 frames. The reference comparison matched
+450 glass planes and all 12 repeated Android lens hashes. Each emulator
+round also matched 24 icon coverage renders, 24 opaque backdrop copies
+and 48 texture handoffs. The tests cover specific rendering paths. Android
+filtering and emulator CPU scheduling still cause long frames. No global
+frame rate or energy improvement has been established.
+
 ## Drawing buffers and startup since 38420c3
 
 Home now uses one Android-owned direct allocation. GNU23 defines a 64-byte

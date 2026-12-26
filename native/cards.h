@@ -10,6 +10,9 @@ struct card_part {
     uint16_t line;
 };
 struct card_mesh {
+    // Software coverage validation list, slot + 1, zero terminated unless full.
+    // First 16 bytes of the direct buffer, read without another JNI call.
+    uint8_t verify[CARD_BATCH];
     float xy[CARD_FLOATS], uv[CARD_FLOATS];
     int16_t triangles[CARD_INDICES];
     int enter[CARD_GRID], leave[CARD_GRID];
@@ -38,5 +41,5 @@ void cards_faces(int16_t *restrict dst, const struct card_mesh *m, struct card_d
 struct card_cover { uint16_t row[CARD_GRID]; };
 bool cards_cover(struct card_cover *out, const struct card_mesh *mesh, const int32_t box[4],
                  const uint32_t *pixels, int width, int height, int stride);
-int cards_exposed(int16_t *restrict dst, int capacity, const struct card_mesh *mesh,
+int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *mesh,
                   const struct card_cover *covers, int count);
