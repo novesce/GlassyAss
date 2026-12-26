@@ -67,3 +67,30 @@ static bool legacy_geometry(jint *v) {
     v[7] = libraryPad > d4 ? libraryPad : d4;
     return true;
 }
+
+// First paint precedes GridView's first size callback. The display's pixel
+// thresholds differ from the rounded dp dimensions used for the bitmap
+// budget. Keep the two decisions separate, including at fractional density.
+enum {
+    LEGACY_SURFACE_WORDS = 23, LEGACY_SURFACE_OUTPUTS = 11,
+    LEGACY_KEYS = 1, LEGACY_MOTION = 2, LEGACY_VIEWPORT = 4
+};
+static bool legacy_surface(jint *v) {
+    const int screen_height = v[17], narrow = v[18], short_screen = v[19];
+    const int sdk = v[20], animate = v[21], edge = v[22];
+    const int icon = screen_height < short_screen || v[4] < narrow ? v[15] : v[6];
+    const int names = v[7], inset = v[8], label = v[11];
+    if (edge < 0 || edge > 80) return false;
+    v[6] = icon;
+    v[5] = 0;
+    if (!legacy_geometry(v)) return false;
+    v[3] = v[1];
+    v[4] = v[6];
+    int top = (v[4] - v[2] - (names ? label : 0)) / 2;
+    v[5] = top > inset ? top : inset;
+    v[8] = icon;
+    v[9] = edge / 10;
+    v[10] = (sdk >= 3 ? LEGACY_KEYS : 0) | (sdk >= 21 && animate ? LEGACY_MOTION : 0)
+          | (sdk >= 35 ? LEGACY_VIEWPORT : 0);
+    return true;
+}

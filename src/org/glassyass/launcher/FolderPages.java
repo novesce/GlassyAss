@@ -274,10 +274,12 @@ final class FolderPages extends HorizontalScrollView {
                 float density = h.density * scene.getWidth() / h.surface.getWidth();
                 h.optics.execute(() -> {
                     boolean ok = Home.blurBitmap(scene, density);
-                    if (ok) scene.prepareToDraw();
+                    if (ok && !h.powerBudget.direct) scene.prepareToDraw();
                     h.ui.post(() -> {
-                        if (h.popup != window || !root.isAttachedToWindow() || h.ptr == 0) return;
-                        showBackdrop(root, ok && generation == h.surface.generation ? scene : h.surface.softened);
+                        boolean visible = h.popup == window && root.isAttachedToWindow() && h.ptr != 0;
+                        boolean current = visible && ok && generation == h.surface.generation;
+                        if (!current) scene.recycle();
+                        if (visible) showBackdrop(root, current ? scene : h.surface.softened);
                     });
                 });
                 return;
@@ -993,6 +995,13 @@ final class FolderPages extends HorizontalScrollView {
     @Override
     protected void onDetachedFromWindow() {
         removeCallbacks(alarm);
+        // A dismissed Dialog can outlive its window. Drop its scene without
+        // recycling any bitmap that may still be referenced by RenderThread.
+        if (backdrop != null && box.getParent() instanceof View) {
+            View root = (View)box.getParent();
+            if (root.getBackground() == backdrop) root.setBackground(null);
+            backdrop = null;
+        }
         panel.animate().cancel();
         name.animate().cancel();
         pager.close();

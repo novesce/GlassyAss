@@ -6,7 +6,7 @@ import java.util.*;
 import org.json.*;
 
 // Created after the locale sort on the icons worker, then handed off to the UI
-// with that scan. Only Java touches component keys, titles and preferences.
+// with that scan. Keep the original slot titles only until binding.
 final class HomeOrder {
     private static final int PRIORITY = 1, HIDDEN = 2, CONCEALED = 4, NEW = 8;
     static final int PIN = -16, UNPIN = -17;
@@ -18,63 +18,58 @@ final class HomeOrder {
     private static native int workspaceDrop(int action, int count, int dock, int capacity,
         int saved, boolean arrange, int from, int to, int fromMembers, int toMembers, int[] edit);
 
-    private final int[] keys, batch;
+    private static native int[] decode(String json, String[] keys, String[][] titles);
+    private static final int[] EMPTY = new int[0];
+    private final int[] batch;
     private String source;
-    private JSONArray slots;
+    private String[] titles;
     private int[] saved;
 
     HomeOrder(List<Item> apps) {
-        int n = apps.size();
-        batch = new int[Math.multiplyExact(n, 3)];
-        // Component names are unique within a scan. Use one primitive table
-        // for both passes, with index + 1 so empty buckets have value zero.
-        keys = new int[Math.multiplyExact(Integer.highestOneBit(Math.max(1, n)), 4)];
-        for (int i = 0; i < n; i++)
-            keys[bucket(apps, apps.get(i).key)] = i + 1;
+        batch = new int[Math.multiplyExact(apps.size(), 3)];
     }
 
-    private int bucket(List<Item> apps, String key) {
-        int hash = key.hashCode(), mask = keys.length - 1;
-        int at = (hash ^ (hash >>> 16)) & mask;
-        while (keys[at] != 0 && !apps.get(keys[at] - 1).key.equals(key))
-            at = (at + 1) & mask;
-        return at;
-    }
-
-    private int index(List<Item> apps, String key) {
-        int value = keys[bucket(apps, key)];
-        return value == 0 ? apps.size() : value - 1;
+    // Only reached for malformed preferences or older Android JSON dialects.
+    // Use the platform's optString coercions, including nulls and non-strings.
+    private static String normalize(String json) {
+        try {
+            JSONArray old = new JSONArray(json), slots = new JSONArray();
+            for (int i = 0; i < old.length(); i++) {
+                JSONObject folder = old.optJSONObject(i);
+                if (folder == null) {
+                    slots.put(old.optString(i));
+                    continue;
+                }
+                JSONArray members = folder.optJSONArray("apps");
+                JSONObject entry = new JSONObject().put("name", folder.optString("name", "Folder"));
+                if (members != null) {
+                    JSONArray keys = new JSONArray();
+                    for (int j = 0; j < members.length(); j++) keys.put(members.optString(j));
+                    entry.put("apps", keys);
+                }
+                slots.put(entry);
+            }
+            return slots.toString();
+        } catch (JSONException invalid) {
+            return "[]";
+        }
     }
 
     void read(List<Item> apps, String json) {
         // A drag or settings change can replace the order before the UI binds.
         if (json.equals(source)) return;
+        titles = null;
+        saved = EMPTY;
+        if (!json.equals("[]")) {
+            String[] keys = new String[apps.size()];
+            for (int i = 0; i < keys.length; ++i) keys[i] = apps.get(i).key;
+            String[][] names = new String[1][];
+            saved = decode(json, keys, names);
+            if (saved == null) saved = decode(normalize(json), keys, names);
+            if (saved == null) throw new IllegalStateException("Invalid workspace order");
+            titles = names[0];
+        }
         source = json;
-        try {
-            slots = new JSONArray(json);
-        } catch (JSONException invalid) {
-            slots = new JSONArray();
-        }
-        int words = slots.length();
-        for (int i = 0; i < slots.length(); i++) {
-            JSONObject folder = slots.optJSONObject(i);
-            JSONArray children = folder == null ? null : folder.optJSONArray("apps");
-            if (children != null) words = Math.addExact(words, children.length());
-        }
-        saved = new int[words];
-        int pos = 0;
-        for (int i = 0; i < slots.length(); i++) {
-            JSONObject folder = slots.optJSONObject(i);
-            JSONArray children = folder == null ? null : folder.optJSONArray("apps");
-            if (children == null) {
-                // A broken folder counts as a missing key for cold preload.
-                saved[pos++] = folder == null ? index(apps, slots.optString(i)) : apps.size();
-            } else {
-                saved[pos++] = ~children.length();
-                for (int j = 0; j < children.length(); j++)
-                    saved[pos++] = index(apps, children.optString(j));
-            }
-        }
     }
 
     int preload(List<Item> apps) {
@@ -116,7 +111,7 @@ final class HomeOrder {
                     h.hidden.add(h.apps.get(i).key);
 
         h.items.clear();
-        if (slots.length() == 0 && !hasOrder) {
+        if (saved.length == 0 && !hasOrder) {
             ArrayList<Item> rest = new ArrayList<>(size);
             for (int i = 0; i < size; i++) rest.add(h.apps.get(appAt(i)));
             h.defaults(rest);
@@ -131,11 +126,11 @@ final class HomeOrder {
                 int count = appAt(i++);
                 ArrayList<Item> members = new ArrayList<>(count);
                 for (int j = 0; j < count; j++) members.add(h.apps.get(appAt(i++)));
-                String name = slots.optJSONObject(~index).optString("name", "Folder");
+                String name = titles == null || titles[~index] == null ? "Folder" : titles[~index];
                 h.items.add(new Item(null, name, null, members));
             }
         }
-        slots = null;
+        titles = null;
         saved = null;
         source = null;
         h.save(preserveOrder, pins[0]);

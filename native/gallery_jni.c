@@ -41,3 +41,38 @@ JNIEXPORT jint JNICALL MINI(photoEvent)(JNIEnv *env, jclass, jfloatArray state, 
     (*env)->SetFloatArrayRegion(env,state,0,PHOTO_STATE,s);
     return move;
 }
+
+#define GALLERY(name) Java_org_glassyass_launcher_Gallery_##name
+
+JNIEXPORT jint JNICALL GALLERY(pageFor)(JNIEnv *, jclass, jint current, jint request,
+                                        jboolean loaded, jboolean empty) {
+    return gallery_page(current,request,loaded,empty);
+}
+
+JNIEXPORT jint JNICALL GALLERY(findPhoto)(JNIEnv *env, jclass, jlongArray ids, jintArray subset,
+                                          jint count, jlong id) {
+    if (!ids || count <= 0 || (subset && count > (*env)->GetArrayLength(env,subset))) return -1;
+    int rows = (*env)->GetArrayLength(env,ids);
+    // Only on restoration. Scan in place without duplicating the library.
+    jlong *all = (*env)->GetPrimitiveArrayCritical(env,ids,nullptr);
+    if (!all) return -1;
+    jint *indices = subset ? (*env)->GetPrimitiveArrayCritical(env,subset,nullptr) : nullptr;
+    int position = subset && !indices ? -1 : gallery_reopen(all,rows,indices,count,id);
+    if (indices) (*env)->ReleasePrimitiveArrayCritical(env,subset,indices,JNI_ABORT);
+    (*env)->ReleasePrimitiveArrayCritical(env,ids,all,JNI_ABORT);
+    return position;
+}
+
+JNIEXPORT jboolean JNICALL GALLERY(selectPhoto)(JNIEnv *env, jclass, jint total, jint width,
+        jint current, jint target, jintArray strip, jfloatArray viewport) {
+    int out[STRIP_FIELDS];
+    if (!strip || !viewport || (*env)->GetArrayLength(env,strip) != STRIP_FIELDS ||
+        (*env)->GetArrayLength(env,viewport) != PHOTO_STATE ||
+        !gallery_strip(total,width,current,target,out)) return JNI_FALSE;
+    (*env)->SetIntArrayRegion(env,strip,0,STRIP_FIELDS,out);
+    // Reset only the transform. Keep the in-progress touch and draw slots.
+    float reset[PHOTO_STATE]={};
+    gallery_event(reset,PHOTO_RESET,0,0,0,0,0);
+    (*env)->SetFloatArrayRegion(env,viewport,0,PHOTO_DOWN_X,reset);
+    return JNI_TRUE;
+}

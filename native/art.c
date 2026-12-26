@@ -681,7 +681,7 @@ bool folder_blur(uint32_t *pixels, int w, int h, float density) {
     if (!pixels || w < 1 || h < 1 || w > 8192 || h > 8192 || (size_t)w * h > 90000 ||
         !(density > 0 && density <= 1)) return false;
     int radius = (int)fmaxf(1, floorf(12.f * density));
-    struct area work = scratch_dense((size_t)w * h * sizeof *pixels);
+    struct area work = scratch_dense(box_bytes(w, h, radius));
     if (!work.base) return false;
     box_rgba(pixels, (uint32_t *)work.base, w, h, radius);
     scratch_free(&work);

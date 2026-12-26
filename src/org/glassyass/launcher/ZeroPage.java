@@ -26,21 +26,14 @@ final class ZeroPage {
         int pitch, int row, int icon, int inset, int smallestDp, int widthDp, int columns,
         boolean landscape, float density);
 
-    private final int icon, pad, buttonW, buttonH, top, editTop, height, innerHeight, edge, margin;
+    private final int icon, pad, buttonW, buttonH, height, innerHeight, edge, margin;
     private final float buttonText, clockText, radius;
-    private final Span two, four;
-
-    private static final class Span {
-        final int width, inner, pitch, tileHeight, count;
-        final int[] offsets = new int[16];
-        Span(ByteBuffer layout) {
-            width = layout.getInt();
-            inner = layout.getInt();
-            pitch = layout.getInt();
-            tileHeight = layout.getInt();
-            count = layout.getInt();
-            for (int i = 0; i < offsets.length; i++) offsets[i] = layout.getInt();
-        }
+    // Keep both spans in the original zero_layout buffer. Offsets are in words.
+    private static final int TWO_SPAN = 16, FOUR_SPAN = 37;
+    private static final int WIDTH = 0, INNER = 1, PITCH = 2, TILE_HEIGHT = 3, COUNT = 4, OFFSETS = 5;
+    private final ByteBuffer layout = ByteBuffer.allocateDirect(58 * 4).order(ByteOrder.nativeOrder());
+    private int field(int span, int key) {
+        return layout.getInt((span + key) * 4);
     }
     private final ScrollView viewport;
     private final View panel;
@@ -53,7 +46,16 @@ final class ZeroPage {
     private static final int ALARMS = -1, SEARCH = -2;
     private static native int step(int[] model, int event, boolean reduced);
     private static native int tiles(int[] model, int ranked, int capacity, byte[] clockApps);
-    private final int[] model = new int[4];
+    // feed_plan follows the four state words. The final five inputs are
+    // resting/edit bar heights, clock size, shade alpha and night mode.
+    private static final int FLAGS = 4, DURATION = 5, BAR = 6, CLOCK_MAX = 7, FILL = 8, SHADE = 9;
+    private static final int CONTROLS = 1, DISMISSIBLE = 2, APPS = 4, WIDE = 8,
+        TIME = 16, OFFER_CLOCK = 32, IMMEDIATE = 64;
+    private final int[] model = new int[15];
+    private byte[] clocks;
+    private boolean has(int flag) {
+        return (model[FLAGS] & flag) != 0;
+    }
     private EditText filter;
     private View bar;
 
@@ -62,9 +64,7 @@ final class ZeroPage {
     }
 
     static ZeroPage attach(Home h, LinearLayout box) {
-        ZeroPage page = new ZeroPage(h, box);
-        page.dispatch(SHOW);
-        return page;
+        return new ZeroPage(h, box);
     }
 
     private ZeroPage(Home home, LinearLayout box) {
@@ -74,7 +74,6 @@ final class ZeroPage {
         Surface s = h.surface;
         Configuration config = h.getResources().getConfiguration();
         // Read struct zero_layout once, including both spans for live edits.
-        ByteBuffer layout = ByteBuffer.allocateDirect(58 * 4).order(ByteOrder.nativeOrder());
         measure(layout, s.getWidth() - s.left - s.right, h.getResources().getDisplayMetrics().widthPixels,
             s.getHeight(), s.cellWidth, s.cellHeight, s.iconSize, s.top, config.smallestScreenWidthDp,
             config.screenWidthDp, h.prefs.getInt("zero.columns", 4),
@@ -83,10 +82,11 @@ final class ZeroPage {
         pad = layout.getInt();
         buttonW = layout.getInt();
         buttonH = layout.getInt();
-        top = layout.getInt();
+        model[10] = layout.getInt();
         model[0] = layout.getInt();
-        int tail = layout.getInt(), alpha = layout.getInt();
-        editTop = layout.getInt();
+        int tail = layout.getInt();
+        model[13] = layout.getInt();
+        model[11] = layout.getInt();
         height = layout.getInt();
         innerHeight = layout.getInt();
         edge = layout.getInt();
@@ -94,18 +94,18 @@ final class ZeroPage {
         buttonText = layout.getFloat();
         clockText = layout.getFloat();
         radius = layout.getFloat();
-        two = new Span(layout);
-        four = new Span(layout);
+        model[12] = Float.floatToRawIntBits(clockText);
         model[1] = h.prefs.getBoolean("zero.clock", false) ? 1 : 0;
         stack = h.column();
         stack.setPadding(0, 0, 0, h.dp(60));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(four.width, -2);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(field(FOUR_SPAN, WIDTH), -2);
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         box.addView(stack, lp);
+        dispatch(SHOW);
         if (viewport != null) {
             // Only the tail of the top gradient lies inside the inset viewport.
             GradientDrawable shade = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM, new int[] {(alpha << 24) | 0x000c0c0c, 0});
+                GradientDrawable.Orientation.TOP_BOTTOM, new int[] {model[SHADE], 0});
             shade.setSize(-1, tail);
             viewport.setForegroundGravity(Gravity.TOP | Gravity.FILL_HORIZONTAL);
             viewport.setForeground(shade);
@@ -125,11 +125,11 @@ final class ZeroPage {
     }
 
     boolean canDismissLeft() {
-        return model[2] != 2;
+        return has(DISMISSIBLE);
     }
 
     private boolean editing() {
-        return model[2] != 0;
+        return has(CONTROLS);
     }
 
     boolean back() {
@@ -146,12 +146,13 @@ final class ZeroPage {
     }
 
     private boolean dispatch(int event) {
+        model[14] = h.night ? 1 : 0;
         int effects = step(model, event, h.reduced);
         if (effects == 0) return false;
         if ((effects & HIDE) != 0) hidePicker();
-        if (event == RESET && bar != null) bar.animate().cancel();
+        if (has(IMMEDIATE) && bar != null) bar.animate().cancel();
         if ((effects & TOP) != 0 && viewport != null) {
-            if (event == RESET) viewport.scrollTo(0, 0);
+            if (has(IMMEDIATE)) viewport.scrollTo(0, 0);
             else viewport.smoothScrollTo(0, 0);
         }
         if ((effects & SAVE) != 0)
@@ -159,7 +160,7 @@ final class ZeroPage {
         if ((effects & OPEN) != 0) picker();
         if ((effects & FADE_OUT) != 0) {
             View closing = bar;
-            closing.animate().alpha(0).setDuration(100).withEndAction(() -> {
+            closing.animate().alpha(0).setDuration(model[DURATION]).withEndAction(() -> {
                 // A new edit may have replaced this bar during its fade.
                 if (bar == closing) render(effects);
             }).start();
@@ -212,7 +213,7 @@ final class ZeroPage {
         sheet.addView(choices, -1, -2);
         h.row(choices, "App suggestions · 4 × 2", () -> dispatch(FOUR));
         h.row(choices, "App suggestions · 2 × 2", () -> dispatch(TWO));
-        if (model[1] == 0)
+        if (has(OFFER_CLOCK))
             h.row(choices, "Digital clock", () -> dispatch(CLOCK));
         TextView empty = h.title("No matching widgets", 16);
         empty.setGravity(Gravity.CENTER);
@@ -239,7 +240,7 @@ final class ZeroPage {
         this.bar = bar;
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(pad, 0, pad, 0);
-        stack.addView(bar, -1, editing() ? editTop : top);
+        stack.addView(bar, -1, model[BAR]);
         if (editing()) {
             TextView add = control("+", () -> dispatch(PICK));
             add.setContentDescription("Add widget");
@@ -248,27 +249,28 @@ final class ZeroPage {
             bar.addView(control("Done", this::back), buttonW, buttonH);
             if ((effects & FADE_IN) != 0) {
                 bar.setAlpha(0);
-                bar.animate().alpha(1).setDuration(100).start();
+                bar.animate().alpha(1).setDuration(model[DURATION]).start();
             }
         }
         LinearLayout line = new LinearLayout(h);
         stack.addView(line, -1, -2);
-        Span span = model[0] == 4 ? four : two;
-        java.util.List<Home.Item> ranked = model[0] > 0 && h.prefs.getBoolean("suggest", true)
+        int span = has(WIDE) ? FOUR_SPAN : TWO_SPAN;
+        java.util.List<Home.Item> ranked = has(APPS) && h.prefs.getBoolean("suggest", true)
             ? h.catalog.available(true) : java.util.Collections.emptyList();
-        byte[] clocks = null;
-        if (model[1] != 0) {
-            clocks = new byte[h.apps.size()];
+        if (has(TIME)) {
+            if (clocks == null || clocks.length != h.apps.size()) clocks = new byte[h.apps.size()];
             for (int i = 0; i < clocks.length; i++) {
                 Home.Item app = h.apps.get(i);
-                if ("ic_clock_adaptive".equals(app.style))
-                    clocks[i] = (byte) (h.visible(app) && !h.hidden.contains(app.key) ? 2 : 1);
+                clocks[i] = (byte) (!"ic_clock_adaptive".equals(app.style) ? 0
+                    : h.visible(app) && !h.hidden.contains(app.key) ? 2 : 1);
             }
+        } else {
+            clocks = null;
         }
-        int target = tiles(model, ranked.size(), span.count, clocks);
-        if (model[0] > 0)
-            line.addView(widget(suggestions(span, ranked), span, false), span.width, height);
-        if (model[1] != 0) {
+        int target = tiles(model, ranked.size(), field(span, COUNT), clocks);
+        if (has(APPS))
+            line.addView(widget(suggestions(span, ranked), span, false), field(span, WIDTH), height);
+        if (has(TIME)) {
             if ((effects & WRAP) != 0) {
                 line = new LinearLayout(h);
                 stack.addView(line, -1, -2);
@@ -280,8 +282,8 @@ final class ZeroPage {
             time.setTypeface(h.art.bold);
             time.setTextSize(TypedValue.COMPLEX_UNIT_PX, clockText);
             time.setMaxLines(1);
-            if (clockText > 1)
-                time.setAutoSizeTextTypeUniformWithConfiguration(1, (int) Math.ceil(clockText), 1,
+            if (model[CLOCK_MAX] > 0)
+                time.setAutoSizeTextTypeUniformWithConfiguration(1, model[CLOCK_MAX], 1,
                     TypedValue.COMPLEX_UNIT_PX);
             time.setGravity(Gravity.CENTER);
             if (target == ALARMS) {
@@ -296,23 +298,21 @@ final class ZeroPage {
                 Home.Item app = h.apps.get(target);
                 time.setOnClickListener(v -> launch(app, v));
             }
-            line.addView(widget(time, two, true), two.width, height);
+            line.addView(widget(time, TWO_SPAN, true), field(TWO_SPAN, WIDTH), height);
         }
         if ((effects & EMPTY) != 0)
             stack.addView(control("Add widget", () -> edit(stack)), -1, h.dp(44));
     }
 
-    private FrameLayout widget(View content, Span span, boolean isClock) {
+    private FrameLayout widget(View content, int span, boolean isClock) {
         FrameLayout frame = new FrameLayout(h);
-        int fill = h.night
-            ? 0x40868587
-            : 0x33efefef;
+        int fill = model[FILL];
         GradientDrawable glass =
             isClock ? h.rounded(fill, 0) : GlassPane.wallpaper(h, content, fill, radius, .2f);
         glass.setCornerRadius(radius);
         content.setBackground(glass);
         content.setOnLongClickListener(this::edit);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(span.inner, innerHeight);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(field(span, INNER), innerHeight);
         lp.setMargins(pad, pad, pad, pad);
         frame.addView(content, lp);
         if (editing()) {
@@ -329,7 +329,7 @@ final class ZeroPage {
         return frame;
     }
 
-    private View suggestions(Span span, java.util.List<Home.Item> ranked) {
+    private View suggestions(int span, java.util.List<Home.Item> ranked) {
         FrameLayout grid = new FrameLayout(h);
         for (int index = 0; index < model[3]; ++index) {
             Home.Item item = ranked.get(index);
@@ -341,9 +341,9 @@ final class ZeroPage {
             slot.setOnClickListener(v -> launch(item, tile));
             slot.setOnLongClickListener(this::edit);
             FrameLayout.LayoutParams lp =
-                new FrameLayout.LayoutParams(span.pitch, span.tileHeight, Gravity.TOP | Gravity.START);
-            lp.setMarginStart(span.offsets[2 * index]);
-            lp.topMargin = span.offsets[2 * index + 1];
+                new FrameLayout.LayoutParams(field(span, PITCH), field(span, TILE_HEIGHT), Gravity.TOP | Gravity.START);
+            lp.setMarginStart(field(span, OFFSETS + 2 * index));
+            lp.topMargin = field(span, OFFSETS + 2 * index + 1);
             grid.addView(slot, lp);
         }
         if (model[3] == 0) {

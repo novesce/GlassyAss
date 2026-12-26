@@ -287,3 +287,72 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_editDock(
     (*env)->SetIntArrayRegion(env, order, 0, count, ids);
     return count | (!library ? REVEAL_DOCK : match >= 0 ? UNPINNED : PINNED);
 }
+
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacySurface(
+        JNIEnv *env, jclass, jintArray plan) {
+    if (!plan || (*env)->GetArrayLength(env, plan) < LEGACY_SURFACE_WORDS) return JNI_FALSE;
+    jint v[LEGACY_SURFACE_WORDS];
+    (*env)->GetIntArrayRegion(env, plan, 0, LEGACY_SURFACE_WORDS, v);
+    if ((*env)->ExceptionCheck(env) || !legacy_surface(v)) return JNI_FALSE;
+    (*env)->SetIntArrayRegion(env, plan, 0, LEGACY_SURFACE_OUTPUTS, v);
+    return JNI_TRUE;
+}
+
+// The first tap either opens a selector (negative choice) or applies an
+// immediate action. Store the requested columns, even on narrow screens
+// where the effective count will be capped by legacy_geometry.
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyStyle(
+        JNIEnv *, jclass, jint action, jint choice, jboolean names) {
+    switch (action) {
+    case 0: return choice >= 0 && choice < 6 ? choice : -1;
+    case 1: return choice >= 0 && choice < 4 ? (choice ? choice + 2 : 0) : -1;
+    case 2: return choice >= 0 && choice < 4 ? 80 + choice * 10 : -1;
+    case 3: return !names;
+    case 4: return 0;
+    default: return -1;
+    }
+}
+
+// Persist sorted component keys verbatim. No encoding conversion, trailing
+// separator, or dependency on the most recent search's scratch contents.
+// Long component names fall back to the unbounded Java join.
+JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyPinText(
+        JNIEnv *env, jclass, jobject buffer, jintArray order, jint count) {
+    LegacyCatalog c;
+    if (count < 0 || count > 4 || !order || (*env)->GetArrayLength(env, order) < count ||
+            !batch(env, buffer, &c, true)) return NULL;
+    jint ids[4];
+    (*env)->GetIntArrayRegion(env, order, 0, count, ids);
+    if ((*env)->ExceptionCheck(env)) return NULL;
+    jchar text[512];
+    unsigned used = 0;
+    for (int i = 0; i < count; ++i) {
+        if ((unsigned)ids[i] >= c.n) return NULL;
+        LegacyText key = legacy_key(&c, ids[i]);
+        if (key.length + (i != 0) > sizeof text / sizeof *text - used) return NULL;
+        if (i) text[used++] = '\n';
+        for (unsigned j = 0; j < key.length; ++j) text[used++] = key.p[j];
+    }
+    return (*env)->NewString(env, text, used);
+}
+
+JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_legacy_Workspace_legacyImportedPins(
+        JNIEnv *env, jclass, jobject buffer, jstring saved) {
+    LegacyCatalog c;
+    if (!saved || !batch(env, buffer, &c, true)) return NULL;
+    unsigned length = (unsigned)(*env)->GetStringLength(env, saved);
+    const jchar *p = (*env)->GetStringChars(env, saved, NULL);
+    if (!p) return NULL;
+    LegacyText input = {p, length};
+    unsigned count = legacy_import_pins(&c, input, NULL);
+    jintArray result = count > 4 ? (*env)->NewIntArray(env, count) : NULL;
+    if (result) {
+        jint *order = (*env)->GetIntArrayElements(env, result, NULL);
+        if (order) {
+            legacy_import_pins(&c, input, order);
+            (*env)->ReleaseIntArrayElements(env, result, order, 0);
+        } else result = NULL;
+    }
+    (*env)->ReleaseStringChars(env, saved, p);
+    return result;
+}

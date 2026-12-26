@@ -67,3 +67,21 @@ struct feed_tiles feed_tiles(int ranked, int capacity, const uint8_t *apps, int 
     }
     return out;
 }
+
+struct feed_plan feed_plan(struct feed s, enum feed_event event, unsigned effects, struct feed_metrics m) {
+    bool edit = s.mode != FEED_VIEW;
+    int flags = edit ? FEED_CONTROLS : 0;
+    if (s.mode != FEED_PICKER) flags |= FEED_DISMISSIBLE;
+    if (s.columns > 0) flags |= FEED_APPS;
+    if (s.columns == 4) flags |= FEED_WIDE;
+    flags |= s.clock ? FEED_TIME : FEED_OFFER_CLOCK;
+    if (event == FEED_RESET) flags |= FEED_IMMEDIATE;
+    return (struct feed_plan){
+        .flags = flags,
+        .duration = effects & (FEED_FADE_IN | FEED_FADE_OUT) ? 100 : 0,
+        .bar = edit ? m.edit_top : m.top,
+        .clock_max = m.clock >= 0x1p31f ? INT32_MAX : m.clock > 1 ? (int)ceilf(m.clock) : 0,
+        .fill = m.night ? 0x40868587 : 0x33efefef,
+        .shade = (uint32_t)m.alpha << 24 | 0x000c0c0c
+    };
+}

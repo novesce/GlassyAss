@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+
+// Ordinals are used only for the live bridge. Saved pages still use their
+// original names, so a missing or unknown page can fall back to Settings.
+enum setting_page {
+    SET_ROOT, SET_MINI, SET_UPDATES, SET_ICON, SET_NAME, SET_GENERAL, SET_STYLE,
+    SET_SEARCH, SET_APPEARANCE, SET_GRID, SET_ANIMATIONS, SET_TRANSITION, SET_ANIMATION_TRANSITION
+};
+int setting_restore(int page, bool themed, bool profile);
+
+struct setting_page_plan {
+    int top, bottom, saved, nav_pad, nav_height, nav_stroke, title_inset;
+    int preview_width, preview_height, preview_top, preview_bottom;
+    bool root, back_to_animations, pin;
+};
+struct setting_page_plan setting_page_plan(int page, float density, bool pinned,
+                                           bool functions, int settings_y, int tools_y);
+struct setting_tab { int scroll, ltr, rtl; };
+struct setting_tab setting_tab(bool home, int settings_y, int tools_y);
+
+// Values shared by Settings and Functions. The two icon actions always
+// appear together and moving Calculator keeps both columns in order.
+struct setting_menu {
+    bool change_icon, calculator_second;
+    int hero_bitmap, icon_bitmap;
+    int hero_height, icon_height, text_height, hero_edge, icon_edge;
+};
+struct setting_menu setting_menu(bool themed, float density);
+struct setting_bulk { bool hide, show; float hide_alpha, show_alpha; };
+struct setting_bulk setting_bulk(int visible, int total);
+
+struct setting_choice {
+    int start, end, mode;
+    bool dark, selected;
+};
+struct setting_picker {
+    struct setting_choice cards[2];
+    bool scheduled, system;
+};
+struct setting_picker setting_picker(bool style, bool dark, bool first, int mode, float density);
+
+enum { SET_SIZE_MIN = 80, SET_SIZE_MAX = 120 };
+struct setting_size { int percent; bool commit; };
+struct setting_size setting_size(int progress, int saved, bool live, bool user, bool tracking, bool release);
+
+struct setting_card {
+    int height, tile_height;
+    float unit, dock_y;
+};
+struct setting_card setting_card(int width, int height, bool style);
+void setting_swatches(int32_t *colors, int count);

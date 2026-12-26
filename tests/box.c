@@ -2,6 +2,7 @@
 #include "box.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void line(const uint32_t *in, uint32_t *out, int n, int stride, int r) {
@@ -29,8 +30,23 @@ static void compare(int w, int h, int r) {
         for (int y = 0; y < h; ++y) line(ref + y*w, tmp + y*w, w, 1, r);
         for (int x = 0; x < w; ++x) line(tmp + x, ref + x, h, w, r);
     }
-    box_rgba(rgba, tmp, w, h, r);
+    // A lens can be a subrectangle with untouched pixels on both sides.
+    uint32_t *work = malloc(box_bytes(w, h, r));
+    uint32_t *padded = malloc((w+3u)*h*sizeof *padded);
+    assert(work && padded);
+    memset(padded, 0xad, (w+3u)*h*sizeof *padded);
+    for (int y = 0; y < h; ++y)
+        memcpy(padded + y*(w+3)+1, rgba + y*w, w*sizeof *rgba);
+    box_rgba(rgba, work, w, h, r);
     assert(!memcmp(rgba, ref, w*h*sizeof *ref));
+    box_region(padded + 1, work, w+3, w, h, r);
+    for (int y = 0; y < h; ++y) {
+        const uint32_t *row = padded + y*(w+3);
+        assert(row[0] == 0xadadadad && row[w+1] == 0xadadadad && row[w+2] == 0xadadadad);
+        assert(!memcmp(row+1, ref + y*w, w*sizeof *ref));
+    }
+    free(padded);
+    free(work);
 }
 static void mirror(int w, int h, int r) {
     // Compare the reflected quadrant with the actual full-size filter.
@@ -67,6 +83,9 @@ int main(void) {
         mirror(11, 28, r);
         mirror(26, 30, r);
         compare(1, 1, r);
+        compare(19, 2*r+4, r);
+        compare(17, 2*r+5, r);
+        compare(33, 6*r+15, r);
         compare(5 + r % 8, 3 + r % 7, r);
         compare(254 + r % 5, 3, r);
     }

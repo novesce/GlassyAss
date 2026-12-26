@@ -31,11 +31,37 @@ public final class legacy_port {
             v[6] = Math.round((h < 360 || w < 288 ? 36 : 52) * density);
             v[7] = i & 1;
             for (int d = 0; d < dimensions.length; ++d) v[8 + d] = Math.round(density * dimensions[d]);
+            int[] surface = Arrays.copyOf(v, 24);
+            surface[6] = Math.round(52 * density);
+            surface[17] = Math.round(h * density);
+            surface[18] = Math.round(288 * density);
+            surface[19] = Math.round(360 * density);
+            surface[20] = 1 + i % 36;
+            surface[21] = (i / 36) & 1;
+            surface[22] = 20 + i % 61;
+            surface[23] = 0x7fffffff;
+            int[] initial = surface.clone();
+            Workspace.javaSurface(initial);
+            if (!Workspace.legacySurface(surface) || !Arrays.equals(surface, initial))
+                throw new AssertionError(Arrays.toString(surface) + " vs " + Arrays.toString(initial));
+            check(surface[3] == surface[1] && surface[4] == surface[6]);
+            check(surface[8] == (surface[17] < surface[19] || v[4] < surface[18]
+                    ? v[15] : Math.round(52 * density)));
             int[] expected = v.clone();
             Workspace.javaGeometry(expected);
             if (!Workspace.geometry(v) || !Arrays.equals(v, expected))
                 throw new AssertionError(Arrays.toString(v) + " vs " + Arrays.toString(expected));
         }
+        check(!Workspace.legacySurface(null));
+        check(!Workspace.legacySurface(new int[22]));
+        int[] bad = new int[23];
+        bad[6] = 52;
+        check(!Workspace.legacySurface(bad) && bad[6] == 52);
+        for (int action = -1; action <= 5; ++action) for (int choice = -1; choice <= 6; ++choice)
+            for (boolean labels : new boolean[]{true, false})
+                check(Workspace.legacyStyle(action, choice, labels) == Workspace.javaStyle(action, choice, labels));
+        check(Workspace.legacyStyle(1, 0, false) == 0 && Workspace.legacyStyle(1, 3, false) == 5);
+        check(Workspace.legacyStyle(2, 2, true) == 100 && Workspace.legacyStyle(3, -1, true) == 0);
         check(!Workspace.geometry(null));
         check(!Workspace.geometry(new int[16]));
         check(!Workspace.geometry(new int[17]));
@@ -61,7 +87,16 @@ public final class legacy_port {
         }
         int count = Workspace.select(b.data, saved, true);
         check(count == (pins.size() > 4 ? -1 : pins.size()));
-        if (count < 0) return;
+        if (count < 0) {
+            int[] imported = Workspace.legacyImportedPins(b.data, saved);
+            check(imported != null && imported.length == pins.size());
+            for (int i = 0; i < imported.length; ++i) check(imported[i] == keys.indexOf(pins.get(i)));
+            int remaining = 0;
+            for (int i = 0; i < keys.size(); ++i)
+                if (!pins.contains(keys.get(i))) check(b.result(5 + remaining++) == i);
+            check(b.result(4) == remaining);
+            return;
+        }
         for (int i = 0; i < count; ++i) check(b.result(i) == keys.indexOf(pins.get(i)));
         int desktop = 0;
         for (int i = 0; i < keys.size(); ++i)
@@ -72,6 +107,7 @@ public final class legacy_port {
         int[] order = new int[4];
         for (int i = 0; i < count; ++i) order[i] = b.result(i);
         check(Workspace.select(b.data, "", false) == keys.size());
+        check(String.join("\n", pins).equals(Workspace.legacyPinText(b.data, order, count)));
         for (int target = 0; target < Math.min(8, keys.size()); ++target) {
             for (boolean library : new boolean[]{false, true}) {
                 int[] updated = order.clone();
@@ -85,6 +121,8 @@ public final class legacy_port {
                     int feedback = library ? (remove ? Workspace.UNPINNED : Workspace.PINNED)
                             : Workspace.REVEAL_DOCK;
                     check(flags == (feedback | expected.size()));
+                    check(String.join("\n", expected).equals(
+                            Workspace.legacyPinText(b.data, updated, expected.size())));
                     for (int i = 0; i < expected.size(); ++i)
                         check(expected.get(i).equals(keys.get(updated[i])));
                 }
@@ -111,10 +149,14 @@ public final class legacy_port {
         Workspace.Batch b = new Workspace.Batch(n, units);
         for (int i = 0; i < n; ++i) b.append(keys[i], search[i]);
         check(b.finish());
+        ArrayList<Integer> moved = new ArrayList<>(Arrays.asList(sorted));
+        b.reorder(moved);
         Arrays.sort(sorted, (a, z) -> search[a].compareTo(search[z]));
+        check(moved.equals(Arrays.asList(sorted)));
         List<String> ordered = new ArrayList<>();
         for (int i = 0; i < n; ++i) {
             check(sorted[i] == b.original(i));
+            check(b.label(i).equals(search[sorted[i]]));
             ordered.add(keys[sorted[i]]);
         }
         apps += n;
@@ -125,6 +167,8 @@ public final class legacy_port {
             String key = keys[0];
             dock(b, ordered, key + "\n\n" + keys[n - 1] + "\nremoved/.Main\n" + key + "\n");
             dock(b, ordered, key + "\n" + key + "\n" + key + "\n" + key + "\n" + key);
+            dock(b, ordered, "\nmissing/.Gone\n" + String.join("\n", ordered.subList(0, Math.min(n, 13)))
+                    + "\n\n" + key + "\n");
         }
         for (String word : new String[]{"", " A ", "bar", "\0b", "o\0", "İ", "京", "🍊",
                 "\ud800", "\udc00", "aba", "absent", "ALARM", "Σ"}) {
@@ -138,6 +182,42 @@ public final class legacy_port {
         dock(b, ordered, null); // scratch reuse after searches
     }
 
+    private static void cycles() {
+        // Adjacent swaps maximize the number of leaders, followed by a
+        // long cycle, a fixed point and the identity permutation.
+        for (String labels : new String[]{"badcfehgjilk", "bcdefghijak", "abcdefghij"}) {
+            Workspace.Batch batch = new Workspace.Batch(labels.length(), labels.length() * 4);
+            ArrayList<Integer> ids = new ArrayList<>();
+            for (int i = 0; i < labels.length(); ++i) {
+                ids.add(i);
+                batch.append("p/c", labels.substring(i, i + 1));
+            }
+            check(batch.finish());
+            batch.reorder(ids);
+            for (int i = 0; i < ids.size(); ++i) check(labels.charAt(ids.get(i)) == 'a' + i);
+        }
+    }
+
+    private static void pinLengths() {
+        for (int n : new int[]{4, 255, 256, 511, 512, 513, 1024}) {
+            char[] units = new char[n];
+            Arrays.fill(units, '\ud800');
+            units[0] = 'p';
+            units[1] = '/';
+            units[2] = 0;
+            String key = new String(units);
+            Workspace.Batch b = new Workspace.Batch(1, n);
+            b.append(key, "");
+            check(b.finish());
+            int[] order = new int[4];
+            for (int i = 1; i <= 4; ++i) {
+                String saved = String.join("\n", Collections.nCopies(i, key));
+                String result = Workspace.legacyPinText(b.data, order, i);
+                check(saved.length() > 512 ? result == null : saved.equals(result));
+            }
+        }
+    }
+
     private static void malformed() {
         check(!Workspace.arrange(null));
         check(!Workspace.arrange(ByteBuffer.allocate(128)));
@@ -149,6 +229,15 @@ public final class legacy_port {
         Workspace.Batch b = new Workspace.Batch(1, 4);
         b.append("p/c", "x");
         check(b.finish());
+        check(Workspace.legacyImportedPins(null, "") == null);
+        check(Workspace.legacyImportedPins(b.data, null) == null);
+        check(Workspace.legacyImportedPins(b.data, "p/c") == null);
+        check(Workspace.legacyPinText(null, new int[4], 0) == null);
+        check(Workspace.legacyPinText(b.data, null, 0) == null);
+        check(Workspace.legacyPinText(b.data, new int[4], -1) == null);
+        check(Workspace.legacyPinText(b.data, new int[5], 5) == null);
+        check(Workspace.legacyPinText(b.data, new int[1], 2) == null);
+        check(Workspace.legacyPinText(b.data, new int[]{1}, 1) == null);
         check(Workspace.editDock(null, new int[4], 0, 0, true) == -1);
         check(Workspace.editDock(b.data, null, 0, 0, true) == -1);
         check(Workspace.editDock(b.data, new int[3], 0, 0, true) == -1);
@@ -290,6 +379,11 @@ public final class legacy_port {
         check(early[Workspace.COUNT] == 4 && early[Workspace.TOTAL] == 2
                 && early[Workspace.INK] == 0 && early[Workspace.BAKED] == 1);
         check(Workspace.javaInput(1, 0, 0, 4, -33, 1, 32, 36) >> 32 == 4);
+        int[] tiny = {0, 0, 100, 3, 240, 0, 52, 1, 4, 6, 16, 20, 24, 28, 32, 36, 50,
+                320, 288, 360, 1, 1, 36};
+        Workspace.javaSurface(tiny);
+        check(tiny[2] == 36 && tiny[3] == 3 && tiny[4] == 68 && tiny[5] == 6 && tiny[10] == 0);
+        check(Workspace.javaStyle(2, 3, true) == 110);
         System.load(args[0]);
         navigation();
         render();
@@ -297,10 +391,12 @@ public final class legacy_port {
         System.out.println("Legacy JNI matched Java for " + inputs + " inputs, " + frames
                 + " frames and " + effects + " motion plans.");
         geometry();
+        cycles();
+        pinLengths();
         malformed();
         for (int n = 0; n < 160; ++n) catalog(n, n % 2 == 0 ? Locale.US : new Locale("tr"));
         catalog(4097, Locale.US);
-        System.out.println("Legacy JNI matched Java for 50000 geometries, " + apps + " apps, " +
+        System.out.println("Legacy JNI matched Java for 50000 initial and measured grids, style choices, " + apps + " apps, " +
                 queries + " queries, " + docks + " docks and " + edits + " edits. Invalid batches rejected.");
     }
 }

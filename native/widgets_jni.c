@@ -113,10 +113,11 @@ JNIEXPORT jint JNICALL EDIT(geometry)(JNIEnv *env, jclass, jobject buffer, jintA
     struct widget_cells cells[2];
     memcpy(cells, p + CELLS, sizeof cells);
     if (!bounds) return widget_select(e, cells, v, x, y);
-    if (!fits(env, bounds, 4)) return -1;
-    struct widget_frame f = widget_bounds(v, cells[e->selected]);
-    jfloat values[] = {f.left, f.top, f.right, f.bottom};
-    (*env)->SetFloatArrayRegion(env, bounds, 0, 4, values);
+    int n = (*env)->GetArrayLength(env, bounds);
+    if (n < 4) return -1;
+    jfloat values[WIDGET_OUTLINE];
+    widget_outline(v, cells[e->selected], values);
+    (*env)->SetFloatArrayRegion(env, bounds, 0, n >= WIDGET_OUTLINE ? WIDGET_OUTLINE : 4, values);
     return e->selected;
 }
 
@@ -153,4 +154,63 @@ JNIEXPORT jint JNICALL SLOTS(matches)(JNIEnv *env, jclass, jstring labels, jintA
     if (q) (*env)->ReleaseStringChars(env, query, q);
     if (text) (*env)->ReleaseStringChars(env, labels, text);
     return matched;
+}
+
+JNIEXPORT jboolean JNICALL EDIT(editable)(JNIEnv *, jclass, jint slot, jint rows, jint mask) {
+    return widget_editable(slot, rows, mask);
+}
+
+JNIEXPORT jint JNICALL SLOTS(inventory)(JNIEnv *env, jclass, jintArray owned, jint left,
+                                       jint right, jint pending) {
+    if (!owned) return BOTH_WIDGETS;
+    int n = (*env)->GetArrayLength(env, owned);
+    if (!n) return 0;
+    jint *ids = (*env)->GetIntArrayElements(env, owned, nullptr);
+    if (!ids) return BOTH_WIDGETS;
+    unsigned present = widget_inventory(ids, n, left, right, pending);
+    (*env)->ReleaseIntArrayElements(env, owned, ids, 0);
+    return present;
+}
+
+JNIEXPORT jint JNICALL SLOTS(restoreAction)(JNIEnv *, jclass, jint slot, jint id,
+                                           jboolean attached, jboolean failed, jint present) {
+    return widget_restore(slot, id, attached, failed, present);
+}
+
+JNIEXPORT jint JNICALL SLOTS(menu)(JNIEnv *, jclass, jint slot, jint mask, jint id,
+                                   jboolean attached, jboolean configure, jint features) {
+    return widget_menu(slot, mask, id, attached, configure, features);
+}
+
+JNIEXPORT jboolean JNICALL SLOTS(pickable)(JNIEnv *, jclass, jint category, jint features) {
+    return widget_pickable(category, features);
+}
+
+JNIEXPORT jint JNICALL SLOTS(route)(JNIEnv *, jclass, jint code, jboolean ok, jint pending,
+                                    jint slot, jint allocated) {
+    return widget_result(code, ok, pending, slot, allocated);
+}
+
+JNIEXPORT jint JNICALL SLOTS(binding)(JNIEnv *, jclass, jint code, jboolean matches, jint allocated,
+                                      jint returned, jboolean configure, jint features, jint sdk) {
+    return widget_binding(code, matches, allocated, returned, configure, features, sdk);
+}
+
+JNIEXPORT jfloat JNICALL SLOTS(appearance)(JNIEnv *env, jclass, jint mode, jint curve, jint inset,
+                                          jfloat density, jintArray out) {
+    if (!fits(env, out, 3)) return 1;
+    struct widget_style s = widget_style(mode, curve, inset, density);
+    jint words[] = {s.frame, s.inset, s.padding};
+    (*env)->SetIntArrayRegion(env, out, 0, 3, words);
+    return s.curve;
+}
+
+JNIEXPORT jlong JNICALL SLOTS(contentSize)(JNIEnv *, jclass, jint width, jint height, jint inset) {
+    struct widget_size s = widget_content(width, height, inset);
+    return (jlong)s.width << 32 | (uint32_t)s.height;
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_PhotoWidget_completion(
+        JNIEnv *, jclass, jboolean restore, jboolean live, jboolean current, jboolean decoded) {
+    return widget_photo_finish(restore, live, current, decoded);
 }

@@ -316,7 +316,7 @@ final class Catalog {
                 .thenComparing(it -> it.component));
     }
 
-    private final ArrayList<Item> discovery = new ArrayList<>();
+    private String[] discovery = new String[0];
     // Retain category identity when labels change or Android changes locale.
     // A separate namespace keeps pre-upgrade string values readable.
     private static final int CUSTOM = 100, OTHER = -1, TOOLS = -2, MINI = -3;
@@ -328,8 +328,8 @@ final class Catalog {
         labels.put(MINI, "Mini Apps");
     }
     void scanned(List<Item> unsorted) {
-        discovery.clear();
-        discovery.addAll(unsorted);
+        discovery = new String[unsorted.size()];
+        for (int i = 0; i < discovery.length; i++) discovery[i] = unsorted.get(i).key;
         inventory = null;
         resetLabels();
         for (int i = 0; i <= 8; i++) {
@@ -382,7 +382,9 @@ final class Catalog {
     // and assignments afresh for every sheet, including after a hide or edit.
     private static final int INTERNAL = 1, LIBRARY = 2, PICKS = 4, CONCEALED = 8;
     private static final int APP = 8, LABEL = 5;
-    private static final int AUTOMATIC = 1, SCAN = 2, SCOPE = 3, BUCKET = 4, LOW = 5, HIGH = 6, SELECTED = 7;
+    private static final int AUTOMATIC = 1, SCOPE = 3, LOW = 5, HIGH = 6, SELECTED = 7;
+    private static native boolean identify(int[] rows, String[] columns);
+    private static native int identifyLabels(int[] rows, int start, String[] names, String target);
     private static native boolean prepareSections(int[] rows);
     private static native boolean buildSections(int[] data, int apps, int labels, int mode,
         int target, boolean hidden, int suggestions);
@@ -391,32 +393,36 @@ final class Catalog {
     private final class Inventory {
         final int[] rows = new int[Math.multiplyExact(APP, h.apps.size())];
         final String[] keys = new String[h.apps.size()];
-        final HashMap<String, Integer> indices = new HashMap<>();
+        // Only built-in shortcuts need an automatic category lookup outside
+        // a section. Keep this small even for very large installed app sets.
+        final android.util.ArrayMap<String, Integer> shortcuts = new android.util.ArrayMap<>();
 
         Inventory() {
-            HashMap<String, Integer> scopes = new HashMap<>(), buckets = new HashMap<>();
-            for (int i = 0; i < h.apps.size(); i++) {
+            int n = keys.length;
+            if (discovery.length != n) throw new IllegalStateException("Inconsistent scan");
+            String[] columns = new String[4 * n];
+            System.arraycopy(discovery, 0, columns, n, n);
+            for (int i = 0; i < n; i++) {
                 Item app = h.apps.get(i);
-                Integer index = i;
-                indices.put(app.key, index);
                 String type = app.component.getClassName();
-                String key = keys[i] = groupKey(app);
-                String section = app.section == null ? "#" : app.section;
-                // Equality stays with Java strings. A representative row is a
-                // dense, collision-free token even for duplicate package names.
-                Integer scope = scopes.putIfAbsent(key, index);
-                Integer bucket = buckets.putIfAbsent(section, index);
+                boolean own = internal(app);
+                if (own) shortcuts.put(app.key, i);
+                columns[i] = app.key;
+                columns[2 * n + i] = own ? app.key : app.component.getPackageName();
+                columns[3 * n + i] = app.section == null ? "#" : app.section;
                 int at = i * APP;
-                rows[at] = (internal(app) ? INTERNAL : 0) | ("Library".equals(type) ? LIBRARY : 0)
+                rows[at] = (own ? INTERNAL : 0) | ("Library".equals(type) ? LIBRARY : 0)
                     | ("GamePicks".equals(type) ? PICKS : 0);
                 rows[at + AUTOMATIC] = app.category;
-                rows[at + SCOPE] = scope == null ? i : scope;
-                rows[at + BUCKET] = bucket == null ? i : bucket;
                 rows[at + LOW] = (int)app.installed;
                 rows[at + HIGH] = (int)(app.installed >>> 32);
             }
-            for (int i = 0; i < discovery.size(); i++)
-                rows[i * APP + SCAN] = indices.get(discovery.get(i).key);
+            if (!identify(rows, columns)) throw new IllegalStateException("Invalid catalog keys");
+            // Activities sharing a preference scope also share its Java key.
+            for (int i = 0; i < n; i++) {
+                int first = rows[i * APP + SCOPE];
+                keys[i] = first == i ? "category." + columns[2 * n + i] : keys[first];
+            }
             if (rows.length != 0 && !prepareSections(rows))
                 throw new IllegalStateException("Invalid catalog inventory");
         }
@@ -432,9 +438,10 @@ final class Catalog {
         int automatic = app.category;
         if (internal(app)) {
             Inventory scan = inventory();
-            Integer i = scan.indices.get(app.key);
+            Integer i = scan.shortcuts.get(app.key);
             if (i != null)
-                automatic = scan.rows[i * APP + AUTOMATIC];
+                return labels.getOrDefault(h.prefs.getInt(scan.keys[i], scan.rows[i * APP + AUTOMATIC]),
+                    "Other");
         }
         return labels.getOrDefault(h.prefs.getInt(groupKey(app), automatic), "Other");
     }
@@ -465,14 +472,9 @@ final class Catalog {
             members = order + m + 3;
             headings = members + n;
             offers = headings + n;
-            HashMap<String, Integer> canonical = new HashMap<>();
             int j = 0;
-            for (Map.Entry<Integer, String> entry : labels.entrySet()) {
-                Integer first = canonical.putIfAbsent(entry.getValue(), j);
-                data[start + LABEL * j] = entry.getKey();
-                data[start + LABEL * j + 1] = first == null ? j : first;
-                j++;
-            }
+            for (int id : labels.keySet()) data[start + LABEL * j++] = id;
+            int selected = identifyLabels(data, start, names, target);
             for (int i = 0; i < n; i++) {
                 int at = APP * i;
                 if (!h.visible(h.apps.get(i)))
@@ -480,7 +482,7 @@ final class Catalog {
                 else
                     data[at + SELECTED] = h.prefs.getInt(scan.keys[i], data[at + AUTOMATIC]);
             }
-            if (!buildSections(data, n, m, mode, canonical.getOrDefault(target, -1),
+            if (!buildSections(data, n, m, mode, selected,
                                !h.concealed.isEmpty(), suggestions))
                 throw new IllegalStateException("Invalid catalog sections");
         }
@@ -637,12 +639,14 @@ final class Catalog {
     }
 
     void opened(Item item) {
-        int count = h.prefs.getInt("usage." + item.key, 0);
+        String usage = "usage." + item.key;
+        int count = h.prefs.getInt(usage, 0);
         h.prefs.edit()
             .putLong("opened." + item.key, System.currentTimeMillis())
-            .putInt("usage." + item.key, Math.min(count + 1, 1000000))
+            .putInt(usage, Math.min(count + 1, 1000000))
             .apply();
     }
+    private static native ByteBuffer searchBatch(String[] filters, int count, boolean metrics);
     private static native int rank(ByteBuffer batch, int length, boolean suggest, long now);
 
     // A search overlay lives until the next launch or catalog refresh. Snapshot
@@ -650,7 +654,7 @@ final class Catalog {
     final class SearchIndex {
         // Native-order layout in search.h. Put both int vectors first so
         // timestamps and the 16-byte hits stay aligned even for odd counts.
-        private static final int FORMAT = 0x53495801, HEADER = 24;
+        private static final int HEADER = 24;
         private final ArrayList<Item> items;
         private final ByteBuffer batch;
         private final boolean metrics;
@@ -665,44 +669,22 @@ final class Catalog {
         private SearchIndex(ArrayList<Item> source, boolean personalize, boolean includeText) {
             items = source;
             metrics = personalize && h.prefs.getBoolean("suggest", true);
-            int n = items.size(), units = 0, max = 0;
-            if (includeText) {
-                for (Item item : items) {
-                    int size = item.filter.length();
-                    units = Math.addExact(units, size);
-                    max = Math.max(max, size);
+            int n = items.size();
+            String[] filters = includeText ? new String[n] : null;
+            if (includeText)
+                for (int i = 0; i < n; ++i) filters[i] = items.get(i).filter;
+            ByteBuffer packed = searchBatch(filters, n, metrics);
+            if (packed == null) throw new IllegalStateException("Invalid search index");
+            batch = packed.order(ByteOrder.nativeOrder());
+            longest = batch.getInt(16);
+            int opened = HEADER + 8 * n, uses = opened + (metrics ? 24 * n : 0);
+            query = uses + (metrics ? 4 * n : 0) + 4 * longest;
+            if (metrics)
+                for (int i = 0; i < n; ++i) {
+                    String key = items.get(i).key;
+                    batch.putLong(opened + 8 * i, h.prefs.getLong("opened." + key, 0));
+                    batch.putInt(uses + 4 * i, h.prefs.getInt("usage." + key, 0));
                 }
-            }
-            longest = max;
-            // order, ends, [opened, hits, uses], KMP, query, labels, [tiers].
-            // Check in long arithmetic before narrowing any byte offset.
-            int bytes = Math.toIntExact(HEADER + (metrics ? 36L : 9L) * n + 6L * max + 2L * units);
-            batch = ByteBuffer.allocateDirect(bytes).order(ByteOrder.nativeOrder());
-            batch.putInt(FORMAT).putInt(bytes).putInt(n).putInt(units).putInt(max).putInt(metrics ? 1 : 0);
-            int ends = HEADER + 4 * n, opened = ends + 4 * n;
-            int uses = metrics ? opened + 24 * n : opened;
-            query = uses + (metrics ? 4 * n : 0) + 4 * max;
-            int labels = query + 2 * max;
-            int end = 0;
-            for (int i = 0; i < n; ++i) {
-                Item item = items.get(i);
-                if (metrics) {
-                    batch.putLong(opened + 8 * i, h.prefs.getLong("opened." + item.key, 0));
-                    batch.putInt(uses + 4 * i, h.prefs.getInt("usage." + item.key, 0));
-                }
-                if (includeText) {
-                    putText(labels + 2 * end, item.filter);
-                    end += item.filter.length();
-                }
-                batch.putInt(ends + 4 * i, end);
-            }
-        }
-
-        // Home.fold already handled normalization and case. Copy code units
-        // verbatim, including NUL and unpaired surrogates, without encoding.
-        private void putText(int offset, String text) {
-            for (int i = 0; i < text.length(); ++i)
-                batch.putChar(offset + 2 * i, text.charAt(i));
         }
 
         void find(String folded, ArrayList<Item> results) {
@@ -711,12 +693,15 @@ final class Catalog {
                 return;
             boolean suggest = metrics && h.prefs.getBoolean("suggest", true);
             if (folded.isEmpty() && !suggest) {
-                for (Item item : items)
-                    if (h.visible(item))
-                        results.add(item);
+                for (int i = 0; i < items.size(); ++i) {
+                    Item item = items.get(i);
+                    if (h.visible(item)) results.add(item);
+                }
                 return;
             }
-            putText(query, folded);
+            // The query and output reuse the direct allocation on every keystroke.
+            for (int i = 0; i < folded.length(); ++i)
+                batch.putChar(query + 2 * i, folded.charAt(i));
             int found = rank(batch, folded.length(), suggest, suggest ? System.currentTimeMillis() : 0);
             if (found < 0 || found > items.size())
                 throw new IllegalStateException("Invalid native search batch");
@@ -729,20 +714,21 @@ final class Catalog {
     }
 
     private ArrayList<Item> visibleApps() {
-        ArrayList<Item> list = new ArrayList<>();
-        for (Item it : h.apps)
-            if (h.visible(it))
-                list.add(it);
+        ArrayList<Item> list = new ArrayList<>(h.apps.size());
+        for (int i = 0; i < h.apps.size(); ++i) {
+            Item it = h.apps.get(i);
+            if (h.visible(it)) list.add(it);
+        }
         return list;
     }
     ArrayList<Item> suggestions(ArrayList<Item> visible) {
-        ArrayList<Item> results = new ArrayList<>();
-        new SearchIndex(visible, true, false).find("", results);
+        ArrayList<Item> results = new ArrayList<>(visible.size());
+        if (!visible.isEmpty()) new SearchIndex(visible, true, false).find("", results);
         return results;
     }
     ArrayList<Item> available(boolean suggest) {
         ArrayList<Item> visible = visibleApps();
-        return suggest ? suggestions(visible) : visible;
+        return suggest && h.prefs.getBoolean("suggest", true) ? suggestions(visible) : visible;
     }
     void searchOptions() {
         LinearLayout rows = page("Search settings", null, null);

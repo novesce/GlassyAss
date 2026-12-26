@@ -43,15 +43,21 @@ public final class Gallery extends Activity {
     private TextView title, subtitle, access;
     private Button libraryTab, albumsTab;
     private LinearLayout tabs;
-    private static final int LIBRARY=0, COLLECTIONS=1, ALBUM=2, RESULTS=3;
+    private static final int LIBRARY=0, COLLECTIONS=1, ALBUM=2, RESULTS=3, BACK=4, SEARCH=5;
+    private static native int pageFor(int current,int request,boolean loaded,boolean empty);
+    private static native int findPhoto(long[] ids,int[] subset,int count,long id);
+    private static native boolean selectPhoto(int count,int widthDp,int current,int target,
+                                               int[] strip,float[] viewport);
     private int mode, zoom, album;
-    private int[] buckets, groups;
+    private int[] groups, subset;
     private String query="";
     private volatile int searchId;
     private boolean selectedOnly;
-    private Photo[] library;
+    private Library library;
     private Viewer viewer;
-    private Photo[] photos;
+    private int photoCount, widgetSlot = -1;
+
+    private int row(int position) { return subset == null ? position : subset[position]; }
     private int first, tile, ink, muted, panel;
     private long reopen = -1;
     private boolean resumed;
@@ -223,7 +229,7 @@ public final class Gallery extends Activity {
             .setTitle("Search Photos").setView(field)
             .setPositiveButton("Search",(d,which) -> {
                 query = field.getText().toString().trim();
-                if (library!=null) browse(query.isEmpty()?LIBRARY:RESULTS);
+                browse(SEARCH);
             }).setNegativeButton("Cancel",null).create();
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         field.setOnEditorActionListener((v,id,event)->{
@@ -236,8 +242,7 @@ public final class Gallery extends Activity {
     }
 
     @Override public void onBackPressed() {
-        if (mode == LIBRARY || library == null) finish();
-        else browse(mode==ALBUM ? COLLECTIONS : LIBRARY);
+        browse(BACK);
     }
 
     private void message(String title, String detail, String action, Runnable click) {
@@ -323,7 +328,8 @@ public final class Gallery extends Activity {
         View child = body.getChildAt(0);
         if (child instanceof AbsListView && ((AbsListView) child).getChildCount() > 0)
             first = ((AbsListView) child).getFirstVisiblePosition();
-        if (viewer != null) reopen = viewer.dialog.isShowing() && viewer.index >= 0 ? photos[viewer.index].id : -1;
+        if (viewer != null) reopen = viewer.dialog.isShowing() && viewer.index >= 0 && library != null
+            ? library.ids[row(viewer.index)] : -1;
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
@@ -346,8 +352,10 @@ public final class Gallery extends Activity {
         main.removeCallbacksAndMessages(null);
         grid.setAdapter(null);
         ++searchId;
-        library = photos = null;
-        buckets = groups = null;
+        library = null;
+        subset = groups = null;
+        photoCount = 0;
+        widgetSlot = -1;
         tabs.setVisibility(GONE);
         title.setText("Library");
         thumbs.evictAll();
@@ -376,7 +384,8 @@ public final class Gallery extends Activity {
             }
             reopen = -1;
             session = new CancellationSignal();
-            photos = new Photo[]{new Photo(widget)};
+            widgetSlot = widget;
+            photoCount = 1;
             open(0);
             return;
         }
@@ -410,13 +419,11 @@ public final class Gallery extends Activity {
         body.addView(spinner, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
         CancellationSignal signal = session = new CancellationSignal();
         worker.post(() -> {
-            Photo[] found = query(signal);
+            Library found = query(signal);
             if (signal.isCanceled()) return;
-            int[] ids=new int[found==null?0:found.length];
-            for (int i=0;i<ids.length;i++) ids[i]=found[i].bucket;
-            int[] grouped=Mini.albums(ids,false,0);
+            int[] grouped=found==null?null:Mini.albums(found.buckets,false,0);
             main.post(() -> {
-                if (!signal.isCanceled() && !isFinishing()) show(found, partial, ids, grouped);
+                if (!signal.isCanceled() && !isFinishing()) show(found, partial, grouped);
             });
         });
     }
@@ -424,38 +431,44 @@ public final class Gallery extends Activity {
     private static final Uri IMAGES = SDK_INT >= 29
         ? Media.getContentUri(MediaStore.VOLUME_EXTERNAL) : Media.EXTERNAL_CONTENT_URI;
 
-    private static final class Photo {
-        final long id, date;
-        final int rotation, bucket, widgetSlot;
-        final String folder, name;
-        Photo(int widget) {
-            widgetSlot = widget;
-            id = -1;
-            date = rotation = bucket = 0;
-            folder = name = "Photos";
-        }
-        Photo(Cursor c) {
-            widgetSlot = -1;
-            id = c.getLong(0);
-            rotation = c.getInt(1);
-            bucket=c.getInt(4);
-            folder=c.isNull(5) ? "Photos" : c.getString(5);
-            name=c.isNull(6) ? "" : c.getString(6);
-            long taken = c.getLong(2);
-            date = taken > 0 ? taken : c.getLong(3) * 1000L;
+    // Keep provider order in flat columns. Albums and search results refer to
+    // these rows directly. Only BitmapFactory needs explicit EXIF rotation.
+    private static final class Library {
+        final long[] ids, dates;
+        final int[] buckets, rotations;
+        final String[] folders, names;
+        Library(int count) {
+            ids=new long[count];
+            dates=new long[count];
+            buckets=new int[count];
+            rotations=SDK_INT<28?new int[count]:null;
+            folders=new String[count];
+            names=new String[count];
         }
     }
 
-    private Photo[] query(CancellationSignal signal) {
+    private Library query(CancellationSignal signal) {
         String[] columns = {Media._ID, Media.ORIENTATION, Media.DATE_TAKEN, Media.DATE_ADDED,
             Media.BUCKET_ID, Media.BUCKET_DISPLAY_NAME, Media.DISPLAY_NAME};
         try (Cursor c = getContentResolver().query(IMAGES, columns, null, null,
                 Media.DATE_ADDED + " DESC, " + Media._ID + " DESC", signal)) {
             if (c == null) return null;
-            Photo[] rows = new Photo[c.getCount()];
-            for (int i = 0; i < rows.length; i++) {
+            Library rows = new Library(c.getCount());
+            // Bounded interning during the query. Even rows with the same
+            // bucket ID can have distinct names on different volumes.
+            String[] folders=new String[256];
+            for (int i=0; i<rows.ids.length; i++) {
                 if (signal.isCanceled() || !c.moveToNext()) return null;
-                rows[i] = new Photo(c);
+                rows.ids[i]=c.getLong(0);
+                if (rows.rotations!=null) rows.rotations[i]=c.getInt(1);
+                long taken=c.getLong(2);
+                rows.dates[i]=taken>0?taken:c.getLong(3)*1000L;
+                int bucket=rows.buckets[i]=c.getInt(4);
+                int slot=bucket & (folders.length-1);
+                String folder=c.isNull(5)?"Photos":c.getString(5);
+                if (!folder.equals(folders[slot])) folders[slot]=folder;
+                rows.folders[i]=folders[slot];
+                rows.names[i]=c.isNull(6)?"":c.getString(6);
             }
             return rows;
         } catch (RuntimeException e) {
@@ -463,14 +476,13 @@ public final class Gallery extends Activity {
         }
     }
 
-    private void show(Photo[] found, boolean partial, int[] ids, int[] grouped) {
+    private void show(Library found, boolean partial, int[] grouped) {
         body.removeAllViews();
-        if (found == null || grouped==null || (found.length>0 && grouped.length==0)) {
+        if (found == null || grouped==null || (found.ids.length>0 && grouped.length==0)) {
             message("Can’t load photos", "Check photo access and try again.", "Try again", this::refresh);
             return;
         }
-        photos = found;
-        int count = found.length;
+        int count = found.ids.length;
         subtitle.setText(count + (count == 1 ? " photo" : " photos") + (partial ? " · Selected only" : ""));
         if (count == 0) {
             reopen = -1;
@@ -481,7 +493,6 @@ public final class Gallery extends Activity {
             return;
         }
         library = found;
-        buckets = ids;
         groups = grouped;
         selectedOnly = partial;
         tabs.setVisibility(VISIBLE);
@@ -499,8 +510,12 @@ public final class Gallery extends Activity {
     }
 
     private void browse(int page) {
-        if (library==null) return;
+        if (library==null && page!=BACK) return;
+        page=pageFor(mode,page,library!=null,query.isEmpty());
+        if (page<0) { finish(); return; }
         int request=++searchId;
+        subset=null;
+        photoCount=0;
         if (page!=mode) first=0;
         grid.setAdapter(null);
         body.removeAllViews();
@@ -510,7 +525,6 @@ public final class Gallery extends Activity {
         tab(libraryTab,!collections);
         tab(albumsTab,collections);
         if (mode==COLLECTIONS) {
-            photos=null;
             title.setText("Collections");
             int count = groups.length/2;
             subtitle.setText(count+(count==1?" album":" albums"));
@@ -521,18 +535,18 @@ public final class Gallery extends Activity {
             list.setRecyclerListener(v->((AlbumRow)v).cover.clear());
             list.setAdapter(new BaseAdapter() {
                 public int getCount(){return count;}
-                public Photo getItem(int i){return library[groups[i]];}
-                public long getItemId(int i){return getItem(i).id;}
+                public String getItem(int i){return library.folders[groups[i]];}
+                public long getItemId(int i){return library.ids[groups[i]];}
                 public View getView(int i,View old,ViewGroup parent) {
                     AlbumRow row=old==null?new AlbumRow():(AlbumRow)old;
-                    row.cover.bind(getItem(i),i);
-                    row.name.setText(getItem(i).folder);
+                    row.cover.bind(groups[i],i);
+                    row.name.setText(getItem(i));
                     row.size.setText(countText(groups[i+count]));
                     return row;
                 }
             });
             list.setOnItemClickListener((p,v,i,id)->{
-                album=library[groups[i]].bucket;
+                album=library.buckets[groups[i]];
                 browse(ALBUM);
             });
             body.addView(list);
@@ -540,42 +554,45 @@ public final class Gallery extends Activity {
             return;
         }
         if (mode==ALBUM) {
-            int[] subset=Mini.albums(buckets,true,album);
+            subset=Mini.albums(library.buckets,true,album);
             if (subset==null || subset.length==0) {browse(COLLECTIONS); return;}
-            photos=new Photo[subset.length];
-            for (int i=0;i<subset.length;i++) photos[i]=library[subset[i]];
-            title.setText(photos[0].folder);
+            photoCount=subset.length;
+            title.setText(library.folders[subset[0]]);
         } else if (mode==RESULTS) {
             title.setText("Search");
-            photos=null;
             subtitle.setText("Searching…");
-            Photo[] source=library;
+            Library source=library;
             String needle=query.toLowerCase(java.util.Locale.ROOT);
             worker.post(() -> searchPhotos(request,source,needle));
             return;
         } else {
             title.setText("Library");
-            photos=library;
+            photoCount=library.ids.length;
         }
         showPhotos();
     }
 
     // Keep ROOT case folding (including expansions) on Android. Bound temporary
     // UTF-16 storage and check for a newer search between batches.
-    private void searchPhotos(int request,Photo[] source,String needle) {
+    private void searchPhotos(int request,Library source,String needle) {
         final int batch=512;
         int[] ends=new int[batch*2];
         StringBuilder names=new StringBuilder();
-        java.util.ArrayList<Photo> matches=new java.util.ArrayList<>();
-        for (int start=0;start<source.length;start+=batch) {
+        int total=source.ids.length, used=0;
+        int[] matches=new int[0];
+        String prior=null, folder=null;
+        for (int start=0;start<total;start+=batch) {
             if (request!=searchId) return;
-            int rows=Math.min(batch,source.length-start);
+            int rows=Math.min(batch,total-start);
             names.setLength(0);
             for (int i=0;i<rows;i++) {
-                Photo item=source[start+i];
-                names.append(item.name.toLowerCase(java.util.Locale.ROOT));
+                names.append(source.names[start+i].toLowerCase(java.util.Locale.ROOT));
                 ends[2*i]=names.length();
-                names.append(item.folder.toLowerCase(java.util.Locale.ROOT));
+                if (prior!=source.folders[start+i]) {
+                    prior=source.folders[start+i];
+                    folder=prior.toLowerCase(java.util.Locale.ROOT);
+                }
+                names.append(folder);
                 ends[2*i+1]=names.length();
             }
             int count=Mini.photoMatches(names.toString(),ends,rows,needle);
@@ -585,19 +602,24 @@ public final class Gallery extends Activity {
                 });
                 return;
             }
-            for (int i=0;i<count;i++) matches.add(source[start+ends[i]]);
+            if (used+count>matches.length) matches=java.util.Arrays.copyOf(matches,
+                Math.min(total,Math.max(used+count,Math.max(16,used*2))));
+            for (int i=0;i<count;i++) matches[used++]=start+ends[i];
         }
-        Photo[] result=matches.toArray(new Photo[0]);
+        int[] result=matches;
+        int size=used;
         main.post(() -> {
             if (request!=searchId || isFinishing()) return;
-            photos=result;
+            subset=result;
+            photoCount=size;
             showPhotos();
         });
     }
 
     private void showPhotos() {
-        final Photo[] found=photos;
-        int count=photos.length;
+        Library found=library;
+        int[] indices=subset;
+        int count=photoCount;
         subtitle.setText(countText(count)+(selectedOnly?" · Selected only":""));
         if (count==0) {
             message("No Results","Try another filename or album.","Search",this::search);
@@ -607,11 +629,12 @@ public final class Gallery extends Activity {
         grid.setPadding(0,dp(82),0,dp(82));
         grid.setAdapter(new BaseAdapter() {
             public int getCount() { return count; }
-            public Photo getItem(int i) { return found[i]; }
-            public long getItemId(int i) { return found[i].id; }
+            private int index(int i) { return indices==null?i:indices[i]; }
+            public String getItem(int i) { return found.names[index(i)]; }
+            public long getItemId(int i) { return found.ids[index(i)]; }
             public View getView(int i, View recycled, ViewGroup parent) {
                 Cell cell = recycled == null ? new Cell() : (Cell) recycled;
-                cell.bind(found[i], i);
+                cell.bind(index(i), i);
                 return cell;
             }
         });
@@ -620,12 +643,8 @@ public final class Gallery extends Activity {
         long id = reopen;
         reopen = -1;
         if (id != -1) {
-            for (int i = 0; i < count; i++) {
-                if (found[i].id == id) {
-                    open(i);
-                    break;
-                }
-            }
+            int position=findPhoto(found.ids,indices,count,id);
+            if (position>=0) open(position);
         }
     }
 
@@ -654,7 +673,7 @@ public final class Gallery extends Activity {
     }
 
     private final class Cell extends ImageView {
-        Photo photo;
+        int photo = -1;
         Runnable pending;
         Cell() {
             super(Gallery.this);
@@ -668,21 +687,22 @@ public final class Gallery extends Activity {
         void clear() {
             if (pending != null) worker.removeCallbacks(pending);
             pending = null;
-            photo = null;
+            photo = -1;
             setImageDrawable(null);
         }
-        void bind(Photo item, int position) {
+        void bind(int item, int position) {
             if (photo == item) return;
             clear();
             photo = item;
             setContentDescription("Photo " + (position + 1));
-            Bitmap cached = thumbs.get(item.id);
+            long id=library.ids[item];
+            Bitmap cached = thumbs.get(id);
             if (cached != null) setImageBitmap(cached);
             else pending = load(item, true, b -> {
                 if (photo != item) return;
                 if (b == null) setImageResource(android.R.drawable.ic_menu_gallery);
                 else {
-                    thumbs.put(item.id, b);
+                    thumbs.put(id, b);
                     setImageBitmap(b);
                 }
             });
@@ -690,10 +710,13 @@ public final class Gallery extends Activity {
     }
 
     // One queued job per cell. The current full-size preview jumps ahead of the grid.
-    private Runnable load(Photo photo, boolean small, Consumer<Bitmap> ready) {
+    private Runnable load(int photo, boolean small, Consumer<Bitmap> ready) {
         CancellationSignal signal = session;
+        int slot=widgetSlot;
+        long id=slot>=0?-1:library.ids[photo];
+        int rotation=slot>=0 || library.rotations==null?0:library.rotations[photo];
         Runnable job = () -> {
-            Bitmap bitmap = decode(photo, small, signal);
+            Bitmap bitmap = decode(id,rotation,slot,small,signal);
             main.post(() -> {
                 if (!signal.isCanceled()) ready.accept(bitmap);
             });
@@ -703,9 +726,9 @@ public final class Gallery extends Activity {
         return job;
     }
 
-    private Bitmap decode(Photo photo, boolean small, CancellationSignal signal) {
-        if (photo.widgetSlot >= 0) return PhotoWidget.read(this, photo.widgetSlot);
-        Uri uri = ContentUris.withAppendedId(IMAGES, photo.id);
+    private Bitmap decode(long id,int rotation,int slot,boolean small,CancellationSignal signal) {
+        if (slot >= 0) return PhotoWidget.read(this, slot);
+        Uri uri = ContentUris.withAppendedId(IMAGES, id);
         ContentResolver resolver = getContentResolver();
         int edge = small ? tile : 2048;
         try {
@@ -734,9 +757,9 @@ public final class Gallery extends Activity {
             opts.inSampleSize = Mini.photoDecode(opts.outWidth,opts.outHeight,edge,true)[0];
             try (InputStream in = resolver.openInputStream(uri)) {
                 Bitmap b = BitmapFactory.decodeStream(in, null, opts);
-                if (b == null || photo.rotation == 0) return b;
+                if (b == null || rotation == 0) return b;
                 Matrix m = new Matrix();
-                m.setRotate(photo.rotation);
+                m.setRotate(rotation);
                 return Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
             }
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
@@ -745,11 +768,11 @@ public final class Gallery extends Activity {
     }
 
     private void open(int position) {
-        if (viewer != null || photos == null) return;
-        viewer = new Viewer();
+        if (viewer != null || position < 0 || position >= photoCount) return;
+        viewer = new Viewer(position);
         viewer.dialog.show();
         viewer.dialog.getWindow().setLayout(-1,-1);
-        viewer.go(position);
+        viewer.display(position);
     }
 
     private final class Viewer extends View {
@@ -758,8 +781,9 @@ public final class Gallery extends Activity {
         final TextView date = label("", 15, Color.WHITE, true);
         final TextView count = label("", 13, Color.WHITE, false);
         final TextView status = label("", 16, Color.LTGRAY, false);
-        final Cell[] strip = new Cell[photos.length == 1 ? 0 :
-            Math.min(getResources().getConfiguration().screenWidthDp < 320 ? 3 : 5, photos.length)];
+        final int widthDp = getResources().getConfiguration().screenWidthDp;
+        final int[] window = new int[4]; // Count, start, has previous, has next.
+        final Cell[] strip;
         final Button previous, next, zoom;
         final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         final RectF bounds = new RectF();
@@ -769,18 +793,20 @@ public final class Gallery extends Activity {
         Runnable pending;
         int index = -1, start;
         // Same event and state order as gallery.h. No allocations on MOVE or DRAW.
-        static final int RESET=0, DOWN=1, CANCEL=2, UP=3, PAN=4, SCALE=5, TOGGLE=6, DRAW=7;
+        static final int DOWN=1, CANCEL=2, UP=3, PAN=4, SCALE=5, TOGGLE=6, DRAW=7;
         final float[] viewport=new float[10];
 
-        Viewer() {
+        Viewer(int position) {
             super(Gallery.this);
+            selectPhoto(photoCount,widthDp,index,position,window,viewport);
+            strip=new Cell[window[0]];
             FrameLayout frame = new FrameLayout(Gallery.this);
             frame.setBackgroundColor(Color.BLACK);
             frame.addView(this);
             frame.addView(status);
             frame.addView(controls);
             Mini.insets(dialog.getWindow(), controls, false);
-            addControl(arrow(false, GLASS, photos[0].widgetSlot >= 0 ? "Back to Home" : "Back to Gallery",
+            addControl(arrow(false, GLASS, widgetSlot >= 0 ? "Back to Home" : "Back to Gallery",
                 dialog::dismiss), Gravity.TOP | Gravity.START);
             zoom = button("2×", GLASS, () -> toggleZoom(getWidth() / 2f, getHeight() / 2f));
             addControl(zoom, Gravity.TOP | Gravity.END);
@@ -813,14 +839,15 @@ public final class Gallery extends Activity {
                 nav.addView(cell, new LinearLayout.LayoutParams(dp(36),dp(36),1));
             }
             nav.addView(next,dp(48),dp(48));
-            if (photos.length > 1) addControl(nav, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            if (photoCount > 1) addControl(nav, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             dialog.setContentView(frame);
             dialog.setOnDismissListener(d -> {
                 if (pending != null) worker.removeCallbacks(pending);
+                bitmap = null;
                 for (Cell cell : strip) cell.clear();
                 if (viewer != this) return;
                 viewer = null;
-                if (photos[0].widgetSlot >= 0) {
+                if (widgetSlot >= 0) {
                     finish();
                     return;
                 }
@@ -877,19 +904,22 @@ public final class Gallery extends Activity {
         }
 
         void go(int i) {
-            if (viewer != this || i == index || i < 0 || i >= photos.length) return;
+            if (viewer == this && selectPhoto(photoCount,widthDp,index,i,window,viewport)) display(i);
+        }
+
+        void display(int i) {
             if (pending != null) worker.removeCallbacks(pending);
             index = i;
-            Photo item = photos[i];
-            date.setText(item.date > 0 ? DateUtils.formatDateTime(Gallery.this, item.date,
+            int item = row(i);
+            long taken = widgetSlot>=0 ? 0 : library.dates[item];
+            date.setText(taken > 0 ? DateUtils.formatDateTime(Gallery.this, taken,
                 DateUtils.FORMAT_SHOW_DATE | DateUtils.FORMAT_SHOW_YEAR | DateUtils.FORMAT_ABBREV_MONTH) : "");
-            date.setVisibility(item.date > 0 ? VISIBLE : GONE);
-            count.setText(item.widgetSlot >= 0 ? "Photos" : (i + 1) + " of " + photos.length);
-            previous.setVisibility(i == 0 ? INVISIBLE : VISIBLE);
-            next.setVisibility(i + 1 == photos.length ? INVISIBLE : VISIBLE);
+            date.setVisibility(taken > 0 ? VISIBLE : GONE);
+            count.setText(widgetSlot >= 0 ? "Photos" : (i + 1) + " of " + photoCount);
+            previous.setVisibility(window[2]!=0 ? VISIBLE : INVISIBLE);
+            next.setVisibility(window[3]!=0 ? VISIBLE : INVISIBLE);
             zoom.setText("2×");
-            event(RESET,0,0,0);
-            bitmap = thumbs.get(item.id);
+            bitmap = widgetSlot>=0 ? null : thumbs.get(library.ids[item]);
             status.setText(bitmap == null ? "Loading…" : "");
             invalidate();
             pending = load(item, false, b -> {
@@ -898,10 +928,10 @@ public final class Gallery extends Activity {
                 status.setText(b == null ? "Photo unavailable" : "");
                 invalidate();
             });
-            start = Math.max(0, Math.min(i - strip.length / 2, photos.length - strip.length));
+            start = window[1];
             for (int j = 0; j < strip.length; j++) {
                 Cell cell = strip[j];
-                cell.bind(photos[start + j], start + j);
+                cell.bind(row(start + j), start + j);
                 boolean current = start + j == i;
                 cell.setSelected(current);
                 cell.setAlpha(current ? 1 : .74f);

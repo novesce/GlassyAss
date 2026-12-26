@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "catalog.h"
+#include "gnu23.h"
+#include "search.h"
+#include "sections.h"
+#include <stdlib.h>
+#include <string.h>
+
+static bool valid(struct catalog_text text) {
+    return text.length >= 0 && (!text.length || text.data);
+}
+
+static int measure(const struct catalog_text *filters, int n, bool metrics, int *units, int *limit) {
+    if (n < 0) return -1;
+    int64_t bytes = SEARCH_HEADER + (metrics ? 36LL : 9LL) * n;
+    if (bytes > INT32_MAX) return -1;
+    *units = *limit = 0;
+    if (filters) {
+        for (int i = 0; i < n; ++i) {
+            int length = filters[i].length;
+            if (!valid(filters[i]) || (bytes += 2LL * length) > INT32_MAX) return -1;
+            *units += length;
+            *limit = gnu_max(*limit, length);
+        }
+        bytes += 6LL * *limit;
+    }
+    return bytes <= INT32_MAX ? (int)bytes : -1;
+}
+
+int catalog_search_size(const struct catalog_text *filters, int n, bool metrics) {
+    int units, limit;
+    return measure(filters, n, metrics, &units, &limit);
+}
+
+bool catalog_search_pack(void *buffer, size_t bytes, const struct catalog_text *filters,
+                         int n, bool metrics) {
+    int units, limit;
+    if (!buffer || ((uintptr_t)buffer & 7) || bytes > INT32_MAX ||
+        measure(filters, n, metrics, &units, &limit) != (int)bytes) return false;
+    int32_t header[] = {SEARCH_FORMAT, (int)bytes, n, units, limit, metrics};
+    static_assert(sizeof header == SEARCH_HEADER);
+    memcpy(buffer, header, sizeof header);
+    uint8_t *base = (uint8_t *)buffer + SEARCH_HEADER;
+    int32_t *ends = (int32_t *)(base + 4 * n);
+    uint16_t *labels = (uint16_t *)(base + (metrics ? 36 : 8) * n + 6 * limit);
+    int end = 0;
+    for (int i = 0; i < n; ++i) {
+        if (filters && filters[i].length) {
+            memcpy(labels + end, filters[i].data, 2u * filters[i].length);
+            end += filters[i].length;
+        }
+        ends[i] = end;
+    }
+    return true;
+}
+
+// Open addressing with row+1 as the occupied marker. Hashes never substitute
+// for equality, including when a package occurs in several activities.
+struct table {
+    int32_t *slots;
+    size_t mask;
+    const struct catalog_text *keys;
+};
+
+static bool create(struct table *table, int n) {
+    size_t size = 4;
+    while (size / 2 < (size_t)n) {
+        if (size > SIZE_MAX / sizeof(int32_t) / 2) return false;
+        size *= 2;
+    }
+    table->mask = size - 1;
+    table->slots = calloc(size, sizeof(int32_t));
+    return table->slots != nullptr;
+}
+
+static bool equal(struct catalog_text a, struct catalog_text b) {
+    return a.length == b.length && (!a.length || !memcmp(a.data, b.data, 2u * a.length));
+}
+
+static int32_t *bucket(const struct table *table, struct catalog_text key) {
+    uint32_t hash = 2166136261u;
+    for (int i = 0; i < key.length; ++i) hash = (hash ^ key.data[i]) * 16777619u;
+    size_t at = (hash ^ (hash >> 16)) & table->mask;
+    while (table->slots[at] && !equal(table->keys[table->slots[at] - 1], key))
+        at = (at + 1) & table->mask;
+    return table->slots + at;
+}
+
+static void representatives(struct table *table, const struct catalog_text *keys,
+                            int n, int32_t *column, int stride) {
+    memset(table->slots, 0, (table->mask + 1) * sizeof(int32_t));
+    table->keys = keys;
+    for (int i = 0; i < n; ++i) {
+        int32_t *slot = bucket(table, keys[i]);
+        if (!*slot) *slot = i + 1;
+        column[i * stride] = *slot - 1;
+    }
+}
+
+bool catalog_inventory(int32_t *rows, size_t words, const struct catalog_text *columns, int n) {
+    if (n < 0 || words > INT32_MAX || words != (uint64_t)n * SEC_APP_WORDS) return false;
+    if (!n) return true;
+    if (!rows || !columns) return false;
+    for (int i = 0; i < 4 * n; ++i)
+        if (!valid(columns[i])) return false;
+    struct table table = {.keys = columns};
+    if (!create(&table, n)) return false;
+    for (int i = 0; i < n; ++i)
+        *bucket(&table, columns[i]) = i + 1;
+    for (int i = 0; i < n; ++i) {
+        int index = *bucket(&table, columns[n + i]) - 1;
+        if (index < 0) {
+            free(table.slots);
+            return false;
+        }
+        rows[i * SEC_APP_WORDS + SEC_SCAN] = index;
+    }
+    representatives(&table, columns + 2 * n, n, rows + SEC_SCOPE, SEC_APP_WORDS);
+    representatives(&table, columns + 3 * n, n, rows + SEC_BUCKET, SEC_APP_WORDS);
+    free(table.slots);
+    return true;
+}
+
+int catalog_labels(int32_t *rows, size_t words, const struct catalog_text *names, int n,
+                   const struct catalog_text *target) {
+    if (n <= 0 || !rows || !names || words > INT32_MAX || words < (uint64_t)n * SEC_LABEL_WORDS ||
+        (target && !valid(*target))) return -2;
+    for (int i = 0; i < n; ++i)
+        if (!valid(names[i])) return -2;
+    struct table table = {};
+    if (!create(&table, n)) return -2;
+    representatives(&table, names, n, rows + SEC_LABEL, SEC_LABEL_WORDS);
+    int match = target ? *bucket(&table, *target) - 1 : -1;
+    free(table.slots);
+    return match;
+}
+
+struct reader {
+    uint16_t *p, *end;
+    struct catalog_order order;
+    int capacity, titles, missing, error;
+    struct table table;
+};
+
+static bool take(struct reader *r, uint16_t c) {
+    while (r->p < r->end && (*r->p == ' ' || *r->p == '\t' || *r->p == '\n' || *r->p == '\r'))
+        ++r->p;
+    if (r->p == r->end || *r->p != c) return false;
+    ++r->p;
+    return true;
+}
+
+// Unescape into the original span. Escaped surrogate halves are independent
+// code units just as in a Java String. No recursion or per-key allocations.
+static bool string(struct reader *r, struct catalog_text *out) {
+    if (!take(r, '"')) return false;
+    uint16_t *begin = r->p, *dest = begin;
+    while (r->p < r->end) {
+        uint16_t c = *r->p++;
+        if (c == '"') {
+            *out = (struct catalog_text){begin, dest - begin};
+            return true;
+        }
+        if (c < 32) return false;
+        if (c == '\\') {
+            if (r->p == r->end) return false;
+            switch (c = *r->p++) {
+            case '"': case '/': case '\\': break;
+            case 'n': c = '\n'; break;
+            case 't': c = '\t'; break;
+            case 'r': c = '\r'; break;
+            case 'f': c = '\f'; break;
+            case 'b': c = '\b'; break;
+            case 'u':
+                if (r->end - r->p < 4) return false;
+                c = 0;
+                for (int i = 0; i < 4; ++i) {
+                    int digit = *r->p++;
+                    if (digit >= '0' && digit <= '9') digit -= '0';
+                    else if (digit >= 'a' && digit <= 'f') digit -= 'a' - 10;
+                    else if (digit >= 'A' && digit <= 'F') digit -= 'A' - 10;
+                    else return false;
+                    c = 16 * c + digit;
+                }
+                break;
+            default: return false;
+            }
+        }
+        *dest++ = c;
+    }
+    return false;
+}
+
+static bool append(struct reader *r, int value) {
+    if (r->order.words == r->capacity) {
+        int next = r->capacity ? r->capacity * 2 : 32;
+        int32_t *saved = realloc(r->order.saved, (size_t)next * sizeof *saved);
+        if (!saved) {
+            r->error = CATALOG_NOMEM;
+            return false;
+        }
+        r->order.saved = saved;
+        r->capacity = next;
+    }
+    r->order.saved[r->order.words++] = value;
+    return true;
+}
+
+static bool key(struct reader *r) {
+    struct catalog_text name;
+    if (!string(r, &name)) return false;
+    int found = *bucket(&r->table, name);
+    return append(r, found ? found - 1 : r->missing);
+}
+
+static bool folder(struct reader *r) {
+    struct catalog_text title = {};
+    int start = r->order.words;
+    bool apps = false;
+    do {
+        struct catalog_text field;
+        if (!string(r, &field) || !take(r, ':')) return false;
+        if (equal(field, (struct catalog_text){u"name", 4}) && !title.data) {
+            if (!string(r, &title)) return false;
+        } else if (equal(field, (struct catalog_text){u"apps", 4}) && !apps) {
+            if (!take(r, '[') || !append(r, 0)) return false;
+            if (!take(r, ']')) {
+                do {
+                    if (!key(r)) return false;
+                } while (take(r, ','));
+                if (!take(r, ']')) return false;
+            }
+            apps = true;
+        } else return false;
+    } while (take(r, ','));
+    if (!take(r, '}')) return false;
+    // A broken folder counts as a stale loose key for cold preload.
+    if (!apps) return append(r, r->missing);
+    r->order.saved[start] = ~(r->order.words - start - 1);
+    if (title.data) {
+        int slot = r->order.slots;
+        if (slot >= r->titles) {
+            int next = gnu_max(slot + 1, r->titles * 2);
+            struct catalog_text *names = realloc(r->order.names, (size_t)next * sizeof *names);
+            if (!names) {
+                r->error = CATALOG_NOMEM;
+                return false;
+            }
+            memset(names + r->titles, 0, (size_t)(next - r->titles) * sizeof *names);
+            r->order.names = names;
+            r->titles = next;
+        }
+        r->order.names[slot] = title;
+        r->order.titles = slot + 1;
+    }
+    return true;
+}
+
+void catalog_free(struct catalog_order *order) {
+    free(order->saved);
+    free(order->names);
+    *order = (struct catalog_order){};
+}
+
+int catalog_decode(struct catalog_order *out, uint16_t *json, int length,
+                   const struct catalog_text *keys, int n) {
+    if (!out || !json || length < 2 || n < 0 || (n && !keys)) return CATALOG_INVALID;
+    // Bound both doubling allocations even on a 32-bit ABI.
+    if ((size_t)length > SIZE_MAX / sizeof(struct catalog_text) || length > INT32_MAX / 2)
+        return CATALOG_NOMEM;
+    for (int i = 0; i < n; ++i)
+        if (!valid(keys[i])) return CATALOG_INVALID;
+    struct reader r = {.p = json, .end = json + length, .missing = n,
+                       .table.keys = keys, .error = CATALOG_INVALID};
+    if (!take(&r, '[')) return CATALOG_INVALID;
+    if (!take(&r, ']')) {
+        if (!create(&r.table, n)) return CATALOG_NOMEM;
+        for (int i = 0; i < n; ++i) *bucket(&r.table, keys[i]) = i + 1;
+        do {
+            if (!(take(&r, '{') ? folder(&r) : key(&r))) goto fail;
+            ++r.order.slots;
+        } while (take(&r, ','));
+        if (!take(&r, ']')) goto fail;
+    }
+    // JSONArray(String) accepts a complete array followed by trailing text.
+    free(r.table.slots);
+    *out = r.order;
+    return 0;
+fail:
+    free(r.table.slots);
+    catalog_free(&r.order);
+    return r.error;
+}

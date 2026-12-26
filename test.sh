@@ -50,7 +50,11 @@ build/test-scratch
 build/test-scene-cache
 "$cc" "${flags[@]}" native/{dialplan,widgets}.c tests/dialplan.c -lm -o build/test-dialplan
 build/test-dialplan
-for suite in look custom feed gallery library mini_history desk memoryplan sections prefsmodel control_edge control_settings control_layout control_edit find toggle panels search folder widgets icon_cache mini; do
+"$cc" "${flags[@]}" native/{catalog,desk,search,sections}.c tests/catalog.c -lm -o build/test-catalog
+build/test-catalog
+"$cc" "${flags[@]}" native/{routes,find,widgets,launch}.c tests/routes.c -lm -o build/test-routes
+build/test-routes
+for suite in setting_plan weather_plan look custom feed gallery library mini_history desk memoryplan sections prefsmodel control_edge control_settings control_layout control_edit find toggle panels search folder widgets icon_cache mini; do
     "$cc" "${flags[@]}" "native/$suite.c" "tests/$suite.c" -lm -o "build/test-$suite"
     "build/test-$suite"
 done

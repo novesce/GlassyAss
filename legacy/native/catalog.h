@@ -76,6 +76,19 @@ static void legacy_sort(LegacyCatalog *c) {
     }
     if (src != c->order)
         for (unsigned i = 0; i < n; ++i) c->order[i] = src[i];
+
+    // Store one leader per nontrivial permutation cycle for the worker's
+    // in-place list reorder. The compact list only overwrites visited flags
+    // at or before i, so no additional allocation or Java scan is needed.
+    unsigned *visited = c->scratch + 1, cycles = 0;
+    for (unsigned i = 0; i < n; ++i) visited[i] = 0;
+    for (unsigned i = 0; i < n; ++i) {
+        if (visited[i] || c->order[i] == i) continue;
+        for (unsigned next = c->order[i]; next != i; next = c->order[next])
+            visited[next] = 1;
+        visited[cycles++] = i;
+    }
+    c->scratch[0] = cycles;
 }
 
 static bool legacy_contains(LegacyText label, LegacyText query) {
@@ -123,6 +136,15 @@ static LegacyText legacy_key(const LegacyCatalog *c, unsigned i) {
     return legacy_field(c, c->order[i], false);
 }
 
+// Empty lines and missing components are ignored. Preserve all occurrences
+// of an installed key, even when they resolve to the same sorted activity.
+static LegacyText legacy_saved_line(LegacyText saved, unsigned *cursor) {
+    unsigned start = *cursor, end = start;
+    while (end < saved.length && saved.p[end] != '\n') ++end;
+    *cursor = end + 1;
+    return (LegacyText){saved.p + start, end - start};
+}
+
 // Null preferences seed roles. An explicitly empty dock stays empty. Saved
 // components resolve to their first sorted match, but *all* duplicates of
 // a pinned component are excluded from Home. Never persist a reseed here.
@@ -138,15 +160,12 @@ static int legacy_dock(LegacyCatalog *c, LegacyText saved) {
         for (unsigned r = 0; r < 4; ++r)
             if (roles[r] != c->n) pins[count++] = roles[r];
     } else {
-        for (unsigned start = 0; start < saved.length;) {
-            unsigned end = start;
-            while (end < saved.length && saved.p[end] != '\n') ++end;
-            LegacyText key = {saved.p + start, end - start};
-            start = end + 1;
+        for (unsigned cursor = 0; cursor < saved.length;) {
+            LegacyText key = legacy_saved_line(saved, &cursor);
             if (!key.length) continue;
             for (unsigned i = 0; i < c->n; ++i) {
                 if (legacy_compare(legacy_key(c, i), key)) continue;
-                if (count == 4) return -1; // Preserve unusual imported preferences via fallback.
+                if (count == 4) return -1; // Use the variable-size import path.
                 pins[count++] = i;
                 break;
             }
@@ -161,4 +180,35 @@ static int legacy_dock(LegacyCatalog *c, LegacyText saved) {
     }
     c->scratch[4] = desktop;
     return (int)count;
+}
+
+// Imported docks can exceed both four entries and the number of installed
+// apps. Count first, then write exact-sized results and compact the desktop
+// in place. Only the first duplicate is pinned, but all are hidden on Home.
+static unsigned legacy_import_pins(LegacyCatalog *c, LegacyText saved, jint *order) {
+    unsigned *hidden = c->scratch + 5, count = 0;
+    if (order)
+        for (unsigned i = 0; i < c->n; ++i) hidden[i] = 0;
+    for (unsigned cursor = 0; cursor < saved.length;) {
+        LegacyText key = legacy_saved_line(saved, &cursor);
+        if (!key.length) continue;
+        bool found = false;
+        for (unsigned i = 0; i < c->n; ++i) {
+            if (legacy_compare(legacy_key(c, i), key)) continue;
+            if (!order) {
+                ++count;
+                break;
+            }
+            if (!found) order[count++] = (jint)i;
+            found = true;
+            hidden[i] = 1;
+        }
+    }
+    if (order) {
+        unsigned desktop = 0;
+        for (unsigned i = 0; i < c->n; ++i)
+            if (!hidden[i]) hidden[desktop++] = i;
+        c->scratch[4] = desktop;
+    }
+    return count;
 }

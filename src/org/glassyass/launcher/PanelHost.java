@@ -29,6 +29,13 @@ final class PanelHost extends FrameLayout {
     private static native int stateBytes();
     private static native int panelStep(ByteBuffer state, long home, int event, int slop,
                                    int target, boolean veto, float x, float y, long ms, boolean reduced);
+    private static native int routeStep(ByteBuffer state, long home, int event, int slop,
+        int target, float x, float y, long ms, boolean reduced, boolean editing, int up, int down);
+    private static native int bottomInset(int kind, int navigation, int ime);
+    private static native int backAction(boolean editing, int kind, boolean text);
+    private static final int SLIDING = 256, COVER = 512, REVEAL = 1024;
+    private static final int BACK_PASS = 0, BACK_EDIT = 1, BACK_CLEAR = 2;
+    private int frameFlags;
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
     private final java.nio.FloatBuffer frame = state.order(java.nio.ByteOrder.nativeOrder()).asFloatBuffer();
     private final ControlPosition edge;
@@ -179,7 +186,7 @@ final class PanelHost extends FrameLayout {
         Surface s = h.surface;
         // The grouped library scrolls under the navigation handle. Its
         // content has end padding so the last label still scrolls clear.
-        int bottom = kind == LIBRARY ? ime : kind == SEARCH ? s.bottom : Math.max(s.bottom, ime);
+        int bottom = bottomInset(kind, s.bottom, ime);
         panel.setPadding(s.left, s.top, s.right, bottom);
     }
     @Override
@@ -239,7 +246,14 @@ final class PanelHost extends FrameLayout {
         invalidate();
     }
     private int step(int event, float x, float y, long ms, int target, boolean veto) {
-        return panelStep(state, h.ptr, event, slop, target, veto, x, y, ms, h.reduced);
+        if (event == DOWN || event == SWITCH)
+            return panelStep(state, h.ptr, event, slop, target, veto, x, y, ms, h.reduced);
+        int result = routeStep(state, h.ptr, event, slop, target, x, y, ms, h.reduced, editBar != null,
+            event == MOVE ? h.look.v[Look.UP] : 0, event == MOVE ? h.look.v[Look.DOWN] : 0);
+        int action = result & 255;
+        if (action == DRAW || action == CAPTURE || action == SETTLE)
+            frameFlags = result;
+        return action;
     }
     private void step(int event) {
         step(event, 0, 0, 0, 0, false);
@@ -256,16 +270,16 @@ final class PanelHost extends FrameLayout {
     }
     private void updateBackdrop(boolean changed) {
         float value = frame.get(PROGRESS);
-        if (h.slots.getAlpha() == 0 && value < 1)
+        if (h.slots.getAlpha() == 0 && (frameFlags & REVEAL) != 0)
             h.surface.invalidate();
         // The full-screen scrim follows the playhead. With a wallpaper
         // sample it covers Home by itself, so avoid fading the icons twice.
         backdrop.setAlpha(value);
         boolean sampled = h.fast() || (blur && (h.aero() ? h.surface.wallpaper : h.surface.softened) != null);
-        boolean covered = sampled && value == 1;
+        boolean covered = sampled && (frameFlags & COVER) != 0;
         h.slots.setAlpha(sampled && !covered ? 1 : frame.get(HOME_ALPHA));
         if (shelf != null) {
-            shelf.sliding(value > 0 && value < 1, panel.getTranslationX());
+            shelf.sliding((frameFlags & SLIDING) != 0, panel.getTranslationX());
             shelf.backdrop(covered, changed);
         }
         if (covered != obscured) {
@@ -353,17 +367,19 @@ final class PanelHost extends FrameLayout {
         direct(type);
     }
     boolean back() {
-        if (editBar != null) {
+        int action = backAction(editBar != null, panel == null ? 0 : kind,
+            search != null && search.input.length() > 0);
+        if (action == BACK_EDIT) {
             edit(false);
             return true;
         }
-        if (panel == null)
+        if (action == BACK_PASS)
             return false;
         if (zero != null && zero.back())
             return true;
         if (shelf != null && (shelf.closeCategory() || shelf.backToGroups()))
             return true;
-        if (search != null && search.input.length() > 0) {
+        if (action == BACK_CLEAR) {
             search.input.setText("");
             search.input.clearFocus();
             hideKeyboard();
@@ -407,6 +423,7 @@ final class PanelHost extends FrameLayout {
     void edit(boolean enabled) {
         if (enabled == (editBar != null))
             return;
+        int[] plan = enabled ? EditMotion.Controls.OPEN : EditMotion.Controls.CLOSE;
         if (enabled) {
             if (panel != null)
                 reset();
@@ -428,9 +445,9 @@ final class PanelHost extends FrameLayout {
             addView(editBar, params);
             if (!h.reduced) {
                 editBar.setAlpha(0);
-                editBar.animate().alpha(1).setDuration(100).start();
+                editBar.animate().alpha(1).setDuration(plan[EditMotion.DURATION]).start();
             }
-            postDelayed(exitEdit, 30000);
+            postDelayed(exitEdit, plan[EditMotion.IDLE]);
         } else {
             removeCallbacks(exitEdit);
             if (restoreStatus) {
@@ -445,7 +462,7 @@ final class PanelHost extends FrameLayout {
             removeView(editBar);
             editBar = null;
         }
-        h.surface.event(enabled ? 8 : 9, 0, 0, 0);
+        h.surface.event(plan[EditMotion.EVENT], 0, 0, 0);
     }
     private void cancelChildren(MotionEvent e) {
         MotionEvent cancel = MotionEvent.obtain(e);
@@ -478,7 +495,7 @@ final class PanelHost extends FrameLayout {
         }
         if (editBar != null && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
             removeCallbacks(exitEdit);
-            postDelayed(exitEdit, 30000);
+            postDelayed(exitEdit, EditMotion.Controls.OPEN[EditMotion.IDLE]);
         }
         if (pointer >= 0) {
             int i = e.findPointerIndex(pointer);
@@ -494,9 +511,7 @@ final class PanelHost extends FrameLayout {
                     pointer = -1;
                     return super.dispatchTouchEvent(e);
                 }
-                int shortcuts = editBar!=null ? 0 :
-                    (h.look.v[Look.UP]!=0 ? 1 : 0) | (h.look.v[Look.DOWN]!=0 ? 2 : 0);
-                int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), shortcuts, false);
+                int result = step(MOVE, e.getX(i), e.getY(i), e.getEventTime(), 0, false);
                 if (result==SHORTCUT_UP || result==SHORTCUT_DOWN) {
                     pointer=-1;
                     cancelChildren(e);

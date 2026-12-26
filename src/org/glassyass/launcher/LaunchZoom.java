@@ -12,10 +12,14 @@ import android.view.ViewTreeObserver;
 // Android can ignore cross-task scale requests. Never draw over the target
 // app or use a screenshot of it to simulate a running window.
 final class LaunchZoom extends View implements View.OnAttachStateChangeListener {
+    // Keep the compact launch.h binding for existing JNI clients.
     private static native float[] plan(int width, int height, float density,
         int x, int y, int tileWidth, int tileHeight);
-    private static final int STRIDE = 8; // ZOOM_FIELDS in launch.h
-    private static final int HANDOFF_LIMIT_MS = 300;
+    private static native float[] timeline(int width, int height, float density, boolean night,
+        int screenX, int screenY, int x, int y, int tileWidth, int tileHeight);
+    // routes.h supplies the clock settings and complete Canvas records.
+    private static final int DURATION = 0, HANDOFF = 1, DEADLINE = 2, CLEANUP = 3, FILL = 4,
+        HEADER = 5, STRIDE = 11;
     private final Home home;
     private final ViewGroup host;
     private final ViewTreeObserver observer;
@@ -31,7 +35,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         if (!focused && waiting()) remove();
     };
     private Runnable pending;
-    private int pos;
+    private int pos = HEADER;
 
     static boolean start(Home home, Rect source, Bitmap image, Runnable open) {
         // Returning false asks Home to launch immediately. Consume a
@@ -44,8 +48,10 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
                 || image == null || image.isRecycled() || !ValueAnimator.areAnimatorsEnabled()) return false;
         int[] screen = new int[2];
         root.getLocationOnScreen(screen);
-        float[] rows = plan(root.getWidth(), root.getHeight(), home.density,
-            source.left - screen[0], source.top - screen[1], source.width(), source.height());
+        int mode = home.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        float[] rows = timeline(root.getWidth(), root.getHeight(), home.density,
+            mode == Configuration.UI_MODE_NIGHT_YES, screen[0], screen[1],
+            source.left, source.top, source.width(), source.height());
         if (rows == null) return false;
         LaunchZoom zoom = new LaunchZoom(home, (ViewGroup)root, image, rows, open);
         home.zoom = zoom;
@@ -55,7 +61,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         zoom.observer.addOnWindowFocusChangeListener(zoom.focusListener);
         // Home blocks touch while this overlay owns the launch. Don't let
         // a stalled frame clock or a slow animator scale block dispatch.
-        home.ui.postDelayed(zoom.deadline, HANDOFF_LIMIT_MS);
+        home.ui.postDelayed(zoom.deadline, (int) rows[DEADLINE]);
         zoom.clock.start();
         return true;
     }
@@ -68,20 +74,19 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         image = bitmap;
         frames = rows;
         pending = open;
-        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        fill = mode == Configuration.UI_MODE_NIGHT_YES ? 0xff18181b : 0xfff9f9fb;
-        int duration = frames.length / STRIDE - 1;
+        fill = (int) frames[FILL];
+        int duration = (int) frames[DURATION];
         clock.setDuration(duration);
         clock.setInterpolator(null); // The GNU23 table already includes easing.
         clock.addUpdateListener(a -> {
             if (home.zoom != this) return;
             float t = a.getAnimatedFraction();
-            int next = Math.round(t * duration) * STRIDE;
+            int next = HEADER + Math.round(t * duration) * STRIDE;
             if (pos != next) {
                 pos = next;
                 invalidate();
             }
-            if (pending != null && t >= 2f / 3) handoff();
+            if (pending != null && t >= frames[HANDOFF]) handoff();
         });
     }
 
@@ -107,7 +112,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         Runnable send = pending;
         pending = null;
         home.ui.removeCallbacks(deadline);
-        home.ui.postDelayed(cleanup, 900);
+        home.ui.postDelayed(cleanup, (int) frames[CLEANUP]);
         send.run();
     }
 
@@ -137,19 +142,18 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
     @Override protected void onDraw(Canvas canvas) {
         int i = pos;
         float l = frames[i], t = frames[i+1], r = frames[i+2], b = frames[i+3];
-        float radius = frames[i+4], half = frames[i+5] * .5f;
-        float cx = (l+r) * .5f, cy = (t+b) * .5f;
+        float radius = frames[i+4];
         if (i == frames.length - STRIDE) {
             canvas.drawColor(fill);
-        } else if (i != 0) {
-            canvas.drawColor((int)frames[i+6] << 24);
+        } else if (i != HEADER) {
+            canvas.drawColor((int)frames[i+5] << 24);
             paint.setColor(fill);
-            paint.setAlpha((int)frames[i+7]);
+            paint.setAlpha((int)frames[i+6]);
             canvas.drawRoundRect(l, t, r, b, radius, radius, paint);
         }
         if (image.isRecycled()) return;
         paint.setAlpha(255);
-        icon.set(cx-half, cy-half, cx+half, cy+half);
+        icon.set(frames[i+7], frames[i+8], frames[i+9], frames[i+10]);
         canvas.drawBitmap(image, null, icon, paint);
     }
 }

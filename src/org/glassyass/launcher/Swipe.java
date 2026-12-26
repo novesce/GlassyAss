@@ -13,6 +13,8 @@ final class Swipe {
                                             int width, int count, boolean rightOnly);
     private static native void endSwipe(ByteBuffer state, int[] result, int width, int count,
                                         float x, int speed, float density, boolean tablet, boolean up);
+    private static native void fling(ByteBuffer state, int[] result, int width, int count,
+                                     float x, float velocity, float density, boolean tablet);
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes());
     private final int[] pixels = new int[2]; // raw, displayed
     private final int slop, maximum;
@@ -62,14 +64,14 @@ final class Swipe {
     int[] finish(MotionEvent e, int width, int count) {
         int i = e.findPointerIndex(pointer);
         boolean up = i >= 0 && tracker != null && active && e.getActionMasked() == MotionEvent.ACTION_UP;
-        int speed = 0;
+        int[] result = new int[2];
         if (up) {
             tracker.addMovement(e);
             tracker.computeCurrentVelocity(1000, maximum);
-            speed = (int) tracker.getXVelocity(pointer);
+            fling(state, result, width, count, e.getX(i), tracker.getXVelocity(pointer), density, tablet);
+        } else {
+            endSwipe(state, result, width, count, 0, 0, density, tablet, false);
         }
-        int[] result = new int[2];
-        endSwipe(state, result, width, count, up ? e.getX(i) : 0, speed, density, tablet, up);
         close();
         return result;
     }

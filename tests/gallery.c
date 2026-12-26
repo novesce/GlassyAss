@@ -82,9 +82,51 @@ static void viewer(void) {
 #undef event
 }
 
+static void navigation(void) {
+    assert(gallery_page(GALLERY_LIBRARY,GALLERY_BACK,true,false)==GALLERY_FINISH);
+    assert(gallery_page(GALLERY_ALBUM,GALLERY_BACK,false,false)==GALLERY_FINISH);
+    assert(gallery_page(GALLERY_ALBUM,GALLERY_BACK,true,false)==GALLERY_COLLECTIONS);
+    assert(gallery_page(GALLERY_COLLECTIONS,GALLERY_BACK,true,false)==GALLERY_LIBRARY);
+    assert(gallery_page(GALLERY_RESULTS,GALLERY_BACK,true,false)==GALLERY_LIBRARY);
+    assert(gallery_page(GALLERY_LIBRARY,GALLERY_SEARCH,true,true)==GALLERY_LIBRARY);
+    assert(gallery_page(GALLERY_ALBUM,GALLERY_SEARCH,true,false)==GALLERY_RESULTS);
+    assert(gallery_page(GALLERY_RESULTS,GALLERY_RESULTS,true,true)==GALLERY_RESULTS);
+    int64_t ids[]={5,INT64_MAX,42,1LL<<40,42};
+    int subset[]={1,3,4,0};
+    assert(gallery_reopen(ids,5,nullptr,5,42)==2);
+    assert(gallery_reopen(ids,5,subset,3,42)==2);
+    assert(gallery_reopen(ids,5,subset,3,5)==-1);
+    assert(gallery_reopen(ids,5,subset,4,5)==3);
+    assert(gallery_reopen(ids,5,subset,3,INT64_MAX)==0);
+    assert(gallery_reopen(ids,5,subset,3,1LL<<40)==1);
+    assert(gallery_reopen(ids,5,nullptr,6,42)==-1);
+    int bad[]={-1,INT_MAX};
+    assert(gallery_reopen(ids,5,bad,2,5)==-1);
+
+    int out[STRIP_FIELDS]={};
+    assert(!gallery_strip(3,320,1,1,out));
+    assert(!gallery_strip(3,320,1,-1,out));
+    assert(!gallery_strip(3,320,1,3,out));
+    assert(gallery_strip(INT_MAX,320,0,INT_MAX-1,out));
+    assert(out[STRIP_START]==INT_MAX-5 && !out[STRIP_NEXT]);
+    for (int width=319;width<=320;width++) for (int n=1;n<=100;n++) {
+        int size=n==1?0:width<320?3:5;
+        if (size>n) size=n;
+        for (int i=0;i<n;i++) {
+            assert(gallery_strip(n,width,-1,i,out));
+            int start=i-size/2;
+            if (start>n-size) start=n-size;
+            if (start<0) start=0;
+            assert(out[STRIP_COUNT]==size && out[STRIP_START]==start);
+            assert(out[STRIP_PREVIOUS]==(i>0) && out[STRIP_NEXT]==(i+1<n));
+        }
+    }
+}
+
 int main(void) {
+    navigation();
     search();
     decode();
     viewer();
-    puts("Gallery: UTF-16 batches, decode sizing, gestures and viewport passed");
+    puts("Gallery: UTF-16 batches, decode sizing, gestures, navigation and viewport passed");
 }

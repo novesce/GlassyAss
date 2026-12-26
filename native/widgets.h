@@ -35,8 +35,9 @@ struct widget_editor {
     struct widget_request preview, before;
     struct widget_cells start, target;
     int selected, handle;
+    float down_x, down_y;
 };
-enum widget_change { WIDGET_CAPTURE, WIDGET_SWAP, WIDGET_RESIZE, WIDGET_DRAG, WIDGET_CANCEL };
+enum widget_change { WIDGET_CAPTURE, WIDGET_SWAP, WIDGET_RESIZE, WIDGET_DRAG, WIDGET_CANCEL, WIDGET_TRACK };
 bool widget_begin(struct widget_editor *, const struct widget_cells fitted[2], int slot,
                   uint32_t initial[2]);
 bool widget_change(struct widget_editor *, const struct widget_cells fitted[2],
@@ -67,3 +68,40 @@ enum widget_replace {
     WIDGET_WRITE_MASK = 1, WIDGET_CLEAR_CELLS = 2, WIDGET_DELETE_PHOTO = 4, WIDGET_RELEASE_ID = 8
 };
 unsigned widget_replace(int slot, int old_id, int new_id, int other_id, unsigned mask, unsigned next);
+
+// Host inventory is consumed once on start. Leave only orphan IDs for deletion.
+enum { WIDGET_BUILTIN = -1, WIDGET_PHOTO = -2 };
+unsigned widget_inventory(int *owned, int count, int left, int right, int pending);
+enum widget_restore { WIDGET_KEEP, WIDGET_LOAD_PHOTO, WIDGET_LOAD_PROVIDER, WIDGET_RETRY, WIDGET_MISSING };
+enum widget_restore widget_restore(int slot, int id, bool attached, bool failed, unsigned present);
+enum widget_menu {
+    WIDGET_EDIT = 1, WIDGET_SHOW = 2, WIDGET_CHANGE_PHOTO = 4, WIDGET_CONFIGURE = 8,
+    WIDGET_RESTORE = 16, WIDGET_EMPTY = 32
+};
+unsigned widget_menu(int slot, unsigned mask, int id, bool attached, bool configure, int features);
+bool widget_pickable(int category, int features);
+
+// Activity request codes are persisted across recreation. 273 belongs to Home.
+enum { WIDGET_BIND = 271, WIDGET_SETUP = 272, WIDGET_RECONFIGURE = 274, WIDGET_PICK_PHOTO = 285 };
+enum widget_result {
+    WIDGET_UNHANDLED, WIDGET_CONSUME, WIDGET_ABANDON, WIDGET_VERIFY,
+    WIDGET_FIRST_PHOTO, WIDGET_SECOND_PHOTO
+};
+enum widget_result widget_result(int code, bool ok, int pending, int slot, int allocated);
+enum widget_binding { WIDGET_REJECT, WIDGET_PROMPT, WIDGET_ATTACH };
+enum widget_binding widget_binding(int code, bool matches, int allocated, int returned,
+                                   bool configure, int features, int sdk);
+
+struct widget_style { int frame, inset, padding; float curve; };
+struct widget_style widget_style(int mode, int curve, int inset, float density);
+struct widget_size { int width, height; };
+struct widget_size widget_content(int width, int height, int inset);
+bool widget_editable(int slot, int rows, unsigned mask);
+enum { WIDGET_OUTLINE = 10 };
+void widget_outline(struct widget_view v, struct widget_cells cells, float out[WIDGET_OUTLINE]);
+
+// Completion of a private decode, before Android transfers bitmap ownership.
+enum widget_photo_action {
+    PHOTO_DISCARD, PHOTO_DISPLAY, PHOTO_PLACEHOLDER, PHOTO_COMMIT, PHOTO_LOAD_ERROR
+};
+enum widget_photo_action widget_photo_finish(bool restore, bool live, bool current, bool decoded);

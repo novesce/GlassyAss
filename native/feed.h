@@ -21,3 +21,13 @@ enum { FEED_OTHER, FEED_BLOCKED, FEED_AVAILABLE };
 enum { FEED_ALARMS = -1, FEED_SEARCH = -2 };
 struct feed_tiles { int count, clock_target; };
 struct feed_tiles feed_tiles(int ranked, int capacity, const uint8_t *apps, int count);
+
+// Derived alongside each transition, including picker entry and reset.
+// Android keeps the measured span records unchanged across edits.
+enum feed_display {
+    FEED_CONTROLS = 1, FEED_DISMISSIBLE = 2, FEED_APPS = 4, FEED_WIDE = 8,
+    FEED_TIME = 16, FEED_OFFER_CLOCK = 32, FEED_IMMEDIATE = 64
+};
+struct feed_metrics { int top, edit_top; float clock; int alpha, night; };
+struct feed_plan { int flags, duration, bar, clock_max; uint32_t fill, shade; };
+struct feed_plan feed_plan(struct feed, enum feed_event, unsigned effects, struct feed_metrics);

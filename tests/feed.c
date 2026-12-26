@@ -7,6 +7,13 @@ static void transitions(int cols, int clock, bool reduced) {
     struct feed f = {cols, clock, FEED_VIEW};
     unsigned show = feed_step(&f, FEED_SHOW, reduced);
     assert(show & FEED_RENDER);
+    struct feed_metrics m = {48, 80, 45.01f, 160, 0};
+    struct feed_plan p = feed_plan(f, FEED_SHOW, show, m);
+    assert(p.bar == 48 && !p.duration && p.clock_max == 46);
+    assert(p.fill == 0x33efefef && p.shade == 0xa00c0c0c);
+    assert((p.flags & FEED_DISMISSIBLE) && !(p.flags & FEED_CONTROLS));
+    assert(!!(p.flags & FEED_APPS) == !!cols && !!(p.flags & FEED_WIDE) == (cols == 4));
+    assert(!!(p.flags & FEED_TIME) == clock && !!(p.flags & FEED_OFFER_CLOCK) == !clock);
     assert(!!(show & FEED_EMPTY) == (!cols && !clock));
     assert(!!(show & FEED_WRAP) == (cols == 4 && clock));
     assert(!feed_step(&f, FEED_BACK, reduced));
@@ -14,10 +21,17 @@ static void transitions(int cols, int clock, bool reduced) {
     unsigned edit = feed_step(&f, FEED_BEGIN, reduced);
     assert((edit & FEED_TOP) && !(edit & FEED_EMPTY) && f.mode == FEED_EDIT);
     assert(!!(edit & FEED_FADE_IN) == !reduced);
+    m.night = 1;
+    m.clock = 1;
+    p = feed_plan(f, FEED_BEGIN, edit, m);
+    assert(p.duration == (reduced ? 0 : 100) && p.bar == 80 && !p.clock_max);
+    assert((p.flags & FEED_CONTROLS) && p.fill == 0x40868587);
     assert(!feed_step(&f, FEED_BEGIN, reduced));
     assert(feed_step(&f, FEED_PICK, reduced) == FEED_OPEN);
     assert(!feed_step(&f, FEED_PICK, reduced));
     assert(f.mode == FEED_PICKER);
+    p = feed_plan(f, FEED_PICK, FEED_OPEN, m);
+    assert(!(p.flags & FEED_DISMISSIBLE) && (p.flags & FEED_CONTROLS));
     unsigned cancel = feed_step(&f, FEED_BACK, reduced);
     assert((cancel & FEED_HIDE) && !(cancel & FEED_SAVE));
     assert(f.mode == FEED_EDIT && f.columns == cols && f.clock == clock);
@@ -35,10 +49,13 @@ static void transitions(int cols, int clock, bool reduced) {
     unsigned done = feed_step(&f, FEED_BACK, reduced);
     assert(f.mode == FEED_VIEW && (done & FEED_EMPTY) && !(done & FEED_SAVE));
     assert(!!(done & FEED_FADE_OUT) == !reduced);
+    assert(feed_plan(f, FEED_BACK, done, m).duration == (reduced ? 0 : 100));
     feed_step(&f, FEED_BEGIN, reduced);
     feed_step(&f, FEED_PICK, reduced);
     assert(feed_step(&f, FEED_RESET, reduced) == (FEED_HIDE | FEED_TOP));
     assert(f.mode == FEED_VIEW && !feed_step(&f, FEED_CLOCK, reduced));
+    p = feed_plan(f, FEED_RESET, FEED_HIDE | FEED_TOP, m);
+    assert((p.flags & FEED_IMMEDIATE) && (p.flags & FEED_DISMISSIBLE) && !(p.flags & FEED_CONTROLS));
 }
 
 int main(void) {

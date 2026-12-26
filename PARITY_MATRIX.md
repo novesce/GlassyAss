@@ -2,9 +2,27 @@
 
 **The GNU23 migration is partial.** The frozen source and numeric contracts
 use `52ef49b37a6c8544feb4fc6981674d7a099f7d7a`. The latest side-by-side
-comparison uses `9ffbf16b38ef348e4d9bf784e8501058c8eb4c75`. See
+comparison uses `9905630f109aca6ea2d3aac3ade540109a3a5754`. See
 [BUILD_STATE.md](BUILD_STATE.md) for the actual APK tests, measurements
 and platform limitations. The acceptance matrix below still applies.
+
+## GNU23 coverage added since 9905630
+
+| Area | Native paths and verification | Remaining device checks |
+| --- | --- | --- |
+| Home | Catalog identity and role filtering, UTF-16 search batches and saved-order decoding. Checked index construction, queries, folder restoration and page navigation. | Work profiles, OEM labels and unusual historical preference exports |
+| Gestures | Panel routes, search geometry and submission policy, swipe and edit decisions, precomputed launch bounds | Interrupted system transitions, split keyboards and physical gesture navigation |
+| Settings | Page restoration, choice and menu plans, bulk actions, card geometry and color planning | Rotation, accessibility fonts and every theme combination |
+| Widgets | Binding and restore plans, picker, resize and drag geometry, photo results and feed layout | Real provider callbacks, cancellation and third-party widget restore |
+| Mini Apps | Gallery selections, viewport and restoration, Weather local timestamps and range geometry | Photo permission changes, live forecast variations and locale-specific UI |
+| Legacy | Grid, dock, style, platform choices and compact catalog. Host JNI differential coverage includes invalid inputs. | Physical API 1–2 and 32-bit devices, oversized legacy keys |
+| Glass | Strip reuse, strided and ring blur, destination reuse and page return. All 48 radii checked, including replicated edges and guarded row padding. | Device-specific thermal and scheduler effects, hardware SIMD and compositor behavior |
+
+Regular and Legacy builds use GNU23 for native code. Android framework
+binding, Views, callbacks, IME, widget hosting, some application logic and
+the API 1–2 fallback still use Java. Full UI replacement, exhaustive visual
+parity and zero JNI or allocation during every hot path remain open. Keep
+the existing Java paths until their replacements satisfy those gates.
 
 ## GNU23 coverage added since 9ffbf16
 

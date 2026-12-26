@@ -19,6 +19,8 @@ final class PhotoWidget extends ImageView {
     private static native void size(int width, int height, int[] dimensions);
 
     private static native float[] orientation(int exif);
+    private static final int DISPLAY = 1, PLACEHOLDER = 2, COMMIT = 3, LOAD_ERROR = 4;
+    private static native int completion(boolean restore, boolean live, boolean current, boolean decoded);
 
     static void pick(Home h, int code) {
         h.close();
@@ -69,16 +71,22 @@ final class PhotoWidget extends ImageView {
         }
         h.icons.execute(() -> {
             Bitmap restored = read(h, slot);
-            h.ui.post(() -> {
-                if (h.ptr == 0 || getParent() == null) return;
-                if (restored != null) setImageBitmap(restored);
-                else {
+            boolean posted = h.ui.post(() -> {
+                switch (completion(true, h.ptr != 0, getParent() != null, restored != null)) {
+                case DISPLAY:
+                    setImageBitmap(restored);
+                    break;
+                case PLACEHOLDER:
                     setContentDescription("Photo unavailable. Choose another photo");
                     setScaleType(ScaleType.CENTER_INSIDE);
                     setImageResource(android.R.drawable.ic_menu_gallery);
                     setOnClickListener(v -> choose.run());
+                    break;
+                default:
+                    if (restored != null) restored.recycle();
                 }
             });
+            if (!posted && restored != null) restored.recycle();
         });
     }
 
@@ -87,30 +95,36 @@ final class PhotoWidget extends ImageView {
     static void prepare(Home h, int slot, Uri uri, BooleanSupplier current, Consumer<Bitmap> ready) {
         h.icons.execute(() -> {
             File temp = null;
+            Bitmap decoded = null;
             try {
-                Bitmap image = decode(h.getContentResolver(), uri);
-                if (image == null) throw new IOException();
+                decoded = decode(h.getContentResolver(), uri);
+                if (decoded == null) throw new IOException();
                 temp = File.createTempFile("widget-photo-", ".tmp", h.getCacheDir());
                 try (OutputStream out = new FileOutputStream(temp)) {
-                    if (!image.compress(Bitmap.CompressFormat.PNG, 100, out)) throw new IOException();
+                    if (!decoded.compress(Bitmap.CompressFormat.PNG, 100, out)) throw new IOException();
                 }
                 File staged = temp;
-                h.ui.post(() -> {
-                    if (h.ptr != 0 && current.getAsBoolean()) {
+                Bitmap image = decoded;
+                if (h.ui.post(() -> {
+                    if (completion(false, h.ptr != 0, current.getAsBoolean(), true) == COMMIT) {
                         if (staged.renameTo(file(h, slot))) {
                             ready.accept(image);
                             return;
                         }
                         h.slots.message("Could not save this photo");
                     }
+                    image.recycle();
                     staged.delete();
-                });
+                })) return;
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
-                if (temp != null) temp.delete();
                 h.ui.post(() -> {
-                    if (h.ptr != 0 && current.getAsBoolean()) h.slots.message("Could not load this photo");
+                    if (completion(false, h.ptr != 0, current.getAsBoolean(), false) == LOAD_ERROR)
+                        h.slots.message("Could not load this photo");
                 });
             }
+            // No UI callback owns this copy if staging or posting failed.
+            if (decoded != null) decoded.recycle();
+            if (temp != null) temp.delete();
         });
     }
 
@@ -149,6 +163,13 @@ final class PhotoWidget extends ImageView {
         if (values == null) return image;
         Matrix m = new Matrix();
         m.setValues(values);
-        return Bitmap.createBitmap(image, 0, 0, image.getWidth(), image.getHeight(), m, true);
+        Bitmap oriented = null;
+        try {
+            oriented = Bitmap.createBitmap(image, 0, 0, image.getWidth(), image.getHeight(), m, true);
+            return oriented;
+        } finally {
+            // This source was never given to a View. Release it before PNG compression.
+            if (image != oriented) image.recycle();
+        }
     }
 }

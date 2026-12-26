@@ -144,6 +144,7 @@ final class GlassPane extends GradientDrawable
         queued = false;
         pending = false;
         viewport = null;
+        folderBackdrop = null;
         capture = null;
         cancelSample();
     }
@@ -350,10 +351,10 @@ final class GlassPane extends GradientDrawable
         try {
             h.optics.execute(() -> {
                 boolean posted = false;
+                Bitmap bg = sampled, result = null;
                 try {
                     if (serial != request || gen != screen.generation)
                         return;
-                    Bitmap bg = sampled;
                     if (bg == null) {
                         if (wallpaper == null)
                             return;
@@ -371,7 +372,9 @@ final class GlassPane extends GradientDrawable
                         if (panel)
                             c.drawColor(panelScrim);
                     }
-                    Bitmap done = frost ? bg : Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                    if (serial != request || gen != screen.generation) return;
+                    result = frost ? bg : Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                    Bitmap done = result;
                     if (serial != request || gen != screen.generation)
                         return;
                     if (!frost && !Home.lens(bg, done, pad, k * radius, depth,
@@ -383,7 +386,7 @@ final class GlassPane extends GradientDrawable
                         Home.blurPanel(done);
                     if (serial != request || gen != screen.generation)
                         return;
-                    done.prepareToDraw();
+                    if (!h.powerBudget.direct) done.prepareToDraw();
                     posted = h.ui.post(() -> {
                         try {
                             if (h.ptr == 0 || serial != request || gen != screen.generation
@@ -401,6 +404,13 @@ final class GlassPane extends GradientDrawable
                     });
                 } catch (OutOfMemoryError ignored) { /* Rounded tint remains usable. */
                 } finally {
+                    // Navigation owns a persistent capture. Frost can hand the
+                    // input itself to the UI. Release only unpublished pixels.
+                    if (bg != null && (!navigation || sampled == null) && (bg != result || !posted))
+                        bg.recycle();
+                    if (!posted && result != null && result != bg) result.recycle();
+                    // End of the folder batch, on the thread owning the mapping.
+                    if (blurContainer) Surface.sceneIdle();
                     // A failed lens is not a cache hit. Allow the next layout
                     // or reposition to retry, without looping under memory pressure.
                     if (!posted && (navigation || serial == request))

@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
+#include "setting_plan.h"
+#include "prefsmodel.h"
+#include <math.h>
+#include <stdint.h>
+
+int setting_restore(int page, bool themed, bool profile) {
+    if ((unsigned)page > SET_ANIMATION_TRANSITION ||
+        (page == SET_ICON && !themed) || (page == SET_GRID && !profile)) return SET_ROOT;
+    return page;
+}
+
+// Home.dp uses Math.round on each positive float product separately.
+static int dp(float units, float density) {
+    return (int)roundf(units * density);
+}
+
+struct setting_tab setting_tab(bool home, int settings_y, int tools_y) {
+    int sign = home ? -1 : 1;
+    return (struct setting_tab){home ? settings_y : tools_y, sign, -sign};
+}
+
+struct setting_page_plan setting_page_plan(int page, float d, bool pinned,
+                                           bool functions, int settings_y, int tools_y) {
+    bool root = page == SET_ROOT;
+    struct setting_page_plan p = {
+        .root = root, .back_to_animations = page == SET_ANIMATION_TRANSITION,
+        .top = dp(root ? 44 : 8, d), .bottom = dp(root ? 96 : 36, d),
+    };
+    if (root) {
+        p.saved = setting_tab(!functions, settings_y, tools_y).scroll;
+        p.nav_pad = dp(4, d);
+        p.nav_height = dp(56, d) + 2 * p.nav_pad;
+        p.nav_stroke = gnu_max(1, dp(.5f, d));
+        p.title_inset = dp(16, d);
+    } else if (page == SET_TRANSITION || page == SET_ANIMATION_TRANSITION) {
+        p.pin = pinned;
+        p.preview_width = dp(120, d);
+        p.preview_height = dp(120 * 200.f / 112, d);
+        p.preview_top = dp(pinned ? 24 : 16, d);
+        p.preview_bottom = dp(pinned ? 16 : 24, d);
+    }
+    return p;
+}
+
+struct setting_menu setting_menu(bool themed, float d) {
+    int hero = dp(56, d), icon = dp(34, d);
+    return (struct setting_menu){
+        .change_icon = themed, .calculator_second = themed,
+        .hero_bitmap = gnu_min(hero, 128), .icon_bitmap = gnu_min(icon, 128),
+        .hero_height = dp(80, d), .icon_height = dp(58, d), .text_height = dp(48, d),
+        .hero_edge = hero, .icon_edge = icon,
+    };
+}
+
+struct setting_bulk setting_bulk(int visible, int total) {
+    bool hide = visible > 0, show = visible < total;
+    return (struct setting_bulk){hide, show, hide ? 1.f : .45f, show ? 1.f : .45f};
+}
+
+struct setting_picker setting_picker(bool style, bool dark, bool first, int mode, float d) {
+    int outer = dp(32, d), inner = dp(20, d);
+    return (struct setting_picker){
+        .cards = {
+            {outer, inner, PREFS_LIGHT, style && dark, first},
+            {inner, outer, PREFS_DARK, !style || dark, !first},
+        },
+        .scheduled = mode == PREFS_AUTO, .system = mode == PREFS_SYSTEM,
+    };
+}
+
+struct setting_size setting_size(int progress, int saved, bool live,
+                                 bool user, bool tracking, bool release) {
+    // SeekBar already bounds user progress. A cancel restores its progress
+    // before Android delivers the stop event, which then becomes a no-op.
+    int percent = SET_SIZE_MIN + gnu_clamp(progress, 0, SET_SIZE_MAX - SET_SIZE_MIN);
+    return (struct setting_size){percent,
+        live && percent != saved && (release || (user && !tracking))};
+}
+
+struct setting_card setting_card(int width, int height, bool style) {
+    // Android measures using integer truncation, but the dock is positioned
+    // in float canvas units. Keep those two roundings independent.
+    if (height < 0) height = (int32_t)((uint32_t)width * 200u) / 112;
+    float unit = width / 24.f;
+    return (struct setting_card){
+        .height = height, .tile_height = style ? height - width / 4 : height,
+        .unit = unit, .dock_y = height - 6 * unit,
+    };
+}
+
+// The first nine entries come from prefs_card. Expand once on resize,
+// leaving the original dock colors and swatches intact even for tiny cards.
+void setting_swatches(int32_t *colors, int count) {
+    for (int i = PREFS_SWATCHES; i < count; ++i)
+        colors[i] = colors[i % PREFS_SWATCHES];
+}

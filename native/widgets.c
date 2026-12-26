@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "widgets.h"
 #include "launcher_math.h"
+#include "look.h"
 #include <math.h>
 #include <string.h>
 
@@ -163,8 +164,8 @@ struct widget_request widget_requests(unsigned mask, uint32_t left, uint32_t rig
     // A bound provider or photo needs a request even on a short grid.
     // An enabled explicit placement must retain priority over that fallback.
     if (((mask & LEFT_WIDGET) && left) || ((mask & RIGHT_WIDGET) && right)) return r;
-    if (!left && (left_id > 0 || left_id == -2)) r.cells[0] = stock[0];
-    if (!right && (right_id > 0 || right_id == -2)) r.cells[1] = stock[1];
+    if (!left && (left_id > 0 || left_id == WIDGET_PHOTO)) r.cells[0] = stock[0];
+    if (!right && (right_id > 0 || right_id == WIDGET_PHOTO)) r.cells[1] = stock[1];
     return r;
 }
 
@@ -214,6 +215,10 @@ bool widget_change(struct widget_editor *e, const struct widget_cells fitted[2],
         e->preview.cells[slot].w = presets[preset].cols;
         e->preview.cells[slot].h = presets[preset].rows;
         return true;
+    case WIDGET_TRACK:
+        dx -= e->down_x;
+        dy -= e->down_y;
+        [[fallthrough]];
     case WIDGET_DRAG:
         if (!g) return false;
         next = widget_drag(g, e->start, e->handle, dx, dy);
@@ -287,6 +292,8 @@ int widget_select(struct widget_editor *e, const struct widget_cells fitted[2],
     }
     e->selected = slot;
     e->handle = handle;
+    e->down_x = x;
+    e->down_y = y;
     e->before = e->preview;
     e->start = e->target = fitted[slot];
     return slot;
@@ -327,8 +334,100 @@ unsigned widget_replace(int slot, int old_id, int new_id, int other_id, unsigned
     // An uninstall while widgets are globally off must preserve saved
     // visibility. Only clear a span when the slot itself is removed.
     unsigned actions = mask != next ? WIDGET_WRITE_MASK : 0;
-    if (!(next & (1u << slot)) && new_id == -1) actions |= WIDGET_CLEAR_CELLS;
-    if (old_id == -2 && new_id != -2) actions |= WIDGET_DELETE_PHOTO;
+    if (!(next & (1u << slot)) && new_id == WIDGET_BUILTIN) actions |= WIDGET_CLEAR_CELLS;
+    if (old_id == WIDGET_PHOTO && new_id != WIDGET_PHOTO) actions |= WIDGET_DELETE_PHOTO;
     if (old_id > 0 && old_id != new_id && old_id != other_id) actions |= WIDGET_RELEASE_ID;
     return actions;
+}
+
+unsigned widget_inventory(int *owned, int count, int left, int right, int pending) {
+    unsigned present = 0;
+    for (int i = 0; i < count; ++i) {
+        int id = owned[i];
+        if (id == left) present |= LEFT_WIDGET;
+        if (id == right) present |= RIGHT_WIDGET;
+        if (id <= 0 || id == left || id == right || id == pending) owned[i] = 0;
+    }
+    return present;
+}
+
+enum widget_restore widget_restore(int slot, int id, bool attached, bool failed, unsigned present) {
+    if ((unsigned)slot > 1) return WIDGET_KEEP;
+    if (id == WIDGET_PHOTO && !attached) return WIDGET_LOAD_PHOTO;
+    if (id <= 0) return WIDGET_KEEP;
+    if (!(present & (1u << slot))) return WIDGET_MISSING;
+    if (!attached) return WIDGET_LOAD_PROVIDER;
+    return failed ? WIDGET_RETRY : WIDGET_KEEP;
+}
+
+// AppWidgetProviderInfo flags. Android supplies zero features before API 28.
+enum { HOME_SCREEN = 1, RECONFIGURABLE = 1, HIDE_FROM_PICKER = 2, CONFIG_OPTIONAL = 4 };
+
+bool widget_pickable(int category, int features) {
+    return (category & HOME_SCREEN) && !(features & HIDE_FROM_PICKER);
+}
+
+unsigned widget_menu(int slot, unsigned mask, int id, bool attached, bool configure, int features) {
+    if ((unsigned)slot > 1) return 0;
+    bool visible = mask & (1u << slot);
+    unsigned actions = visible ? WIDGET_EDIT : attached ? WIDGET_SHOW : 0;
+    if (id == WIDGET_PHOTO) actions |= WIDGET_CHANGE_PHOTO;
+    if (id > 0 && attached && configure && (features & RECONFIGURABLE)) actions |= WIDGET_CONFIGURE;
+    if (attached || id > 0 || !visible) actions |= WIDGET_RESTORE;
+    if (!visible && id == WIDGET_BUILTIN) actions |= WIDGET_EMPTY;
+    return actions;
+}
+
+enum widget_result widget_result(int code, bool ok, int pending, int slot, int allocated) {
+    if (code == WIDGET_PICK_PHOTO || code == WIDGET_PICK_PHOTO + 1)
+        return !ok ? WIDGET_CONSUME : code == WIDGET_PICK_PHOTO ? WIDGET_FIRST_PHOTO : WIDGET_SECOND_PHOTO;
+    // Reconfiguration operates on a live ID, including when canceled.
+    if (code == WIDGET_RECONFIGURE) return WIDGET_CONSUME;
+    if (code != WIDGET_BIND && code != WIDGET_SETUP) return WIDGET_UNHANDLED;
+    if (code != pending || (unsigned)slot > 1 || allocated <= 0) return WIDGET_CONSUME;
+    return ok ? WIDGET_VERIFY : WIDGET_ABANDON;
+}
+
+enum widget_binding widget_binding(int code, bool matches, int allocated, int returned,
+                                   bool configure, int features, int sdk) {
+    if (!matches || allocated <= 0 || returned != allocated) return WIDGET_REJECT;
+    // A provider can opt out of initial setup only if it can be configured later.
+    const int optional = RECONFIGURABLE | CONFIG_OPTIONAL;
+    if (code == WIDGET_BIND && configure && (sdk < 31 || (features & optional) != optional))
+        return WIDGET_PROMPT;
+    return WIDGET_ATTACH;
+}
+
+struct widget_style widget_style(int mode, int curve, int inset, float density) {
+    bool frame = mode != LK_ORIGINAL && mode != LK_BARE;
+    if (!frame) inset = 0;
+    return (struct widget_style){frame, inset, ga_dp(inset, density), mode == LK_ORIGINAL ? 1 : curve * .01f};
+}
+
+struct widget_size widget_content(int width, int height, int inset) {
+    return (struct widget_size){ga_max(1, width - 2 * inset), ga_max(1, height - 2 * inset)};
+}
+
+bool widget_editable(int slot, int rows, unsigned mask) {
+    return (unsigned)slot <= 1 && rows > 0 && (mask & (1u << slot));
+}
+
+void widget_outline(struct widget_view v, struct widget_cells cells, float out[WIDGET_OUTLINE]) {
+    struct widget_frame f = widget_bounds(v, cells);
+    out[0] = f.left;
+    out[1] = f.top;
+    out[2] = f.right;
+    out[3] = f.bottom;
+    out[4] = (f.left + f.right) * .5f;
+    out[5] = (f.top + f.bottom) * .5f;
+    out[6] = ga_dp(2, v.density);
+    out[7] = ga_dp(18, v.density);
+    out[8] = ga_dp(8, v.density);
+    out[9] = ga_dp(6, v.density);
+}
+
+enum widget_photo_action widget_photo_finish(bool restore, bool live, bool current, bool decoded) {
+    if (!live || !current) return PHOTO_DISCARD;
+    if (restore) return decoded ? PHOTO_DISPLAY : PHOTO_PLACEHOLDER;
+    return decoded ? PHOTO_COMMIT : PHOTO_LOAD_ERROR;
 }

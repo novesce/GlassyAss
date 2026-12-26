@@ -125,3 +125,30 @@ int gallery_event(float *s, int event, float a, float b, float value, int width,
     }
     return 0;
 }
+
+int gallery_page(int current, int request, bool loaded, bool empty_query) {
+    if (!loaded || (request == GALLERY_BACK && current == GALLERY_LIBRARY)) return GALLERY_FINISH;
+    if (request == GALLERY_BACK)
+        return current == GALLERY_ALBUM ? GALLERY_COLLECTIONS : GALLERY_LIBRARY;
+    if (request == GALLERY_SEARCH) return empty_query ? GALLERY_LIBRARY : GALLERY_RESULTS;
+    return request;
+}
+
+int gallery_reopen(const int64_t *ids, int rows, const int *subset, int count, int64_t id) {
+    if (!ids || id == -1 || rows <= 0 || count < 0 || (!subset && count > rows)) return -1;
+    for (int i=0; i<count; ++i) {
+        int row = subset ? subset[i] : i;
+        if ((unsigned)row < (unsigned)rows && ids[row] == id) return i;
+    }
+    return -1;
+}
+
+bool gallery_strip(int total, int width_dp, int current, int target, int out[STRIP_FIELDS]) {
+    if (!out || target == current || target < 0 || target >= total) return false;
+    int n = total == 1 ? 0 : gnu_min(width_dp < 320 ? 3 : 5, total);
+    out[STRIP_COUNT] = n;
+    out[STRIP_START] = gnu_clamp(target - n/2, 0, total - n);
+    out[STRIP_PREVIOUS] = target > 0;
+    out[STRIP_NEXT] = target < total-1;
+    return true;
+}

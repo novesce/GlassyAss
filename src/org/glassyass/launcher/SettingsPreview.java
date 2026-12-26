@@ -77,13 +77,29 @@ final class SettingsPreview extends FrameLayout {
         return shape >>> 16;
     }
     private boolean card, style;
+    private int cardWidth = -1, cardHeight, cardLength;
+    private boolean naturalCard;
+    private static native long layoutCard(float[] tiles, int width, int height, int[] palette);
+
+    // Cards always use four columns and both widgets. Measure once and keep
+    // the two dock transform values immediately after the tile rectangles.
+    private void measureCard(int width, int height) {
+        naturalCard = height < 0;
+        long result = layoutCard(tiles, width, height, style ? palette : null);
+        cardWidth = width;
+        cardHeight = (int) (result >> 32);
+        cardLength = (int) result;
+    }
+
     private int[] palette;
     private float[] dock;
     private static native void planCard(boolean style, boolean first, int[] sky, int[] colors, float[] dock);
     private ValueAnimator motion;
-    private final float[] tiles = new float[(6 * 10 + 2) * 5], transforms = new float[14];
+    private final float[] tiles = new float[(6 * 10 + 2) * 5 + 2], transforms = new float[14];
     static native void metrics(int[] sizes, int edge, int pitch, float density,
         boolean compact, int percent, boolean fixed, boolean hidden);
+    static native int sizeChange(int[] sizes, int edge, int pitch, float density, boolean compact,
+        int progress, boolean fixed, boolean hidden, int saved, boolean live, boolean user, boolean tracking);
     private static native int layoutTiles(float[] out, int w, int h, int columns, int mask);
     private static native void frame(float[] out, int w, int h, int effect, float progress);
 
@@ -114,18 +130,24 @@ final class SettingsPreview extends FrameLayout {
                         }
                         return;
                     }
-                    int mask = transitions || card ? 3 : h.widgets ? h.slots.mask() : -1;
-                    int height = style ? getHeight() - getWidth() / 4 : getHeight();
-                    int length = layoutTiles(tiles, getWidth(), height, columns, mask);
+                    int length;
+                    if (card) {
+                        if (cardWidth != getWidth() || cardHeight != getHeight())
+                            measureCard(getWidth(), getHeight());
+                        length = cardLength;
+                    } else {
+                        int mask = transitions ? 3 : h.widgets ? h.slots.mask() : -1;
+                        length = layoutTiles(tiles, getWidth(), getHeight(), columns, mask);
+                    }
                     for (int j = 0; j < length; j += 5) {
                         if (style)
-                            paint.setColor(palette[2 + (j / 5) % (palette.length - 2)]);
+                            paint.setColor(palette[2 + j / 5]);
                         canvas.drawRoundRect(tiles[j], tiles[j+1], tiles[j+2], tiles[j+3],
                             tiles[j+4], tiles[j+4], paint);
                     }
                     if (style) {
-                        float unit = getWidth() / 24f;
-                        canvas.translate(0, getHeight() - 6 * unit);
+                        float unit = tiles[length];
+                        canvas.translate(0, tiles[length + 1]);
                         canvas.scale(unit, unit);
                         paint.setColor(palette[0]);
                         canvas.drawRoundRect(1, 0, 23, 5, 2, 2, paint);
@@ -152,9 +174,9 @@ final class SettingsPreview extends FrameLayout {
     void card(boolean homeStyle, boolean first) {
         card = true;
         style = homeStyle;
-        columns = 4;
+        cardWidth = -1;
         int[] colors = new int[homeStyle ? 3 : 2];
-        palette = new int[2 + 9];
+        palette = new int[2 + (homeStyle ? 6 * 10 + 2 : 9)];
         dock = new float[4 * 5];
         planCard(homeStyle, first, colors, palette, dock);
         GradientDrawable sky = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
@@ -163,8 +185,11 @@ final class SettingsPreview extends FrameLayout {
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
-        if (card)
-            heightSpec = MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthSpec) * 200 / 112, MeasureSpec.EXACTLY);
+        if (card) {
+            int width = MeasureSpec.getSize(widthSpec);
+            if (!naturalCard || width != cardWidth) measureCard(width, -1);
+            heightSpec = MeasureSpec.makeMeasureSpec(cardHeight, MeasureSpec.EXACTLY);
+        }
         super.onMeasure(widthSpec, heightSpec);
     }
 

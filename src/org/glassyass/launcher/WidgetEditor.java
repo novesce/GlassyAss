@@ -16,10 +16,11 @@ final class WidgetEditor extends View {
     static { System.loadLibrary("glassyass"); }
     // Keep the original grip/drag bindings. The editor now handles each
     // sample with its collision priority and rollback in the same call.
-    private static final int CAPTURE = 0, SWAP = 1, RESIZE = 2, DRAG = 3, CANCEL = 4;
+    private static final int CAPTURE = 0, SWAP = 1, RESIZE = 2, CANCEL = 4, TRACK = 5;
     private static native void loadCells(int[] profile, int mask, int left, int right, int id0, int id1);
     private static native int saveCells(int[] profile, int mask, int[] initial, int[] saved);
     private static native int editorBytes();
+    private static native boolean editable(int slot, int rows, int mask);
     private static native boolean beginEdit(ByteBuffer state, int[] profile, int slot,
         int[] initial, int[] preview);
     private static native boolean change(ByteBuffer state, int[] profile, int[] preview, long ptr,
@@ -33,15 +34,16 @@ final class WidgetEditor extends View {
     private final Surface surface;
     private final Dialog dialog;
     private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final RectF frame = new RectF();
     private final ByteBuffer state = ByteBuffer.allocateDirect(editorBytes());
-    private final float[] bounds = new float[4];
+    // Frame, center, stroke, corner radius and the two grip radii.
+    private final float[] bounds = new float[10];
     private final int[] origin = new int[2], offset = new int[2];
     private final TextView hint;
     private final int[] preview = new int[9];
     private final int[] initial = new int[2];
     private int selected, pointer = -1;
-    private float downX, downY;
+    private String hintLabel;
+    private int hintWidth, hintHeight;
 
     static void requests(SharedPreferences prefs, int[] preview, int[] profile) {
         if (preview != null) {
@@ -53,7 +55,7 @@ final class WidgetEditor extends View {
     }
     static void open(Home h, int slot) {
         int[] p = h.surface.screenProfile;
-        if (p == null || p[38] <= 0 || (h.slots.mask() & (1 << slot)) == 0) {
+        if (p == null || !editable(slot, p[38], h.slots.mask())) {
             Toast.makeText(h, "Make the Home grid taller to arrange widgets.", Toast.LENGTH_SHORT).show();
             return;
         }
@@ -173,8 +175,15 @@ final class WidgetEditor extends View {
         }
         int[] p = surface.screenProfile;
         int i = 30 + 4 * selected;
-        hint.setText(home.slots.label(selected) + "  ·  " + p[i+2] + "×" + p[i+3] + "  ·  Drag center or edges");
-        setContentDescription(hint.getText());
+        String label = home.slots.label(selected);
+        if (label != hintLabel || p[i+2] != hintWidth || p[i+3] != hintHeight) {
+            hintLabel = label;
+            hintWidth = p[i+2];
+            hintHeight = p[i+3];
+            hint.setText(label + "  ·  " + hintWidth + "×" + hintHeight
+                + "  ·  Drag center or edges");
+            setContentDescription(hint.getText());
+        }
         invalidate();
     }
     private void edit(int action, int preset) {
@@ -194,29 +203,26 @@ final class WidgetEditor extends View {
     }
     @Override protected void onDraw(Canvas c) {
         geometry(bounds, 0, 0);
-        frame.set(bounds[0], bounds[1], bounds[2], bounds[3]);
         brush.setStyle(Paint.Style.STROKE);
         brush.setColor(0xff89f5d9);
-        brush.setStrokeWidth(home.dp(2));
-        c.drawRoundRect(frame, home.dp(18), home.dp(18), brush);
+        brush.setStrokeWidth(bounds[6]);
+        c.drawRoundRect(bounds[0], bounds[1], bounds[2], bounds[3], bounds[7], bounds[7], brush);
         brush.setStyle(Paint.Style.FILL);
-        dot(c, frame.left, frame.centerY());
-        dot(c, frame.right, frame.centerY());
-        dot(c, frame.centerX(), frame.top);
-        dot(c, frame.centerX(), frame.bottom);
+        dot(c, bounds[0], bounds[5]);
+        dot(c, bounds[2], bounds[5]);
+        dot(c, bounds[4], bounds[1]);
+        dot(c, bounds[4], bounds[3]);
     }
     private void dot(Canvas c, float x, float y) {
         brush.setColor(0xff162d30);
-        c.drawCircle(x, y, home.dp(8), brush);
+        c.drawCircle(x, y, bounds[8], brush);
         brush.setColor(0xff89f5d9);
-        c.drawCircle(x, y, home.dp(6), brush);
+        c.drawCircle(x, y, bounds[9], brush);
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            downX = e.getX();
-            downY = e.getY();
-            int slot = geometry(null, downX, downY);
+            int slot = geometry(null, e.getX(), e.getY());
             if (slot < 0) return true;
             if (selected != slot) {
                 selected = slot;
@@ -235,7 +241,7 @@ final class WidgetEditor extends View {
         boolean released = action == MotionEvent.ACTION_UP ||
             (action == MotionEvent.ACTION_POINTER_UP && index == e.getActionIndex());
         if (action == MotionEvent.ACTION_MOVE || released)
-            apply(DRAG, 0, e.getX(index) - downX, e.getY(index) - downY);
+            apply(TRACK, 0, e.getX(index), e.getY(index));
         if (released) pointer = -1;
         return true;
     }

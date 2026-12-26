@@ -13,9 +13,24 @@ final class EditMotion {
     private EditMotion() {}
 
     // Reused on the Android UI thread. No array or object per tile.
-    private static final float[] transform = new float[3];
+    private static final float[] transform = new float[5];
     private static int sessionSeed;
     private static native void pose(int slot, boolean widget, long elapsedMs, float[] out);
+
+    private static native void tilePose(int slot, int seed, boolean widget, long elapsedMs,
+        float x, float y, float width, float height, float[] out);
+    private static native void controlPlan(boolean opening, int[] out);
+    static final int SCALE = 0, DURATION = 1, IDLE = 2, EVENT = 3;
+
+    private static int[] plan(boolean opening) {
+        int[] data = new int[4];
+        controlPlan(opening, data);
+        return data;
+    }
+    // Surface also calls seed() outside editing. Initialize only on entry.
+    static final class Controls {
+        static final int[] OPEN = plan(true), CLOSE = plan(false);
+    }
 
     // Edit and Done scale independently around their own centers.
     static void controls(ViewGroup bar, boolean opening, Runnable finished) {
@@ -23,7 +38,8 @@ final class EditMotion {
         // versions of a widget must still share the same pose for the frame.
         if (opening)
             sessionSeed = ThreadLocalRandom.current().nextInt();
-        float target = opening ? 1 : 0;
+        int[] plan = opening ? Controls.OPEN : Controls.CLOSE;
+        float target = plan[SCALE];
         for (int i = 0; i < bar.getChildCount(); i++) {
             View button = bar.getChildAt(i);
             button.animate().cancel();
@@ -32,17 +48,17 @@ final class EditMotion {
                 button.setScaleY(0);
             }
             button.setEnabled(opening);
-            button.animate().scaleX(target).scaleY(target).setDuration(100)
+            button.animate().scaleX(target).scaleY(target).setDuration(plan[DURATION])
                 .withEndAction(i == bar.getChildCount() - 1 ? finished : null).start();
         }
     }
 
     static void begin(Canvas c, int slot, float x, float y, float w, float h,
         boolean widget, long elapsedMs) {
-        pose(slot ^ sessionSeed, widget, elapsedMs, transform);
+        tilePose(slot, sessionSeed, widget, elapsedMs, x, y, w, h, transform);
         c.save();
         c.translate(transform[0], transform[1]);
-        c.rotate(transform[2], x + w * .5f, y + h * .5f);
+        c.rotate(transform[2], transform[3], transform[4]);
     }
 
     static int seed() {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "widgets.h"
+#include "look.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -104,8 +105,8 @@ static void editor(void) {
     assert(widget_select(&e, fit, v, 16, 26) == 0);
     assert(widget_select(&e, fit, v, 145, 92) == 0 && e.handle == WIDGET_RIGHT);
     assert(widget_select(&e, fit, v, 202, 92) == 1 && e.handle == WIDGET_MOVE);
-    assert(!widget_change(&e, fit, WIDGET_DRAG, 0, &g, -31, 0));
-    assert(widget_change(&e, fit, WIDGET_DRAG, 0, &g, -64, 0));
+    assert(!widget_change(&e, fit, WIDGET_TRACK, 0, &g, 171, 92));
+    assert(widget_change(&e, fit, WIDGET_TRACK, 0, &g, 138, 92));
     assert(e.preview.priority == -1 && e.preview.cells[1].col == 1);
     struct widget_cells displaced[2] = {{0, 0, 1, 2}, {1, 0, 2, 2}};
     assert(widget_change(&e, displaced, WIDGET_CANCEL, 0, &g, 0, 0));
@@ -171,7 +172,92 @@ static void picker(void) {
     }
 }
 
+static void host_inventory(void) {
+    int owned[] = {-2, -1, 0, 100, 200, 300, 400};
+    assert(widget_inventory(owned, 7, 200, 100, 400) == BOTH_WIDGETS);
+    for (int i = 0; i < 7; ++i) assert(owned[i] == (i == 5 ? 300 : 0));
+    assert(widget_inventory(owned, 7, 300, 300, -1) == BOTH_WIDGETS && !owned[5]);
+    assert(widget_inventory(nullptr, 0, 100, 200, 300) == 0);
+    for (int i = 0; i < 2; ++i) {
+        int bit = 1 << i;
+        assert(widget_restore(i, -2, false, false, 0) == WIDGET_LOAD_PHOTO);
+        assert(widget_restore(i, -2, true, true, 0) == WIDGET_KEEP);
+        assert(widget_restore(i, -1, false, false, 0) == WIDGET_KEEP);
+        assert(widget_restore(i, 15, false, false, bit) == WIDGET_LOAD_PROVIDER);
+        assert(widget_restore(i, 15, true, false, bit) == WIDGET_KEEP);
+        assert(widget_restore(i, 15, true, true, bit) == WIDGET_RETRY);
+        assert(widget_restore(i, 15, true, true, 3 ^ bit) == WIDGET_MISSING);
+        assert(widget_menu(i, 0, -1, false, false, 0) == (WIDGET_EMPTY | WIDGET_RESTORE));
+        assert(widget_menu(i, bit, -1, false, false, 0) == WIDGET_EDIT);
+        assert(widget_menu(i, 0, -2, true, false, 0) ==
+               (WIDGET_CHANGE_PHOTO | WIDGET_SHOW | WIDGET_RESTORE));
+        assert(widget_menu(i, bit, 3, false, true, 1) == (WIDGET_EDIT | WIDGET_RESTORE));
+        assert(widget_editable(i, 1, bit) && !widget_editable(i, 0, bit));
+        assert(!widget_editable(i, 1, 3 ^ bit));
+    }
+    assert(!widget_editable(-1, 2, 3) && !widget_editable(2, 2, 7));
+}
+
+static void activity_results(void) {
+    for (int ok = 0; ok <= 1; ++ok) {
+        assert(widget_result(273, ok, 271, 0, 99) == WIDGET_UNHANDLED);
+        assert(widget_result(274, ok, 271, 0, 99) == WIDGET_CONSUME);
+        assert(widget_result(285, ok, 0, -1, -1) == (ok ? WIDGET_FIRST_PHOTO : WIDGET_CONSUME));
+        assert(widget_result(286, ok, 0, -1, -1) == (ok ? WIDGET_SECOND_PHOTO : WIDGET_CONSUME));
+        for (int code = 271; code <= 272; ++code) {
+            assert(widget_result(code, ok, code, 1, 99) == (ok ? WIDGET_VERIFY : WIDGET_ABANDON));
+            assert(widget_result(code, ok, code, 2, 99) == WIDGET_CONSUME);
+            assert(widget_result(code, ok, code, -1, 99) == WIDGET_CONSUME);
+            assert(widget_result(code, ok, code, 0, 0) == WIDGET_CONSUME);
+            assert(widget_result(code, ok, 543 - code, 0, 99) == WIDGET_CONSUME);
+        }
+    }
+    assert(widget_binding(271, false, 99, 99, true, 5, 33) == WIDGET_REJECT);
+    assert(widget_binding(271, true, 99, 98, false, 0, 28) == WIDGET_REJECT);
+    for (int features = 0; features < 8; features++) {
+        assert(!widget_pickable(2, features));
+        assert(widget_pickable(3, features) == !(features & 2));
+        unsigned menu = widget_menu(0, 1, 8, true, true, features);
+        assert(!!(menu & WIDGET_CONFIGURE) == !!(features & 1));
+        for (int sdk = 26; sdk <= 36; ++sdk) {
+            bool skip = sdk >= 31 && (features & 5) == 5;
+            assert(widget_binding(271, true, 7, 7, true, features, sdk) ==
+                   (skip ? WIDGET_ATTACH : WIDGET_PROMPT));
+            assert(widget_binding(271, true, 7, 7, false, features, sdk) == WIDGET_ATTACH);
+            assert(widget_binding(272, true, 7, 7, true, features, sdk) == WIDGET_ATTACH);
+        }
+    }
+    for (int restore = 0; restore <= 1; ++restore)
+        for (int ready = 0; ready <= 1; ++ready) {
+            assert(widget_photo_finish(restore, false, true, ready) == PHOTO_DISCARD);
+            assert(widget_photo_finish(restore, true, false, ready) == PHOTO_DISCARD);
+            enum widget_photo_action expected = restore ? (ready ? PHOTO_DISPLAY : PHOTO_PLACEHOLDER)
+                                                        : (ready ? PHOTO_COMMIT : PHOTO_LOAD_ERROR);
+            assert(widget_photo_finish(restore, true, true, ready) == expected);
+        }
+}
+
+static void decoration(void) {
+    struct widget_style s = widget_style(LK_ORIGINAL, 50, 3, 2.5f);
+    assert(!s.frame && !s.padding && !s.inset && s.curve == 1);
+    s = widget_style(LK_BARE, 50, 3, 2.5f);
+    assert(!s.frame && !s.padding && !s.inset && s.curve == .5f);
+    s = widget_style(LK_GLASS, 75, 3, 2.5f);
+    assert(s.frame && s.padding == 8 && s.inset == 3 && s.curve == .75f);
+    struct widget_size size = widget_content(5, 100, s.inset);
+    assert(size.width == 1 && size.height == 94);
+    struct widget_view v = {10, 20, 64, 72, 40, 1.25f};
+    float out[WIDGET_OUTLINE];
+    widget_outline(v, (struct widget_cells){0, 0, 2, 2}, out);
+    assert(out[0] == 16 && out[1] == 26 && out[2] == 132 && out[3] == 158);
+    assert(out[4] == 74 && out[5] == 92 && out[6] == 3 && out[7] == 23);
+    assert(out[8] == 10 && out[9] == 8);
+}
+
 int main(void) {
+    host_inventory();
+    activity_results();
+    decoration();
     requests();
     editor();
     toolbar();

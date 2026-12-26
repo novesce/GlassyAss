@@ -279,7 +279,7 @@ final class Surface extends View {
             this.rim = rim;
         }
     }
-    private static native void sceneIdle();
+    static native void sceneIdle();
     // Called only by the optics worker, before publishing or uploading fg.
     private static Bitmap compactGlass(Bitmap fg, int top) {
         if (top <= 0) return fg;

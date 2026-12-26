@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 #include "box_factors.h"
 #include "gnu23.h"
 
@@ -50,7 +51,7 @@ static inline void vertical_step(uint8_t *restrict row, const uint8_t *restrict 
 #endif
 [[gnu::hot]]
 static inline void vertical_box(uint8_t *restrict dst, const uint8_t *restrict src,
-                                int stride, int height, int r, int reflected_height) {
+                                int pitch, int stride, int height, int r, int reflected_height) {
     const struct box_factor f = box_factors[r];
     for (int x = 0; x < stride; x += BOX_STRIPE) {
         alignas(64) uint16_t sums[BOX_STRIPE];
@@ -66,13 +67,13 @@ static inline void vertical_box(uint8_t *restrict dst, const uint8_t *restrict s
         if (gnu_likely(height > 2 * r + 1)) {
             int mid_end = height - r - 1;
             for (int y = 0; y <= r; ++y)
-                vertical_step(dst + x + y * stride, top + (y + r + 1) * stride, top, sums, n, f);
+                vertical_step(dst + x + y * pitch, top + (y + r + 1) * stride, top, sums, n, f);
             for (int y = r + 1; y < mid_end; ++y)
-                vertical_step(dst + x + y * stride, top + (y + r + 1) * stride,
+                vertical_step(dst + x + y * pitch, top + (y + r + 1) * stride,
                               top + (y - r) * stride, sums, n, f);
             for (int y = mid_end; y < height; ++y) {
                 int enter = reflected_height ? reflected_height - 1 - (y + r + 1) : height - 1;
-                vertical_step(dst + x + y * stride, top + enter * stride,
+                vertical_step(dst + x + y * pitch, top + enter * stride,
                               top + (y - r) * stride, sums, n, f);
             }
         } else {
@@ -80,7 +81,7 @@ static inline void vertical_box(uint8_t *restrict dst, const uint8_t *restrict s
                 int enter = y + r + 1;
                 if (enter >= height)
                     enter = reflected_height ? reflected_height - 1 - enter : height - 1;
-                vertical_step(dst + x + y * stride, top + enter * stride,
+                vertical_step(dst + x + y * pitch, top + enter * stride,
                               top + (y > r ? y - r : 0) * stride, sums, n, f);
             }
         }
@@ -125,46 +126,90 @@ static inline void box_quadrant(uint8_t *restrict img, uint8_t *restrict tmp,
                 }
             }
         }
-        vertical_box(img, tmp, w, h, r, height);
+        vertical_box(img, tmp, w, w, h, r, height);
     }
 }
 
-[[gnu::hot]]
-static inline void box_rgba(uint32_t *restrict img, uint32_t *restrict tmp, int w, int h, int r) {
-    const unsigned mul = box_multiplier(r);
-    for (int pass = 0; pass < 3; ++pass) {
-        for (int y = 0; y < h; ++y) {
-            const uint32_t *restrict row = img + y * w;
-            uint32_t *restrict dst = tmp + y * w;
-            uint64_t edge0 = box_channels(row[0]);
-            uint64_t sum = edge0 * (r + 1);
-            for (int i = 1; i <= r; ++i) sum += box_channels(row[gnu_min(i, w - 1)]);
-            if (gnu_likely(w > 2 * r + 1)) {
-                int mid_end = w - r - 1;
-                uint64_t edge1 = box_channels(row[w - 1]);
-                for (int x = 0; x <= r; ++x) {
-                    dst[x] = box_pack(sum, r, mul);
-                    sum -= edge0;
-                    sum += box_channels(row[x + r + 1]);
-                }
-                for (int x = r + 1; x < mid_end; ++x) {
-                    dst[x] = box_pack(sum, r, mul);
-                    sum -= box_channels(row[x - r]);
-                    sum += box_channels(row[x + r + 1]);
-                }
-                for (int x = mid_end; x < w; ++x) {
-                    dst[x] = box_pack(sum, r, mul);
-                    sum -= box_channels(row[x - r]);
-                    sum += edge1;
-                }
-            } else {
-                for (int x = 0; x < w; ++x) {
-                    dst[x] = box_pack(sum, r, mul);
-                    sum -= box_channels(row[x > r ? x - r : 0]);
-                    sum += box_channels(row[gnu_min(x + r + 1, w - 1)]);
-                }
-            }
+static inline void horizontal_box(const uint32_t *restrict row, uint32_t *restrict dst,
+                                  int w, int r, unsigned mul) {
+    uint64_t edge0 = box_channels(row[0]);
+    uint64_t sum = edge0 * (r + 1);
+    for (int i = 1; i <= r; ++i) sum += box_channels(row[gnu_min(i, w - 1)]);
+    if (gnu_likely(w > 2 * r + 1)) {
+        int mid_end = w - r - 1;
+        uint64_t edge1 = box_channels(row[w - 1]);
+        for (int x = 0; x <= r; ++x) {
+            dst[x] = box_pack(sum, r, mul);
+            sum -= edge0;
+            sum += box_channels(row[x + r + 1]);
         }
-        vertical_box((uint8_t *)img, (const uint8_t *)tmp, w * 4, h, r, 0);
+        for (int x = r + 1; x < mid_end; ++x) {
+            dst[x] = box_pack(sum, r, mul);
+            sum -= box_channels(row[x - r]);
+            sum += box_channels(row[x + r + 1]);
+        }
+        for (int x = mid_end; x < w; ++x) {
+            dst[x] = box_pack(sum, r, mul);
+            sum -= box_channels(row[x - r]);
+            sum += edge1;
+        }
+    } else {
+        for (int x = 0; x < w; ++x) {
+            dst[x] = box_pack(sum, r, mul);
+            sum -= box_channels(row[x > r ? x - r : 0]);
+            sum += box_channels(row[gnu_min(x + r + 1, w - 1)]);
+        }
     }
+}
+
+// Keep one arriving row as well as the 2r+1 live rows. Four 16-bit sums
+// per pixel cost two more rows. Tiny images use the smaller full plane.
+[[gnu::const]]
+static inline size_t box_bytes(int w, int h, int r) {
+    return (size_t)w * gnu_min(h, 2 * r + 4) * sizeof(uint32_t);
+}
+
+// The previous horizontal row can be overwritten only after its last
+// subtraction. The input row being replaced has already gone through the
+// horizontal filter. No copying of the padded border or full-size plane.
+[[gnu::hot]]
+static inline void box_region(uint32_t *restrict img, uint32_t *restrict tmp, int pitch,
+                              int w, int h, int r) {
+    const unsigned mul = box_multiplier(r);
+    const int ring = 2 * r + 2;
+    if (h <= ring + 2) {
+        for (int pass = 0; pass < 3; ++pass) {
+            for (int y = 0; y < h; ++y)
+                horizontal_box(img + y * pitch, tmp + y * w, w, r, mul);
+            vertical_box((uint8_t *)img, (const uint8_t *)tmp, pitch * 4, w * 4, h, r, 0);
+        }
+        return;
+    }
+    const struct box_factor f = box_factors[r];
+    uint16_t *sums = (uint16_t *)(tmp + w * ring);
+    for (int pass = 0; pass < 3; ++pass) {
+        horizontal_box(img, tmp, w, r, mul);
+        for (int k = 0; k < 4 * w; ++k)
+            sums[k] = ((const uint8_t *)tmp)[k] * (r + 1) + r;
+        for (int y = 1; y <= r; ++y) {
+            uint32_t *row = tmp + y * w;
+            horizontal_box(img + y * pitch, row, w, r, mul);
+            for (int k = 0; k < 4 * w; ++k)
+                sums[k] += ((const uint8_t *)row)[k];
+        }
+        int entering = r, leaving = 0;
+        for (int y = 0; y < h; ++y) {
+            if (y + r + 1 < h) {
+                if (++entering == ring) entering = 0;
+                horizontal_box(img + (y + r + 1) * pitch, tmp + entering * w, w, r, mul);
+            }
+            vertical_step((uint8_t *)(img + y * pitch), (const uint8_t *)(tmp + entering * w),
+                          (const uint8_t *)(tmp + leaving * w), sums, 4 * w, f);
+            if (y >= r && ++leaving == ring) leaving = 0;
+        }
+    }
+}
+
+static inline void box_rgba(uint32_t *restrict img, uint32_t *restrict tmp, int w, int h, int r) {
+    box_region(img, tmp, w, w, h, r);
 }

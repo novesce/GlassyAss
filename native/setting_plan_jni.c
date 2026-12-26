@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
+#include "setting_plan.h"
+#include "preview.h"
+#include "prefsmodel.h"
+#include <jni.h>
+
+#define HUB(f) Java_org_glassyass_launcher_SettingsHub_##f
+#define PREVIEW(f) Java_org_glassyass_launcher_SettingsPreview_##f
+
+static void write_plan(JNIEnv *env, jintArray out, const jint *data, int n) {
+    if (out && (*env)->GetArrayLength(env, out) >= n)
+        (*env)->SetIntArrayRegion(env, out, 0, n, data);
+}
+
+JNIEXPORT jint JNICALL HUB(restorePage)(JNIEnv *, jclass, jint page, jboolean themed, jboolean profile) {
+    return setting_restore(page, themed, profile);
+}
+
+JNIEXPORT void JNICALL HUB(planPage)(JNIEnv *env, jclass, jintArray out, jint page, jfloat density,
+        jboolean pinned, jboolean functions, jint settings, jint tools, jboolean themed) {
+    struct setting_page_plan p = setting_page_plan(page, density, pinned, functions, settings, tools);
+    struct setting_menu m = setting_menu(themed, density);
+    jint data[] = {p.root, p.back_to_animations, p.top, p.bottom, p.saved, p.nav_pad, p.nav_height,
+        p.nav_stroke, p.title_inset, p.pin, p.preview_width, p.preview_height, p.preview_top,
+        p.preview_bottom, m.change_icon, m.calculator_second, m.hero_bitmap, m.icon_bitmap, m.hero_height,
+        m.icon_height, m.text_height, m.hero_edge, m.icon_edge, SET_SIZE_MAX - SET_SIZE_MIN, SET_SIZE_MIN};
+    write_plan(env, out, data, gnu_countof(data));
+}
+
+JNIEXPORT void JNICALL HUB(planTab)(JNIEnv *env, jclass, jintArray out, jboolean home,
+        jint settings, jint tools) {
+    struct setting_tab tab = setting_tab(home, settings, tools);
+    jint data[] = {tab.scroll, tab.ltr, tab.rtl};
+    write_plan(env, out, data, gnu_countof(data));
+}
+
+JNIEXPORT jint JNICALL HUB(bulkState)(JNIEnv *env, jclass, jfloatArray out, jint visible, jint total) {
+    struct setting_bulk b = setting_bulk(visible, total);
+    jfloat alpha[] = {b.hide_alpha, b.show_alpha};
+    if (out && (*env)->GetArrayLength(env, out) >= 2)
+        (*env)->SetFloatArrayRegion(env, out, 0, 2, alpha);
+    return b.hide | (b.show << 1);
+}
+
+JNIEXPORT void JNICALL HUB(planChoices)(JNIEnv *env, jclass, jintArray out, jboolean style,
+        jboolean dark, jboolean first, jint mode, jfloat density) {
+    struct setting_picker p = setting_picker(style, dark, first, mode, density);
+    struct setting_choice a = p.cards[0], b = p.cards[1];
+    jint data[] = {a.start, a.end, a.dark, a.selected, a.mode,
+                   b.start, b.end, b.dark, b.selected, b.mode,
+                   PREFS_AUTO, p.scheduled, PREFS_SYSTEM, p.system};
+    write_plan(env, out, data, gnu_countof(data));
+}
+
+// One metrics batch per progress event. On release only the commit
+// decision is needed, using the current Home state and final progress.
+JNIEXPORT jint JNICALL PREVIEW(sizeChange)(JNIEnv *env, jclass, jintArray out, jint edge, jint pitch,
+        jfloat density, jboolean compact, jint progress, jboolean fixed, jboolean hidden,
+        jint saved, jboolean live, jboolean user, jboolean tracking) {
+    struct setting_size s = setting_size(progress, saved, live, user, tracking, !out);
+    if (out) {
+        struct cell_metrics m = cell_metrics(edge, pitch, density, compact, s.percent, fixed, hidden);
+        jint sizes[] = {m.icon, m.label, s.percent};
+        (*env)->SetIntArrayRegion(env, out, 0, 3, sizes);
+    }
+    return s.commit ? s.percent : 0;
+}
+
+JNIEXPORT jlong JNICALL PREVIEW(layoutCard)(JNIEnv *env, jclass, jfloatArray out, jint width,
+        jint height, jintArray palette) {
+    struct setting_card c = setting_card(width, height, palette != nullptr);
+    jfloat values[PREVIEW_WORDS * PREVIEW_TILES + 2];
+    int n = PREVIEW_WORDS * preview_tiles(values, width, c.tile_height, 4, BOTH_WIDGETS);
+    values[n] = c.unit;
+    values[n + 1] = c.dock_y;
+    if (!out || (*env)->GetArrayLength(env, out) < n + 2) return 0;
+    int count = n / PREVIEW_WORDS;
+    if (palette && count > PREFS_SWATCHES) {
+        if ((*env)->GetArrayLength(env, palette) < count + 2) return 0;
+        jint colors[PREVIEW_TILES];
+        (*env)->GetIntArrayRegion(env, palette, 2, PREFS_SWATCHES, colors);
+        setting_swatches(colors, count);
+        (*env)->SetIntArrayRegion(env, palette, 2 + PREFS_SWATCHES,
+                                  count - PREFS_SWATCHES, colors + PREFS_SWATCHES);
+    }
+    (*env)->SetFloatArrayRegion(env, out, 0, n + 2, values);
+    return (jlong)(((uint64_t)(uint32_t)c.height << 32) | (unsigned)n);
+}

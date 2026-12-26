@@ -10,7 +10,7 @@
 struct field {
     const uint32_t *src;
     uint32_t *out;
-    int stride, dst_stride, x, y, w, h;
+    int stride, x, y, w, h;
     float radius, band, distance;
 };
 
@@ -105,8 +105,8 @@ static void refract_edges(void *ctx, int first, int end) {
         if (tiled)
             j = k < b0 ? 4 * k : k < b1 ? 4 * (k - b0) + 1 : k < b2 ? 4 * (k - b1) + 2 : 4 * (k - b2) + 3;
         int bottom = p->h - 1 - j;
-        uint32_t *top_row = p->out + j * p->dst_stride;
-        uint32_t *bottom_row = p->out + bottom * p->dst_stride;
+        uint32_t *top_row = p->out + j * p->stride;
+        uint32_t *bottom_row = p->out + bottom * p->stride;
         float y = j + .5f - p->h * .5f;
         for (int i = 0; i < (p->w + 1) / 2; ++i) {
             float x = i + .5f - p->w * .5f, dx, dy;
@@ -137,25 +137,15 @@ static bool panel(const struct grid *g, const uint32_t *src, uint32_t *out, stru
     if (x < 0 || y < 0 || cols < 1 || rows < 1 || x > w - cols || y > h - rows)
         return false;
     int side = cols < rows ? cols : rows;
-    size_t bytes = (size_t)cols * rows * sizeof *out;
     int radiusPx = blur > 0 ? (int)fminf(48, floorf(blur * .57735f + .5f)) : 0;
-    struct field field = {src, out + y * w + x, w, w, x, y, cols, rows, fminf(radius, side * .5f),
+    struct field field = {src, out + y * w + x, w, x, y, cols, rows, fminf(radius, side * .5f),
                           fmaxf(.001f, side * depth), side * (depth <= .1f ? .1f : .5f)};
-    // A full-width panel is already contiguous. Keep it in the destination
-    // and use a single temporary plane for the horizontal box passes.
-    bool packed = radiusPx && cols != w;
     struct area work = {};
     if (radiusPx) {
-        work = scratch_dense(packed ? bytes * 2 : bytes);
-        if (!work.base)
-            return false;
+        work = scratch_dense(box_bytes(cols, rows, radiusPx));
+        if (!work.base) return false;
     }
-    if (packed) {
-        field.out = (uint32_t *)work.base;
-        field.dst_stride = cols;
-        for (int j = 0; j < rows; ++j)
-            memcpy(field.out + j * cols, src + (y + j) * w + x, (size_t)cols * sizeof *src);
-    } else if (previous) {
+    if (previous) {
         // The later panel replaces the earlier one, even in its stationary
         // center. Restore their intersection before skipping that center.
         int left = lroundf(previous->x), top = lroundf(previous->y);
@@ -171,11 +161,7 @@ static bool panel(const struct grid *g, const uint32_t *src, uint32_t *out, stru
     raster_compute(refract_edges, &field, (rows + 1) / 2, cols * 8);
     if (!radiusPx)
         return true;
-    uint32_t *tmp = (uint32_t *)(work.base + (packed ? bytes : 0));
-    box_rgba(field.out, tmp, cols, rows, radiusPx);
-    if (packed)
-        for (int j = 0; j < rows; j++)
-            memcpy(out + (y + j) * w + x, field.out + j * cols, (size_t)cols * sizeof *out);
+    box_region(field.out, (uint32_t *)work.base, w, cols, rows, radiusPx);
     scratch_free(&work);
     return true;
 }

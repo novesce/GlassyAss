@@ -1,6 +1,157 @@
 # GNU23 migration and Home appearance
 
-## GNU23 integration after 9ffbf16
+## GNU23 renderer and application work after 9905630
+
+This pass compares the public 10049 release and its source at
+`9905630f109aca6ea2d3aac3ade540109a3a5754` with the next build. The working
+directory for tests is separate from signing and contains public assets only.
+The target is GCC in GNU23 mode, including the freestanding Legacy code.
+CUDA is an optional host tool. There is no CUDA dependency in the APKs.
+
+### CPU and working memory
+
+* Liquid Glass reuses expanded RGBA texels across columns. The current
+  16-column strip at 32 rows uses 16,128 bytes for two stack arrays per
+  executing worker. The previous stripe used 2,080 bytes. The kernel uses
+  the existing SSE2, AArch64 NEON or portable unpack and preserves the
+  fractional sample grid, accumulation order and per-level rounding.
+  A geometric bound extends single-row shading to straight edges of
+  non-capsule panels. Magnified and corner samples keep the general path.
+* A one-shot bake borrows the distinct destination for odd pyramid levels.
+  A worker barrier separates each use. Lighting writes even the uncovered
+  pixels. Incremental fields keep persistent independent planes. Clear
+  lenses skip pixel scratch entirely when all visible panes have zero softness.
+* Launcher Glass writes directly into a strided subrectangle. Horizontal
+  filtering now needs only the live rows plus one incoming row and two
+  rows' worth of running sums. A small panel uses the smaller full plane.
+  Folder blur uses the same bounded storage. No extra full-image packing
+  or unpacking is required.
+* A covered blur can use the existing budgeted Linux prefault path. Sparse
+  Home tiles stay demand-paged. On the optics thread, the existing idle
+  policy can release cold pages with `MADV_DONTNEED` after a folder bake.
+  Unpublished private captures are freed promptly. Navigation retains its
+  reusable input, and detached folders drop their backdrop references.
+  RenderThread-owned images stay valid. Direct drawing skips GPU prefetch.
+
+Requested scratch sizes from `bash tools/gfx/check.sh --bench` with the same
+test driver on both trees, in bytes before page rounding. These exclude
+input, output, the worker stack, retained mappings and allocator overhead.
+
+| Probe | 10049 | Candidate |
+| --- | ---: | ---: |
+| Liquid Glass, padded 516 × 142 dock | 368,705 | 294,793 |
+| Launcher Glass, padded 516 × 142 dock | 445,056 | 31,232 |
+| Liquid Glass, 319 × 329 folder | 528,178 | 421,685 |
+| Zero softness, 313 × 341 | 537,179 | 1,881 |
+
+### Checks and reproduction
+
+* `python3 -B tools/gfx/tune.py` builds 16 actual host GCC variants combining
+  two tile heights, four strip widths and two FMA implementations. It rejects
+  pixel differences, reverses timing order between rounds and checks CUDA's
+  Pareto set against a CPU implementation. The first sweep selected 32 rows,
+  16 columns and normal libm or built-in FMA within the 16 KiB array budget.
+  Host timings only guide selection. Each new phone needs its own measurement.
+  The alternative FMA implementation is confined to the test harness.
+* `bash tools/gfx/check.sh` and the sanitizer variant exercised 2,812,366
+  pixel checks or outputs each. The old and new production renderers emitted
+  identical bytes for the same test inputs. An additional 225 randomized
+  lens and 225 overlapping-panel probes matched across 33,698,706 pixels,
+  including odd sides, tiny images, large panes and cold scratch resumption.
+  `tests/box.c` checks all 48 radii, ring wraparound, the short-image boundary,
+  replicated borders and untouched padding against independent scalar math.
+* Normal and fallback builds passed import, ISA, linkage and alignment checks
+  for all three regular ABIs and all four standalone Legacy ABIs. The
+  four Legacy libraries remain freestanding. Platform 36 supplied the
+  available boot class path. The historical API 1 jar was unavailable.
+* The frozen 330 rows passed 1,506 exact and 619 tolerance checks with zero
+  measured delta. All 129 original JNI declarations remain. Bridge tests
+  include 65,536 glass packets, 30,000 calculator key comparisons, widget
+  requests and editor history. Legacy JNI comparisons include 50,000 grids,
+  187,467 inputs, 53,766 frame plans and 89,477 motion plans.
+
+### API 35 measurements
+
+The test device is a disposable Android 15 x86-64 emulator with two vCPUs,
+2 GiB RAM and SwiftShader. No phone, personal data or private signing key
+was used. `bash tools/simd/android.sh --glass [APK]` uses app_process and the
+APK's actual lens JNI entry point with four synthetic ARGB inputs. Values
+are medians over three fresh VMs per build, with five warmups and 31 timed
+calls per image per VM. Each cell reports median / p95 **thread CPU time**
+in milliseconds. Buffers are preallocated. This isolates the calculation
+from allocation, UI scheduling, other workers and display latency.
+
+| Lens | Signed 10049 | Local candidate |
+| --- | ---: | ---: |
+| Liquid Glass dock | 4.671 / 6.066 | 4.348 / 4.611 |
+| Launcher Glass dock | 0.968 / 1.210 | 0.936 / 0.988 |
+| Liquid Glass folder | 9.344 / 10.306 | 7.755 / 8.018 |
+| Zero softness | 3.988 / 4.641 | 3.497 / 3.621 |
+
+All four bitmap hashes matched on each run. The second desktop sweep
+favored a different strip width and the experimental FMA path. The APK
+retains the first geometry and normal FMA based on the Android results,
+without forcing a machine-specific instruction set or a new math mode.
+The scores can vary with host frequency and thermal limits.
+
+The normal and sanitized reference runs and the additional regression
+comparison can be repeated with the following commands from the repository
+root. The last command compiles the renderer at the named trusted revision.
+
+```bash
+bash tools/gfx/check.sh --bench
+bash tools/gfx/check.sh --sanitize
+bash tools/gfx/check.sh --against 9905630
+```
+
+### Whole-process observations
+
+Each column uses medians of three starts and swipe pairs, except the last
+two rows, which are individual samples from ten visits after visiting the
+other screens. Search uses 512 synthetic labels with 128 warmups and
+1,024 searches in each fresh VM. The compositor interval includes gaps
+below 500 ms. The continuous subset uses submission gaps below 100 ms.
+The emulator did not expose a separate per-process dma-buf total.
+
+| Measurement | 10049 | Candidate |
+| --- | ---: | ---: |
+| First index | 0.526 ms | 0.184 ms |
+| Search p99 | 13.044 µs | 10.851 µs |
+| Presentation interval p99 | 186.40 ms | 215.24 ms |
+| Continuous interval p99 | 39.07 ms | 48.49 ms |
+| x86-64 library | 525,288 bytes | 600,776 bytes |
+| Home PSS / RSS | 47,795 / 176,156 KiB | 50,277 / 176,248 KiB |
+| Tenth folder PSS / RSS | 83,433 / 213,628 KiB | 70,927 / 200,064 KiB |
+| After close PSS / RSS | 63,973 / 194,168 KiB | 61,503 / 190,640 KiB |
+
+Home PSS rose mostly in mapped code and resources. The native heap
+stayed near 24 MiB there. The repeated-folder samples depend on garbage
+collection and other activities. On the ten opens the median elapsed
+lens trace went from 20.32 to 35.71 ms and its maximum from 189.33 to
+106.30 ms. This includes scheduling delays. The background CPU timings
+above do not establish a general improvement in frame pacing or battery use.
+The separate CUDA telemetry model agreed with CPU scoring for 1,024
+configurations per build. Only the baseline configuration had direct
+measurements per build. No modeled winner was deployed.
+
+Nine before/after captures were checked visually and by pixel difference
+over the area between the system bars. Page two, Themes, Settings,
+Calculator and Search matched exactly. Home, Library, folder and the
+shortcut menu included changing clock content, blur or suggestion order.
+The captures alone cannot prove pixel equality of those states.
+No physical ARM run or API 1, 26 or 36 emulator was available. Native
+build coverage does not establish runtime coverage there. Full Java
+replacement and the zero-JNI, exhaustive parity and allocation gates
+remain open. Keep the platform views and Legacy Java fallback in service.
+
+A longer Full-mode check used a warmup pair then twelve swipes, pooling
+continuous presentation intervals from six pairs. The 381 old intervals
+had p50 / p95 / p99 of 19.86 / 30.77 / 43.78 ms. The 380 new intervals
+had 20.05 / 33.76 / 39.76 ms. This is mixed. The shorter test and this
+one use different swipe durations. The glass CPU gains should not be
+extrapolated to a general frame rate claim.
+
+## Previous GNU23 integration after 9ffbf16
 
 The source and device comparison for this pass uses GitHub main at
 `9ffbf16b38ef348e4d9bf784e8501058c8eb4c75`. The older, frozen regression

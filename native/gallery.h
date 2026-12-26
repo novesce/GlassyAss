@@ -20,3 +20,13 @@ enum { PHOTO_FACTOR, PHOTO_X, PHOTO_Y, PHOTO_DOWN_X, PHOTO_DOWN_Y, PHOTO_SWIPE,
 // Returns swipe direction (-1, 0, +1). On DRAW, a and b are bitmap dimensions.
 // Pan is clamped only at draw time so multiple deltas in a frame accumulate.
 int gallery_event(float *state, int event, float a, float b, float value, int width, int height);
+
+enum gallery_page { GALLERY_LIBRARY, GALLERY_COLLECTIONS, GALLERY_ALBUM, GALLERY_RESULTS,
+                    GALLERY_BACK, GALLERY_SEARCH, GALLERY_FINISH = -1 };
+// Submitting a search is distinct from restoring the results page.
+int gallery_page(int current, int request, bool loaded, bool empty_query);
+int gallery_reopen(const int64_t *ids, int rows, const int *subset, int count, int64_t id);
+
+// Thumbnail window and selection. An unchanged or out-of-bounds move is ignored.
+enum { STRIP_COUNT, STRIP_START, STRIP_PREVIOUS, STRIP_NEXT, STRIP_FIELDS };
+bool gallery_strip(int total, int width_dp, int current, int target, int out[STRIP_FIELDS]);

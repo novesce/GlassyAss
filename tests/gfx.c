@@ -11,6 +11,23 @@ enum { MAX_PIXELS = 768 * 192, RUNS = 15 };
 static uint32_t src[MAX_PIXELS], dst[MAX_PIXELS];
 static size_t checked;
 
+#ifdef MEASURE_SCRATCH
+#include "glass/mobile.h"
+// Host linker wrappers report requested temporary storage, independent
+// of page rounding and the optics thread's spare capacity.
+static size_t scratch_bytes;
+struct area __real_scratch_new(size_t);
+struct area __real_scratch_dense(size_t);
+struct area __wrap_scratch_new(size_t n) {
+    scratch_bytes = n;
+    return __real_scratch_new(n);
+}
+struct area __wrap_scratch_dense(size_t n) {
+    scratch_bytes = n;
+    return __real_scratch_dense(n);
+}
+#endif
+
 // Original full precision displacement, independently evaluated for each
 // pixel. No reflection, early row exit, packed channels or tap sharing.
 static uint32_t lerp(uint32_t a, uint32_t b, unsigned weight) {
@@ -77,10 +94,14 @@ static uint64_t now(void) {
     return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-static void lens(int w, int h, int pad, int mode, int n, bool bench) {
+static void lens(int w, int h, int pad, int mode, int n, bool folder, bool bench) {
     int style[] = {mode, 72, 65, 50, 16, 28, 3, 2, 22, 0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
     assert(w*h <= MAX_PIXELS);
     if (mode == LAUNCHER_GLASS) style[2] = 10;
+    if (folder) {
+        const int preset[] = {2,92,8,50,77,71,42,78,65,60,72,68,35,45,68,0,63,0,0};
+        memcpy(style, preset, sizeof preset);
+    }
     if (n) {
         style[2] = n % 3 ? n * 83 % 101 : -1;
         style[3] = n * 47 % 101;
@@ -89,11 +110,14 @@ static void lens(int w, int h, int pad, int mode, int n, bool bench) {
         style[9] = style[11] = style[12] = n * 29 % 101;
         if (n % 7 == 0) style[15] = 41;
     }
+#ifdef MEASURE_SCRATCH
+    scratch_bytes = 0;
+#endif
     uint64_t times[RUNS];
     for (int run = bench ? -2 : 0; run < (bench ? RUNS : 1); ++run) {
         src[(n+run+2) % (w*h)] ^= 0x0071c5de;
         uint64_t start = now();
-        assert(paint_lens(src, dst, w, h, pad, (h-2*pad)*.5f, .2f, 1.875f, style));
+        assert(paint_lens(src, dst, w, h, pad, (h-2*pad)*(folder ? .1f : .5f), .2f, 1.875f, style));
         uint64_t elapsed = now() - start;
         if (run < 0) continue;
         int j = run;
@@ -105,6 +129,9 @@ static void lens(int w, int h, int pad, int mode, int n, bool bench) {
     }
     if (bench) fprintf(stderr, "mode %d, %dx%d, median %.3f ms thread CPU\n",
                        mode, w, h, times[RUNS/2] * 1e-6);
+#ifdef MEASURE_SCRATCH
+    if (bench) fprintf(stderr, "scratch %zu bytes\n", scratch_bytes);
+#endif
     assert(fwrite(dst, sizeof *dst, w*h, stdout) == (size_t)(w*h));
     checked += w*h;
 }
@@ -114,11 +141,13 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < MAX_PIXELS; ++i) src[i] = i * 0x768309dbu ^ (i >> 2);
     if (!bench) refraction();
     for (unsigned i = 0; i < MAX_PIXELS; ++i) src[i] |= 0xff000000u;
-    lens(516, 142, 14, 2, 0, bench);
-    lens(516, 142, 14, 7, 0, bench);
+    lens(516, 142, 14, 2, 0, false, bench);
+    lens(516, 142, 14, 7, 0, false, bench);
+    lens(319, 329, 13, 2, 0, true, bench);
+    lens(313, 341, 11, 2, 3, true, bench);
     if (!bench) {
         for (int n = 1; n <= 32; ++n)
-            lens(193 + n * 73 % 544, 23 + n * 29 % 148, n % 10, 1 + n % 7, n, false);
+            lens(193 + n * 73 % 544, 23 + n * 29 % 148, n % 10, 1 + n % 7, n, false, false);
         fprintf(stderr, "%zu pixels checked or emitted\n", checked);
     }
     return 0;

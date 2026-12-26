@@ -22,7 +22,14 @@
 
 typedef float color [[gnu::vector_size(16)]];
 typedef uint8_t bytes4 [[gnu::vector_size(4)]];
-enum { TW = 64, TH = 16, LEVELS = 7, MAX_PANES = 32 };
+// Offline GCC sweep in tools/gfx/tune.py. The production ABI is unchanged.
+#ifndef GA_STRIP
+#define GA_STRIP 16
+#endif
+#ifndef GA_ROWS
+#define GA_ROWS 32
+#endif
+enum { TW = 64, TH = GA_ROWS, LEVELS = 7, MAX_PANES = 32 };
 enum { EMPTY, NEEDED, READY };
 struct image {
     int w, h, cols, rows;
@@ -195,7 +202,7 @@ static inline void taps(struct coord c[5], int x, int n, int src, float step, bo
     }
 }
 #ifndef GLASS_BENCH_REFERENCE
-// A column of 16 outputs would independently unpack 832 RGBA values.
+// Each output would independently unpack 52 RGBA values.
 // Cache the five horizontal interpolants per source row in L1. Keep the
 // vertical arithmetic, rounding and addition tree identical to bilinear().
 [[gnu::pure, gnu::always_inline]]
@@ -219,14 +226,43 @@ static void reconstruct(const struct image *src, struct image *dst, float step,
     // src is at most as tall as dst. Allow four extra rows on either
     // side, the bilinear neighbour and one row for coordinate rounding.
     alignas(GA_ALIGNMENT) color stripe[TH + 10][5];
+#if GA_STRIP
+    // A scan of neighbouring output columns repeatedly reads the same
+    // packed texels. Widen each source texel once per strip. Store columns
+    // together so a vertical walk hits consecutive cache lines. Each level
+    // is ceil(dst/2); allow 8 halo texels, the neighbour and rounding.
+    enum { capacity = GA_STRIP / 2 + 11 };
+    alignas(GA_ALIGNMENT) color texels[capacity][TH + 10];
+    int left = 0;
+#endif
     for (int x = x0; x < end; x++) {
         struct coord u[5];
         taps(u, x, dst->w, src->w, (1.f / src->w) * step, true);
+#if GA_STRIP
+        if ((x - x0) % GA_STRIP == 0) {
+            left = u[0].a;
+            struct coord last[5];
+            taps(last, gnu_min(x + GA_STRIP, end) - 1, dst->w, src->w, (1.f / src->w) * step, true);
+            int width = last[4].b - left + 1;
+#ifdef COMPARE_GLASS
+            assert(width <= capacity && span <= TH + 10);
+#endif
+            for (int r = 0; r < span; r++) {
+                const uint32_t *p = src->pixels + (base + r) * src->w + left;
+                for (int i = 0; i < width; i++) texels[i][r] = expand_rgba(p[i]);
+            }
+        }
+        for (int k = 0; k < 5; k++) {
+            const color *a = texels[u[k].a - left], *b = texels[u[k].b - left];
+            for (int r = 0; r < span; r++) stripe[r][k] = blend(a[r], b[r], u[k].frac);
+        }
+#else
         for (int r = 0; r < span; r++) {
             const uint32_t *p = src->pixels + (base + r) * src->w;
             for (int k = 0; k < 5; k++)
                 stripe[r][k] = blend(expand_rgba(p[u[k].a]), expand_rgba(p[u[k].b]), u[k].frac);
         }
+#endif
         for (int j = 0; j < count; j++) {
             const struct coord *v = rows[j];
             color diag = (vertical(stripe, 3, v[3]) + vertical(stripe, 1, v[1])) +
@@ -277,7 +313,7 @@ static inline void filter_range(void *ctx, int first, int last, bool shortcuts) 
             if (*state != NEEDED) continue;
             int x0 = bx * TW, end = gnu_min(x0 + TW, dst->w), bottom = gnu_min((by + 1) * TH, dst->h);
 #ifndef GLASS_BENCH_REFERENCE
-            bool cached = up && step >= 0 && step <= 2 && src->h <= dst->h;
+            bool cached = up && step >= 0 && step <= 2 && src->h <= dst->h && src->w <= (dst->w + 1) / 2;
             if (cached) {
                 reconstruct(src, dst, step, x0, end, by * TH, bottom);
 #ifndef COMPARE_GLASS
@@ -812,7 +848,11 @@ static void light_tiles(void *ctx, int first, int last) {
                 if (job->dst && g->o.magnify == 0) {
                     float bx_max = hi(fabsf(x0 + .5f - p->lens.cx), fabsf(end - .5f - p->lens.cx))
                                    - p->lens.hw;
-                    if (bx_max <= -hi(p->lens.hh, hi(p->scaled, p->reach))) {
+                    // Distance to the closest row in this tile, conservatively
+                    // allowing a continuous y between its two pixel centres.
+                    float by_min = hi(0, hi(by * TH + .5f - p->lens.cy, p->lens.cy - (bottom - .5f)))
+                                   - p->lens.hh;
+                    if (bx_max <= by_min && bx_max <= -hi(p->scaled, p->reach)) {
                         straight_tile(g, job->dst, p, x0, by * TH, end, bottom);
                         continue;
                     }
@@ -856,7 +896,8 @@ void glass_free(struct software_glass *g) {
     if (g) area_free(&g->memory);
     free(g);
 }
-static bool allocate(struct software_glass *g, int w, int h, bool once) {
+static bool allocate(struct software_glass *g, int w, int h, uint32_t *output, bool diffuse, bool dense) {
+    const bool once = output != nullptr;
     size_t size = once ? 0 : 3 * ((size_t)w * h * sizeof(float) + 64);
     for (int n = 0; n < LEVELS; n++) {
         int div = 1 << gnu_min(n, LEVELS - 1 - n);
@@ -866,7 +907,7 @@ static bool allocate(struct software_glass *g, int w, int h, bool once) {
         im->cols = (im->w + TW - 1) / TW;
         im->rows = (im->h + TH - 1) / TH;
         size += (size_t)im->cols * im->rows * (n ? 1 : sizeof(struct tile)) + 128;
-        if (n && (!once || n >= LEVELS - 2))
+        if (n && (!once || (diffuse && n == LEVELS - 1)))
             size += (size_t)im->w * im->h * sizeof(uint32_t);
     }
     // area_new requests transparent huge pages. Whole 2 MiB mappings
@@ -877,7 +918,8 @@ static bool allocate(struct software_glass *g, int w, int h, bool once) {
         size_t rounded = (size + block - 1) & ~(block - 1);
         if (rounded - size <= size / 16) size = rounded;
     }
-    g->memory = once ? scratch_new(size) : area_new(size, false);
+    if (!once) g->memory = area_new(size, false);
+    else g->memory = dense ? scratch_dense(size) : scratch_new(size);
     if (!g->memory.base) return false;
     if (!once)
         for (int c = 0; c < 3; c++)
@@ -887,14 +929,16 @@ static bool allocate(struct software_glass *g, int w, int h, bool once) {
     // A recycled area may contain unrelated data. Pane masks are ORed
     // into next, and lighting reads the previous mask before overwriting it.
     if (once) memset(g->tiles, 0, tile_bytes);
-    // A one-shot bake reads only the immediately preceding level. The
-    // previous workers have joined before either plane is overwritten.
-    // Walk backwards so the two largest planes own the mappings. Preserve
-    // all tile masks and never alias levels of the incremental cache.
+    // Each pass joins before the next starts. A bake overwrites *every*
+    // output tile in lighting, including uncovered background. Borrow that
+    // disjoint destination for odd levels until then. Only the final even
+    // plane needs scratch pages. Incremental fields keep independent planes.
     for (int n = LEVELS - 1; n > 0; n--) {
         struct image *im = g->level + n;
-        im->pixels = once && n < LEVELS - 2 ? g->level[n + 2].pixels :
-                     take(&g->memory, (size_t)im->w * im->h * sizeof(uint32_t));
+        if (once && !diffuse) im->pixels = nullptr;
+        else if (once && (n & 1)) im->pixels = output;
+        else if (once && n < LEVELS - 1) im->pixels = g->level[LEVELS - 1].pixels;
+        else im->pixels = take(&g->memory, (size_t)im->w * im->h * sizeof(uint32_t));
         im->tiles = take(&g->memory, (size_t)im->cols * im->rows);
     }
     return true;
@@ -1008,7 +1052,7 @@ struct software_glass *glass_prepare(struct software_glass **cache, const uint32
     if (!g || g->level->w != (int)w || g->level->h != (int)h) {
         glass_free(g);
         *cache = g = calloc(1, sizeof *g);
-        if (!g || !allocate(g, w, h, false)) {
+        if (!g || !allocate(g, w, h, nullptr, true, false)) {
             free(g);
             *cache = nullptr;
             return nullptr;
@@ -1023,7 +1067,20 @@ bool glass_bake(uint32_t *dst, const uint32_t *background, unsigned w, unsigned 
                 const struct lens *lenses, unsigned count) {
     if (!dst || dst == background || !valid(background, w, h, m, o, lenses, count)) return false;
     struct software_glass g = {};
-    if (!allocate(&g, w, h, true)) return false;
+    bool diffuse = false;
+    for (unsigned i = 0; i < count; ++i) {
+        const struct lens l = lenses[i];
+        if (l.opacity > 0 && (l.hw > 2 * l.hh ? m->dock_softness : m->softness) > .00001f) {
+            diffuse = true;
+            break;
+        }
+    }
+    // Only a covered single lens is guaranteed to touch every tile.
+    // Let Linux populate bounded dense scratch; never prefault sparse Home.
+    const struct lens l = lenses[0];
+    const bool dense = count == 1 && diffuse &&
+        l.cx <= l.hw && l.cy <= l.hh && l.cx + l.hw >= w && l.cy + l.hh >= h;
+    if (!allocate(&g, w, h, dst, diffuse, dense)) return false;
     render_field(&g, dst, background, 1, m, o, lenses, count);
     scratch_free(&g.memory);
     return true;
