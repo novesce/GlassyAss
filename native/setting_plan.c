@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gnu23.h"
 #include "setting_plan.h"
+#include "look.h"
 #include "prefsmodel.h"
 #include "ported.h"
 #include <stdint.h>
 
 int setting_restore(int page, bool, bool profile) {
-    if ((unsigned)page > SET_ANIMATION_TRANSITION ||
+    if ((unsigned)page > SET_TEXT_SIZE ||
         (page == SET_GRID && !profile)) return SET_ROOT;
     return page;
 }
@@ -162,13 +163,21 @@ void setting_guide_layout(int32_t *out, int width, int height, float d, int size
     out[8] = gnu_clamp(height, dp(68, d), gnu_max(dp(68, d), inner * 2 / 5));
 }
 
+static struct setting_size size_edit(int percent, int saved, bool live, bool user, bool tracking, bool release) {
+    return (struct setting_size){percent,
+        live && percent != saved && (release || (user && !tracking))};
+}
+
+struct setting_size setting_text_size(int percent, int saved, bool live, bool user, bool tracking, bool release) {
+    return size_edit(gnu_clamp(percent, LK_FONT_MIN, LK_FONT_MAX), saved, live, user, tracking, release);
+}
+
 struct setting_size setting_size(int progress, int saved, bool live,
                                  bool user, bool tracking, bool release) {
     // SeekBar already bounds user progress. A cancel restores its progress
     // before Android delivers the stop event, which then becomes a no-op.
     int percent = SET_SIZE_MIN + gnu_clamp(progress, 0, SET_SIZE_MAX - SET_SIZE_MIN);
-    return (struct setting_size){percent,
-        live && percent != saved && (release || (user && !tracking))};
+    return size_edit(percent, saved, live, user, tracking, release);
 }
 
 struct setting_card setting_card(int width, int height, bool style) {
@@ -234,6 +243,8 @@ struct setting_effects setting_effects(int saved, int requested, float density) 
 }
 
 void setting_styles(int32_t *data) {
+    data[SET_FONT_MIN] = LK_FONT_MIN;
+    data[SET_FONT_RANGE] = LK_FONT_MAX - LK_FONT_MIN;
     for (int i = 0; i < 2; ++i) {
         bool hero = i != 0;
         int at = hero ? SET_HERO_STYLE : SET_NORMAL_STYLE;

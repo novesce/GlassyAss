@@ -197,6 +197,7 @@ final class Surface extends View {
             removeCallbacks(secondTick);
     }
     int iconSize, cellWidth, cellHeight;
+    float appLabelPx;
     final int[] libraryGrid = new int[6];
     private Pages retained;
     private final android.util.SparseArray<GlassPane> folderGlass = new android.util.SparseArray<>();
@@ -695,6 +696,7 @@ final class Surface extends View {
             first ? 0 : wallpaper.getWidth(), first ? 0 : wallpaper.getHeight());
         styleBits = (int) layout[23];
         int flags = (int) layout[24];
+        appLabelPx = layout[25];
         tabletMotion = (flags & TABLET_MOTION) != 0;
         final int rimSize = host.glass.iconRims() ? (int) layout[4] : 0;
         folderScale = layout[5];

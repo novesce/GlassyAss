@@ -133,4 +133,6 @@
     <string name="tune_16">Акцентный оттенок</string>
     <string name="tune_17">Ослабить эффект стекла на элементах управления</string>
     <string name="glass_render">Отрисовка</string>
+    <string name="label_size">Размер текста</string>
+    <string name="label_fit">Гибкий размер подстраивает подписи под свободное место под значками на главном экране. Размер текста также меняет подписи в папках и библиотеке приложений.</string>
 </resources>

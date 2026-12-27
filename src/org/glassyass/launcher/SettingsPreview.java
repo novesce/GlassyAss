@@ -98,8 +98,10 @@ final class SettingsPreview extends FrameLayout {
     private float[] transforms;
     static native void metrics(int[] sizes, int edge, int pitch, float density,
         boolean compact, int percent, boolean fixed, boolean hidden);
-    static native int sizeChange(int[] sizes, int edge, int pitch, float density, boolean compact,
-        int progress, boolean fixed, boolean hidden, int saved, boolean live, boolean user, boolean tracking);
+    // Icon pixels, label pixel float bits, icon percent, label percent.
+    static native boolean sizeChange(int[] sizes, int edge, int pitch, float density, boolean compact,
+        int progress, int font, boolean fixed, boolean hidden, int saved, int savedFont,
+        boolean live, boolean user, boolean tracking, boolean release);
     static native int layoutTiles(float[] out, int w, int h, int columns, int mask);
     private static native void frame(float[] out, int w, int h, int effect, float progress);
     private static native long advanceFrame(float[] out, int w, int h, int effect, float progress);

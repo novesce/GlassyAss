@@ -82,7 +82,7 @@ void surface_layout(int width, int height, float density, bool themed,
 
 // Extra results on resize only. The worker reuses the four caption words
 // for the decoded photo's cover rectangle after Android has measured labels.
-enum { SCENE_FONT = SURFACE_LAYOUT, SCENE_FACE, SCENE_STYLE, SCENE_FLAGS, SCENE_LAYOUT };
+enum { SCENE_FONT = SURFACE_LAYOUT, SCENE_FACE, SCENE_STYLE, SCENE_FLAGS, SCENE_APP_LABEL, SCENE_LAYOUT };
 enum { TABLET_MOTION = 1, KEEP_SCENE = 2, REUSE_SKY = 4, COLD_SCENE = 8 };
 struct scene_options {
     bool themed, labels, lite, tiny, refresh, baking, optics;

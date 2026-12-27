@@ -133,4 +133,6 @@
     <string name="tune_16">صبغة التمييز</string>
     <string name="tune_17">تقليل تأثير الزجاج على عناصر التحكم</string>
     <string name="glass_render">العرض</string>
+    <string name="label_size">حجم النص</string>
+    <string name="label_fit">يتكيف النص المرن مع المساحة أسفل كل أيقونة على الشاشة الرئيسية. ينطبق حجم النص أيضًا على التسميات في المجلدات ومكتبة التطبيقات.</string>
 </resources>

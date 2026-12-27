@@ -133,4 +133,6 @@
     <string name="tune_16">Warna aksen</string>
     <string name="tune_17">Kurangi efek kaca pada kontrol</string>
     <string name="glass_render">Rendering</string>
+    <string name="label_size">Ukuran teks</string>
+    <string name="label_fit">Teks fleksibel menyesuaikan ruang di bawah ikon di layar utama. Ukuran teks juga mengatur label di folder dan Perpustakaan App.</string>
 </resources>

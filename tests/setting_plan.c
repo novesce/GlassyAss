@@ -6,10 +6,10 @@
 #include <stdio.h>
 
 static void navigation(void) {
-    for (int page = -1; page <= SET_ANIMATION_TRANSITION + 1; ++page)
+    for (int page = -1; page <= SET_TEXT_SIZE + 1; ++page)
         for (int flags = 0; flags < 4; ++flags) {
             bool themed = flags & 1, profile = flags & 2;
-            bool fallback = page < 0 || page > SET_ANIMATION_TRANSITION ||
+            bool fallback = page < 0 || page > SET_TEXT_SIZE ||
                 (page == SET_GRID && !profile);
             assert(setting_restore(page, themed, profile) == (fallback ? SET_ROOT : page));
         }
@@ -65,6 +65,14 @@ static void controls(void) {
 }
 
 static void size_editor(void) {
+    for (int percent = 0; percent <= 200; ++percent) {
+        struct setting_size drag = setting_text_size(percent, 100, true, true, true, false);
+        assert(!drag.commit && drag.percent == (percent < 80 ? 80 : percent > 115 ? 115 : percent));
+        assert(setting_text_size(percent, 100, true, false, false, true).commit == (percent != 100));
+        assert(setting_text_size(percent, 100, true, true, false, false).commit == (percent != 100));
+        assert(!setting_text_size(percent, 100, false, true, false, true).commit);
+        assert(!setting_text_size(percent, drag.percent, true, false, false, true).commit);
+    }
     for (int i = 0; i <= 40; ++i) {
         int percent = 80 + i;
         struct setting_size drag = setting_size(i, 100, true, true, true, false);
@@ -111,7 +119,7 @@ static void rows(void) {
         bool home = bits & 1, themed = bits & 2, seen = bits & 4, ready = bits & 8;
         struct setting_row menu[SET_ENTRIES];
         int n = setting_rows(menu, home, themed, seen, ready ? 6 : -2);
-        assert(n == 21 + !home);
+        assert(n == 22 + !home && menu[SET_LABELS - home].action == SET_LABELS);
         int groups = 0, hero = 0, badges = 0, updates = 0;
         for (int i = 0; i < n; ++i) {
             struct setting_row r = menu[i];

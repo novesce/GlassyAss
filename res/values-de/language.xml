@@ -133,4 +133,6 @@
     <string name="tune_16">Akzenttönung</string>
     <string name="tune_17">Glaseffekt auf Bedienelementen reduzieren</string>
     <string name="glass_render">Darstellung</string>
+    <string name="label_size">Textgröße</string>
+    <string name="label_fit">Flexibler Text passt sich dem Platz unter den Symbolen auf dem Home-Bildschirm an. Die Textgröße gilt auch für Beschriftungen in Ordnern und in der App-Mediathek.</string>
 </resources>

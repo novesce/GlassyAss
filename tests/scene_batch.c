@@ -42,6 +42,7 @@ static void resize(void) {
             v.wallpaper_height = h + !!(i&2048);
         }
         surface_scene(2.625f, profile, look, v, p);
+        assert(p[SCENE_APP_LABEL] == 13 * 2.625f * (103 / 100.f));
         assert(p[7] == w && p[8] == h && p[SCENE_FONT] == 27 * (103 / 100.f));
         assert(p[SCENE_FACE] == (look[LK_WEIGHT] == 3 ? 0 : look[LK_WEIGHT]));
         assert(p[1] == (!look[LK_WEIGHT] ? full[1] : 0));

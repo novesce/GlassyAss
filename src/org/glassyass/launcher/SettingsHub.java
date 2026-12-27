@@ -31,6 +31,7 @@ final class SettingsHub {
     LinearLayout stack, block;
     private int position, toolsPosition, functionColumn;
     private FrameLayout toolbar;
+    private Bundle sizeOrigin;
     private static final int INITIAL = -1, AUTO = 3;
 
     private static final int LIGHT_START = 420, DARK_START = 1080;
@@ -44,10 +45,10 @@ final class SettingsHub {
     private android.util.ArrayMap<String, Bitmap> menuIcons, largeIcons;
     private static native void paintMenu(Bitmap[] images, String[] names);
     private enum Entry {
-        PROMPT, CUSTOMIZE, GUIDE, DEFAULT, OPTIONS, CHANGE, HOME_STYLE, SCREEN_GRID, EFFECTS, HIDDEN,
+        PROMPT, CUSTOMIZE, GUIDE, DEFAULT, LABELS, OPTIONS, CHANGE, HOME_STYLE, SCREEN_GRID, EFFECTS, HIDDEN,
         SHORTCUTS, LIBRARY, RENAME, COLORS, FIND, CONTROLS, LOCK, GLASS, RELEASES, MOTION, RELOAD, RESTORE
     }
-    private static final int NORMAL = 36, HERO = 42;
+    private static final int NORMAL = 36, HERO = 42, FONT_MIN = 48, FONT_RANGE = 49;
     private static native int planRows(int[] out, boolean home, boolean themed, boolean seen, int ready);
     private static native void planEffects(int[] out, int saved, int requested, float density);
     // One batch per dialog. Capture values needed by deferred callbacks locally.
@@ -97,7 +98,7 @@ final class SettingsHub {
         if (theme == null) {
             theme = new int[19];
             layout = new int[9];
-            plan = new int[HERO + 6];
+            plan = new int[FONT_RANGE + 1];
         }
         dark = readMode(h, theme);
         ink = theme[0];
@@ -126,7 +127,7 @@ final class SettingsHub {
     // Save only navigation, never the dialog, its Home, or a gated panel.
     private enum Page {
         ROOT, MINI, UPDATES, ICON, NAME, GENERAL, STYLE, SEARCH, APPEARANCE,
-        GRID, ANIMATIONS, TRANSITION, ANIMATION_TRANSITION
+        GRID, ANIMATIONS, TRANSITION, ANIMATION_TRANSITION, TEXT_SIZE
     }
     private final class PageDialog extends Dialog {
         final Page page;
@@ -138,6 +139,7 @@ final class SettingsHub {
         Bundle snapshot() {
             Bundle state = new Bundle();
             state.putString("page", page.name());
+            if (page == Page.TEXT_SIZE) state.putBundle("origin", sizeOrigin);
             state.putBoolean("functions", functionsSelected);
             state.putInt("settingsY", position);
             state.putInt("toolsY", toolsPosition);
@@ -168,6 +170,7 @@ final class SettingsHub {
         case ICON: choose(true); break;
         case NAME: choose(false); break;
         case GENERAL: general(); break;
+        case TEXT_SIZE: sizeOrigin = state.getBundle("origin"); textSize(); break;
         case STYLE: style(); break;
         case SEARCH: search(); break;
         case APPEARANCE: appearance(); break;
@@ -187,7 +190,9 @@ final class SettingsHub {
         planPage(plan, page.ordinal(), h.density, layout[PIN_TRANSITION] != 0, functionsSelected,
             position, toolsPosition, h.themed);
         boolean root = plan[ROOT] != 0;
-        Runnable backAction = plan[BACK_ANIMATIONS] != 0 ? this::animations : this::show;
+        Bundle origin = page == Page.TEXT_SIZE ? sizeOrigin : null;
+        Runnable backAction = origin != null ? () -> restore(origin)
+            : plan[BACK_ANIMATIONS] != 0 ? this::animations : this::show;
         PageDialog dialog = new PageDialog(page);
         h.popup = dialog;
         Window w = dialog.getWindow();
@@ -567,10 +572,11 @@ final class SettingsHub {
             img.setScaleType(ImageView.ScaleType.FIT_CENTER);
             return img;
         }
-        if (id.equals("language")) {
-            TextView glyph = text("文 A", 12, true);
+        if (id.equals("language") || id.equals("label_size")) {
+            boolean language = id.equals("language");
+            TextView glyph = language ? text("文 A", 12, true) : text("Aa", 18, true);
             glyph.setTextColor(Color.WHITE);
-            glyph.setBackground(h.rounded(0xff3479ec, 8));
+            glyph.setBackground(h.rounded(language ? 0xff3479ec : 0xff5552c5, 8));
             glyph.setGravity(Gravity.CENTER);
             glyph.setLetterSpacing(-.05f);
             return glyph;
@@ -791,6 +797,7 @@ final class SettingsHub {
             break;
         case DEFAULT: item("Select Default Launcher", "ic_set_default", h::chooseDefault); break;
         case OPTIONS: item("General", "ic_settings_icon", this::general); break;
+        case LABELS: item("Flexible Text Size", "label_size", () -> { sizeOrigin = null; textSize(); }); break;
         case CHANGE: item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true)); break;
         case HOME_STYLE: item("Homescreen Style", "ic_homescreen_style", this::style, NORMAL, style != 0); break;
         case SCREEN_GRID: item("Screen Grid", "ic_green_grid", this::grid); break;
@@ -984,17 +991,55 @@ final class SettingsHub {
         option("Auto Arrange Home Screen", "arrange", h.prefs.getBoolean("arrange", false));
         if (h.lite()) item("Rendering", null, h.glass::panel);
         else option("Blur effect", "blur", h.prefs.getBoolean("blur", true));
+        sizeControls();
+        section("GlassyAss");
+        option("Add new apps to Home", "add", h.prefs.getBoolean("add", true));
+    }
+
+    private void openSizes() {
+        sizeOrigin = save(h.popup);
+        textSize();
+    }
+
+    private void textSize() {
+        open("Flexible Text Size", Page.TEXT_SIZE);
+        sizeControls();
+    }
+
+    private SeekBar sizeSlider(String name, TextView percent, int range, int position) {
+        LinearLayout row = new LinearLayout(h);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(6), dp(16), 0);
+        row.addView(text(name, 16, false), new LinearLayout.LayoutParams(0, -2, 1));
+        percent.setTextColor(muted);
+        row.addView(percent);
+        block.addView(row, -1, -2);
+        SeekBar bar = new SeekBar(h);
+        bar.setMax(range);
+        bar.setProgress(position);
+        bar.setContentDescription(h.tr(name));
+        ColorStateList tint = ColorStateList.valueOf(h.look.color(Look.ACCENT));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(dark ? 0xff545459 : 0xffd1d1d6));
+        bar.setProgressTintList(tint);
+        bar.setThumbTintList(tint);
+        block.addView(bar, -1, dp(48));
+        return bar;
+    }
+
+    private void sizeControls() {
         section("Change App Size");
         Switch hide = option("Hide app name", "labels", !h.labels);
         Switch flexible = option("Flexible Text Size", "flexible", h.prefs.getBoolean("flexible", true));
         divider(false);
 
         int pitch = layout[PITCH];
-        FrameLayout preview = new FrameLayout(h);
+        LinearLayout preview = h.column();
+        preview.setGravity(Gravity.CENTER);
         preview.setBackground(h.rounded(theme[PREVIEW], 16));
-        LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(pitch, pitch);
-        slot.gravity = Gravity.CENTER_HORIZONTAL;
-        slot.topMargin = slot.bottomMargin = dp(20);
+        LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-1, -2);
+        slot.topMargin = slot.bottomMargin = slot.leftMargin = slot.rightMargin = dp(16);
+        preview.setPadding(0, dp(12), 0, dp(12));
+        preview.setMinimumHeight(pitch + dp(24));
         block.addView(preview, slot);
         Home.Tile sample = h.new Tile();
         for (Home.Item app : h.apps) {
@@ -1005,53 +1050,69 @@ final class SettingsHub {
             if (app.style.equals("message_icon"))
                 break;
         }
-        preview.addView(sample, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        preview.addView(sample);
         TextView caption = text("", 12, false);
         if (sample.item != null) caption.setText(sample.item.name);
+        else caption.setText(h.tr("Settings"));
         caption.setSingleLine();
         caption.setEllipsize(TextUtils.TruncateAt.END);
         caption.setGravity(Gravity.CENTER);
         caption.setIncludeFontPadding(false);
-        preview.addView(caption, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-        TextView value = text(h.percent + "%", 16, false);
-        value.setGravity(Gravity.CENTER);
-        block.addView(value, -1, dp(44));
-        SeekBar slider = new SeekBar(h);
-        int minimum = plan[SIZE_MIN];
-        slider.setMax(plan[SIZE_RANGE]);
-        slider.setProgress(h.percent - minimum);
-        slider.setContentDescription("Icon size");
-        slider.setProgressTintList(ColorStateList.valueOf(h.look.color(Look.ACCENT)));
-        block.addView(slider, -1, dp(48));
+        caption.setPadding(0, dp(3), 0, 0);
+        caption.setTextColor(dark ? Color.WHITE : 0xff1c1c1e);
+        caption.setTypeface(h.surface.captions.getTypeface());
+        preview.addView(caption, pitch, -2);
+        int minimum = plan[SIZE_MIN], fontMin = plan[FONT_MIN];
+        TextView value = text("", 15, true), textValue = text("", 15, true);
+        SeekBar font = sizeSlider("Text size", textValue, plan[FONT_RANGE], h.look.v[Look.FONT] - fontMin);
+        SeekBar slider = sizeSlider("Icon size", value, plan[SIZE_RANGE], h.percent - minimum);
+        divider(false);
+        TextView reset = text("Reset", 16, false);
+        reset.setGravity(Gravity.CENTER);
+        reset.setTextColor(h.look.color(Look.ACCENT));
+        reset.setBackground(new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null, new ColorDrawable(Color.WHITE)));
+        block.addView(reset, -1, dp(48));
+        note("Flexible text fits the space below each Home icon. Text size also adjusts labels in folders and App Library.");
         boolean compact = layout[COMPACT] != 0;
         int shortEdge = layout[SHORT_EDGE];
         // Touch changes stay local until release. Key and accessibility
         // events commit on change. Never relayout Home on a preview refresh.
         class SizeEditor implements SeekBar.OnSeekBarChangeListener {
-            final int[] sizes = new int[3];
-            int displayed = h.percent;
+            final int[] sizes = new int[4];
+            int displayed, displayedFont;
             boolean tracking;
             void change(boolean user, boolean release) {
-                int commit = SettingsPreview.sizeChange(release ? null : sizes, shortEdge, pitch,
-                    h.density, compact, slider.getProgress(), !flexible.isChecked(), hide.isChecked(),
-                    h.percent, h.ptr != 0, user, tracking);
-                if (!release) {
-                    ViewGroup.LayoutParams params = sample.getLayoutParams();
-                    if (params.width != sizes[0] || params.height != sizes[0]) {
-                        params.width = params.height = sizes[0];
-                        sample.requestLayout();
-                    }
-                    caption.setVisibility(hide.isChecked() ? View.GONE : View.VISIBLE);
-                    caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sizes[1]);
-                    if (displayed != sizes[2]) {
-                        displayed = sizes[2];
-                        value.setText(displayed + "%");
-                    }
+                boolean commit = SettingsPreview.sizeChange(sizes, shortEdge, pitch, h.density, compact,
+                    slider.getProgress(), fontMin + font.getProgress(), !flexible.isChecked(), hide.isChecked(),
+                    h.percent, h.look.v[Look.FONT], h.ptr != 0, user, tracking, release);
+                ViewGroup.LayoutParams params = sample.getLayoutParams();
+                if (params.width != sizes[0] || params.height != sizes[0]) {
+                    params.width = params.height = sizes[0];
+                    sample.requestLayout();
                 }
-                if (commit != 0) {
-                    h.percent = commit;
-                    h.prefs.edit().putInt("size", commit).apply();
-                    h.surface.layoutScene(true);
+                caption.setVisibility(hide.isChecked() ? View.GONE : View.VISIBLE);
+                caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Float.intBitsToFloat(sizes[1]));
+                if (displayed != sizes[2]) {
+                    displayed = sizes[2];
+                    value.setText(displayed + "%");
+                }
+                if (displayedFont != sizes[3]) {
+                    displayedFont = sizes[3];
+                    textValue.setText(displayedFont + "%");
+                }
+                if (commit) {
+                    boolean resize = h.percent != sizes[2];
+                    SharedPreferences.Editor save = h.prefs.edit();
+                    if (resize) {
+                        h.percent = sizes[2];
+                        save.putInt("size", h.percent);
+                    }
+                    if (h.look.v[Look.FONT] != sizes[3]) {
+                        h.look.v[Look.FONT] = sizes[3];
+                        save.putString("look", h.look.encode());
+                    }
+                    save.apply();
+                    h.surface.layoutScene(resize);
                 }
             }
             public void onStartTrackingTouch(SeekBar b) {
@@ -1078,14 +1139,19 @@ final class SettingsHub {
             editor.change(false, false);
         });
         editor.change(false, false);
-        slider.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_CANCEL)
-                slider.setProgress(h.percent - minimum);
-            return false;
+        for (SeekBar bar : new SeekBar[]{font, slider}) {
+            bar.setOnTouchListener((v, event) -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_CANCEL)
+                    bar.setProgress(bar == font ? h.look.v[Look.FONT] - fontMin : h.percent - minimum);
+                return false;
+            });
+            bar.setOnSeekBarChangeListener(editor);
+        }
+        reset.setOnClickListener(v -> {
+            font.setProgress(100 - fontMin);
+            slider.setProgress(100 - minimum);
+            editor.change(true, false);
         });
-        slider.setOnSeekBarChangeListener(editor);
-        section("GlassyAss");
-        option("Add new apps to Home", "add", h.prefs.getBoolean("add", true));
     }
     private TextView note(String message) {
         TextView detail = text(message, 14, false);
@@ -1189,6 +1255,7 @@ final class SettingsHub {
         item("Wallpaper", null, h::appearance);
         option("Moving wallpaper", "movingWallpaper", h.movingWallpaper);
         item("Liquid Glass", null, () -> GlassEditor.open(h, this::style));
+        item("Flexible Text Size", null, this::openSizes);
     }
     void search() {
         open("Search Settings", Page.SEARCH);
@@ -1278,6 +1345,7 @@ final class SettingsHub {
         note("Your interface will be adjusted according to system settings.");
         section("Home Screen");
         item("Liquid Glass", null, () -> GlassEditor.open(h, this::appearance));
+        item("Flexible Text Size", null, this::openSizes);
         item("Surface finishes & colors", null, () -> new Customize(h).materials());
         item("Wallpaper", null, h::appearance);
         option("Moving wallpaper", "movingWallpaper", h.movingWallpaper);

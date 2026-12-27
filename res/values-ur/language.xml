@@ -133,4 +133,6 @@
     <string name="tune_16">نمایاں رنگ</string>
     <string name="tune_17">کنٹرولز پر شیشے کا اثر کم کریں</string>
     <string name="glass_render">رینڈرنگ</string>
+    <string name="label_size">متن کا سائز</string>
+    <string name="label_fit">لچکدار متن ہوم اسکرین پر ہر آئیکن کے نیچے موجود جگہ کے مطابق ڈھلتا ہے۔ متن کا سائز فولڈرز اور ایپ لائبریری کے لیبل بھی بدلتا ہے۔</string>
 </resources>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gnu23.h"
 #include "setting_plan.h"
+#include "look.h"
 #include "preview.h"
 #include "prefsmodel.h"
 #include <jni.h>
@@ -30,9 +31,10 @@ JNIEXPORT void JNICALL HUB(planPage)(JNIEnv *env, jclass, jintArray out, jint pa
     // Smaller callers still receive exactly the original 25-word plan.
     if (!out) return;
     jsize capacity = (*env)->GetArrayLength(env, out);
-    if (capacity >= SET_PAGE_WORDS) setting_styles(data);
+    if (capacity >= SET_FONT_MIN) setting_styles(data);
     if (capacity >= 25) (*env)->SetIntArrayRegion(env, out, 0,
-        capacity >= SET_PAGE_WORDS ? SET_PAGE_WORDS : capacity >= SET_NORMAL_STYLE ? SET_NORMAL_STYLE : 25, data);
+        capacity >= SET_PAGE_WORDS ? SET_PAGE_WORDS : capacity >= SET_FONT_MIN ? SET_FONT_MIN :
+        capacity >= SET_NORMAL_STYLE ? SET_NORMAL_STYLE : 25, data);
 }
 
 JNIEXPORT void JNICALL HUB(planTab)(JNIEnv *env, jclass, jintArray out, jboolean home,
@@ -81,18 +83,18 @@ JNIEXPORT void JNICALL HUB(planChoices)(JNIEnv *env, jclass, jintArray out, jboo
     write_plan(env, out, data, gnu_countof(data));
 }
 
-// One metrics batch per progress event. On release only the commit
-// decision is needed, using the current Home state and final progress.
-JNIEXPORT jint JNICALL PREVIEW(sizeChange)(JNIEnv *env, jclass, jintArray out, jint edge, jint pitch,
-        jfloat density, jboolean compact, jint progress, jboolean fixed, jboolean hidden,
-        jint saved, jboolean live, jboolean user, jboolean tracking) {
-    struct setting_size s = setting_size(progress, saved, live, user, tracking, !out);
-    if (out) {
-        struct cell_metrics m = cell_metrics(edge, pitch, density, compact, s.percent, fixed, hidden);
-        jint sizes[] = {m.icon, m.label, s.percent};
-        (*env)->SetIntArrayRegion(env, out, 0, 3, sizes);
-    }
-    return s.commit ? s.percent : 0;
+// Preview both sliders in one batch using the same fractional pixels as Home.
+JNIEXPORT jboolean JNICALL PREVIEW(sizeChange)(JNIEnv *env, jclass, jintArray out, jint edge, jint pitch,
+        jfloat density, jboolean compact, jint progress, jint font, jboolean fixed, jboolean hidden,
+        jint saved, jint saved_font, jboolean live, jboolean user, jboolean tracking, jboolean release) {
+    struct setting_size s = setting_size(progress, saved, live, user, tracking, release);
+    struct setting_size t = setting_text_size(font, saved_font, live, user, tracking, release);
+    struct cell_metrics m = cell_metrics(edge, pitch, density, compact, s.percent, fixed, hidden);
+    float label = look_label_size(m.label, t.percent);
+    jint sizes[] = {m.icon, 0, s.percent, t.percent};
+    __builtin_memcpy(&sizes[1], &label, sizeof label);
+    write_plan(env, out, sizes, gnu_countof(sizes));
+    return s.commit || t.commit;
 }
 
 JNIEXPORT jlong JNICALL PREVIEW(layoutCard)(JNIEnv *env, jclass, jfloatArray out, jint width,

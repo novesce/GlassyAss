@@ -133,4 +133,6 @@
     <string name="tune_16">Vurgu tonu</string>
     <string name="tune_17">Denetimlerde cam etkisini azalt</string>
     <string name="glass_render">İşleme</string>
+    <string name="label_size">Metin boyutu</string>
+    <string name="label_fit">Esnek metin, ana ekrandaki her simgenin altındaki alana sığar. Metin boyutu klasörlerdeki ve Uygulama Arşivi’ndeki etiketleri de ayarlar.</string>
 </resources>

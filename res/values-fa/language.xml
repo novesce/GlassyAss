@@ -133,4 +133,6 @@
     <string name="tune_16">ته‌رنگ تأکیدی</string>
     <string name="tune_17">کاهش جلوهٔ شیشه‌ای کنترل‌ها</string>
     <string name="glass_render">رندر</string>
+    <string name="label_size">اندازهٔ متن</string>
+    <string name="label_fit">متن انعطاف‌پذیر با فضای زیر هر نماد در صفحهٔ اصلی تنظیم می‌شود. اندازهٔ متن روی برچسب‌های پوشه‌ها و کتابخانهٔ برنامه‌ها هم اثر دارد.</string>
 </resources>

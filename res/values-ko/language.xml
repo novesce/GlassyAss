@@ -133,4 +133,6 @@
     <string name="tune_16">강조 색조</string>
     <string name="tune_17">컨트롤의 유리 효과 줄이기</string>
     <string name="glass_render">렌더링</string>
+    <string name="label_size">텍스트 크기</string>
+    <string name="label_fit">유연한 텍스트는 홈 화면의 각 아이콘 아래 공간에 맞게 조절됩니다. 텍스트 크기는 폴더와 앱 보관함의 이름에도 적용됩니다.</string>
 </resources>

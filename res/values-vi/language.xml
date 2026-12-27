@@ -133,4 +133,6 @@
     <string name="tune_16">Sắc màu nhấn</string>
     <string name="tune_17">Giảm hiệu ứng kính trên nút điều khiển</string>
     <string name="glass_render">Kết xuất</string>
+    <string name="label_size">Cỡ chữ</string>
+    <string name="label_fit">Cỡ chữ linh hoạt giúp tên ứng dụng vừa với khoảng trống dưới biểu tượng trên Màn hình chính. Cỡ chữ cũng áp dụng cho nhãn trong thư mục và Thư viện ứng dụng.</string>
 </resources>

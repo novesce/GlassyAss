@@ -115,7 +115,7 @@ struct custom_panel custom_panel(const int32_t *draft, unsigned area, int flags,
         [CUSTOM_WASH] = {LK_GLOBAL, LK_WASH, 0, 100},
         [CUSTOM_FRAME] = {LK_GLOBAL, LK_FRAME, 0, 16},
         [CUSTOM_SIZE] = {LK_GLOBAL, LK_SIZE, 80, 120},
-        [CUSTOM_FONT] = {LK_GLOBAL, LK_FONT, 80, 115},
+        [CUSTOM_FONT] = {LK_GLOBAL, LK_FONT, LK_FONT_MIN, LK_FONT_MAX},
     };
     struct custom_panel p = {.mode = mode, .pattern = s[LK_PATTERN],
                              .photo = s[LK_PHOTO], .actions = actions};

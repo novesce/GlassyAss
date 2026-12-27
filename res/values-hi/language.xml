@@ -133,4 +133,6 @@
     <string name="tune_16">मुख्य रंग की आभा</string>
     <string name="tune_17">कंट्रोल पर ग्लास का प्रभाव घटाएँ</string>
     <string name="glass_render">रेंडरिंग</string>
+    <string name="label_size">टेक्स्ट का आकार</string>
+    <string name="label_fit">लचीला टेक्स्ट होम स्क्रीन के हर आइकन के नीचे की जगह के अनुसार ढलता है। टेक्स्ट का आकार फ़ोल्डर और ऐप लाइब्रेरी के लेबल पर भी लागू होता है।</string>
 </resources>

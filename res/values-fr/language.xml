@@ -133,4 +133,6 @@
     <string name="tune_16">Teinte d’accentuation</string>
     <string name="tune_17">Réduire l’effet de verre sur les commandes</string>
     <string name="glass_render">Rendu</string>
+    <string name="label_size">Taille du texte</string>
+    <string name="label_fit">Le texte flexible s’adapte à l’espace sous chaque icône de l’accueil. La taille du texte s’applique aussi aux libellés des dossiers et de la bibliothèque d’apps.</string>
 </resources>

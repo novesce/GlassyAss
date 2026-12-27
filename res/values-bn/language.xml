@@ -133,4 +133,6 @@
     <string name="tune_16">বিশেষ রঙের আভা</string>
     <string name="tune_17">কন্ট্রোলে কাচের প্রভাব কমান</string>
     <string name="glass_render">রেন্ডারিং</string>
+    <string name="label_size">লেখার আকার</string>
+    <string name="label_fit">নমনীয় লেখা হোম স্ক্রিনের প্রতিটি আইকনের নিচের জায়গা অনুযায়ী মানিয়ে নেয়। লেখার আকার ফোল্ডার ও অ্যাপ লাইব্রেরির লেবেলেও প্রযোজ্য।</string>
 </resources>

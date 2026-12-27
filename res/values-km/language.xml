@@ -133,4 +133,6 @@
     <string name="tune_16">សម្បុរពណ៌រំលេច</string>
     <string name="tune_17">បន្ថយបែបផែនកញ្ចក់លើប៊ូតុងបញ្ជា</string>
     <string name="glass_render">ការបង្ហាញ</string>
+    <string name="label_size">ទំហំអក្សរ</string>
+    <string name="label_fit">អក្សរដែលអាចបត់បែនបាននឹងសម្របតាមចន្លោះក្រោមរូបតំណាងនីមួយៗនៅលើអេក្រង់ដើម។ ទំហំអក្សរក៏កែប្រែស្លាកក្នុងថត និងបណ្ណាល័យកម្មវិធីផងដែរ។</string>
 </resources>

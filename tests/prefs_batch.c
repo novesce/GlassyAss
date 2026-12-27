@@ -89,6 +89,7 @@ int main(void) {
     int32_t data[3 * SET_ENTRIES];
     for (int i = 0; i < 36; ++i) data[i] = i;
     setting_styles(data);
+    assert(data[SET_FONT_MIN] == 80 && data[SET_FONT_RANGE] == 35);
     int index[] = {19,22,28,29,17,30,18,21,25,26,16,27};
     for (int i = 0; i < 12; ++i) assert(data[36+i] == index[i]);
     for (int k = 0; k < 16; ++k) {

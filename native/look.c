@@ -127,8 +127,8 @@ int32_t look_contrast(const int32_t *v,int key,int32_t fallback) {
 }
 
 static bool accept(int32_t *v,unsigned i,int32_t n) {
-    static constexpr uint8_t lo[]={80,0,80,0,0,0,0,1,0,0,0};
-    static constexpr uint8_t hi[]={120,1,115,2,3,2,100,5,1,6,6};
+    static constexpr uint8_t lo[]={80,0,LK_FONT_MIN,0,0,0,0,1,0,0,0};
+    static constexpr uint8_t hi[]={120,1,LK_FONT_MAX,2,3,2,100,5,1,6,6};
     static constexpr int32_t limit[]={LK_CLAY,-1,-1,100,360,100,-1,50,128,100,LK_IMAGE,100,INT32_MAX,-1,-1};
     static_assert(sizeof lo==LK_INK && sizeof hi==LK_INK && sizeof limit/sizeof *limit==LK_STRIDE);
     bool opaque=(uint32_t)n>>24==255;

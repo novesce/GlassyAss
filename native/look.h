@@ -3,6 +3,12 @@
 #include <stdint.h>
 #include <stddef.h>
 
+// The icon editor, saved looks and Settings all use the same label scale.
+enum { LK_FONT_MIN = 80, LK_FONT_MAX = 115 };
+static inline float look_label_size(float base, int percent) {
+    return base * (percent / 100.f);
+}
+
 // GA1 is a persisted ABI. Keep in sync with Look.java. Each surface occupies
 // one contiguous record. Only its mode is significant while linked (-1).
 enum {

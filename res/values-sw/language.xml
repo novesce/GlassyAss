@@ -133,4 +133,6 @@
     <string name="tune_16">Rangi ya msisitizo</string>
     <string name="tune_17">Punguza athari ya kioo kwenye vidhibiti</string>
     <string name="glass_render">Uonyeshaji</string>
+    <string name="label_size">Ukubwa wa maandishi</string>
+    <string name="label_fit">Maandishi yanayobadilika hutoshea nafasi iliyo chini ya kila ikoni kwenye skrini ya mwanzo. Ukubwa wa maandishi pia hubadilisha lebo katika folda na maktaba ya programu.</string>
 </resources>

@@ -133,4 +133,6 @@
     <string name="tune_16">สีเน้น</string>
     <string name="tune_17">ลดเอฟเฟกต์กระจกบนปุ่มควบคุม</string>
     <string name="glass_render">การเรนเดอร์</string>
+    <string name="label_size">ขนาดข้อความ</string>
+    <string name="label_fit">เมื่อเปิดขนาดข้อความแบบยืดหยุ่น ชื่อแอปจะปรับตามพื้นที่ใต้ไอคอนบนหน้าจอโฮม ขนาดข้อความยังมีผลกับชื่อในโฟลเดอร์และคลังแอปด้วย</string>
 </resources>

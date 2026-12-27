@@ -133,4 +133,6 @@
     <string name="tune_16">Tonalidade de destaque</string>
     <string name="tune_17">Reduzir o efeito de vidro nos controlos</string>
     <string name="glass_render">Renderização</string>
+    <string name="label_size">Tamanho do texto</string>
+    <string name="label_fit">O texto flexível adapta-se ao espaço sob cada ícone do ecrã principal. O tamanho do texto também ajusta as legendas nas pastas e na Biblioteca de apps.</string>
 </resources>

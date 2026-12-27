@@ -96,6 +96,11 @@ different on Home. Use Undo and Redo while editing.
   If GlassyAss is not your default, the last page offers **Set as default**
   and **Not now**. Android confirms the change. To replay the guide, open
   **Settings Launcher → Welcome Guide**. Upgrades keep your layout.
+- **Settings Launcher → Flexible Text Size** previews separate text (80–115%)
+  and icon (80–120%) sliders. Leave the switch on to fit Home labels to the
+  space under each icon, or turn it off to use a fixed base size where space
+  allows. The text slider also scales labels in folders and App Library.
+  Changes save on release. **Reset** returns both sliders to 100%.
 - **Settings Launcher → Language** switches between 21 languages for setup,
   main Settings navigation, launcher shortcuts and library and icon controls.
   Some advanced pages and Mini Apps still use English. The choice is local to

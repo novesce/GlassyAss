@@ -133,4 +133,6 @@
     <string name="tune_16">Kulay ng diin</string>
     <string name="tune_17">Bawasan ang epekto ng salamin sa mga kontrol</string>
     <string name="glass_render">Pag-render</string>
+    <string name="label_size">Laki ng teksto</string>
+    <string name="label_fit">Umaangkop ang teksto sa espasyo sa ilalim ng bawat icon sa Home. Naaapektuhan din ng laki ng teksto ang mga label sa mga folder at App Library.</string>
 </resources>

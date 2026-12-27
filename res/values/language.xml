@@ -133,6 +133,8 @@
     <string name="tune_16">Accent tint</string>
     <string name="tune_17">Reduce glass on controls</string>
     <string name="glass_render">Rendering</string>
+    <string name="label_size">Text size</string>
+    <string name="label_fit">Flexible text fits the space below each Home icon. Text size also adjusts labels in folders and App Library.</string>
     <string-array name="launcher_copy">
         <item>@string/welcome_0</item>
         <item>@string/welcome_1</item>
@@ -266,5 +268,7 @@
         <item>@string/tune_16</item>
         <item>@string/tune_17</item>
         <item>@string/glass_render</item>
+        <item>@string/label_size</item>
+        <item>@string/label_fit</item>
     </string-array>
 </resources>

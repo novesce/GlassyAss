@@ -65,6 +65,26 @@ final class SettingsPresentationTest {
         assert shortRow[0] == 99 && cells[0] == 12345;
     }
 
+    private static void sizes() {
+        int[] out = new int[4];
+        for (int pitch : new int[]{110, 165, 251})
+            for (int icon = 0; icon <= 40; ++icon)
+                for (boolean fixed : new boolean[]{true, false}) {
+                    int[] base = new int[4];
+                    SettingsPreview.sizeChange(base, 720, pitch, 2f, true, icon, 100,
+                        fixed, false, 100, 100, false, false, true, false);
+                    for (int font = 80; font <= 115; ++font) {
+                        boolean changed = SettingsPreview.sizeChange(out, 720, pitch, 2f, true,
+                            icon, font, fixed, false, base[2], 100, true, true, true, false);
+                        assert !changed && base[0] == out[0] && out[2] == icon + 80 && out[3] == font;
+                        assert Float.intBitsToFloat(out[1]) == Float.intBitsToFloat(base[1]) * (font / 100.f);
+                        assert SettingsPreview.sizeChange(out, 720, pitch, 2f, true,
+                            icon, font, fixed, true, base[2], 100, true, false, false, true) == (font != 100);
+                        assert out[1] == 0;
+                    }
+                }
+    }
+
     private static void menu() throws Exception {
         Method plan = SettingsHub.class.getDeclaredMethod("planPage", int[].class, int.class,
             float.class, boolean.class, boolean.class, int.class, int.class, boolean.class);
@@ -92,6 +112,7 @@ final class SettingsPresentationTest {
         guide();
         grids();
         menu();
+        sizes();
         System.out.println("Welcome, customization grids and Settings menu metrics passed");
     }
 }

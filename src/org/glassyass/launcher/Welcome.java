@@ -434,15 +434,16 @@ final class Welcome {
         slider.setProgressTintList(ColorStateList.valueOf(BLUE));
         slider.setThumbTintList(ColorStateList.valueOf(BLUE));
         controls.addView(slider, -1, h.dp(46));
-        int[] metrics = new int[9], sizes = new int[3];
+        int[] metrics = new int[9], sizes = new int[4];
         SettingsHub.measureLayout(h, metrics);
         Runnable update = () -> {
             SettingsPreview.sizeChange(sizes, metrics[SettingsHub.SHORT_EDGE], metrics[SettingsHub.PITCH],
                 h.density, metrics[SettingsHub.COMPACT] != 0, slider.getProgress(),
-                !option.isChecked(), !h.labels, h.percent, false, false, true);
+                h.look.v[Look.FONT], !option.isChecked(), !h.labels, h.percent, h.look.v[Look.FONT],
+                false, false, true, false);
             tile.getLayoutParams().width = tile.getLayoutParams().height = sizes[0];
             tile.requestLayout();
-            name.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizes[1]);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_PX, Float.intBitsToFloat(sizes[1]));
             percent = sizes[2];
             value.setText(percent + "%");
         };

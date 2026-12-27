@@ -7,7 +7,7 @@
 // original names, so a missing or unknown page can fall back to Settings.
 enum setting_page {
     SET_ROOT, SET_MINI, SET_UPDATES, SET_ICON, SET_NAME, SET_GENERAL, SET_STYLE,
-    SET_SEARCH, SET_APPEARANCE, SET_GRID, SET_ANIMATIONS, SET_TRANSITION, SET_ANIMATION_TRANSITION
+    SET_SEARCH, SET_APPEARANCE, SET_GRID, SET_ANIMATIONS, SET_TRANSITION, SET_ANIMATION_TRANSITION, SET_TEXT_SIZE
 };
 int setting_restore(int page, bool themed, bool profile);
 
@@ -66,6 +66,8 @@ void setting_guide_layout(int32_t *out, int width, int height, float density, in
 struct setting_size { int percent; bool commit; };
 struct setting_size setting_size(int progress, int saved, bool live, bool user, bool tracking, bool release);
 
+struct setting_size setting_text_size(int percent, int saved, bool live, bool user, bool tracking, bool release);
+
 struct setting_card {
     int height, tile_height;
     float unit, dock_y;
@@ -80,7 +82,7 @@ void setting_project(float *rects, int words, int width, int height);
 // SettingsHub.Entry is a live binding only. The order, groups, row styles and
 // optional actions are planned together before constructing Android views.
 enum setting_entry {
-    SET_PROMPT, SET_CUSTOMIZE, SET_GUIDE, SET_DEFAULT, SET_OPTIONS, SET_CHANGE,
+    SET_PROMPT, SET_CUSTOMIZE, SET_GUIDE, SET_DEFAULT, SET_LABELS, SET_OPTIONS, SET_CHANGE,
     SET_HOME_STYLE, SET_SCREEN_GRID, SET_EFFECTS, SET_HIDDEN, SET_SHORTCUTS,
     SET_LIBRARY, SET_RENAME, SET_COLORS, SET_FIND, SET_CONTROLS, SET_LOCK,
     SET_GLASS, SET_RELEASES, SET_MOTION, SET_RELOAD, SET_RESTORE, SET_ENTRIES
@@ -100,7 +102,7 @@ struct setting_effects setting_effects(int saved, int requested, float density);
 
 // Append two contiguous item styles to the legacy page metrics. Row
 // bindings address a style directly, including fallback bitmap dimensions.
-enum { SET_NORMAL_STYLE = 36, SET_HERO_STYLE = 42, SET_PAGE_WORDS = 48 };
+enum { SET_NORMAL_STYLE = 36, SET_HERO_STYLE = 42, SET_FONT_MIN = 48, SET_FONT_RANGE, SET_PAGE_WORDS };
 void setting_styles(int32_t *data);
 void setting_bindings(int32_t *out, const struct setting_row *rows, int count);
 

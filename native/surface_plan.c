@@ -432,7 +432,9 @@ void surface_scene(float density, const int32_t profile[SURFACE_PROFILE], const 
                    struct scene_options s, float out[SCENE_LAYOUT]) {
     surface_layout(profile[0], profile[1], density, s.themed, profile, out);
     int weight = look[LK_WEIGHT];
-    out[SCENE_FONT] = profile[14] * (look[LK_FONT] / 100.f);
+    out[SCENE_FONT] = look_label_size(profile[14], look[LK_FONT]);
+    // Folder and library cells use a 13dp base independent of the Home grid.
+    out[SCENE_APP_LABEL] = look_label_size(13 * density, look[LK_FONT]);
     out[SCENE_FACE] = port_scene_caption_bold(weight) ? 2 : port_scene_caption_regular(weight) ? 1 : 0;
     if (!port_scene_caption_optical(weight)) out[1] = 0;
     out[SCENE_STYLE] = dial_style(look, s.themed, s.labels, s.lite);

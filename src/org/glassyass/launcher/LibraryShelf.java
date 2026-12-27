@@ -445,6 +445,7 @@ final class LibraryShelf extends ScrollView {
             }
         }
         TextView text = label(h, name, 13);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, h.surface.appLabelPx);
         text.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         text.setLetterSpacing(.06f);
         text.setPadding(0, layout[CAPTION_TOP], 0, 0);
@@ -500,6 +501,7 @@ final class LibraryShelf extends ScrollView {
                         app.addView(tile(null), glyph);
                         app.setOnClickListener(openApp);
                         TextView caption = label(h, "", 13);
+                        caption.setTextSize(TypedValue.COMPLEX_UNIT_PX, h.surface.appLabelPx);
                         caption.setIncludeFontPadding(false);
                         caption.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
                         caption.setGravity(Gravity.CENTER);

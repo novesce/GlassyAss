@@ -133,4 +133,6 @@
     <string name="tune_16">Tinte de acento</string>
     <string name="tune_17">Reducir el efecto de cristal en los controles</string>
     <string name="glass_render">Renderizado</string>
+    <string name="label_size">Tamaño del texto</string>
+    <string name="label_fit">El texto flexible se adapta al espacio bajo cada icono de inicio. El tamaño del texto también ajusta las etiquetas en las carpetas y en la biblioteca de apps.</string>
 </resources>

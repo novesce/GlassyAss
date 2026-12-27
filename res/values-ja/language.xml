@@ -133,4 +133,6 @@
     <string name="tune_16">アクセントの色味</string>
     <string name="tune_17">コントロールのガラス効果を抑える</string>
     <string name="glass_render">描画</string>
+    <string name="label_size">文字サイズ</string>
+    <string name="label_fit">柔軟な文字サイズをオンにすると、ホーム画面のアイコン下の余白に合わせて文字の大きさが変わります。文字サイズはフォルダとアプリライブラリのラベルにも反映されます。</string>
 </resources>
