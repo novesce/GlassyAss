@@ -14,10 +14,19 @@ public final class Home extends Activity {
         desktop = new Workspace(this, false);
         desktop.attach(R.drawable.pinned_glass, R.drawable.legacy_sky, R.layout.viewport, null, true);
     }
+    private boolean returningFromStop;
+    @Override protected void onStop() {
+        returningFromStop = true;
+        super.onStop();
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        returningFromStop = false;
+    }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        desktop.reset();
+        if (!returningFromStop) desktop.reset();
     }
     @Override public boolean onKeyDown(int key, KeyEvent event) {
         if (key != KeyEvent.KEYCODE_BACK) return super.onKeyDown(key, event);

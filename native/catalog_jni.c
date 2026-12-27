@@ -182,3 +182,18 @@ done:
     free(text);
     return result;
 }
+
+JNIEXPORT jintArray JNICALL API(visibleCards)(JNIEnv *env, jclass, jintArray ranks) {
+    int n = (*env)->GetArrayLength(env, ranks);
+    if (n == 0) return ranks;
+    int32_t *order = calloc((size_t)n, sizeof *order);
+    if (!order) { no_memory(env); return nullptr; }
+    jint *values = (*env)->GetIntArrayElements(env, ranks, nullptr);
+    if (!values) { free(order); return nullptr; }
+    int used = sections_visible(values, n, order);
+    (*env)->ReleaseIntArrayElements(env, ranks, values, JNI_ABORT);
+    jintArray result = (*env)->NewIntArray(env, used);
+    if (result && used) (*env)->SetIntArrayRegion(env, result, 0, used, order);
+    free(order);
+    return result;
+}

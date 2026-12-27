@@ -245,7 +245,7 @@ final class Artwork {
     // loadIcon() on One UI can return an already masked and padded bitmap.
     // Ask for the activity's original resource first, respecting icon aliases.
     Bitmap application(PackageManager pm, ResolveInfo ri, String style, int edge) {
-        if (!style.isEmpty() && local) {
+        if (personal(style) || (!style.isEmpty() && local)) {
             Bitmap themed = render(style, null, edge);
             if (themed != null)
                 return themed;
@@ -348,6 +348,22 @@ final class Artwork {
         return render(style, fallback, edge, local);
     }
     Bitmap render(String style, Drawable fallback, int edge, boolean usePack) {
+        if (personal(style)) {
+            Bitmap image = BitmapFactory.decodeFile(iconFile(context, style).getPath());
+            if (image == null) return null;
+            try {
+                Bitmap tile = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
+                tile.setDensity(Bitmap.DENSITY_NONE);
+                Canvas canvas = new Canvas(tile);
+                target.set(0, 0, edge, edge);
+                canvas.drawBitmap(image, null, target, brush);
+                prepareTile(edge);
+                canvas.drawPath(mask, clear);
+                return tile;
+            } finally {
+                image.recycle();
+            }
+        }
         boolean themed = local && usePack && !style.isEmpty();
         Bitmap layer = themed ? read(style + "_background.webp") : null;
         boolean background = layer != null;
@@ -411,16 +427,43 @@ final class Artwork {
     // Mini apps share a package but have different component keys. Resolve
     // the same per-component selection before either kind of cache lookup.
     static String chosenIcon(Map<String, ?> settings, String component, String fallback, boolean usePack) {
-        Object choice = usePack ? settings.get("icon." + component) : null;
-        return choice instanceof String ? (String) choice : fallback;
+        Object choice = settings.get("icon." + component);
+        if (!(choice instanceof String)) return fallback;
+        String name = (String) choice;
+        return usePack || personal(name) ? name : fallback;
+    }
+
+    // Each import has a fresh cache identity. Never interpret a document name as a path.
+    static boolean personal(String name) {
+        return name != null && name.startsWith("icon-") && name.endsWith(".png")
+            && name.indexOf('/') < 0 && name.indexOf('\\') < 0;
+    }
+    static File iconFile(Context context, String name) {
+        if (!personal(name)) throw new IllegalArgumentException();
+        return new File(context.getFilesDir(), name);
+    }
+    static void select(Context context, String key, String name) {
+        SharedPreferences prefs = context.getSharedPreferences("home", Context.MODE_PRIVATE);
+        String previous = prefs.getString("icon." + key, null);
+        prefs.edit().putString("icon." + key, name).apply();
+        if (personal(previous) && !previous.equals(name)) iconFile(context, previous).delete();
     }
     void choose(Home h, Home.Item item) {
-        if (!h.themed) return;
         LinearLayout outer = h.column();
         h.header(outer, "Change icon", "Reset", () -> {
-            h.prefs.edit().remove("icon." + item.key).apply();
+            select(h, item.key, null);
             h.iconChanged(item);
         });
+        TextView photos = h.row(outer, h.tr("Choose from photos"), () -> IconEditor.open(h, item, false));
+        photos.setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_gallery, 0, 0, 0);
+        photos.setCompoundDrawablePadding(h.dp(12));
+        TextView files = h.row(outer, h.tr("Browse files"), () -> IconEditor.open(h, item, true));
+        files.setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_upload, 0, 0, 0);
+        files.setCompoundDrawablePadding(h.dp(12));
+        if (!h.themed) {
+            h.sheet(outer, false, null);
+            return;
+        }
         // The native table starts with no override and ends with the live calendar.
         String[] names = Roles.styles;
         GridLayout grid = new GridLayout(h);
@@ -435,7 +478,7 @@ final class Artwork {
             icon.setPadding(h.dp(6), h.dp(6), h.dp(6), h.dp(6));
             icon.setContentDescription(name.replace('_', ' '));
             icon.setOnClickListener(v -> {
-                h.prefs.edit().putString("icon." + item.key, name).apply();
+                select(h, item.key, name);
                 h.iconChanged(item);
             });
             grid.addView(icon, edge, edge);

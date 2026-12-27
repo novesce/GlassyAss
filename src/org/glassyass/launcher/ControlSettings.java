@@ -105,6 +105,7 @@ final class ControlSettings {
         window.getDecorView().setSystemUiVisibility(dark ? 0 :
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         LinearLayout root = h.column();
+        root.setLayoutDirection(android.text.TextUtils.getLayoutDirectionFromLocale(words.locale));
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false);
             root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -326,6 +327,12 @@ final class ControlSettings {
         }
     }
 
+    static void setup(Home h, Runnable done) {
+        ControlSettings settings = new ControlSettings(h);
+        settings.afterSetup = done;
+        settings.permissions(true, true);
+    }
+    private Runnable afterSetup;
     private Runnable restoreSetup;
     private void permissions(boolean enable, boolean fromHome) {
         permissions(new Setup(enable), fromHome, OPEN);
@@ -390,7 +397,8 @@ final class ControlSettings {
                 .putBoolean("cc_overlay", result[GRANTED])
                 .putBoolean("cc_setup_done", true).apply();
             h.panels.updateControlEdge();
-            if (fromHome) h.controls();
+            if (afterSetup != null) afterSetup.run();
+            else if (fromHome) h.controls();
             else main();
         });
     }
@@ -783,6 +791,39 @@ final class ControlSettings {
         PT("pt-PT", "Central de controlo", "Ativar funcionalidade", "Personalizar a central de controlo", "Fundo",
             "Posição", "Editar controlos", "Outras definições", "Escolher gravador de ecrã", "Idioma",
             "Permitir início automático", "Vibração", "Pré-visualizar", "Gravador predefinido", "Voltar", "Sem aplicações disponíveis"),
+        FA("fa-IR", "مرکز کنترل", "فعال‌سازی", "شخصی‌سازی مرکز کنترل", "پس‌زمینه",
+            "موقعیت", "ویرایش کنترل‌ها", "سایر تنظیمات", "انتخاب ضبط‌کننده صفحه", "زبان",
+            "اجازه شروع خودکار", "لرزش", "پیش‌نمایش", "ضبط‌کننده پیش‌فرض", "بازگشت", "برنامه‌ای یافت نشد"),
+        AR("ar-SA", "مركز التحكم", "تفعيل الميزة", "تخصيص مركز التحكم", "الخلفية",
+            "الموضع", "تعديل عناصر التحكم", "إعدادات أخرى", "اختيار مسجل الشاشة", "اللغة",
+            "السماح بالتشغيل التلقائي", "الاهتزاز", "معاينة", "المسجل الافتراضي", "رجوع", "لا توجد تطبيقات متاحة"),
+        KO("ko-KR", "제어 센터", "기능 활성화", "제어 센터 사용자화", "배경",
+            "위치", "제어 항목 편집", "기타 설정", "화면 녹화 앱 선택", "언어",
+            "자동 시작 허용", "진동", "미리보기", "기본 녹화 앱", "뒤로", "사용 가능한 앱 없음"),
+        RU("ru-RU", "Пункт управления", "Включить", "Настроить пункт управления", "Фон",
+            "Расположение", "Редактор кнопок", "Другие настройки", "Выбор записи экрана", "Язык",
+            "Разрешить автозапуск", "Вибрация", "Предпросмотр", "Запись по умолчанию", "Назад", "Приложений нет"),
+        TR("tr-TR", "Denetim Merkezi", "Özelliği aç", "Denetim Merkezi’ni özelleştir", "Arka plan",
+            "Konum", "Denetimleri düzenle", "Diğer ayarlar", "Ekran kaydediciyi seç", "Dil",
+            "Otomatik başlatmaya izin ver", "Titreşim", "Önizleme", "Varsayılan kaydedici", "Geri", "Uygulama yok"),
+        FIL("fil-PH", "Control Center", "Paganahin", "I-customize ang Control Center", "Background",
+            "Posisyon", "Mga kontrol", "Iba pang setting", "Pumili ng recorder", "Wika",
+            "Payagan ang awtomatikong pagsisimula", "Pag-vibrate", "Preview", "Default na recorder", "Bumalik", "Walang app"),
+        MY("my-MM", "ထိန်းချုပ်ရေးစင်တာ", "ဖွင့်ရန်", "စိတ်ကြိုက်ပြင်ရန်", "နောက်ခံ",
+            "နေရာ", "ခလုတ်များ", "အခြားဆက်တင်များ", "မှတ်တမ်းတင်အက်ပ် ရွေးရန်", "ဘာသာစကား",
+            "အလိုအလျောက်စတင်ခွင့်", "တုန်ခါမှု", "အစမ်းကြည့်ရန်", "မူလမှတ်တမ်းတင်အက်ပ်", "နောက်သို့", "အက်ပ်မရှိပါ"),
+        KM("km-KH", "មជ្ឈមណ្ឌលបញ្ជា", "បើកមុខងារ", "ប្ដូរតាមចិត្ត", "ផ្ទៃខាងក្រោយ",
+            "ទីតាំង", "ប៊ូតុងបញ្ជា", "ការកំណត់ផ្សេងៗ", "ជ្រើសកម្មវិធីថតអេក្រង់", "ភាសា",
+            "អនុញ្ញាតឱ្យចាប់ផ្តើមស្វ័យប្រវត្តិ", "រំញ័រ", "មើលជាមុន", "កម្មវិធីថតលំនាំដើម", "ត្រឡប់", "គ្មានកម្មវិធី"),
+        SW("sw-KE", "Kituo cha udhibiti", "Washa", "Geuza kituo kukufaa", "Mandhari",
+            "Nafasi", "Vidhibiti", "Mipangilio mingine", "Chagua kinasa skrini", "Lugha",
+            "Ruhusu kuanza kiotomatiki", "Mtetemo", "Onyesho", "Kinasa chaguomsingi", "Rudi", "Hakuna programu"),
+        UR("ur-PK", "کنٹرول سینٹر", "فعال کریں", "کنٹرول سینٹر ترتیب دیں", "پس منظر",
+            "مقام", "کنٹرولز", "دیگر ترتیبات", "اسکرین ریکارڈر منتخب کریں", "زبان",
+            "خودکار آغاز کی اجازت", "وائبریشن", "پیش منظر", "ڈیفالٹ ریکارڈر", "واپس", "کوئی ایپ نہیں"),
+        BN("bn-BD", "কন্ট্রোল সেন্টার", "চালু করুন", "কন্ট্রোল সেন্টার সাজান", "পটভূমি",
+            "অবস্থান", "নিয়ন্ত্রণ সম্পাদনা", "অন্যান্য সেটিংস", "স্ক্রিন রেকর্ডার বেছে নিন", "ভাষা",
+            "নিজে থেকে চালুর অনুমতি", "কম্পন", "প্রিভিউ", "ডিফল্ট রেকর্ডার", "ফিরুন", "কোনও অ্যাপ নেই"),
         ES("es-ES", "Centro de control", "Activar función", "Personalizar el centro de control", "Fondo",
             "Posición", "Editar controles", "Otros ajustes", "Elegir grabadora de pantalla", "Idioma",
             "Permitir inicio automático", "Vibración", "Vista previa", "Grabadora predeterminada", "Atrás", "No hay aplicaciones");
@@ -814,7 +855,7 @@ final class ControlSettings {
 
         static Words current(Home h) {
             String tag = h.prefs.getString("cc_language", "");
-            Locale language = tag.isEmpty() ? Locale.getDefault() : Locale.forLanguageTag(tag);
+            Locale language = tag.isEmpty() ? h.language.locale : Locale.forLanguageTag(tag);
             for (Words words : values())
                 if (words.locale.getLanguage().equals(language.getLanguage()))
                     return words;

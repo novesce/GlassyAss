@@ -190,6 +190,10 @@ static void rail(void) {
 }
 
 int main(void) {
+    int32_t ranks[] = {9,-1,3,0,3}, visible[5];
+    assert(sections_visible(ranks, 5, visible) == 4);
+    assert(visible[0] == 3 && visible[1] == 2 && visible[2] == 4 && visible[3] == 0);
+    assert(sections_visible(ranks + 1, 1, visible) == 0);
     invalid();
     rail();
     for (int i = 0; i < 5000; ++i) compare(i % (MAX + 1));

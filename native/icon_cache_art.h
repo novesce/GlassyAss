@@ -2,6 +2,7 @@
 #pragma once
 #include "ported.h"
 #include <string.h>
+#include <math.h>
 
 // The worker's bitmap edge is integral. The live clock can be fractional.
 enum { ICON_SHAPE = 14 };
@@ -25,4 +26,16 @@ static inline void icon_bounds(int32_t *out, int edge, int w, int h) {
     out[1] = port_artwork_source_top(edge, h);
     out[2] = port_artwork_source_right(out[0], w);
     out[3] = port_artwork_source_bottom(out[1], h);
+}
+
+// Coordinates are fractions of the square icon. The preview and saved PNG
+// share the same transform. Keep panning inside the available overhang.
+static inline void icon_frame(float out[4], int width, int height, bool fit, int zoom,
+                              float dx, float dy) {
+    float base = (fit == (width > height)) ? width : height;
+    float scale = (100 + zoom) / (100.f * base);
+    float w = width * scale, h = height * scale;
+    float x = w > 1 ? fminf(0, fmaxf(1 - w, (1 - w) * .5f + dx)) : (1 - w) * .5f;
+    float y = h > 1 ? fminf(0, fmaxf(1 - h, (1 - h) * .5f + dy)) : (1 - h) * .5f;
+    out[0] = x; out[1] = y; out[2] = x + w; out[3] = y + h;
 }

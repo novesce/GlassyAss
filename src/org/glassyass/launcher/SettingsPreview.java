@@ -94,13 +94,13 @@ final class SettingsPreview extends FrameLayout {
     private ValueAnimator motion;
     // At most five four-icon rows below two widgets for h <= 2w.
     private static final int CARD_TILES = 2 + 5 * 4;
-    private static final int TILE_WORDS = (6 * 10 + 2) * 5;
+    static final int TILE_WORDS = (6 * 10 + 2) * 5;
     private float[] transforms;
     static native void metrics(int[] sizes, int edge, int pitch, float density,
         boolean compact, int percent, boolean fixed, boolean hidden);
     static native int sizeChange(int[] sizes, int edge, int pitch, float density, boolean compact,
         int progress, boolean fixed, boolean hidden, int saved, boolean live, boolean user, boolean tracking);
-    private static native int layoutTiles(float[] out, int w, int h, int columns, int mask);
+    static native int layoutTiles(float[] out, int w, int h, int columns, int mask);
     private static native void frame(float[] out, int w, int h, int effect, float progress);
     private static native long advanceFrame(float[] out, int w, int h, int effect, float progress);
 

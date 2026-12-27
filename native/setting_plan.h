@@ -28,7 +28,7 @@ struct setting_guide_page {
     int previous, next, panel, flags, number;
     int32_t rail[SET_GUIDE_PAGES];
 };
-void setting_guide(struct setting_guide_page *pages, bool is_home, int library, int search);
+void setting_guide(struct setting_guide_page *pages, bool is_home, int wallpaper, int size);
 enum { SET_GUIDE_WORDS = 5 + SET_GUIDE_PAGES, SET_GUIDE_BOUND = SET_GUIDE_WORDS + 4 };
 void setting_guide_bindings(int32_t *out, const struct setting_guide_page *pages);
 
@@ -61,6 +61,8 @@ void setting_choices(int32_t *out, bool style, bool dark, bool enabled, int mode
                      int light, int night);
 
 enum { SET_SIZE_MIN = 80, SET_SIZE_MAX = 120 };
+enum { SET_WELCOME_LAYOUT = 8 };
+void setting_guide_layout(int32_t *out, int width, int height, float density, int size);
 struct setting_size { int percent; bool commit; };
 struct setting_size setting_size(int progress, int saved, bool live, bool user, bool tracking, bool release);
 
@@ -101,3 +103,7 @@ struct setting_effects setting_effects(int saved, int requested, float density);
 enum { SET_NORMAL_STYLE = 36, SET_HERO_STYLE = 42, SET_PAGE_WORDS = 48 };
 void setting_styles(int32_t *data);
 void setting_bindings(int32_t *out, const struct setting_row *rows, int count);
+
+// First-run picker and Settings share one ordered locale list.
+const char *setting_language(int index);
+int setting_locale(const char *tag);

@@ -42,3 +42,6 @@ struct sections_rail { float step, origin; };
 struct sections_rail sections_measure(int count, int available, int full, int pitch, int inset);
 int sections_touch(int action, float y, float step, int count, int last, int ascent, int pitch);
 int sections_jump(const int32_t *positions, int count, int current, bool forward);
+
+// Non-negative ranks select visible cards. Ties keep discovery order.
+int sections_visible(const int32_t *ranks, int n, int32_t *order);

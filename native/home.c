@@ -980,3 +980,27 @@ int home_switch(const char *key, bool value) {
     if (!strcmp(key, "reduced")) return HOME_MOTION;
     return 0;
 }
+
+// App Library has its own scale. Leave Home geometry and tap quadrants
+// unchanged. A very narrow viewport may fit fewer cards than requested.
+struct library_grid library_custom(int width, int icon, float scale, int columns, int percent) {
+    struct library_grid g = library_grid(width, icon, scale);
+    if (columns >= 1 && columns <= 4) {
+        int gap = dp(8, scale), pad = dp(12, scale);
+        int possible = (width - gap) / (dp(76, scale) + gap);
+        g.cols = (int)limit(columns, 1, fmaxf(1, possible));
+        g.gap = gap;
+        g.side = (width - gap * (g.cols + 1)) / g.cols;
+        g.side = (int)limit(g.side, 2, dp(268, scale));
+        g.span = g.side * g.cols + (g.cols - 1) * gap;
+        g.icon = (int)fmaxf(1, (g.side - 3 * pad) / 2);
+        g.mini = (int)fmaxf(1, g.icon / 2 - 2 * (pad / 4));
+    }
+    if (percent != 100) {
+        percent = (int)limit(percent, 70, 120);
+        int edge = g.side / 2, pad = dp(12, scale) / 2;
+        g.icon = (int)limit((g.icon * percent + 50) / 100, 1, fmaxf(1, edge - pad));
+        g.mini = (int)limit((g.mini * percent + 50) / 100, 1, fmaxf(1, (edge - 3 * pad) / 2));
+    }
+    return g;
+}

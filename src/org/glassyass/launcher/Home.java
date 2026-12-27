@@ -153,6 +153,8 @@ public final class Home extends Activity {
             }
             @Override protected Bitmap tile(ComponentName app, String style, int size)
                     throws PackageManager.NameNotFoundException {
+                String choice = prefs.getString("icon." + app.flattenToString(), null);
+                if (Artwork.personal(choice)) style = choice;
                 if (style != null && !style.isEmpty()) {
                     Bitmap art = tiles.render(style, null, size, true);
                     if (art != null) return art;
@@ -194,6 +196,8 @@ public final class Home extends Activity {
         else scanPending = true;
     };
     SharedPreferences prefs;
+    Language language;
+    String tr(String label) { return language.text(label); }
     Look look;
     final Textures textures = new Textures();
     Surface surface;
@@ -216,7 +220,7 @@ public final class Home extends Activity {
     GlassOptions glass;
     boolean themed;
     boolean widgets, labels, reduced;
-    Dialog popup;
+    Dialog popup, welcome;
     MiniTask tool;
     Activity owner() { return tool==null ? this : tool; }
     ShortcutMenu shortcuts;
@@ -405,6 +409,7 @@ public final class Home extends Activity {
             attachLegacy();
             return;
         }
+        language = new Language(this);
         firstGuide = !prefs.contains("known") && !prefs.contains("order") && !prefs.contains("guide_seen");
         edgeWindow = new ControlEdgeWindow(this);
         night = SettingsHub.isDark(this);
@@ -484,8 +489,12 @@ public final class Home extends Activity {
         }
         slots.start();
     }
+    // A Home intent can be an app return or a second Home press. Android
+    // delivers onNewIntent before onResume, even when onStart already ran.
+    private boolean returningFromStop;
     @Override
     protected void onStop() {
+        returningFromStop = true;
         if (legacy != null) {
             legacy.trim();
             super.onStop();
@@ -495,7 +504,7 @@ public final class Home extends Activity {
         if (zoom != null) zoom.remove();
         if (leavingPanel) {
             leavingPanel = false;
-            close();
+            if (!panels.inLibrary()) close();
         }
         unregisterReceiver(clock);
         powerBudget.stop();
@@ -528,6 +537,7 @@ public final class Home extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        returningFromStop = false;
         if (legacy != null) {
             Updates.announce(this);
             if (prefs.getBoolean("icons", true) && !IconPack.ready(getFilesDir()))
@@ -567,7 +577,7 @@ public final class Home extends Activity {
         super.onNewIntent(intent);
         if (legacy != null) {
             guard.cancelPending();
-            legacy.reset();
+            if (!returningFromStop) legacy.reset();
             return;
         }
         if (zoom != null) zoom.remove();
@@ -581,8 +591,11 @@ public final class Home extends Activity {
             return;
         }
         guard.cancelPending();
+        if (Intent.ACTION_MAIN.equals(intent.getAction()) && returningFromStop) {
+            if (!panels.inLibrary()) close();
+            return;
+        }
         if (Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_HOME)) {
-            // Home is a destination. Back is the action that unwinds one panel at a time.
             controlReturn = null;
             leavingPanel = false;
             close();
@@ -650,7 +663,8 @@ public final class Home extends Activity {
         Bitmap icon = cache.get(id, key);
         if (icon == null) {
             icon = art.render(key, getDrawable(R.drawable.launcher), edge, usePack);
-            cache.put(id, key, icon);
+            if (icon == null) icon = art.render(defaultIcon, getDrawable(R.drawable.launcher), edge, usePack);
+            else cache.put(id, key, icon);
         }
         Item shortcut = new Item(cn, name, icon, null, roles, row);
         shortcut.miniIcon = defaultIcon;
@@ -977,7 +991,7 @@ public final class Home extends Activity {
         }
         // Neither the permissions sheet nor the glass preview owns catalog
         // rows. A refresh (including an icon size change) can leave them open.
-        if (popup != null && popup != controlSetup && !apps.isEmpty()
+        if (popup != null && popup != controlSetup && popup != welcome && !apps.isEmpty()
             && (glass.preview == null || glass.preview.getRootView() != popup.getWindow().getDecorView()))
             popup.dismiss();
         Set<String> previous = prefs.getStringSet("known", Collections.emptySet());
@@ -1224,7 +1238,7 @@ public final class Home extends Activity {
         leavingPanel = origin != null && (popup != null || panels.overlayVisible())
             && !item.folder() && visible(item) && !guard.requires(item)
             && !getPackageName().equals(item.component.getPackageName());
-        if (!leavingPanel) close();
+        if (!leavingPanel && !panels.inLibrary()) close();
         launch(item, origin);
     }
     void launch(Item it, Launch icon) {
@@ -1377,6 +1391,7 @@ public final class Home extends Activity {
     }
     TextView title(String s, int size) {
         TextView t = new TextView(this);
+        if (language != null) t.setTextLocale(language.locale);
         t.setText(s);
         t.setTextSize(size);
         t.setTextColor(INK);
@@ -1419,15 +1434,15 @@ public final class Home extends Activity {
     void header(LinearLayout box, String heading, String label, Runnable action) {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView t = title(heading, 24);
+        TextView t = title(tr(heading), 24);
         t.setMaxLines(1);
         t.setEllipsize(TextUtils.TruncateAt.END);
         bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
         if (label != null) {
-            bar.addView(button(label, action));
+            bar.addView(button(tr(label), action));
             bar.addView(new Space(this), controls[5], 1);
         }
-        bar.addView(button("Done", this::close));
+        bar.addView(button(tr("Done"), this::close));
         box.addView(bar);
         bar.setPadding(0, 0, 0, controls[10]);
     }
@@ -1485,6 +1500,7 @@ public final class Home extends Activity {
             });
         }
         parent.addView(content, lp);
+        parent.setLayoutDirection(language.direction);
         dialog.setContentView(parent);
         dialog.setOnDismissListener(d -> {
             if (popup == dialog)
@@ -1796,7 +1812,7 @@ public final class Home extends Activity {
             rename.setText(it.name);
             rename.selectAll();
             box.addView(rename);
-            row(box, "Rename", () -> {
+            row(box, tr("Rename"), () -> {
                 String name = rename.getText().toString().trim();
                 if (!name.isEmpty()) // itemMenu only emits this row for a placed folder.
                     items.set(pos, new Item(null, name, null, it.members));
@@ -1830,7 +1846,7 @@ public final class Home extends Activity {
         case REMOVE:
         case ADD:
             boolean remove = action == REMOVE;
-            row(box, remove ? "Remove from Home Screen" : "Add to Home Screen", () -> {
+            row(box, tr(remove ? "Remove from Home Screen" : "Add to Home Screen"), () -> {
                 if (remove)
                     hidden.add(it.key);
                 else
@@ -1840,7 +1856,7 @@ public final class Home extends Activity {
             });
             break;
         case ICON:
-            row(box, "Change icon", () -> art.choose(this, it));
+            row(box, tr("Change icon"), () -> art.choose(this, it));
             break;
         case HIDE_MINI:
             row(box, "Hide mini app", () -> {
@@ -1859,7 +1875,7 @@ public final class Home extends Activity {
             addShortcuts(box, it);
             break;
         case INFO:
-            row(box, "App info", () -> {
+            row(box, tr("App info"), () -> {
                 close();
                 safe(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", it.component.getPackageName(), null)));
@@ -1895,7 +1911,7 @@ public final class Home extends Activity {
             });
             break;
         case EDIT:
-            row(box, "Edit Home Screen", () -> {
+            row(box, tr("Edit Home Screen"), () -> {
                 close();
                 edit(true);
             });
@@ -1914,7 +1930,7 @@ public final class Home extends Activity {
     }
     private void group(LinearLayout box, String label, String[] options, int first, int[] values,
         java.util.function.IntConsumer choose) {
-        TextView caption = title(label, 14);
+        TextView caption = title(tr(label), 14);
         caption.setTextColor(DIM);
         caption.setPadding(controls[2], controls[15], 0, controls[8]);
         box.addView(caption);
@@ -1938,7 +1954,7 @@ public final class Home extends Activity {
     void toggle(LinearLayout box, String text, String key, boolean state) {
         Switch s = new Switch(this);
         s.setTypeface(art.font);
-        s.setText(text);
+        s.setText(tr(text));
         s.setTextColor(INK);
         s.setMinHeight(controls[52]);
         s.setTextSize(15);
@@ -2006,7 +2022,7 @@ public final class Home extends Activity {
         if (art.starters)
             art.starters(this, box);
         toggle(box, "Moving wallpaper", "movingWallpaper", movingWallpaper);
-        row(box, "Choose a photo", () -> {
+        row(box, tr("Choose a photo"), () -> {
             Intent photo = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                                .addCategory(Intent.CATEGORY_OPENABLE)
                                .setType("image/*");
@@ -2072,6 +2088,17 @@ public final class Home extends Activity {
         toolResult(code,result,data);
     }
     void toolResult(int code,int result,Intent data) {
+        if (code == IconEditor.REQUEST) {
+            if (result == RESULT_OK && data != null) {
+                String key = data.getStringExtra("component");
+                for (Item app : apps) if (app.key.equals(key)) {
+                    iconChanged(app);
+                    return;
+                }
+                scan();
+            }
+            return;
+        }
         if (code == Textures.PICK) {
             textures.result(this,result,data);
             return;

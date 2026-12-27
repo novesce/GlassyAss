@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<resources>
+    <string name="welcome_0">Language</string>
+    <string name="welcome_1">Choose language</string>
+    <string name="welcome_2">You can change this later in Settings.</string>
+    <string name="welcome_3">Continue</string>
+    <string name="welcome_4">Skip</string>
+    <string name="welcome_5">Skip setup</string>
+    <string name="welcome_6">Done</string>
+    <string name="welcome_7">Not now</string>
+    <string name="welcome_8">Welcome to GlassyAss</string>
+    <string name="welcome_9">Choose a wallpaper</string>
+    <string name="welcome_10">Icon size</string>
+    <string name="welcome_11">Control Center</string>
+    <string name="welcome_12">Your Home screen</string>
+    <string name="welcome_13">Set Wallpaper</string>
+    <string name="welcome_14">Auto Arrange Home Screen</string>
+    <string name="welcome_15">Flexible Text Size</string>
+    <string name="welcome_16">Set up Control Center</string>
+    <string name="welcome_17">Set as default</string>
+    <string name="welcome_18">Welcome Guide</string>
+    <string name="welcome_19">Set up your Home screen</string>
+    <string name="instructions_0">Choose how icons move when you rearrange your Home screen.</string>
+    <string name="instructions_1">Pick a background for GlassyAss. Your system wallpaper stays the same.</string>
+    <string name="instructions_2">Adjust your icons and see how the labels fit.</string>
+    <string name="instructions_3">Get to brightness, volume and music with a swipe.</string>
+    <string name="instructions_4">Choose GlassyAss as your Home app to return here from other apps.</string>
+    <string name="instructions_5">GlassyAss is already your Home app.</string>
+    <string name="instructions_6">Swipe left past your last page for App Library.</string>
+    <string name="instructions_7">Swipe down on Home to search.</string>
+    <string name="instructions_8">1. Open the Home app chooser.</string>
+    <string name="instructions_9">2. Choose GlassyAss and confirm.</string>
+    <string name="instructions_10">Set up the edge gesture and choose which controls to enable.</string>
+    <string name="menu_0">Settings</string>
+    <string name="menu_1">Functions</string>
+    <string name="menu_2">General</string>
+    <string name="menu_3">Customize</string>
+    <string name="menu_4">Select Default Launcher</string>
+    <string name="menu_5">Change App Icon</string>
+    <string name="menu_6">Homescreen Style</string>
+    <string name="menu_7">Screen Grid</string>
+    <string name="menu_8">Page Transition</string>
+    <string name="menu_9">Hidden Apps</string>
+    <string name="menu_10">Mini Apps</string>
+    <string name="menu_11">App Library</string>
+    <string name="menu_12">Change App Name</string>
+    <string name="menu_13">Appearance</string>
+    <string name="menu_14">Search</string>
+    <string name="menu_15">App Lock</string>
+    <string name="menu_16">Launcher updates</string>
+    <string name="menu_17">App Animations</string>
+    <string name="menu_18">Force Reload</string>
+    <string name="menu_19">Restore Home Layout</string>
+    <string name="menu_20">App Functions Settings</string>
+    <string name="menu_21">Launcher</string>
+    <string name="menu_22">Go To Launcher</string>
+    <string name="menu_23">Widgets</string>
+    <string name="menu_24">New</string>
+    <string name="library_0">Layout &amp; categories</string>
+    <string name="library_1">Library layout</string>
+    <string name="library_2">Category columns</string>
+    <string name="library_3">Tap a name to rename it. Hiding a card keeps its apps in search.</string>
+    <string name="library_4">Suggestions</string>
+    <string name="library_5">Recently Added</string>
+    <string name="library_6">Hidden</string>
+    <string name="library_7">Utilities</string>
+    <string name="library_8">Other</string>
+    <string name="library_9">Categories</string>
+    <string name="library_10">New category</string>
+    <string name="library_11">Rename category</string>
+    <string name="library_12">All apps</string>
+    <string name="library_13">View App Library</string>
+    <string name="library_14">Show categories</string>
+    <string name="library_15">Search settings</string>
+    <string name="library_16">Auto</string>
+    <string name="library_17">Reset</string>
+    <string name="library_18">Cancel</string>
+    <string name="library_19">Save</string>
+    <string name="library_20">Delete</string>
+    <string name="library_21">Choose from photos</string>
+    <string name="library_22">Browse files</string>
+    <string name="library_23">Drag to position · Slide to zoom</string>
+    <string name="library_24">Fit</string>
+    <string name="library_25">Fill</string>
+    <string name="library_26">Change icon</string>
+    <string name="library_27">Add to Home Screen</string>
+    <string name="library_28">Remove from Home Screen</string>
+    <string name="library_29">Uninstall</string>
+    <string name="shortcuts_0">App info</string>
+    <string name="shortcuts_1">Rename</string>
+    <string name="shortcuts_2">Edit Home Screen</string>
+    <string name="shortcuts_3">Remove App</string>
+    <string name="shortcuts_4">Remove Folder</string>
+    <string name="shortcuts_5">More</string>
+    <string name="shortcuts_6">Back</string>
+    <string name="shortcuts_7">Options</string>
+    <string name="shortcuts_8">Hide Navigation</string>
+    <string name="shortcuts_9">Hide app name</string>
+    <string name="shortcuts_10">Blur effect</string>
+    <string name="shortcuts_11">Change App Size</string>
+    <string name="shortcuts_12">Wallpaper</string>
+    <string name="shortcuts_13">Moving wallpaper</string>
+    <string name="shortcuts_14">Choose a photo</string>
+    <string-array name="launcher_copy">
+        <item>@string/welcome_0</item>
+        <item>@string/welcome_1</item>
+        <item>@string/welcome_2</item>
+        <item>@string/welcome_3</item>
+        <item>@string/welcome_4</item>
+        <item>@string/welcome_5</item>
+        <item>@string/welcome_6</item>
+        <item>@string/welcome_7</item>
+        <item>@string/welcome_8</item>
+        <item>@string/welcome_9</item>
+        <item>@string/welcome_10</item>
+        <item>@string/welcome_11</item>
+        <item>@string/welcome_12</item>
+        <item>@string/welcome_13</item>
+        <item>@string/welcome_14</item>
+        <item>@string/welcome_15</item>
+        <item>@string/welcome_16</item>
+        <item>@string/welcome_17</item>
+        <item>@string/welcome_18</item>
+        <item>@string/welcome_19</item>
+        <item>@string/instructions_0</item>
+        <item>@string/instructions_1</item>
+        <item>@string/instructions_2</item>
+        <item>@string/instructions_3</item>
+        <item>@string/instructions_4</item>
+        <item>@string/instructions_5</item>
+        <item>@string/instructions_6</item>
+        <item>@string/instructions_7</item>
+        <item>@string/instructions_8</item>
+        <item>@string/instructions_9</item>
+        <item>@string/instructions_10</item>
+        <item>@string/menu_0</item>
+        <item>@string/menu_1</item>
+        <item>@string/menu_2</item>
+        <item>@string/menu_3</item>
+        <item>@string/menu_4</item>
+        <item>@string/menu_5</item>
+        <item>@string/menu_6</item>
+        <item>@string/menu_7</item>
+        <item>@string/menu_8</item>
+        <item>@string/menu_9</item>
+        <item>@string/menu_10</item>
+        <item>@string/menu_11</item>
+        <item>@string/menu_12</item>
+        <item>@string/menu_13</item>
+        <item>@string/menu_14</item>
+        <item>@string/menu_15</item>
+        <item>@string/menu_16</item>
+        <item>@string/menu_17</item>
+        <item>@string/menu_18</item>
+        <item>@string/menu_19</item>
+        <item>@string/menu_20</item>
+        <item>@string/menu_21</item>
+        <item>@string/menu_22</item>
+        <item>@string/menu_23</item>
+        <item>@string/menu_24</item>
+        <item>@string/library_0</item>
+        <item>@string/library_1</item>
+        <item>@string/library_2</item>
+        <item>@string/library_3</item>
+        <item>@string/library_4</item>
+        <item>@string/library_5</item>
+        <item>@string/library_6</item>
+        <item>@string/library_7</item>
+        <item>@string/library_8</item>
+        <item>@string/library_9</item>
+        <item>@string/library_10</item>
+        <item>@string/library_11</item>
+        <item>@string/library_12</item>
+        <item>@string/library_13</item>
+        <item>@string/library_14</item>
+        <item>@string/library_15</item>
+        <item>@string/library_16</item>
+        <item>@string/library_17</item>
+        <item>@string/library_18</item>
+        <item>@string/library_19</item>
+        <item>@string/library_20</item>
+        <item>@string/library_21</item>
+        <item>@string/library_22</item>
+        <item>@string/library_23</item>
+        <item>@string/library_24</item>
+        <item>@string/library_25</item>
+        <item>@string/library_26</item>
+        <item>@string/library_27</item>
+        <item>@string/library_28</item>
+        <item>@string/library_29</item>
+        <item>@string/shortcuts_0</item>
+        <item>@string/shortcuts_1</item>
+        <item>@string/shortcuts_2</item>
+        <item>@string/shortcuts_3</item>
+        <item>@string/shortcuts_4</item>
+        <item>@string/shortcuts_5</item>
+        <item>@string/shortcuts_6</item>
+        <item>@string/shortcuts_7</item>
+        <item>@string/shortcuts_8</item>
+        <item>@string/shortcuts_9</item>
+        <item>@string/shortcuts_10</item>
+        <item>@string/shortcuts_11</item>
+        <item>@string/shortcuts_12</item>
+        <item>@string/shortcuts_13</item>
+        <item>@string/shortcuts_14</item>
+    </string-array>
+</resources>

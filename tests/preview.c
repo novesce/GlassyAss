@@ -93,6 +93,13 @@ int main(void) {
     frames();
     scenes();
     float tiles[PREVIEW_WORDS * PREVIEW_TILES];
+    float sample[PREVIEW_WORDS * PREVIEW_TILES];
+    int full = preview_tiles(tiles, 144, 288, 4, -1);
+    int loose = preview_tiles(sample, 144, 288, 4, -2);
+    assert(loose == full - 2);
+    for (int i = 0; i < loose; ++i)
+        for (int f = 0; f < PREVIEW_WORDS; ++f)
+            assert(sample[i * PREVIEW_WORDS + f] == tiles[(i + (i >= 3) + (i >= 6)) * PREVIEW_WORDS + f]);
     assert(!preview_tiles(tiles, 0, 200, 4, 3));
     assert(!preview_tiles(tiles, 112, 200, 0, 3));
     for (int cols = 4; cols <= 6; ++cols) {

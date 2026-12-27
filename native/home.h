@@ -95,6 +95,7 @@ struct library_grid {
     int cols, side, gap, span, icon, mini;
 };
 struct library_grid library_grid(int available, int icon, float scale);
+struct library_grid library_custom(int width, int icon, float scale, int columns, int percent);
 float library_pull(float ratio);
 float library_return(float seconds);
 struct release {

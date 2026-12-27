@@ -78,7 +78,7 @@ final class Catalog {
         text.setPadding(h.dp(6), h.dp(8), h.dp(6), h.dp(18));
         box.addView(text, -1, -2);
         LinearLayout buttons = new LinearLayout(h);
-        buttons.addView(h.button("Cancel", h::close), new LinearLayout.LayoutParams(0, -2, 1));
+        buttons.addView(h.button(h.tr("Cancel"), h::close), new LinearLayout.LayoutParams(0, -2, 1));
         buttons.addView(h.button(yes, () -> {
             h.close();
             action.run();
@@ -107,7 +107,7 @@ final class Catalog {
             apply.run();
             return true;
         });
-        h.row(box, "Save", apply);
+        h.row(box, h.tr("Save"), apply);
         h.sheet(box, false, text);
     }
     void renameApp(Item item) {
@@ -165,7 +165,7 @@ final class Catalog {
             box.addView(uninstall, -1, -2);
             box.addView(new Space(h), -1, h.dp(6));
         }
-        box.addView(h.button("Remove from Home Screen", () -> {
+        box.addView(h.button(h.tr("Remove from Home Screen"), () -> {
             h.close();
             if (h.homeSlot(item) < 0)
                 return;
@@ -173,7 +173,7 @@ final class Catalog {
             h.arrange();
         }), -1, -2);
         box.addView(new Space(h), -1, h.dp(6));
-        box.addView(h.button("Cancel", () -> {
+        box.addView(h.button(h.tr("Cancel"), () -> {
             h.close();
             h.edit(true);
         }), -1, -2);
@@ -327,16 +327,26 @@ final class Catalog {
         labels.put(OTHER, "Other");
         labels.put(MINI, "Mini Apps");
     }
+    void languageChanged() {
+        resetSystemNames();
+        for (int id : labels.keySet()) if (id < CUSTOM)
+            labels.put(id, h.prefs.getString(TITLE + id, labels.get(id)));
+    }
+    private void resetSystemNames() {
+        labels.put(TOOLS, h.tr("Utilities"));
+        labels.put(OTHER, h.tr("Other"));
+        labels.put(MINI, h.tr("Mini Apps"));
+        for (int i = 0; i <= 8; i++) {
+            CharSequence title = ApplicationInfo.getCategoryTitle(h.language.localized, i);
+            if (title != null) labels.put(i, title.toString());
+        }
+    }
     void scanned(List<Item> unsorted) {
         discovery = new String[unsorted.size()];
         for (int i = 0; i < discovery.length; i++) discovery[i] = unsorted.get(i).key;
         inventory = null;
-        resetLabels();
-        for (int i = 0; i <= 8; i++) {
-            CharSequence title = ApplicationInfo.getCategoryTitle(h, i);
-            if (title != null)
-                labels.put(i, title.toString());
-        }
+        labels.clear();
+        languageChanged();
         // Restore saved creation order. Old versions only persisted a set.
         TreeSet<String> legacy = new TreeSet<>(h.prefs.getStringSet("groups", Collections.emptySet()));
         TreeMap<Integer, String> saved = new TreeMap<>();
@@ -446,17 +456,22 @@ final class Catalog {
     }
 
     private static final int MANAGE = 0, SHELF = 1, ASSIGN = 2;
+    private static final String ORDER = "library.order", OMIT = "library.omit", TITLE = "library.title.";
+    private static final int NEW = -4, PRIVATE = -5, PICKS = -6;
+    private static native int[] visibleCards(int[] ranks);
+
     final class Sections {
         private static final int RECENT = -1, HIDDEN = -2, SUGGEST = -3;
         private final String[] names = labels.values().toArray(new String[0]);
         private final int[] data;
+        private final int[] ids = new int[names.length];
+        private int[] order;
         // catalog.h: header followed by (group, first item, length) in display order.
         private static final int GROUPS = 0, HEADINGS = 1, HEADINGS_END = 2, OFFERS = 3, OFFER_COUNT = 4;
         private static final int HEADER = 5, STRIDE = 3, OFFSET = 1, LENGTH = 2;
 
         Sections(int mode, String target, int suggestions) {
             Inventory scan = inventory();
-            int[] ids = new int[names.length];
             int j = 0;
             for (int id : labels.keySet()) ids[j++] = id;
             // UI thread only. Refresh both mutable columns on every visit.
@@ -472,14 +487,35 @@ final class Catalog {
                 throw new IllegalStateException("Invalid catalog sections");
         }
 
-        int size() { return data[GROUPS]; }
-        private int row(int i) { return HEADER + STRIDE * i; }
+        // Section sentinels are indices, not category IDs. Keep separate
+        // keys for Suggestions, Recently Added and the protected card.
+        int id(int i) {
+            int ref = data[row(i)];
+            return ref < 0 ? ref - 3 : ids[ref];
+        }
+        void arrangeCards() {
+            Set<String> hidden = h.prefs.getStringSet(OMIT, Collections.emptySet());
+            String saved = h.prefs.getString(ORDER, "");
+            if (saved.isEmpty() && hidden.isEmpty()) return;
+            HashMap<String, Integer> index = new HashMap<>();
+            for (String key : saved.split(",")) index.put(key, index.size());
+            int[] rank = new int[size()];
+            for (int i = 0; i < rank.length; ++i) {
+                String key = Integer.toString(id(i));
+                rank[i] = hidden.contains(key) ? -1 : index.getOrDefault(key, index.size());
+            }
+            order = visibleCards(rank);
+        }
+        int size() { return order == null ? data[GROUPS] : order.length; }
+        private int row(int i) { return HEADER + STRIDE * (order == null ? i : order[i]); }
         String name(int i) {
             int group = data[row(i)];
+            String alias = h.prefs.getString(TITLE + id(i), null);
+            if (alias != null && group < 0) return alias;
             switch (group) {
-                case RECENT: return "Recently Added";
-                case HIDDEN: return "Hidden";
-                case SUGGEST: return "Suggestions";
+                case RECENT: return h.tr("Recently Added");
+                case HIDDEN: return h.tr("Hidden");
+                case SUGGEST: return h.tr("Suggestions");
                 default: return names[group];
             }
         }
@@ -504,7 +540,9 @@ final class Catalog {
     }
 
     Sections shelf(int suggestions) {
-        return new Sections(SHELF, null, suggestions);
+        Sections cards = new Sections(SHELF, null, suggestions);
+        cards.arrangeCards();
+        return cards;
     }
 
     ArrayList<String> groups() {
@@ -529,11 +567,18 @@ final class Catalog {
             addCustom(editor, name);
         else {
             int id = idFor(old);
-            if (id < CUSTOM)
-                return;
-            if (name == null) {
+            if (id < CUSTOM) {
+                if (name == null) return;
+                labels.put(id, name);
+                editor.putString(TITLE + id, name);
+            } else if (name == null) {
                 labels.remove(id);
                 editor.remove("groupName." + id);
+                ArrayList<String> order = new ArrayList<>(Arrays.asList(h.prefs.getString(ORDER, "").split(",")));
+                HashSet<String> omit = new HashSet<>(h.prefs.getStringSet(OMIT, Collections.emptySet()));
+                order.remove(Integer.toString(id));
+                omit.remove(Integer.toString(id));
+                editor.putString(ORDER, TextUtils.join(",", order)).putStringSet(OMIT, omit);
                 for (Map.Entry<String, ?> e : h.prefs.getAll().entrySet())
                     if (e.getKey().startsWith("category.") && Integer.valueOf(id).equals(e.getValue()))
                         editor.remove(e.getKey());
@@ -545,21 +590,139 @@ final class Catalog {
         editor.apply();
         manage();
     }
+    private void layoutOptions() {
+        LinearLayout rows = page("Library layout", "Reset", () -> {
+            SharedPreferences.Editor editor = h.prefs.edit().remove(ORDER).remove(OMIT)
+                .remove("library.columns").remove("library.scale");
+            for (String key : h.prefs.getAll().keySet()) if (key.startsWith(TITLE)) editor.remove(key);
+            editor.apply();
+            resetSystemNames();
+            layoutOptions();
+        });
+        int cols = h.prefs.getInt("library.columns", 0);
+        rows.addView(h.title(h.tr("Category columns"), 17));
+        LinearLayout choices = new LinearLayout(h);
+        rows.addView(choices);
+        for (int n = 0; n <= 4; n++) {
+            int value = n;
+            TextView option = h.button(n == 0 ? h.tr("Auto") : Integer.toString(n), () -> {
+                h.prefs.edit().putInt("library.columns", value).apply();
+                layoutOptions();
+            });
+            option.setPadding(0, 0, 0, 0);
+            option.setMinWidth(0);
+            option.setSelected(value == cols);
+            option.setContentDescription(n == 0 ? "Automatic columns" : n + " columns");
+            if (option.isSelected()) option.setBackground(h.rounded(0xff226bcc, 15));
+            choices.addView(option, new LinearLayout.LayoutParams(0, h.dp(46), 1));
+        }
+        int scale = h.prefs.getInt("library.scale", 100);
+        TextView value = h.title(h.tr("Icon size") + "   " + scale + "%", 17);
+        value.setPadding(0,h.dp(12),0,0);
+        rows.addView(value);
+        SeekBar slider = new SeekBar(h);
+        slider.setContentDescription("Library icon size");
+        slider.setMax(50);
+        slider.setProgress(scale - 70);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar v, int pos, boolean user) {
+                value.setText(h.tr("Icon size") + "   " + (70 + pos) + "%");
+                if (user) h.prefs.edit().putInt("library.scale", 70 + pos).apply();
+            }
+            public void onStartTrackingTouch(SeekBar v) {}
+            public void onStopTrackingTouch(SeekBar v) {}
+        });
+        rows.addView(slider, -1, h.dp(48));
+        rows.addView(h.title(h.tr("Tap a name to rename it. Hiding a card keeps its apps in search."), 14));
+        LinearLayout cards = h.column();
+        rows.addView(cards);
+        // Follow the actual automatic order, even when the user has hidden cards.
+        Sections sections = new Sections(SHELF, null, 1);
+        LinkedHashSet<Integer> order = new LinkedHashSet<>();
+        for (String key : h.prefs.getString(ORDER, "").split(",")) {
+            try {
+                int id = Integer.parseInt(key);
+                if (labels.containsKey(id) || id == PICKS || id == PRIVATE || id == NEW) order.add(id);
+            } catch (NumberFormatException ignored) {}
+        }
+        for (int i = 0; i < sections.size(); i++) order.add(sections.id(i));
+        order.add(NEW);
+        order.addAll(labels.keySet());
+        order.add(PRIVATE);
+        cardRows(cards, new ArrayList<>(order));
+        h.row(rows, h.tr("View App Library"), () -> { h.close(); h.library(false, null); });
+    }
+
+    private String cardName(int id) {
+        if (labels.containsKey(id)) return labels.get(id);
+        return h.prefs.getString(TITLE + id, h.tr(id == PICKS ? "Suggestions" : id == NEW ? "Recently Added" : "Hidden"));
+    }
+
+    private void cardRows(LinearLayout cards, ArrayList<Integer> order) {
+        cards.removeAllViews();
+        Set<String> hidden = h.prefs.getStringSet(OMIT, Collections.emptySet());
+        for (int id : order) {
+            String key = Integer.toString(id), name = cardName(id);
+            LinearLayout row = new LinearLayout(h);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            cards.addView(row, -1, h.dp(56));
+            Switch show = new Switch(h);
+            show.setContentDescription("Show " + name);
+            show.setChecked(!hidden.contains(key));
+            show.setOnCheckedChangeListener((v, on) -> {
+                Set<String> next = new HashSet<>(h.prefs.getStringSet(OMIT, Collections.emptySet()));
+                if (on) next.remove(key); else next.add(key);
+                h.prefs.edit().putStringSet(OMIT, next).apply();
+            });
+            row.addView(show);
+            TextView label = h.title(name, 15);
+            label.setSingleLine();
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            label.setPaddingRelative(h.dp(8), 0, 0, 0);
+            label.setGravity(Gravity.CENTER_VERTICAL);
+            label.setOnClickListener(v -> edit(h.tr("Rename category"), name, null, text -> {
+                for (int other : order) if (other != id && cardName(other).equalsIgnoreCase(text)) {
+                    Toast.makeText(h, "Choose a different category name", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (id >= CUSTOM) h.prefs.edit().putString("groupName." + id, text).apply();
+                else h.prefs.edit().putString(TITLE + id, text).apply();
+                if (labels.containsKey(id)) labels.put(id, text);
+                layoutOptions();
+            }));
+            row.addView(label, new LinearLayout.LayoutParams(0, -1, 1));
+            for (int step : new int[]{-1, 1}) {
+                TextView move = h.button(step < 0 ? "↑" : "↓", () -> {
+                    int from = order.indexOf(id);
+                    Collections.swap(order, from, from + step);
+                    h.prefs.edit().putString(ORDER, TextUtils.join(",", order)).apply();
+                    cardRows(cards, order);
+                });
+                move.setContentDescription("Move " + name + (step < 0 ? " up" : " down"));
+                move.setPadding(0, 0, 0, 0);
+                move.setEnabled(id != order.get(step < 0 ? 0 : order.size() - 1));
+                if (!move.isEnabled()) move.setAlpha(.3f);
+                row.addView(move, h.dp(46), h.dp(46));
+            }
+        }
+    }
+
     void manage() {
         LinearLayout rows =
-            page("App Library", "New", () -> edit("New category", "", null, v -> changeGroup(null, v)));
-        h.row(rows, "Hidden apps", this::privatePanel);
-        h.row(rows, "Search settings", this::searchOptions);
-        rows.addView(h.title("Categories", 18));
+            page("App Library", "New", () -> edit(h.tr("New category"), "", null, v -> changeGroup(null, v)));
+        h.row(rows, h.tr("Layout & categories"), this::layoutOptions);
+        h.row(rows, h.tr("Hidden Apps"), this::privatePanel);
+        h.row(rows, h.tr("Search settings"), this::searchOptions);
+        rows.addView(h.title(h.tr("Categories"), 18));
         Sections sections = new Sections(MANAGE, null, 0);
         for (int i = 0; i < sections.size(); i++) {
             String name = sections.name(i);
             int count = sections.count(i);
             h.row(rows, name + "    ·    " + count, () -> {
                 LinearLayout box = page(name, "Add apps", () -> members(name));
+                h.row(box, "Rename category",
+                    () -> edit(h.tr("Rename category"), name, null, v -> changeGroup(name, v)));
                 if (idFor(name) >= CUSTOM) {
-                    h.row(box, "Rename category",
-                        () -> edit("Rename category", name, null, v -> changeGroup(name, v)));
                     h.row(box, "Delete category",
                         ()
                             -> confirm("Delete " + name + "?", "Apps return to automatic categories.",
@@ -572,7 +735,7 @@ final class Catalog {
                             h.row(box, app.name, () -> assign(app));
             });
         }
-        h.row(rows, "All apps", () -> h.library(false, null));
+        h.row(rows, h.tr("All apps"), () -> h.library(false, null));
     }
     private void members(String name) {
         HashSet<String> add = new HashSet<>();

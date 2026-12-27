@@ -191,3 +191,19 @@ int sections_jump(const int32_t *positions, int count, int current, bool forward
     int index = forward ? lo : lo - 1;
     return index >= 0 && index < count ? positions[index] : -1;
 }
+
+// Sort indices only. The member ranges and the alphabetical search index
+// stay intact when a card is moved or hidden. The default skips this pass.
+int sections_visible(const int32_t *ranks, int n, int32_t *order) {
+    int used = 0;
+    for (int i = 0; i < n; ++i) {
+        if (ranks[i] < 0) continue;
+        int j = used++;
+        while (j > 0 && ranks[order[j - 1]] > ranks[i]) {
+            order[j] = order[j - 1];
+            --j;
+        }
+        order[j] = i;
+    }
+    return used;
+}

@@ -28,7 +28,7 @@ final class SettingsPresentationTest {
                 assert ((flags & 4) != 0) == (page == 3 || (last && !home));
                 assert rows[at+4] == page + 1;
                 for (int i = 0; i < count; ++i)
-                    assert rows[at+5+i] == (i == page ? 0xffffffff : 0x60ffffff);
+                    assert rows[at+5+i] == (i == page ? 0xff3080ea : 0xffc5c5cc);
             }
         }
     }

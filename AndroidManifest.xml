@@ -38,7 +38,7 @@
         <intent><action android:name="android.intent.action.VIEW"/><data android:scheme="https"/></intent>
     </queries>
     <application android:label="GlassyAss" android:theme="@style/Home"
-        android:allowBackup="false" android:hardwareAccelerated="true"
+        android:supportsRtl="true" android:allowBackup="false" android:hardwareAccelerated="true"
         android:icon="@drawable/launcher" android:extractNativeLibs="false">
         <service android:name=".Updates" android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE"/>
@@ -56,6 +56,8 @@
                 android:value="conversations|alerting|ongoing|silent"/>
         </service>
         <!-- Independent task roots keep Mini Apps visible while Home stays out of Recents. -->
+        <activity android:name=".IconEditor" android:exported="false"
+            android:theme="@android:style/Theme.Material.Dialog.NoActionBar" android:label="Change app icon"/>
         <activity android:name=".Calculator" android:exported="false" android:label="Calculator"
             android:taskAffinity="org.glassyass.launcher.calculator" android:launchMode="singleTask"/>
         <activity android:name=".Gallery" android:exported="false" android:label="Gallery"

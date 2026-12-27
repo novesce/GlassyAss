@@ -31,6 +31,16 @@ int preview_tiles(float *out, int width, int height, int columns, int widgets) {
     for (float y = top; y + side < height - step / 3 && n + columns <= PREVIEW_TILES; y += step * 7 / 6)
         for (int col = 0; col < columns; ++col)
             tile(out + n++ * PREVIEW_WORDS, pad + col * step, y, side, side * .21f);
+    // The guide shows how Auto Arrange closes gaps. Keep the regular
+    // preview geometry and avoid allocating or changing any Home cells.
+    if (widgets == -2 && n >= 10) {
+        for (int i = 3; i < n - 2; ++i) {
+            int next = i + 1 + (i >= 6);
+            __builtin_memcpy(out + i * PREVIEW_WORDS, out + next * PREVIEW_WORDS,
+                             PREVIEW_WORDS * sizeof *out);
+        }
+        n -= 2;
+    }
     return n;
 }
 

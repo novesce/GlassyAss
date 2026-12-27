@@ -168,6 +168,7 @@ final class Surface extends View {
         new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     final Paint searchType = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     final String[] widgetTitles = new String[2];
+    private String searchLabel = "Search";
     float captionBaseline, searchWidth, searchBaseline;
     private float folderScale;
     private int backdropWidth, backdropHeight;
@@ -653,9 +654,11 @@ final class Surface extends View {
             && host.getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle");
         searchType.setTextSize(host.dp(11.5f));
         opticalWeight(searchType, .012f);
-        searchType.getTextBounds("Search", 0, 6, glyphBounds);
+        searchLabel = host.tr("Search");
+        searchType.setTextLocale(host.language.locale);
+        searchType.getTextBounds(searchLabel, 0, searchLabel.length(), glyphBounds);
         searchBaseline = -glyphBounds.exactCenterY();
-        searchWidth = searchType.measureText("Search") + host.dp(10) + host.dp(2);
+        searchWidth = searchType.measureText(searchLabel) + host.dp(10) + host.dp(2);
         int pillWidth = (int) Math.ceil(searchWidth) + host.dp(6) * 2;
         // The last 11 words carry two widget requests and the resolved grid.
         int[] profile = {w, h, t, b, left, right, cols, pillWidth,
@@ -1680,7 +1683,7 @@ final class Surface extends View {
                         line.setStrokeWidth(plan.get());
                         c.drawCircle(plan.get(), plan.get(), plan.get(), line);
                         c.drawLine(plan.get(), plan.get(), plan.get(), plan.get(), line);
-                        c.drawText("Search", plan.get(), plan.get(), searchType);
+                        c.drawText(searchLabel, plan.get(), plan.get(), searchType);
                     }
                     break;
                 case 6:

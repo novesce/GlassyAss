@@ -210,3 +210,26 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Artwork_sourceBounds(
     icon_bounds(bounds, edge, width, height);
     (*env)->SetIntArrayRegion(env, out, 0, 4, bounds);
 }
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_IconEditor_frame(
+        JNIEnv *env, jclass, jfloatArray out, jint width, jint height,
+        jboolean fit, jint zoom, jfloat dx, jfloat dy) {
+    jfloat rect[4];
+    icon_frame(rect, width, height, fit, zoom, dx, dy);
+    (*env)->SetFloatArrayRegion(env, out, 0, 4, rect);
+}
+
+// Reject a failed vector rasterization without allocating a second pixel array.
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_IconEditor_hasPixels(
+        JNIEnv *env, jclass, jobject bitmap) {
+    AndroidBitmapInfo info;
+    uint32_t *pixels;
+    if (AndroidBitmap_getInfo(env, bitmap, &info) ||
+        info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.stride != info.width * 4 ||
+        AndroidBitmap_lockPixels(env, bitmap, (void **)&pixels)) return JNI_FALSE;
+    size_t n = (size_t)info.width * info.height;
+    size_t i = 0;
+    while (i < n && !(pixels[i] >> 24)) ++i;
+    AndroidBitmap_unlockPixels(env, bitmap);
+    return i != n;
+}

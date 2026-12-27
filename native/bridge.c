@@ -570,3 +570,12 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_EditMotion_pose(JNIEnv *env, 
     edit_pose(slot, widget, elapsed, values);
     (*env)->SetFloatArrayRegion(env, out, 0, 3, values);
 }
+
+JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_LibraryShelf_customGrid(
+        JNIEnv *env, jclass, jint width, jint icon, jfloat density, jint columns, jint percent) {
+    struct library_grid g = library_custom(width, icon, density, columns, percent);
+    jint values[] = {g.cols, g.side, g.gap, g.span, g.icon, g.mini, (icon * percent + 50) / 100};
+    jintArray out = (*env)->NewIntArray(env, 7);
+    if (out) (*env)->SetIntArrayRegion(env, out, 0, 7, values);
+    return out;
+}

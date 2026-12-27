@@ -37,7 +37,7 @@ final class SettingsHub {
     private static final int FADE = 5, TINT = 6, PANE = 7, STROKE = 8, SELECTED = 9,
         TRACK_ON = 10, TRACK_OFF = 11, DETAIL = 12, BADGE = 13, PREVIEW = 14, TABS = 15,
         TAB = 16, MANUAL_MODE = 17, PREVIEW_INK = 18;
-    private static final int MARGIN = 0, FUNCTION_WIDTH = 1, GRID_WIDTH = 2, GRID_HEIGHT = 3,
+    static final int MARGIN = 0, FUNCTION_WIDTH = 1, GRID_WIDTH = 2, GRID_HEIGHT = 3,
         PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7, NAV_WIDTH = 8;
     // Welcome and Home also construct a hub solely to query the launcher role.
     private int[] theme, layout, plan;
@@ -105,6 +105,9 @@ final class SettingsHub {
         fill = theme[2];
         muted = theme[3];
         rule = theme[4];
+        measureLayout(h, layout);
+    }
+    static void measureLayout(Home h, int[] layout) {
         Configuration c = h.getResources().getConfiguration();
         measurePage(layout, h.surface.getWidth(), h.surface.getHeight(), h.surface.left + h.surface.right,
             h.surface.top + h.surface.bottom, h.density, h.surface.cellWidth, c.smallestScreenWidthDp,
@@ -114,7 +117,7 @@ final class SettingsHub {
         return h.dp(n);
     }
     TextView text(String title, int size, boolean bold) {
-        TextView v = h.title(title, size);
+        TextView v = h.title(h.tr(title), size);
         v.setTextColor(ink);
         v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, size);
         v.setTypeface(bold ? h.art.bold : h.art.font);
@@ -259,6 +262,7 @@ final class SettingsHub {
             navigation(content, scroll);
         else
             content.addView(scroll, -1, -1);
+        content.setLayoutDirection(h.language.direction);
         dialog.setContentView(content);
         dialog.show();
         w.setLayout(-1, -1);
@@ -357,7 +361,7 @@ final class SettingsHub {
             int restore = tabPlan[0], ltr = tabPlan[1], rtl = tabPlan[2];
             functionsSelected = tabPlan[3] != 0;
             h.fromFunctions = functionsSelected;
-            compact.setText(home ? "Settings" : "Functions");
+            compact.setText(h.tr(home ? "Settings" : "Functions"));
             main.setSelected(home);
             tools.setSelected(functionsSelected);
             settings.setVisibility(home ? View.VISIBLE : View.GONE);
@@ -423,7 +427,7 @@ final class SettingsHub {
         function(plan[CALCULATOR_SECOND] != 0 ? second : first, icons, "Calculator", "Easy to use for daily math tasks",
             "calculator_icon", () -> h.safe(new Intent(h, Calculator.class)));
         if (plan[CHANGE_ICON] != 0)
-            function(first, icons, "Change App Icon", "Choose icons for your apps",
+            function(first, icons, "Change App Icon", "Use an image or an icon style",
                 "ic_change_app_icon_settings", () -> choose(true));
         function(second, icons, "App Lock", "Use your device lock to protect apps", "ic_app_lock", h.guard::panel);
     }
@@ -563,6 +567,14 @@ final class SettingsHub {
             img.setScaleType(ImageView.ScaleType.FIT_CENTER);
             return img;
         }
+        if (id.equals("language")) {
+            TextView glyph = text("文 A", 12, true);
+            glyph.setTextColor(Color.WHITE);
+            glyph.setBackground(h.rounded(0xff3479ec, 8));
+            glyph.setGravity(Gravity.CENTER);
+            glyph.setLetterSpacing(-.05f);
+            return glyph;
+        }
         if (id.equals("search")) {
             ImageView lens = new ImageView(h);
             lens.setImageResource(R.drawable.search);
@@ -646,12 +658,12 @@ final class SettingsHub {
             labels.addView(name);
         }
         if (hero) {
-            TextView desc = text("Explore your OS interface", 12, false);
+            TextView desc = text("Set up your Home screen", 12, false);
             desc.setTextColor(muted);
             labels.addView(desc);
         }
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView arrow = text("›", 24, false);
+        TextView arrow = text(h.language.direction == View.LAYOUT_DIRECTION_RTL ? "‹" : "›", 24, false);
         arrow.setTextColor(muted);
         arrow.setGravity(Gravity.CENTER);
         row.addView(arrow, dp(16), -2);
@@ -708,15 +720,15 @@ final class SettingsHub {
         item("Go To Launcher", "icon_logo_rounded", h::close, style, false);
         stack.addView(new Space(h), -1, dp(24));
         section(null);
-        TextView title = text("Set GlassyAss As Default", 16, true);
+        TextView title = text("Select Default Launcher", 16, true);
         title.setPadding(dp(16), dp(16), dp(16), 0);
         block.addView(title);
-        TextView description = text("Set GlassyAss as your default Home app to use all launcher features.", 14, false);
+        TextView description = text("Choose GlassyAss as your Home app to return here from other apps.", 14, false);
         description.setTextColor(theme[DETAIL]);
         description.setPadding(dp(16), 0, dp(16), dp(8));
         block.addView(description);
         divider(false);
-        TextView action = text("Set As Default", 16, false);
+        TextView action = text("Set as default", 16, false);
         action.setGravity(Gravity.CENTER);
         action.setPadding(dp(8), dp(8), dp(8), dp(8));
         action.setTextColor(Color.WHITE);
@@ -773,7 +785,10 @@ final class SettingsHub {
         switch (entry) {
         case PROMPT: defaultPrompt(style); break;
         case CUSTOMIZE: item("Customize", "ic_appearance", () -> new Customize(h).show()); break;
-        case GUIDE: item("Beginner’s Guide", "icon_logo_rounded", () -> Welcome.show(h), style, false); break;
+        case GUIDE:
+            item("Welcome Guide", "icon_logo_rounded", () -> Welcome.show(h), style, false);
+            item("Language", "language", () -> Welcome.language(h));
+            break;
         case DEFAULT: item("Select Default Launcher", "ic_set_default", h::chooseDefault); break;
         case OPTIONS: item("General", "ic_settings_icon", this::general); break;
         case CHANGE: item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true)); break;
@@ -919,7 +934,8 @@ final class SettingsHub {
                 LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(edge, edge);
                 icon.setMarginEnd(plan[APP_GAP]);
                 row.addView(tile, icon);
-                TextView label = text(app.name, 16, false);
+                TextView label = text("", 16, false);
+                label.setText(app.name);
                 label.setSingleLine();
                 label.setEllipsize(TextUtils.TruncateAt.END);
                 row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
@@ -987,7 +1003,8 @@ final class SettingsHub {
                 break;
         }
         preview.addView(sample, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-        TextView caption = text(sample.item == null ? "" : sample.item.name, 12, false);
+        TextView caption = text("", 12, false);
+        if (sample.item != null) caption.setText(sample.item.name);
         caption.setSingleLine();
         caption.setEllipsize(TextUtils.TruncateAt.END);
         caption.setGravity(Gravity.CENTER);

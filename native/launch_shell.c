@@ -18,7 +18,7 @@ int launch_menu(struct launch_item item, int out[LAUNCH_MENU_WORDS]) {
         out[n++] = LR_RENAME;
         out[n++] = LR_CATEGORY;
         out[n++] = item.hidden ? LR_ADD : LR_REMOVE;
-        if (item.themed) out[n++] = LR_ICON;
+        out[n++] = LR_ICON;
         if (item.mini) {
             out[n++] = LR_HIDE_MINI;
         } else if (item.external) {

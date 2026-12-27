@@ -63,6 +63,7 @@ final class PanelHost extends FrameLayout {
     private LinearLayout panel;
     private LibraryShelf shelf;
     private ZeroPage zero;
+    boolean inLibrary() { return shelf != null && !closing; }
     boolean overlayVisible() {
         return panel != null;
     }

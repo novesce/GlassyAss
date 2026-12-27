@@ -90,13 +90,13 @@ final class ShortcutMenu extends FrameLayout {
             ink = color;
             setTypeface(h.art.font);
             switch (action) {
-                case APP_INFO: setText("App info"); break;
+                case APP_INFO: setText(h.tr("App info")); break;
                 case RENAME_APP:
-                case RENAME_FOLDER: setText("Rename"); break;
-                case EDIT_HOME: setText("Edit Home Screen"); break;
-                case REMOVE_APP: setText("Remove App"); break;
-                case REMOVE_FOLDER: setText("Remove Folder"); break;
-                case MORE: setText("More"); break;
+                case RENAME_FOLDER: setText(h.tr("Rename")); break;
+                case EDIT_HOME: setText(h.tr("Edit Home Screen")); break;
+                case REMOVE_APP: setText(h.tr("Remove App")); break;
+                case REMOVE_FOLDER: setText(h.tr("Remove Folder")); break;
+                case MORE: setText(h.tr("More")); break;
             }
             setTextColor(ink);
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);

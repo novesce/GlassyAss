@@ -88,9 +88,21 @@ different on Home. Use Undo and Redo while editing.
 
 ## Using the launcher
 
-- A fresh regular Home opens a five-page beginner’s guide. Swipe through the
-  previews or choose **Skip**. Replay it from **Settings → Beginner’s Guide**.
-  Upgrading keeps your layout and goes straight to Home.
+- The regular launcher starts with a language picker and **Welcome Guide**.
+  Preview Auto Arrange, wallpaper, icon size and Flexible Text Size. Continue
+  to apply the current page, or skip it to keep your settings. Control Center
+  setup and the Android Home chooser are optional. To replay the guide, open
+  **Settings Launcher → Welcome Guide**. Upgrades keep your layout.
+- **Settings Launcher → Language** switches between 21 languages for setup,
+  main Settings navigation, launcher shortcuts and library and icon controls.
+  Some advanced pages and Mini Apps still use English. The choice is local to
+  GlassyAss. A separate Control Center language choice takes precedence.
+- **Settings Launcher → App Library → Layout & categories** changes category
+  names, visibility and order. Choose automatic sizing or one to four columns
+  and set icon size independently of Home. Hiding a card keeps its apps
+  searchable. Reset restores the default view and keeps custom groups.
+- Returning from another app keeps your Home page or open App Library.
+  Press Home again while the launcher is visible to return to the first page.
 
 - Swipe down in the middle of Home or tap **Search** above the dock. The capsule shows dots while
   paging and returns to Search after about two seconds. A vertical swipe up
@@ -150,8 +162,12 @@ different on Home. Use Undo and Redo while editing.
 - The default adaptive icon pack and live clock are downloaded automatically on
   first launch from [GlassyAss-icons](https://github.com/novesce/GlassyAss-icons)
   and verified against a pinned SHA-256 checksum. **Settings Launcher → Change
-  App Icon** lets you pick from the icon styles for any app, and **Reset**
-  restores automatic role matching. Turn **Original icon pack** off under
+  App Icon** also accepts your own pictures from Photos or Files. Drag to
+  position, slide to zoom, and choose Fit or Fill. Save keeps a cropped PNG
+  in private app storage, so you can move the original file. Animated images
+  use a still frame. Format support depends on Android and the file provider.
+  SVG and SVGZ imports use the system WebView with network and scripts off
+  and are limited to 1 MiB uncompressed. **Reset** restores automatic matching. Turn **Original icon pack** off under
   **Homescreen Style** to use Android's original artwork. Your individual
   choices are kept for next time.
 - Hold an icon for 300 ms to see its shortcut menu. Release to choose a

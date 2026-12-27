@@ -43,13 +43,13 @@ JNIEXPORT void JNICALL HUB(planTab)(JNIEnv *env, jclass, jintArray out, jboolean
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Welcome_planGuide(JNIEnv *env, jclass,
-        jintArray out, jboolean is_home, jint library, jint search) {
+        jintArray out, jboolean is_home, jint wallpaper, jint size) {
     struct setting_guide_page pages[SET_GUIDE_PAGES];
     if (!out) return;
     jsize capacity = (*env)->GetArrayLength(env, out);
     jint data[SET_GUIDE_PAGES * SET_GUIDE_BOUND];
     static_assert(sizeof pages == SET_GUIDE_PAGES * SET_GUIDE_WORDS * sizeof(jint));
-    setting_guide(pages, is_home, library, search);
+    setting_guide(pages, is_home, wallpaper, size);
     if (capacity >= (jsize)gnu_countof(data)) {
         setting_guide_bindings(data, pages);
         (*env)->SetIntArrayRegion(env, out, 0, gnu_countof(data), data);
@@ -57,6 +57,13 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Welcome_planGuide(JNIEnv *env
         __builtin_memcpy(data, pages, sizeof pages);
         (*env)->SetIntArrayRegion(env, out, 0, SET_GUIDE_PAGES * SET_GUIDE_WORDS, data);
     }
+}
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Welcome_measure(JNIEnv *env, jclass,
+        jintArray out, jint width, jint height, jfloat density, jint size) {
+    jint layout[SET_WELCOME_LAYOUT];
+    setting_guide_layout(layout, width, height, density, size);
+    write_plan(env, out, layout, gnu_countof(layout));
 }
 
 JNIEXPORT jint JNICALL HUB(bulkState)(JNIEnv *env, jclass, jfloatArray out, jint visible, jint total) {
@@ -170,3 +177,15 @@ JNIEXPORT void JNICALL HUB(paintMenu)(JNIEnv *env, jclass, jobjectArray images, 
     }
 }
 #endif
+
+JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_Language_tag(JNIEnv *env, jclass, jint i) {
+    const char *tag = setting_language(i);
+    return tag ? (*env)->NewStringUTF(env, tag) : nullptr;
+}
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Language_index(JNIEnv *env, jclass, jstring input) {
+    const char *tag = (*env)->GetStringUTFChars(env, input, nullptr);
+    if (!tag) return 0;
+    int index = setting_locale(tag);
+    (*env)->ReleaseStringUTFChars(env, input, tag);
+    return index;
+}

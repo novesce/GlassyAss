@@ -128,7 +128,7 @@ final class PhotoWidget extends ImageView {
         });
     }
 
-    private static Bitmap decode(ContentResolver resolver, Uri uri) throws IOException {
+    static Bitmap decode(ContentResolver resolver, Uri uri) throws IOException {
         int[] dims = new int[3];
         if (Build.VERSION.SDK_INT >= 28) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri), (d, info, src) -> {

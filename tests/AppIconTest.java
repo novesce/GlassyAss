@@ -19,6 +19,13 @@ public final class AppIconTest {
         choices.put("ws." + settings, "ws:shotwell");
         assert Artwork.chosenIcon(choices, settings, original, true).equals("camera_icon");
         assert Artwork.chosenIcon(choices, settings, original, false).equals(original);
+        String image = "icon-123456.png";
+        choices.put("icon." + settings, image);
+        assert Artwork.chosenIcon(choices, settings, original, false).equals(image);
+        assert Artwork.chosenIcon(choices, settings, original, true).equals(image);
+        assert Artwork.chosenIcon(choices, gallery, original, false).equals(original);
+        assert !Artwork.personal("icon-../../name.png");
+        assert !Artwork.personal("icon-image.png.old");
         choices.clear();
         assert Artwork.chosenIcon(choices, settings, original, true).equals(original);
         System.out.println("Individual shortcut and app icon selection passed.");

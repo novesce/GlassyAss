@@ -65,6 +65,12 @@ static void layouts(void) {
     struct library_grid lib = library_grid(1080, g.icon, g.scale);
     assert(lib.cols == 2 && lib.side == 432 && lib.gap == 54 && lib.span == 918);
     assert(lib.mini == 66 && lib.icon == 165);
+    for (int cols = 1; cols <= 4; ++cols) for (int pct = 70; pct <= 120; pct += 5) {
+        struct library_grid custom = library_custom(1080, g.icon, g.scale, cols, pct);
+        assert(custom.cols == cols && custom.span <= 1080);
+        assert(custom.icon > 0 && custom.icon <= custom.side / 2 - 17);
+        assert(custom.mini > 0 && custom.mini < custom.icon);
+    }
     assert(library_return(0) == 1.f && library_return(-1) == 1.f);
     assert(fabsf(library_return(1.f / sqrtf(200.f)) - 2.f / expf(1.f)) < 1e-6f);
     assert(library_return(.5f) < .01f && library_return(.1f) > library_return(.2f));

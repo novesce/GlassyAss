@@ -115,7 +115,17 @@ static void sheets(void) {
     }
 }
 
+static void framing(void) {
+    float r[4];
+    icon_frame(r, 800, 400, false, 0, 0, 0);
+    assert(r[0]==-.5f && r[1]==0 && r[2]==1.5f && r[3]==1);
+    icon_frame(r, 400, 800, true, 0, 2, 2);
+    assert(r[0]==.25f && r[1]==0 && r[2]==.75f && r[3]==1);
+    icon_frame(r, 400, 800, false, 100, -100, 100);
+    assert(r[0]==-1 && r[1]==0 && r[2]==1 && r[3]==4);
+}
 int main(void) {
+    framing();
     masks();
     geometry();
     results();

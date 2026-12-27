@@ -45,12 +45,14 @@ final class LibraryShelf extends ScrollView {
     private static native void clearGlyph(float[] out, int width, int height, int size, int inset, boolean rtl);
     private static native void captionInsets(float[] widths, int width, float density);
     private static native int categoryTop(int screen, int inset, int available, int height);
-    private static int[] profile(Home h, int[] layout, int[] groups) {
+    private static native int[] customGrid(int width, int icon, float density, int columns, int percent);
+    private static int[] profile(Home h, int[] layout, int[] groups, int[] grid) {
         Surface s = h.surface;
-        return metrics(layout, groups, s.libraryGrid[0], h.density, s.getWidth(), s.top, s.bottom, s.left, s.right,
-            s.cellWidth, s.cellHeight, s.iconSize, s.libraryGrid[1], s.libraryGrid[3], s.libraryGrid[5], LEGACY_SCROLL, h.night);
+        return metrics(layout, groups, grid[0], h.density, s.getWidth(), s.top, s.bottom, s.left, s.right,
+            s.cellWidth, s.cellHeight, grid.length > 6 ? grid[6] : s.iconSize, grid[1], grid[3], grid[5], LEGACY_SCROLL, h.night);
     }
     private final int[] layout;
+    private final int fullIcon;
     private final Home h;
     final int span;
     private final int side, icon, mini, slop;
@@ -79,7 +81,12 @@ final class LibraryShelf extends ScrollView {
         setVerticalScrollBarEnabled(false);
         setOverScrollMode(OVER_SCROLL_NEVER);
         setClipToPadding(false);
-        int[] grid = h.surface.libraryGrid;
+        Surface s = h.surface;
+        int columns = h.prefs.getInt("library.columns", 0);
+        int scale = Math.max(70, Math.min(120, h.prefs.getInt("library.scale", 100)));
+        int[] grid = columns == 0 && scale == 100 ? s.libraryGrid :
+            customGrid(s.getWidth() - s.left - s.right, s.iconSize, h.density, columns, scale);
+        fullIcon = grid.length > 6 ? grid[6] : s.iconSize;
         side = grid[1];
         span = grid[3];
         icon = grid[4];
@@ -93,7 +100,7 @@ final class LibraryShelf extends ScrollView {
         for (int i = 0, at = 0; i < count; ++i, at += 2)
             plan[at] = sections.count(i);
         layout = new int[PROFILE];
-        icons = profile(h, layout, plan);
+        icons = profile(h, layout, plan, grid);
         if (icons == null) throw new IllegalStateException("Invalid library group plan");
         lenses = new LibraryGlass(h, this, side, count, layout[CARD_COLOR]);
         // Keep all static rows in one child display list. A moving shader
@@ -111,6 +118,12 @@ final class LibraryShelf extends ScrollView {
                 stack.addView(row, -1, -2);
             }
             group(row, start ? 0 : grid[2], sections.name(i), sections.items(i, suggestions), plan[at + 1]);
+        }
+        if (count == 0) {
+            TextView empty = label(h, h.tr("Show categories"), 16);
+            empty.setGravity(Gravity.CENTER);
+            empty.setOnClickListener(v -> h.catalog.manage());
+            stack.addView(empty, -1, h.dp(72));
         }
         stack.setOnLongClickListener(v -> {
             h.catalog.manage();
@@ -447,7 +460,7 @@ final class LibraryShelf extends ScrollView {
             return;
         overview.resetEdge();
         int[] plan = categoryLayout(h.density, h.surface.gridColumns, root.getWidth(), h.surface.cellWidth,
-            h.surface.cellHeight, h.surface.iconSize, apps.size());
+            h.surface.cellHeight, fullIcon, apps.size());
         int columns = plan[0], width = plan[1], height = plan[2], edge = plan[3], y = plan[4];
         // Row zero is the title. The final row has real, tappable blanks.
         // Reuse just one row of bindings, including nulls for the last row.
@@ -750,7 +763,7 @@ final class LibraryShelf extends ScrollView {
         FrameLayout.LayoutParams header = new FrameLayout.LayoutParams(span, layout[FIELD_HEIGHT], Gravity.CENTER_HORIZONTAL);
         header.topMargin = top;
         overview.addView(bar, header);
-        mode = label(h, "Cancel", 14);
+        mode = label(h, h.tr("Cancel"), 14);
         mode.setIncludeFontPadding(false);
         mode.setLetterSpacing(.0125f);
         mode.setTranslationY(.35f * h.density);
@@ -787,7 +800,7 @@ final class LibraryShelf extends ScrollView {
             field.setBackground(glass);
         }
         bar.addView(field, new FrameLayout.LayoutParams(span, -1, Gravity.START));
-        hint = label(h, "App Library", 18);
+        hint = label(h, h.tr("App Library"), 18);
         hint.setIncludeFontPadding(false);
         hint.setLetterSpacing(.045f);
         hint.setTranslationY(-h.density * .35f);
@@ -1382,7 +1395,7 @@ final class LibraryShelf extends ScrollView {
 
     static View resultRow(Home home, ViewGroup parent, View old, Item item, int position, int count) {
         Index index = parent.getTag() instanceof Index ? (Index) parent.getTag() : null;
-        Result cell = old instanceof Result ? (Result) old : new Result(home, index == null ? profile(home, new int[RULE + 1], null) : index.profile);
+        Result cell = old instanceof Result ? (Result) old : new Result(home, index == null ? profile(home, new int[RULE + 1], null, home.surface.libraryGrid) : index.profile);
         String section = index != null && index.getVisibility() == VISIBLE
             ? index.heading(position) : null;
         if (section != null && !TextUtils.equals(section, cell.heading.getText()))

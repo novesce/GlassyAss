@@ -601,7 +601,7 @@ final class Customize {
             ink("Shadow color",SHADE);
         }
         section("Apps");
-        if(h.themed) link("Change individual icons",()->hub.choose(true));
+        link("Change individual icons",()->hub.choose(true));
         link("Rename apps",()->hub.choose(false));
         link("Grid & spacing",hub::grid);
     }

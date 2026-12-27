@@ -24,7 +24,7 @@ static void menu(struct launch_item item) {
         if (item.owner >= 0 && item.in_folder) assert(words[i++] == 4);
         assert(words[i++] == 5 && words[i++] == 6);
         assert(words[i++] == (item.hidden ? 8 : 7));
-        if (item.themed) assert(words[i++] == 9);
+        assert(words[i++] == 9);
         if (item.mini) {
             assert(words[i++] == 10);
         } else if (item.external) {

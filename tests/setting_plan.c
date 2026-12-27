@@ -10,7 +10,7 @@ static void navigation(void) {
         for (int flags = 0; flags < 4; ++flags) {
             bool themed = flags & 1, profile = flags & 2;
             bool fallback = page < 0 || page > SET_ANIMATION_TRANSITION ||
-                (page == SET_ICON && !themed) || (page == SET_GRID && !profile);
+                (page == SET_GRID && !profile);
             assert(setting_restore(page, themed, profile) == (fallback ? SET_ROOT : page));
         }
     struct setting_tab a = setting_tab(true, 713, 44), b = setting_tab(false, 713, 44);
@@ -41,7 +41,7 @@ static void controls(void) {
     for (int flags = 0; flags < 16; ++flags) {
         bool style = flags & 1, dark = flags & 2, first = flags & 4, left = flags & 8;
         struct setting_menu m = setting_menu(style, 2.625f);
-        assert(m.change_icon == style && m.calculator_second == style);
+        assert(m.change_icon && m.calculator_second);
         assert(m.hero_bitmap == 128 && m.icon_bitmap == 89);
         assert(m.hero_height == 210 && m.icon_height == 152 && m.text_height == 126);
         assert(m.hero_edge == 147 && m.icon_edge == 89);
@@ -111,13 +111,13 @@ static void rows(void) {
         bool home = bits & 1, themed = bits & 2, seen = bits & 4, ready = bits & 8;
         struct setting_row menu[SET_ENTRIES];
         int n = setting_rows(menu, home, themed, seen, ready ? 6 : -2);
-        assert(n == 20 + !home + themed);
+        assert(n == 21 + !home);
         int groups = 0, hero = 0, badges = 0, updates = 0;
         for (int i = 0; i < n; ++i) {
             struct setting_row r = menu[i];
             assert(!i || menu[i-1].action < r.action);
             assert(r.action != SET_PROMPT || (!home && !i));
-            assert(r.action != SET_CHANGE || themed);
+            assert(r.action == i + home);
             if (r.group) assert(r.group == ++groups);
             assert(groups == (r.action < SET_CUSTOMIZE ? 0 : r.action < SET_FIND ? 1 :
                               r.action < SET_RELEASES ? 2 : 3));

@@ -5,9 +5,9 @@
 #include "ported.h"
 #include <stdint.h>
 
-int setting_restore(int page, bool themed, bool profile) {
+int setting_restore(int page, bool, bool profile) {
     if ((unsigned)page > SET_ANIMATION_TRANSITION ||
-        (page == SET_ICON && !themed) || (page == SET_GRID && !profile)) return SET_ROOT;
+        (page == SET_GRID && !profile)) return SET_ROOT;
     return page;
 }
 
@@ -21,19 +21,19 @@ struct setting_tab setting_tab(bool home, int settings_y, int tools_y) {
     return (struct setting_tab){home ? settings_y : tools_y, sign, -sign, port_prefs_functions_active(home)};
 }
 
-void setting_guide(struct setting_guide_page *pages, bool is_home, int library, int search) {
+void setting_guide(struct setting_guide_page *pages, bool is_home, int wallpaper, int size) {
     for (int page = 0; page < SET_GUIDE_PAGES; ++page) {
         bool last = page == SET_GUIDE_PAGES - 1;
         struct setting_guide_page *p = &pages[page];
         p->previous = port_welcome_has_previous(page) ? port_welcome_previous(page) : -1;
         p->next = last ? -1 : port_welcome_next(page);
-        p->panel = port_welcome_second(page) ? library : port_welcome_third(page) ? search : 0;
+        p->panel = port_welcome_second(page) ? wallpaper : port_welcome_third(page) ? size : 0;
         p->flags = (port_welcome_last_page(page) ? SET_GUIDE_CONTROLS : 0) |
                    (port_welcome_done(last, is_home) ? SET_GUIDE_HOME_NOTE : 0) |
                    (port_welcome_primary_action(page, last, is_home) ? SET_GUIDE_ACTION : 0);
         p->number = port_welcome_next(page);
         for (int i = 0; i < SET_GUIDE_PAGES; ++i)
-            p->rail[i] = port_welcome_selected(i, page) ? -1 : 0x60ffffff;
+            p->rail[i] = port_welcome_selected(i, page) ? (int32_t)0xff3080ea : (int32_t)0xffc5c5cc;
     }
 }
 
@@ -91,10 +91,10 @@ static struct setting_decoration decoration(bool hero, float d) {
     };
 }
 
-struct setting_menu setting_menu(bool themed, float d) {
+struct setting_menu setting_menu(bool, float d) {
     int hero = dp(56, d), icon = dp(34, d);
     return (struct setting_menu){
-        .change_icon = themed, .calculator_second = themed,
+        .change_icon = true, .calculator_second = true,
         .hero_bitmap = gnu_min(hero, 128), .icon_bitmap = gnu_min(icon, 128),
         .hero_height = dp(80, d), .icon_height = dp(58, d), .text_height = dp(48, d),
         .hero_edge = hero, .icon_edge = icon,
@@ -142,6 +142,23 @@ void setting_choices(int32_t *out, bool style, bool dark, bool enabled, int mode
     out[13] = p.system;
 }
 
+// Only the illustration shrinks on a short display. The form itself can
+// scroll at large font scales or in landscape. Keep the phone aspect fixed.
+void setting_guide_layout(int32_t *out, int width, int height, float d, int size) {
+    const int inset = dp(20, d);
+    const int inner = gnu_max(1, gnu_min(width, dp(520, d)) - 2 * inset);
+    const int hero = gnu_clamp(height, dp(132, d), dp(380, d));
+    const int phone = gnu_max(1, gnu_min((hero - dp(24, d)) / 2, inner - inset));
+    out[0] = inner;
+    out[1] = hero;
+    out[2] = phone;
+    out[3] = 2 * phone;
+    out[4] = gnu_clamp(size, SET_SIZE_MIN, SET_SIZE_MAX) - SET_SIZE_MIN;
+    out[5] = SET_SIZE_MAX - SET_SIZE_MIN;
+    out[6] = dp(46, d);
+    out[7] = inset;
+}
+
 struct setting_size setting_size(int progress, int saved, bool live,
                                  bool user, bool tracking, bool release) {
     // SeekBar already bounds user progress. A cancel restores its progress
@@ -179,10 +196,10 @@ void setting_project(float *r, int words, int width, int height) {
     }
 }
 
-int setting_rows(struct setting_row *rows, bool is_home, bool themed, bool seen, int ready) {
+int setting_rows(struct setting_row *rows, bool is_home, bool, bool seen, int ready) {
     int n = 0;
     for (int action = SET_PROMPT; action < SET_ENTRIES; ++action) {
-        if ((action == SET_PROMPT && is_home) || (action == SET_CHANGE && !themed)) continue;
+        if (action == SET_PROMPT && is_home) continue;
         struct setting_row row = {.action = action};
         switch (action) {
         case SET_CUSTOMIZE: row.group = SET_PRIMARY; break;
@@ -236,4 +253,35 @@ void setting_bindings(int32_t *out, const struct setting_row *rows, int count) {
         out[port_offset_2(i)] = port_prefs_row_hero(flags) ? SET_HERO_STYLE :
             port_prefs_row_badge(flags) || port_prefs_row_ready(flags);
     }
+}
+
+static const char *const locales[] = {
+    "en-US", "vi-VN", "fr-FR", "id-ID", "th-TH", "ja-JP", "ru-RU", "ko-KR",
+    "pt-PT", "es-ES", "ar-SA", "fa-IR", "tr-TR", "hi-IN", "de-DE",
+    "fil-PH", "my-MM", "km-KH", "sw-KE", "ur-PK", "bn-BD"
+};
+
+const char *setting_language(int index) {
+    return (unsigned)index < gnu_countof(locales) ? locales[index] : nullptr;
+}
+
+int setting_locale(const char *tag) {
+    if (!tag) return 0;
+    unsigned n = 0;
+    while (tag[n] && tag[n] != '-' && tag[n] != '_') {
+        if (n == 3) return 0;
+        ++n;
+    }
+    if (n < 2) return 0;
+    // Older Android versions emit "in" and "tl" for Indonesian and Tagalog.
+    char code[4] = {};
+    for (unsigned i = 0; i < n; ++i) code[i] = tag[i] | 32;
+    if (__builtin_strcmp(code, "in") == 0) code[1] = 'd';
+    if (__builtin_strcmp(code, "tl") == 0) {
+        __builtin_memcpy(code, "fil", 4);
+        n = 3;
+    }
+    for (unsigned i = 0; i < gnu_countof(locales); ++i)
+        if (locales[i][n] == '-' && !__builtin_memcmp(locales[i], code, n)) return (int)i;
+    return 0;
 }
