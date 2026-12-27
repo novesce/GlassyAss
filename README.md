@@ -151,6 +151,10 @@ different on Home. Use Undo and Redo while editing.
   local photos, including just the photos you select on supported devices.
   **Collections** groups photos by folder. Search matches filenames and
   folder names. Use the ••• menu to zoom the grid or manage photo access.
+  Tap a thumbnail to expand it, swipe sideways for the next photo or
+  double-tap to zoom. At normal zoom, swipe down to return to the grid.
+  Calculator highlights the pending operator. Tap a History entry to
+  bring back the calculation. Both Mini Apps respect reduced motion.
 - Open a Mini App from its icon, then press **Recents** (III on Samsung)
   to switch back to it. Each shortcut, including Settings Launcher, has
   its own task. Home stays out of the switcher. App Lock protects its

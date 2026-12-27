@@ -95,6 +95,16 @@ final class BuiltinTest {
             int changes=Mini.bindKey(state,history,key,face,changed);
             if (changes>=0) for (int i=0;i<4;i++) assert changed[i]==((changes&(1<<i))!=0);
         }
+        boolean[] extended=new boolean[8];
+        for (char key:"C7+*/-5=8+<".toCharArray()) {
+            assert Mini.bindKey(state,history,key,face,extended)>=0;
+            for (int i=0;i<4;i++) assert extended[4+i]==(key=="/*-+".charAt(i));
+        }
+        float[] photo=new float[26];
+        photo[2]=720;
+        photo[3]=1280;
+        assert Gallery.photoFrame(photo,0,1,720,1280)==0;
+        assert photo[15]==1 && photo[16]==1 && photo[25]==1280;
         System.out.println("Builtin activity batches passed");
     }
 }

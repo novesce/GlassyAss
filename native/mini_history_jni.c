@@ -48,13 +48,28 @@ static bool bind_face(JNIEnv *env, const struct calculator *s, jobjectArray face
     return true;
 }
 
+// Optional trailing flags use the order of the keypad's operator column.
+// Bind them with the readout so rotation and operator replacement agree.
+enum { KEYPAD_FLAGS=BIND_FIELDS+4 };
+static bool flag_count(jsize count) { return count==BIND_FIELDS || count==KEYPAD_FLAGS; }
+
+static void publish_flags(JNIEnv *env, jbooleanArray out, jsize count, const struct calculator *s,
+                          jboolean flags[KEYPAD_FLAGS]) {
+    if (count==KEYPAD_FLAGS) {
+        static constexpr char operators[]="/*-+";
+        for (int i=0;i<4;++i) flags[BIND_FIELDS+i]=!s->entering && s->operation==operators[i];
+    }
+    if (out) (*env)->SetBooleanArrayRegion(env,out,0,count,flags);
+}
+
 // Use the same text validation and clear-key selection as a zero-key bind.
 // A valid Bundle snapshot stays in place, otherwise allocate a fresh state.
 JNIEXPORT jbyteArray JNICALL Java_org_glassyass_launcher_Calculator_restore(
         JNIEnv *env,jclass,jbyteArray saved,jobjectArray face,jbooleanArray changed) {
-    if (!changed || (*env)->GetArrayLength(env,changed)!=BIND_FIELDS) return nullptr;
+    jsize count=changed?(*env)->GetArrayLength(env,changed):0;
+    if (!flag_count(count)) return nullptr;
     struct calculator s;
-    jboolean flags[BIND_FIELDS];
+    jboolean flags[KEYPAD_FLAGS];
     if (!read_bytes(env,saved,&s,sizeof s) || !mini_bind(mini_changes(nullptr,&s),flags)) {
         if ((*env)->ExceptionCheck(env)) return nullptr;
         calculator_reset(&s);
@@ -62,7 +77,7 @@ JNIEXPORT jbyteArray JNICALL Java_org_glassyass_launcher_Calculator_restore(
         saved=bytes(env,&s,sizeof s);
     }
     if (!saved || !bind_face(env,&s,face,flags)) return nullptr;
-    (*env)->SetBooleanArrayRegion(env,changed,0,BIND_FIELDS,flags);
+    publish_flags(env,changed,count,&s,flags);
     return saved;
 }
 
@@ -110,16 +125,17 @@ JNIEXPORT jstring JNICALL MINI(calculate)(JNIEnv *env, jclass, jbyteArray state,
 // labels and the clear button from a restored state.
 JNIEXPORT jint JNICALL MINI(bindKey)(JNIEnv *env, jclass, jbyteArray state,
         jbyteArray history, jchar key, jobjectArray face, jbooleanArray out) {
-    if (out && (*env)->GetArrayLength(env,out)!=BIND_FIELDS) return -1;
+    jsize count=out?(*env)->GetArrayLength(env,out):0;
+    if (out && !flag_count(count)) return -1;
     struct calculator s;
     if (!read_bytes(env,state,&s,sizeof s)) return -1;
     struct calculator before=s;
     if (key && !calculator_press(&s,mini_clear_key(&s,key))) return -1;
     int changes=mini_changes(key?&before:nullptr,&s);
-    jboolean flags[BIND_FIELDS];
+    jboolean flags[KEYPAD_FLAGS];
     if (!mini_bind(changes,flags) || !bind_face(env,&s,face,flags) ||
         (key && !save_key(env,state,history,key,&s))) return -1;
-    if (out) (*env)->SetBooleanArrayRegion(env,out,0,BIND_FIELDS,flags);
+    publish_flags(env,out,count,&s,flags);
     return changes;
 }
 

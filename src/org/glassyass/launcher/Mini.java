@@ -54,6 +54,12 @@ final class Mini {
     }
     static native int taskTransition(boolean ready,int owner,boolean sameHome,int revision,int priorRevision,
                                      boolean opened,int parked,int controls,boolean[] flags);
+    static boolean motion(Activity page) {
+        android.content.SharedPreferences prefs=page.getSharedPreferences("home",Context.MODE_PRIVATE);
+        return android.animation.ValueAnimator.areAnimatorsEnabled()
+            && !prefs.getBoolean("reduced",false)
+            && prefs.getInt("renderProfile",PowerBudget.AUTO)!=PowerBudget.FAST;
+    }
     static void handleBack(Activity page) {
         if (Build.VERSION.SDK_INT>=33)
             page.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(

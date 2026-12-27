@@ -155,7 +155,69 @@ static void navigation(void) {
     }
 }
 
+static void motion(void) {
+    float s[PHOTO_STATE]={};
+    gallery_event(s,PHOTO_RESET,0,0,0,720,1280);
+    gallery_event(s,PHOTO_DOWN,200,120,0,720,1280);
+    assert(gallery_gesture(s,PHOTO_UP,210,380,48,720,1280,0)==PHOTO_DISMISS);
+    assert(gallery_gesture(s,PHOTO_UP,210,380,48,720,1280,0)==PHOTO_STILL);
+    gallery_event(s,PHOTO_DOWN,200,120,0,720,1280);
+    assert(gallery_gesture(s,PHOTO_UP,210,250,48,720,1280,0)==PHOTO_STILL);
+    gallery_event(s,PHOTO_DOWN,200,120,0,720,1280);
+    gallery_event(s,PHOTO_CANCEL,0,0,0,720,1280);
+    assert(gallery_gesture(s,PHOTO_UP,210,400,48,720,1280,0)==PHOTO_STILL);
+    for (int i=0;i<3;++i) {
+        float w=i==0 ? 300 : 720, h=i==1 ? 270 : 1280;
+        float p[GM_LENGTH]={(720-w)/2,(1280-h)/2,(720+w)/2,(1280+h)/2, 80,220,230,370};
+        for (int j=0;j<=100;++j) {
+            float t=j*.01f;
+            gallery_motion(p,GM_OPEN,t,720,1280);
+            assert(p[GM_DIM]>=0 && p[GM_DIM]<=1 && p[GM_CHROME]>=0 && p[GM_CHROME]<=1);
+            const float *r=p+GM_DRAW, *c=p+GM_CLIP;
+            assert(fabsf((r[2]-r[0])/(r[3]-r[1])-w/h)<1e-4f);
+            for (int k=0;k<4;++k) {
+                if (!j) assert(c[k]==p[GM_TILE+k]);
+                if (j==100) assert(c[k]==p[k]);
+                assert(k<2 ? r[k]<=c[k]+.001f : r[k]>=c[k]-.001f);
+            }
+        }
+        p[GM_BEGIN]=1;
+        gallery_motion(p,GM_CLOSE,1,720,1280);
+        assert(!p[GM_DIM] && !p[GM_CHROME] && p[GM_CLIP]==80);
+        p[GM_BEGIN]=3;
+        p[GM_DX]=-140;
+        assert(gallery_motion(p,GM_DRAG,0,720,1280)==GM_HORIZONTAL);
+        float next=p[GM_NEIGHBOR];
+        p[GM_STEP]=1;
+        gallery_motion(p,GM_SLIDE,0,720,1280);
+        assert(p[GM_X]==next && p[GM_NEIGHBOR]==-140);
+        gallery_motion(p,GM_SLIDE,1,720,1280);
+        assert(p[GM_X]==0);
+        p[GM_STEP]=0;
+        p[GM_DX]=100;
+        p[GM_BEGIN]=2;
+        gallery_motion(p,GM_DRAG,0,720,1280);
+        assert(p[GM_X]==16);
+        p[GM_BEGIN]=3;
+        gallery_motion(p,GM_DRAG,0,720,1280);
+        float prev=p[GM_NEIGHBOR];
+        p[GM_STEP]=-1;
+        gallery_motion(p,GM_SLIDE,0,720,1280);
+        assert(p[GM_X]==prev && p[GM_NEIGHBOR]==100);
+        p[GM_STEP]=0;
+        p[GM_DX]=10;
+        p[GM_DY]=130;
+        assert(gallery_motion(p,GM_DRAG,0,720,1280)==GM_VERTICAL);
+        assert(p[GM_DIM]<1 && p[GM_CHROME]<1);
+        p[GM_DY]=260;
+        assert(gallery_motion(p,GM_DRAG,0,720,1280)==GM_VERTICAL);
+        gallery_motion(p,GM_RETURN,1,720,1280);
+        assert(p[GM_Y]==0 && p[GM_DIM]==1 && p[GM_CHROME]==1);
+    }
+}
+
 int main(void) {
+    motion();
     navigation();
     search();
     decode();

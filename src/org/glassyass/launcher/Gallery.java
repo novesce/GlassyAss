@@ -69,6 +69,8 @@ public final class Gallery extends Activity {
     private boolean selectedOnly;
     private Library library;
     private Viewer viewer;
+    private boolean motionEnabled, lowMemory;
+    static native int photoFrame(float[] data,int mode,float progress,int width,int height);
     private int photoCount, widgetSlot = -1;
 
     private int row(int position) { return subset == null ? position : subset[position]; }
@@ -198,7 +200,7 @@ public final class Gallery extends Activity {
         grid.setVerticalSpacing(dp(1));
         grid.setClipToPadding(false);
         grid.setRecyclerListener(v -> ((Cell) v).clear());
-        grid.setOnItemClickListener((parent, v, position, id) -> open(position));
+        grid.setOnItemClickListener((parent, v, position, id) -> open(position,true));
         grid.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
             if (r-l != or-ol && r>l) columns(r-l);
         });
@@ -324,6 +326,9 @@ public final class Gallery extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        motionEnabled=Mini.motion(this);
+        android.app.ActivityManager memory=getSystemService(android.app.ActivityManager.class);
+        lowMemory=memory.isLowRamDevice() || memory.getMemoryClass()<=128;
         resumed = true;
         refresh();
     }
@@ -354,7 +359,11 @@ public final class Gallery extends Activity {
 
     private void clear() {
         remember();
-        if (viewer != null) viewer.dialog.dismiss();
+        if (viewer != null) {
+            viewer.stopMotion();
+            viewer.dialog.dismiss();
+        }
+        body.animate().cancel();
         viewer = null;
         if (session != null) session.cancel();
         worker.removeCallbacksAndMessages(null);
@@ -395,7 +404,7 @@ public final class Gallery extends Activity {
             session = new CancellationSignal();
             widgetSlot = widget;
             photoCount = 1;
-            open(0);
+            open(0,false);
             return;
         }
         boolean optedIn = getPreferences(MODE_PRIVATE).getBoolean("optIn", false);
@@ -607,6 +616,11 @@ public final class Gallery extends Activity {
         page=pageFor(mode,page,library!=null,query.isEmpty(),first,count,navigation);
         if (page==-2) return;
         if (page==-1) { finish(); return; }
+        boolean animate=motionEnabled && page!=mode && body.getChildCount()!=0;
+        int direction=page==COLLECTIONS && mode==ALBUM || page==LIBRARY ? -1 : 1;
+        body.animate().cancel();
+        body.setAlpha(1);
+        body.setTranslationX(0);
         int request=++searchId;
         subset=null;
         photoCount=0;
@@ -614,6 +628,12 @@ public final class Gallery extends Activity {
         grid.setAdapter(null);
         body.removeAllViews();
         mode = page;
+        if (animate) {
+            body.setAlpha(.35f);
+            body.setTranslationX(direction*dp(26));
+            body.animate().translationX(0).alpha(1).setDuration(235)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+        }
         if (navigation[1]!=0) query="";
         tab(libraryTab,navigation[2]!=0);
         tab(albumsTab,navigation[3]!=0);
@@ -715,7 +735,7 @@ public final class Gallery extends Activity {
         reopen = -1;
         if (id != -1) {
             int position=findPhoto(found.ids,indices,count,id);
-            if (position>=0) open(position);
+            if (position>=0) open(position,false);
         }
     }
 
@@ -841,16 +861,19 @@ public final class Gallery extends Activity {
         }
     }
 
-    private void open(int position) {
+    private void open(int position,boolean tapped) {
         if (viewer != null || position < 0 || position >= photoCount) return;
         viewer = new Viewer(position);
+        viewer.opening=tapped && motionEnabled;
         viewer.dialog.show();
         viewer.dialog.getWindow().setLayout(-1,-1);
         viewer.display(position);
     }
 
     private final class Viewer extends View {
-        final Dialog dialog = new Dialog(Gallery.this, android.R.style.Theme_Material_NoActionBar);
+        final Dialog dialog = new Dialog(Gallery.this, android.R.style.Theme_Material_NoActionBar) {
+            @Override public void onBackPressed() { closePhoto(); }
+        };
         final FrameLayout controls = new FrameLayout(Gallery.this);
         final TextView date = Mini.label(Gallery.this,"", 15, Color.WHITE, true);
         final TextView count = Mini.label(Gallery.this,"", 13, Color.WHITE, false);
@@ -876,18 +899,158 @@ public final class Gallery extends Activity {
         static final int DOWN=1, CANCEL=2, UP=3, PAN=4, SCALE=5, TOGGLE=6, DRAW=7;
         final float[] viewport=new float[10];
 
+        // gallery.h packs the image, anchor, gesture start and output geometry
+        // into a single per-view buffer. No bitmap copies or per-frame objects.
+        static final int OPEN=0, CLOSE=1, RETURN=2, SLIDE=3, ZOOM=4, DRAG=5, REST=-1;
+        static final int TILE_RECT=4, START=8, X=12, Y=13, OPEN_AMOUNT=14, DIM=15, CHROME=16,
+            NEIGHBOR=17, CLIP=18, DRAW_RECT=22, HORIZONTAL=1, VERTICAL=2, DISMISS=-3;
+        final float[] motion=new float[26];
+        final float[] adjacentView=new float[10];
+        final RectF moving=new RectF(), neighborBounds=new RectF();
+        final int[] location=new int[2];
+        final android.animation.ValueAnimator timeline=android.animation.ValueAnimator.ofFloat(0,1);
+        int transition=REST, axis, neighborItem=-1;
+        float fraction;
+        boolean opening, hiding;
+        Cell source;
+        Bitmap neighbor;
+
+        private void anchor() {
+            java.util.Arrays.fill(motion,TILE_RECT,TILE_RECT+4,0f);
+            if (widget || index<0 || library==null) return;
+            View v=grid.getChildAt(index-grid.getFirstVisiblePosition());
+            if (!(v instanceof Cell) || ((Cell)v).photo!=row(index) || !v.isShown() || v.getWidth()==0) return;
+            getLocationOnScreen(location);
+            int left=location[0], top=location[1];
+            v.getLocationOnScreen(location);
+            int x=location[0]-left, y=location[1]-top;
+            if (y+v.getHeight()<=0 || y>=getHeight()) return;
+            motion[TILE_RECT]=x;
+            motion[TILE_RECT+1]=y;
+            motion[TILE_RECT+2]=x+v.getWidth();
+            motion[TILE_RECT+3]=y+v.getHeight();
+            source=(Cell)v;
+            source.setAlpha(0);
+        }
+
+        private void releaseSource() {
+            if (source!=null) source.setAlpha(1);
+            source=null;
+        }
+
+        private void stopMotion() {
+            // Mark an interrupted exit inert before cancel dispatches onAnimationEnd.
+            transition=REST;
+            if (timeline.isStarted()) timeline.cancel();
+            releaseSource();
+            neighbor=null;
+            neighborItem=-1;
+            axis=0;
+            motion[X]=motion[Y]=0;
+            motion[OPEN_AMOUNT]=1;
+            controls.setAlpha(hiding ? 0 : 1);
+            invalidate();
+        }
+
+        private void animateTo(int mode,int direction) {
+            float x=motion[X], y=motion[Y], openness=motion[OPEN_AMOUNT];
+            Bitmap other=neighbor;
+            stopMotion();
+            if (mode==CLOSE || mode==OPEN) anchor();
+            if (mode==SLIDE || mode==RETURN) neighbor=other;
+            motion[START]=x;
+            motion[START+1]=y;
+            motion[START+2]=mode==OPEN ? 0 : openness;
+            motion[START+3]=direction;
+            transition=mode;
+            timeline.setDuration(mode==OPEN ? 335 : mode==CLOSE ? 280 : mode==ZOOM ? 250 : 235);
+            timeline.start();
+        }
+
+        private void frame(float progress) {
+            fraction=progress;
+            resolveBounds();
+            int movement=photoFrame(motion,transition,progress,getWidth(),getHeight());
+            if (transition==DRAG) {
+                axis=movement;
+                int adjacent=axis==HORIZONTAL ? index+(motion[X]<0 ? 1 : -1) : -1;
+                if (neighborItem!=adjacent) {
+                    neighborItem=adjacent;
+                    bindNeighbor(thumbnail(adjacent));
+                }
+            }
+            if (!hiding && (transition==OPEN || transition==CLOSE || transition==DRAG || transition==RETURN))
+                controls.setAlpha(motion[CHROME]);
+            invalidate();
+        }
+
+        // Fit a neighboring image once, then translate its cached bounds as
+        // the finger moves. Only the current image needs its own zoom state.
+        private void bindNeighbor(Bitmap image) {
+            neighbor=image;
+            if (image==null) return;
+            adjacentView[0]=1;
+            Mini.photoGesture(adjacentView,DRAW,image.getWidth(),image.getHeight(),0,getWidth(),getHeight(),-1);
+        }
+
+        private Bitmap thumbnail(int i) {
+            return i<0 || i>=photoCount || widget || library==null ? null : thumbs.get(library.ids[row(i)]);
+        }
+
+        private void closePhoto() {
+            if (viewer!=this || transition==CLOSE) return;
+            if (!motionEnabled || widget || bitmap==null || !isLaidOut()) {
+                dialog.dismiss();
+                return;
+            }
+            controls.animate().cancel();
+            animateTo(CLOSE,0);
+        }
+
+        private void drag(MotionEvent e) {
+            if (transition!=REST && transition!=DRAG || viewport[5]==0 || viewport[0]!=1) return;
+            transition=DRAG;
+            motion[START]=e.getX()-viewport[3];
+            motion[START+1]=e.getY()-viewport[4];
+            motion[START+2]=(index>0 ? 1 : 0) | (index+1<photoCount ? 2 : 0);
+            motion[START+3]=axis;
+            frame(0);
+        }
+
+        private void resolveBounds() {
+            if (!dirty || bitmap==null) return;
+            event(DRAW,bitmap.getWidth(),bitmap.getHeight(),0);
+            System.arraycopy(viewport,6,motion,0,4);
+            bounds.set(viewport[6],viewport[7],viewport[8],viewport[9]);
+            dirty=false;
+        }
+
         Viewer(int position) {
             super(Gallery.this);
             counter=selectPhoto(photoCount,widthDp,index,position,widget,window,style,viewport);
             strip=new Cell[window[0]];
             FrameLayout frame = new FrameLayout(Gallery.this);
-            frame.setBackgroundColor(Color.BLACK);
+            Window w=dialog.getWindow();
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setWindowAnimations(0);
+            timeline.setInterpolator(null); // Native frame math includes the timing curve.
+            timeline.addUpdateListener(a -> frame(a.getAnimatedFraction()));
+            timeline.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator a) {
+                    if (transition==REST) return;
+                    boolean close=transition==CLOSE;
+                    stopMotion();
+                    if (close) dialog.dismiss();
+                }
+            });
+            motion[OPEN_AMOUNT]=1;
             frame.addView(this);
             frame.addView(status);
             frame.addView(controls);
             Mini.insets(dialog.getWindow(), controls, false);
             addControl(arrow(false, GLASS, widget ? "Back to Home" : "Back to Gallery",
-                dialog::dismiss), Gravity.TOP | Gravity.START);
+                this::closePhoto), Gravity.TOP | Gravity.START);
             zoom = button("2×", GLASS, () -> magnify(TOGGLE,getWidth() / 2f,getHeight() / 2f,0));
             addControl(zoom, Gravity.TOP | Gravity.END);
             LinearLayout heading = Mini.column(Gallery.this);
@@ -923,6 +1086,8 @@ public final class Gallery extends Activity {
             } else previous=next=null;
             dialog.setContentView(frame);
             dialog.setOnDismissListener(d -> {
+                stopMotion();
+                controls.animate().cancel();
                 if (pending != null) worker.removeCallbacks(pending);
                 bitmap = null;
                 for (Cell cell : strip) cell.clear();
@@ -952,8 +1117,10 @@ public final class Gallery extends Activity {
                     return true;
                 }
                 @Override public boolean onScroll(MotionEvent a, MotionEvent b, float dx, float dy) {
-                    event(PAN,dx,dy,b.getPointerCount());
-                    if (viewport[0]>1) invalidate();
+                    if (viewport[0]>1) {
+                        event(PAN,dx,dy,b.getPointerCount());
+                        invalidate();
+                    } else if (!widget && motionEnabled && b.getPointerCount()==1) drag(b);
                     return true;
                 }
             });
@@ -968,9 +1135,17 @@ public final class Gallery extends Activity {
 
         @SuppressWarnings("deprecation") // Immersive flags on API 26–29.
         private void toggleControls() {
-            if (!dialog.isShowing()) return;
-            boolean hide = controls.getVisibility() == VISIBLE;
-            controls.setVisibility(layout[hide ? HIDDEN : SHOWN]);
+            if (!dialog.isShowing() || transition==CLOSE) return;
+            boolean hide=hiding=!hiding;
+            controls.animate().cancel();
+            if (!motionEnabled) {
+                controls.setAlpha(1);
+                controls.setVisibility(layout[hide ? HIDDEN : SHOWN]);
+            } else {
+                controls.setVisibility(VISIBLE);
+                controls.animate().alpha(hide ? 0 : 1).setDuration(155)
+                    .withEndAction(() -> { if (hiding) controls.setVisibility(layout[HIDDEN]); }).start();
+            }
             Window w = dialog.getWindow();
             if (layout[INSETS]!=0) {
                 WindowInsetsController bars = w.getInsetsController();
@@ -984,15 +1159,26 @@ public final class Gallery extends Activity {
         }
 
         void go(int i) {
-            if (viewer!=this) return;
+            if (viewer!=this || transition==CLOSE) return;
             String title=selectPhoto(photoCount,widthDp,index,i,widget,window,style,viewport);
             if (title==null) return;
+            int direction=i>index ? 1 : -1;
+            Bitmap outgoing=lowMemory ? thumbnail(index) : bitmap;
+            if (transition!=DRAG) stopMotion();
             counter=title;
             display(i);
+            if (motionEnabled && outgoing!=null) {
+                bindNeighbor(outgoing);
+                animateTo(SLIDE,direction);
+            } else stopMotion();
+            // The opaque viewer covers the grid while it scrolls into position.
+            if (!widget && (i<grid.getFirstVisiblePosition() || i>grid.getLastVisiblePosition()))
+                grid.setSelection(i);
         }
 
         void display(int i) {
             if (pending != null) worker.removeCallbacks(pending);
+            boolean movingStrip=motionEnabled && index>=0;
             index = i;
             dirty=true;
             int item = row(i);
@@ -1010,7 +1196,7 @@ public final class Gallery extends Activity {
             status.setText(bitmap == null ? "Loading…" : "");
             invalidate();
             pending = load(item, false, b -> {
-                if (viewer != this || index != i) return;
+                if (viewer != this || index != i || transition==CLOSE) return;
                 bitmap = b;
                 dirty=true;
                 status.setText(b == null ? "Photo unavailable" : "");
@@ -1022,13 +1208,19 @@ public final class Gallery extends Activity {
                 int position=window[6+j];
                 cell.bind(row(position),position);
                 cell.setSelected(window[5]==j);
-                cell.setAlpha(style[j]);
-                cell.setScaleX(style[5+j]);
-                cell.setScaleY(style[5+j]);
+                if (movingStrip) cell.animate().alpha(style[j]).scaleX(style[5+j]).scaleY(style[5+j])
+                    .setDuration(180).start();
+                else {
+                    cell.setAlpha(style[j]);
+                    cell.setScaleX(style[5+j]);
+                    cell.setScaleY(style[5+j]);
+                }
             }
         }
 
         @Override public boolean onTouchEvent(MotionEvent e) {
+            if (transition==CLOSE) return true;
+            if (e.getActionMasked()==MotionEvent.ACTION_DOWN && transition!=REST) stopMotion();
             scale.onTouchEvent(e);
             taps.onTouchEvent(e);
             switch (e.getActionMasked()) {
@@ -1038,10 +1230,16 @@ public final class Gallery extends Activity {
                 case MotionEvent.ACTION_CANCEL:
                 case MotionEvent.ACTION_POINTER_DOWN:
                     event(CANCEL,0,0,0);
+                    if (transition==DRAG) {
+                        if (e.getActionMasked()==MotionEvent.ACTION_CANCEL) animateTo(RETURN,0);
+                        else stopMotion();
+                    }
                     break;
                 case MotionEvent.ACTION_UP:
                     int target=event(UP,e.getX(),e.getY(),dp(48));
-                    if (target>=0) go(target);
+                    if (target==DISMISS && axis!=HORIZONTAL && !widget) closePhoto();
+                    else if (axis!=VERTICAL && target>=0 && target<photoCount) go(target);
+                    else if (transition==DRAG) animateTo(RETURN,0);
                     break;
             }
             return true;
@@ -1054,25 +1252,55 @@ public final class Gallery extends Activity {
         }
 
         private void magnify(int action,float fx,float fy,float scale) {
-            if (bitmap == null) return;
+            if (bitmap == null || transition==CLOSE) return;
+            if (transition!=REST) stopMotion();
+            boolean animate=motionEnabled && action==TOGGLE && isLaidOut();
+            if (animate) {
+                resolveBounds();
+                System.arraycopy(motion,0,motion,TILE_RECT,4);
+            }
             boolean enlarged=viewport[0]>1;
             event(action,fx,fy,scale);
             if (enlarged!=(viewport[0]>1)) zoom.setText(enlarged ? "2×" : "Fit");
-            invalidate();
+            if (animate) animateTo(ZOOM,0);
+            else invalidate();
         }
 
         @Override protected void onSizeChanged(int w,int h,int oldW,int oldH) {
             dirty=true;
+            if (neighbor!=null) bindNeighbor(neighbor);
+            if (opening && w>0 && h>0) {
+                opening=false;
+                animateTo(OPEN,0);
+            }
         }
 
         @Override protected void onDraw(Canvas c) {
-            if (bitmap == null) return;
-            if (dirty) {
-                event(DRAW,bitmap.getWidth(),bitmap.getHeight(),0);
-                bounds.set(viewport[6],viewport[7],viewport[8],viewport[9]);
-                dirty=false;
+            if (transition==REST) {
+                c.drawColor(Color.BLACK);
+                if (bitmap!=null) {
+                    resolveBounds();
+                    c.drawBitmap(bitmap,null,bounds,paint);
+                }
+                return;
             }
-            c.drawBitmap(bitmap, null, bounds, paint);
+            if (dirty && bitmap!=null) {
+                resolveBounds();
+                photoFrame(motion,transition,fraction,getWidth(),getHeight());
+            }
+            c.drawColor(Math.round(255*motion[DIM])<<24);
+            if (bitmap!=null) {
+                int save=c.save();
+                c.clipRect(motion[CLIP],motion[CLIP+1],motion[CLIP+2],motion[CLIP+3]);
+                moving.set(motion[DRAW_RECT],motion[DRAW_RECT+1],motion[DRAW_RECT+2],motion[DRAW_RECT+3]);
+                c.drawBitmap(bitmap,null,moving,paint);
+                c.restoreToCount(save);
+            }
+            if (neighbor!=null && motion[X]!=0) {
+                float dx=motion[NEIGHBOR];
+                neighborBounds.set(adjacentView[6]+dx,adjacentView[7],adjacentView[8]+dx,adjacentView[9]);
+                c.drawBitmap(neighbor,null,neighborBounds,paint);
+            }
         }
     }
 }

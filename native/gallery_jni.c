@@ -46,6 +46,17 @@ JNIEXPORT jint JNICALL MINI(photoGesture)(JNIEnv *env, jclass, jfloatArray state
 
 #define GALLERY(name) Java_org_glassyass_launcher_Gallery_##name
 
+JNIEXPORT jint JNICALL GALLERY(photoFrame)(JNIEnv *env, jclass, jfloatArray data,
+        jint mode, jfloat progress, jint width, jint height) {
+    if (!data || (*env)->GetArrayLength(env,data)!=GM_LENGTH) return 0;
+    float p[GM_LENGTH];
+    (*env)->GetFloatArrayRegion(env,data,0,GM_LENGTH,p);
+    int axis=gallery_motion(p,mode,progress,width,height);
+    (*env)->SetFloatArrayRegion(env,data,GM_X,GM_LENGTH-GM_X,p+GM_X);
+    return axis;
+}
+
+
 JNIEXPORT void JNICALL GALLERY(layoutPlan)(JNIEnv *env, jclass, jfloat density, jint sdk, jintArray out) {
     if (!out) return;
     int n=(*env)->GetArrayLength(env,out);

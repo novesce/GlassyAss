@@ -55,7 +55,7 @@ enum { PHOTO_FACTOR, PHOTO_X, PHOTO_Y, PHOTO_DOWN_X, PHOTO_DOWN_Y, PHOTO_SWIPE,
 int gallery_event(float *state, int event, float a, float b, float value, int width, int height);
 
 // Raw event when index is negative, otherwise a target or a view action.
-enum { PHOTO_DIRTY=-2, PHOTO_STILL=-1 };
+enum { PHOTO_DISMISS=-3, PHOTO_DIRTY=-2, PHOTO_STILL=-1 };
 int gallery_gesture(float *state,int event,float a,float b,float value,int w,int h,int index);
 
 enum gallery_page { GALLERY_LIBRARY, GALLERY_COLLECTIONS, GALLERY_ALBUM, GALLERY_RESULTS,
@@ -84,3 +84,12 @@ struct gallery_view {
 };
 bool gallery_view(int total, int width_dp, int current, int target, bool widget,
                   struct gallery_view *view);
+
+// Shared photo transition. Android supplies the current fit/zoom rectangle,
+// a grid anchor and a snapshot at gesture release. One fixed buffer is reused.
+enum gallery_motion { GM_OPEN, GM_CLOSE, GM_RETURN, GM_SLIDE, GM_ZOOM, GM_DRAG };
+enum { GM_IMAGE=0, GM_TILE=4, GM_DX=8, GM_DY, GM_BEGIN,
+       GM_STEP, GM_X, GM_Y, GM_OPENNESS, GM_DIM, GM_CHROME, GM_NEIGHBOR,
+       GM_CLIP, GM_DRAW=GM_CLIP+4, GM_LENGTH=GM_DRAW+4 };
+enum { GM_HORIZONTAL=1, GM_VERTICAL=2 };
+int gallery_motion(float state[static GM_LENGTH], int mode, float progress, int width, int height);

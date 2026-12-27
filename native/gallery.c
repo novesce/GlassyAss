@@ -227,8 +227,13 @@ int gallery_event(float *s, int event, float a, float b, float value, int width,
 }
 
 int gallery_gesture(float *state,int event,float a,float b,float value,int w,int h,int index) {
+    // The release decides dismissal, even if reduced motion skipped every
+    // intermediate frame or the final move arrived with ACTION_UP.
+    bool dismiss=event==PHOTO_UP && state[PHOTO_SWIPE] && h>0 &&
+        b-state[PHOTO_DOWN_Y]>gnu_max(h*.18f,fabsf(a-state[PHOTO_DOWN_X]));
     int step=gallery_event(state,event,a,b,value,w,h);
     if (index<0) return step;
+    if (dismiss) return PHOTO_DISMISS;
     if (port_gallery_transform_changed(event)) return PHOTO_DIRTY;
     return port_gallery_swipe_moved(step) ? port_gallery_swipe_target(index,step) : PHOTO_STILL;
 }
@@ -301,4 +306,79 @@ bool gallery_view(int total, int width_dp, int current, int target, bool widget,
     if (widget) snprintf(view->title,sizeof view->title,"Photos");
     else snprintf(view->title,sizeof view->title,"%d of %d",target+1,total);
     return true;
+}
+
+static float blend(float a, float b, float t) {
+    return a + (b-a)*t;
+}
+
+// The photo always keeps its aspect ratio. Interpolate the visible crop,
+// then cover it with the image, from a square cell to the full fit rectangle.
+int gallery_motion(float p[static GM_LENGTH], int mode, float progress, int width, int height) {
+    const float w = gnu_max(1,width), h = gnu_max(1,height);
+    const float u = 1.f - gnu_clamp(progress,0.f,1.f);
+    const float t = 1.f - u*u*u*(1.f + .6f*(1.f-u));
+    const float stride = w * 1.025f;
+    float x = p[GM_DX], y = p[GM_DY], open = 1;
+    int axis = 0;
+    if (mode == GM_DRAG) {
+        if (p[GM_STEP] == GM_VERTICAL || (!p[GM_STEP] && fabsf(y)>fabsf(x))) {
+            axis = GM_VERTICAL;
+            x *= .38f;
+            if (y < 0) y *= .14f;
+        } else {
+            axis = GM_HORIZONTAL;
+            y = 0;
+            // During a drag BEGIN carries the available neighbors (back, forward).
+            int neighbors=(int)p[GM_BEGIN];
+            if (!(neighbors & (x>0 ? 1 : 2))) x *= .16f;
+        }
+    } else if (mode == GM_ZOOM) {
+        x = y = 0;
+    } else {
+        if (mode == GM_OPEN || mode == GM_CLOSE)
+            open = blend(p[GM_BEGIN],mode == GM_OPEN ? 1.f : 0.f,t);
+        if (mode == GM_SLIDE) x += p[GM_STEP]*stride;
+        x = blend(x,0,t);
+        y = blend(y,0,t);
+    }
+    x = gnu_clamp(x,-stride,stride);
+    p[GM_X] = x;
+    p[GM_Y] = y;
+    p[GM_OPENNESS] = open;
+    p[GM_NEIGHBOR] = x + (x > 0 ? -stride : stride);
+    const float pull = gnu_clamp(y/h,0.f,.75f);
+    p[GM_DIM] = open * gnu_max(.04f,1.f-1.85f*pull);
+    p[GM_CHROME] = gnu_clamp((open-.30f)*1.43f-5.f*pull,0.f,1.f);
+    float *clip = p+GM_CLIP, *dst = p+GM_DRAW;
+    const float *image=p+GM_IMAGE, *tile=p+GM_TILE;
+    if (mode == GM_ZOOM) {
+        for (int i=0;i<4;++i) dst[i]=clip[i]=blend(tile[i],image[i],t);
+        return axis;
+    }
+    float iw = image[2]-image[0], ih = image[3]-image[1];
+    if (iw<=0 || ih<=0) {
+        __builtin_memset(clip,0,8*sizeof(float));
+        return axis;
+    }
+    float shrink = 1.f - .60f*pull;
+    float cx = (image[0]+image[2])*.5f, cy = (image[1]+image[3])*.5f;
+    // Without a visible cell (e.g. a restored search result), settle in place.
+    if (tile[2]<=tile[0] || tile[3]<=tile[1]) {
+        tile = image;
+        shrink *= .88f+.12f*open;
+    }
+    const float hx=iw*.5f*shrink, hy=ih*.5f*shrink;
+    clip[0]=blend(tile[0],cx-hx,open)+x;
+    clip[1]=blend(tile[1],cy-hy,open)+y;
+    clip[2]=blend(tile[2],cx+hx,open)+x;
+    clip[3]=blend(tile[3],cy+hy,open)+y;
+    const float cover=gnu_max((clip[2]-clip[0])/iw,(clip[3]-clip[1])/ih);
+    cx=(clip[2]+clip[0])*.5f;
+    cy=(clip[3]+clip[1])*.5f;
+    dst[0]=cx-iw*.5f*cover;
+    dst[1]=cy-ih*.5f*cover;
+    dst[2]=cx+iw*.5f*cover;
+    dst[3]=cy+ih*.5f*cover;
+    return axis;
 }

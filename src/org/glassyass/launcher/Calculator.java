@@ -24,7 +24,10 @@ public final class Calculator extends Activity {
     private final String[] face=new String[2];
     private byte[] state;
     private static final int EXPRESSION=0, VALUE=1, CLEAR=2, ALL_CLEAR=3;
-    private final boolean[] changed=new boolean[4];
+    private final boolean[] changed=new boolean[8];
+    private boolean motionEnabled;
+    private final android.view.animation.DecelerateInterpolator ease =
+        new android.view.animation.DecelerateInterpolator(1.6f);
     private static final int HISTORY_LIMIT=50;
     private byte[] history;
     private final TextView[] keys = new TextView[20];
@@ -34,6 +37,7 @@ public final class Calculator extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         MiniTask.describe(this);
+        motionEnabled=Mini.motion(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         state=restore(b==null?null:b.getByteArray("state"),face,changed);
         ArrayList<String> lines=b==null?null:b.getStringArrayList("lines");
@@ -46,6 +50,10 @@ public final class Calculator extends Activity {
         setContentView(root);
         update();
         if (b!=null && b.getBoolean("history")) history();
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        motionEnabled=Mini.motion(this);
     }
     @Override protected void onSaveInstanceState(Bundle b) {
         super.onSaveInstanceState(b);
@@ -63,9 +71,38 @@ public final class Calculator extends Activity {
     }
     private String frame() { return Mini.calculate(state,null,(char)0,null); }
     private void key(char ch) {
-        if (Mini.bindKey(state,history,ch,face,changed)>=0) update();
+        if (Mini.bindKey(state,history,ch,face,changed)<0) return;
+        update();
+        if (!motionEnabled) return;
+        if (changed[EXPRESSION] && !face[0].isEmpty()) reveal(expression,5,145);
+        if (ch=='=' && (changed[VALUE] || changed[EXPRESSION])) reveal(value,12,220);
+        else if (changed[VALUE]) {
+            // Digits always land immediately, even mid-transition.
+            value.animate().cancel();
+            value.setTranslationY(0);
+            value.setAlpha(1);
+        }
+    }
+
+    private void reveal(View v,int offset,int duration) {
+        v.animate().cancel();
+        v.setTranslationY(Mini.dp(this,offset));
+        v.setAlpha(.55f);
+        v.animate().translationY(0).alpha(1).setDuration(duration).setInterpolator(ease).start();
+    }
+
+    private boolean pressMotion(View key,MotionEvent e) {
+        if (!motionEnabled) return false;
+        int action=e.getActionMasked();
+        if (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP) {
+            boolean down=action==MotionEvent.ACTION_DOWN;
+            float scale=down ? .91f : 1;
+            key.animate().scaleX(scale).scaleY(scale).setDuration(down ? 75 : 175).setInterpolator(ease).start();
+        }
+        return false;
     }
     private void update() {
+        for (int i=0;i<4;++i) keys[i*4+3].setSelected(changed[4+i]);
         if (changed[EXPRESSION]) expression.setText(face[0]);
         if (changed[VALUE]) value.setText(face[1]);
         if (changed[CLEAR]) {
@@ -118,7 +155,7 @@ public final class Calculator extends Activity {
             row.setPadding(0,pad,0,pad);
             row.setOnClickListener(v -> {
                 Mini.recall(history,at,state,face);
-                java.util.Arrays.fill(changed,true);
+                Mini.bindKey(state,history,(char)0,face,changed);
                 update();
                 dialog.dismiss();
             });
@@ -127,7 +164,9 @@ public final class Calculator extends Activity {
         }
         scroll.addView(list); page.addView(scroll);
         dialog.setContentView(root);
+        dialog.getWindow().setWindowAnimations(0);
         dialog.show(); dialog.getWindow().setLayout(-1,-1);
+        if (motionEnabled) reveal(page,38,250);
     }
 
     private final class Keypad extends ViewGroup {
@@ -141,10 +180,17 @@ public final class Calculator extends Activity {
             setLayoutDirection(LAYOUT_DIRECTION_LTR);
             String[] labels=Mini.keyStyles(boxes);
             int at=0;
+            int[][] selection={{android.R.attr.state_selected},{}};
             for (int i=0; i<keys.length; ++i) {
                 char key=(char)boxes[at++], hold=(char)boxes[at++];
                 TextView v=keys[i]=Mini.text(getContext(),labels[i],36,Color.WHITE,false);
-                GradientDrawable bg=Mini.glass(getContext(),boxes[at++],200);
+                int fill=boxes[at++];
+                GradientDrawable bg=Mini.glass(getContext(),fill,200);
+                if (i%4==3 && key!='=') {
+                    bg.setColor(new ColorStateList(selection,new int[]{Color.WHITE,fill}));
+                    v.setTextColor(new ColorStateList(selection,new int[]{0xffc86400,Color.WHITE}));
+                }
+                v.setOnTouchListener(Calculator.this::pressMotion);
                 bg.setStroke(1,boxes[at++]);
                 v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),bg,null));
                 v.setOnClickListener(b -> key(key));
