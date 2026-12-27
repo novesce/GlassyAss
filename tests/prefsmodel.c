@@ -130,6 +130,14 @@ static void glass(void) {
         assert(!memcmp(g.values, optics[recipe + 1], sizeof g.values));
         for (int style = 0; style < 5; ++style) {
             struct prefs_glass copy = g;
+            assert(!prefs_edit(&copy, PREFS_GUIDE_STYLE, 0, 5));
+            assert(copy.launcher && prefs_material(&copy).blurred[0] == PREFS_LAUNCHER_STYLE);
+            prefs_edit(&copy, PREFS_GUIDE_STYLE, 0, style);
+            assert(!copy.launcher && copy.values[0] == style + 2);
+            if (style + 2 == g.values[0]) {
+                assert(copy.preset == g.preset && !memcmp(copy.values, g.values, sizeof g.values));
+            } else assert(copy.preset == -1 && copy.values[2] == diffusion[style]);
+            copy = g;
             assert(!prefs_edit(&copy, PREFS_STYLE, 0, style));
             assert(copy.preset == -1 && copy.values[0] == style + 2 && copy.values[2] == diffusion[style]);
             for (int j = 1; j < 19; ++j)

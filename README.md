@@ -90,8 +90,11 @@ different on Home. Use Undo and Redo while editing.
 
 - The regular launcher starts with a language picker and **Welcome Guide**.
   Preview Auto Arrange, wallpaper, icon size and Flexible Text Size. Continue
-  to apply the current page, or skip it to keep your settings. Control Center
-  setup and the Android Home chooser are optional. To replay the guide, open
+  to apply the current page, or skip it to keep your settings. After optional
+  Control Center setup, preview Liquid Glass on the dock. Choose a style,
+  intensity and app icon rims. These settings apply in Full rendering mode.
+  If GlassyAss is not your default, the last page offers **Set as default**
+  and **Not now**. Android confirms the change. To replay the guide, open
   **Settings Launcher → Welcome Guide**. Upgrades keep your layout.
 - **Settings Launcher → Language** switches between 21 languages for setup,
   main Settings navigation, launcher shortcuts and library and icon controls.
@@ -193,7 +196,7 @@ different on Home. Use Undo and Redo while editing.
   Imported photos retain their brightness. For intentional shading use
   **Customize → Colors → Wash strength**. Home chooses a contrasting label
   color unless you set your own.
-- **Themes → Rendering** (also in **Settings → Liquid Ass**) lets you choose
+- **Settings → Rendering** (also in **Themes**) lets you choose
   **Auto**, **Full**, **Frost**, **Aero** or **Fast**. Auto selects Legacy at
   1 GiB or less of reported RAM, or when RAM is unknown and the heap
   class is at most 32 MiB. Otherwise Auto uses Frutiger Aero for up to
@@ -210,10 +213,15 @@ different on Home. Use Undo and Redo while editing.
   pixels, or 131,072 pixels on devices with up to 1 GiB or a heap class up to
   64 MiB. Text, layout and touch geometry stay at screen resolution. Full
   restores your saved glass and motion preferences.
-- **Themes** or **Settings → Liquid Ass** opens the dock preview, glass
-  styles, presets and optics controls. Keep **Launcher glass** off to use your
-  Pear presets. Switch it on to try a separate directional rim and wallpaper
-  refraction profile. Turning it off restores the previous custom values.
+- **Settings → Liquid Glass** previews the dock and lets you adjust intensity,
+  refraction, icon rims and glass style. Open **Fine tune** for all 17 sliders
+  and the option to reduce glass on controls. **Done** returns to the preview.
+  **Save** applies your changes, or **Continue** when using the Welcome Guide.
+  **Cancel** discards edits on the current screen. These changes take effect
+  in Full mode and leave your rendering mode alone.
+- **Themes** also offers recipes and advanced rendering controls.
+  **Launcher glass** has its own fixed rim and refraction profile. Choose
+  a regular glass style to use your custom optics again.
   **App icon rims** has its own saved switch for each of the two modes.
   Both start on. An explicit off choice survives upgrades. **Reset** enables both.
   The CPU computes a cached wallpaper

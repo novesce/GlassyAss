@@ -13,7 +13,7 @@ final class SettingsPresentationTest {
         var titles = Welcome.class.getDeclaredField("TITLES");
         titles.setAccessible(true);
         int count = ((String[]) titles.get(null)).length;
-        assert count == 5;
+        assert count == 6;
         int[] rows = new int[count * (5 + count)];
         for (boolean home : new boolean[]{false, true}) {
             plan.invoke(null, rows, home, 71, 82);
@@ -21,7 +21,7 @@ final class SettingsPresentationTest {
                 int at = page * (5 + count);
                 boolean last = page == count - 1;
                 assert rows[at] == page - 1 && rows[at+1] == (last ? -1 : page + 1);
-                assert rows[at+2] == (page == 1 ? 71 : page == 2 ? 82 : 0);
+                assert rows[at+2] == (page == 1 ? 71 : page == 2 ? 82 : page == 4 ? 3 : 0);
                 int flags = rows[at+3];
                 assert ((flags & 1) != 0) == (page == 3);
                 assert ((flags & 2) != 0) == (last && home);

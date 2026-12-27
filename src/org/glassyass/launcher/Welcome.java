@@ -19,25 +19,26 @@ import android.widget.*;
 // existing choices, including a photo that is outside the preset range.
 final class Welcome {
     private static final String[] TITLES = {
-        "Welcome to GlassyAss", "Choose a wallpaper", "Icon size", "Control Center", "Your Home screen"
+        "Welcome to GlassyAss", "Choose a wallpaper", "Icon size", "Control Center", "Liquid Glass", "Your Home screen"
     };
     private static final String[] NOTES = {
         "Choose how icons move when you rearrange your Home screen.",
         "Pick a background for GlassyAss. Your system wallpaper stays the same.",
         "Adjust your icons and see how the labels fit.",
         "Get to brightness, volume and music with a swipe.",
+        "Preview the dock and choose your glass style.",
         "Choose GlassyAss as your Home app to return here from other apps."
     };
     private static final int BLUE = 0xff3080ea, PAPER = 0xfff2f2f7, INK = 0xff141418, MUTED = 0xff67676d;
     private static final int PREVIOUS = 0, NEXT = 1, PANEL = 2, CONTROLS = 3, NUMBER = 4, RAIL = 5;
     private static final int PAGE = RAIL + TITLES.length, HOME_NOTE = PAGE + 1, ACTION = PAGE + 2,
         SKIP = PAGE + 3, WORDS = PAGE + 4;
-    private static final int WALLPAPER = 1, ICON_SIZE = 2;
+    private static final int WALLPAPER = 1, ICON_SIZE = 2, GLASS = 3;
     private static final int CONTENT = 0, HERO = 1, PHONE_W = 2, PHONE_H = 3, POSITION = 4,
-        RANGE = 5, BUTTON = 6, INSET = 7;
+        RANGE = 5, BUTTON = 6, INSET = 7, DOCK_HEIGHT = 8;
     private static native void planGuide(int[] out, boolean isHome, int wallpaper, int iconSize);
     private static native void measure(int[] out, int width, int height, float density, int size);
-    private final int[] guide = new int[WORDS * TITLES.length], layout = new int[8];
+    private final int[] guide = new int[WORDS * TITLES.length], layout = new int[DOCK_HEIGHT+1];
     private final Home h;
     private final Dialog dialog;
     private final ScrollView scroll;
@@ -48,6 +49,8 @@ final class Welcome {
     private FrameLayout hero, device;
     private View controls;
     private Sample icons;
+    private GlassEditor glass;
+    private LinearLayout glassControls;
     private final Bitmap[] papers = new Bitmap[Artwork.STARTER];
     private int state(int field) { return guide[row + field]; }
 
@@ -69,6 +72,7 @@ final class Welcome {
         planGuide(guide, new SettingsHub(h).isDefaultHome(), WALLPAPER, ICON_SIZE);
         dialog = new Dialog(h.owner(), android.R.style.Theme_Material_Light_NoActionBar) {
             @Override public void onBackPressed() {
+                if (glass != null && glass.back()) return;
                 if (choosing) {
                     if (onlyLanguage) { dismiss(); new SettingsHub(h).show(); }
                     else cancel();
@@ -76,7 +80,7 @@ final class Welcome {
                 else chooseLanguage();
             }
         };
-        h.popup = h.welcome = dialog;
+        h.popup = h.setupDialog = dialog;
         Window w = dialog.getWindow();
         w.setWindowAnimations(0);
         w.setBackgroundDrawable(new ColorDrawable(PAPER));
@@ -95,7 +99,7 @@ final class Welcome {
             @Override public boolean dispatchTouchEvent(MotionEvent e) {
                 if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
                     x = e.getX(); y = e.getY();
-                    canPage = !inControl(sizeSlider, e) && !inControl(option, e);
+                    canPage = !inControl(sizeSlider, e) && !inControl(option, e) && !inControl(glassControls, e);
                 } else if (e.getPointerCount() > 1) canPage = false;
                 else if (canPage && e.getActionMasked() == MotionEvent.ACTION_UP) {
                     float dx = e.getX() - x, dy = e.getY() - y;
@@ -117,6 +121,7 @@ final class Welcome {
                 int room = getMeasuredHeight() - getPaddingTop() - getPaddingBottom()
                     - box.getMeasuredHeight() + hero.getMeasuredHeight();
                 measurePage(getMeasuredWidth() - getPaddingLeft() - getPaddingRight(), room);
+                if (glass != null) layout[HERO] = layout[DOCK_HEIGHT];
                 if (hero.getLayoutParams().height == layout[HERO]) return;
                 hero.getLayoutParams().height = layout[HERO];
                 if (device != null) {
@@ -146,7 +151,7 @@ final class Welcome {
         scroll.addView(box, -1, -2);
         dialog.setOnDismissListener(d -> {
             if (h.popup == dialog) h.popup = null;
-            if (h.welcome == dialog) h.welcome = null;
+            if (h.setupDialog == dialog) h.setupDialog = null;
         });
         dialog.show();
         w.setLayout(-1, -1);
@@ -161,11 +166,7 @@ final class Welcome {
         LinearLayout main = h.column();
         main.setGravity(Gravity.CENTER_HORIZONTAL);
         main.setLayoutDirection(h.language.direction);
-        if (Build.VERSION.SDK_INT >= 30) main.setOnApplyWindowInsetsListener((v, in) -> {
-            android.graphics.Insets bars = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            return in;
-        });
+        GlassEditor.insets(main);
         measurePage(h.surface.getWidth() - h.surface.left - h.surface.right, 0);
         TextView title = text("Choose language", 24, INK);
         title.setTypeface(h.art.bold);
@@ -277,22 +278,7 @@ final class Welcome {
         return card;
     }
     private void toggle(LinearLayout card, String title, String key, boolean initial) {
-        option = new Switch(dialog.getContext());
-        option.setText(h.tr(title));
-        option.setTextSize(15);
-        option.setTypeface(h.art.font);
-        option.setTextColor(INK);
-        option.setMinHeight(h.dp(48));
-        option.setSwitchPadding(h.dp(10));
-        option.setChecked(h.prefs.getBoolean(key, initial));
-        ColorStateList tint = new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
-            new int[]{0xff34c759, 0xffc7c7cc});
-        GradientDrawable track = h.rounded(Color.WHITE, 14);
-        track.setSize(h.dp(48), h.dp(28));
-        option.setTrackDrawable(track);
-        option.setTrackTintList(tint);
-        option.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-        card.addView(option, -1, -2);
+        option = GlassEditor.toggle(h, dialog, INK, card, title, h.prefs.getBoolean(key, initial));
     }
     private void measurePage(int width, int room) {
         measure(layout, width, room, h.density, h.percent);
@@ -469,6 +455,15 @@ final class Welcome {
         update.run();
     }
 
+    private void glassStep() {
+        glass = new GlassEditor(h, dialog, scroll, layout[CONTENT], false);
+        FrameLayout stage = illustration();
+        stage.setBackground(null);
+        stage.addView(glass.preview(), -1, -1);
+        glassControls = card();
+        glass.bind(glassControls, false);
+    }
+
     private void advance() {
         boolean changed = false;
         if (state(PANEL) == WALLPAPER && h.palette != palette) {
@@ -480,6 +475,8 @@ final class Welcome {
             changed = h.percent != percent || flexible != h.prefs.getBoolean("flexible", true);
             h.percent = percent;
             h.prefs.edit().putInt("size", percent).putBoolean("flexible", flexible).apply();
+        } else if (state(PANEL) == GLASS) {
+            glass.apply();
         } else if (state(PAGE) == 0) {
             h.prefs.edit().putBoolean("arrange", option.isChecked()).apply();
         }
@@ -498,6 +495,8 @@ final class Welcome {
         hero = device = null;
         controls = null;
         icons = null;
+        glass = null;
+        glassControls = null;
         sizeSlider = null;
         option = null;
         box.removeAllViews();
@@ -519,7 +518,9 @@ final class Welcome {
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         title.setContentDescription(title.getText() + ", " + state(NUMBER) + " / " + TITLES.length);
         add(title, -2, 14);
-        add(text(home ? "GlassyAss is already your Home app." : NOTES[page], 16, MUTED), -2, 8);
+        String note = home ? "GlassyAss is already your Home app." : NOTES[page];
+        if (state(PANEL) == GLASS && h.lite()) note = "These settings apply in Full rendering mode.";
+        add(text(note, 16, MUTED), -2, 8);
         if (page == 0) {
             phone().setImageBitmap(h.surface.wallpaper);
             LinearLayout form = card();
@@ -527,6 +528,7 @@ final class Welcome {
             option.setOnCheckedChangeListener((v, checked) -> icons.refresh());
         } else if (state(PANEL) == WALLPAPER) wallpaper();
         else if (state(PANEL) == ICON_SIZE) size();
+        else if (state(PANEL) == GLASS) glassStep();
         else if (setup) {
             controls = new ControlPanel(h).preview();
             illustration().addView(controls, new FrameLayout.LayoutParams(

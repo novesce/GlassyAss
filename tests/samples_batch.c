@@ -40,23 +40,27 @@ static void guide(void) {
     int32_t layout[SET_WELCOME_LAYOUT];
     setting_guide_layout(layout, 720, 572, 2, 100);
     assert(layout[0] == 640 && layout[1] == 572 && layout[2] == 262 && layout[3] == 524);
-    assert(layout[4] == 20 && layout[5] == 40 && layout[6] == 92 && layout[7] == 40);
+    assert(layout[4] == 20 && layout[5] == 40 && layout[6] == 92 && layout[7] == 40 && layout[8] == 256);
     setting_guide_layout(layout, 1280, 0, 2, 155);
-    assert(layout[0] == 960 && layout[1] == 264 && layout[4] == 40);
+    assert(layout[0] == 960 && layout[1] == 264 && layout[4] == 40 && layout[8] == 136);
     struct setting_guide_page pages[SET_GUIDE_PAGES];
     int32_t out[SET_GUIDE_PAGES * SET_GUIDE_BOUND];
     for (int home = 0; home <= 1; ++home) {
         setting_guide(pages, home, 71, 82);
         setting_guide_bindings(out, pages);
-        for (int i = 0; i < 5; ++i) {
-            const int32_t *r = out + 14*i;
-            assert(r[0] == (i ? (i-1)*14 : -1) && r[1] == (i == 4 ? -1 : (i+1)*14));
-            assert(r[2] == (i == 1 ? 71 : i == 2 ? 82 : 0));
+        static_assert(SET_GUIDE_PAGES == 6);
+        for (int i = 0; i < SET_GUIDE_PAGES; ++i) {
+            const int32_t *r = out + SET_GUIDE_BOUND*i;
+            const bool last = i == SET_GUIDE_PAGES - 1;
+            assert(r[0] == (i ? (i-1)*SET_GUIDE_BOUND : -1));
+            assert(r[1] == (last ? -1 : (i+1)*SET_GUIDE_BOUND));
+            assert(r[2] == (i == 1 ? 71 : i == 2 ? 82 : i == 4 ? SET_GUIDE_GLASS : 0));
             assert(r[3] == (i == 3 ? 0 : 8) && r[4] == i+1);
-            for (int j = 0; j < 5; ++j) assert(r[5+j] == (i == j ? (int32_t)0xff3080ea : (int32_t)0xffc5c5cc));
-            assert(r[10] == i && r[11] == (home && i == 4));
-            assert(r[12] == (i == 3 || (i == 4 && !home) ? 0 : 8));
-            assert(r[13] == (i == 4 ? 4 : 0));
+            for (int j = 0; j < SET_GUIDE_PAGES; ++j)
+                assert(r[5+j] == (i == j ? (int32_t)0xff3080ea : (int32_t)0xffc5c5cc));
+            assert(r[SET_GUIDE_WORDS] == i && r[SET_GUIDE_WORDS+1] == (home && last));
+            assert(r[SET_GUIDE_WORDS+2] == (i == 3 || (last && !home) ? 0 : 8));
+            assert(r[SET_GUIDE_WORDS+3] == (last ? 4 : 0));
         }
     }
 }

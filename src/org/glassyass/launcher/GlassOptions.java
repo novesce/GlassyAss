@@ -76,8 +76,66 @@ final class GlassOptions {
         if (h.lite()) style[0] = style[1] = style[2] = 0;
         return style;
     }
-    void save(boolean refresh) {
-        SharedPreferences.Editor e = h.prefs.edit().putBoolean("glassOn", enabled).putInt("recipe", state[PRESET]);
+    // Guide edits use the same native recipes as Settings on an isolated copy.
+    // A swipe, Back, or Skip discards it without changing the running scene.
+    final class Draft {
+        private static final int GUIDE_STYLE = 7;
+        private final int[] tuning = values.clone(), flags = state.clone();
+        private final boolean[] rims = {h.prefs.getBoolean("pearIconRims", true),
+            h.prefs.getBoolean("launcherIconRims", true)};
+        boolean enabled() { return flags[ENABLED] != 0; }
+        boolean launcher() { return flags[MODE_SELECTED] != 0; }
+        boolean rims() { return rims[flags[MODE_SELECTED]]; }
+        int intensity() { return launcher() ? 100 : tuning[1]; }
+        int style() { return launcher() ? STYLES.length : tuning[0] - 2; }
+        String title(int i) { return i >= 0 && i < STYLES.length ? STYLES[i] : "Launcher glass"; }
+        int count() { return STYLES.length + 1; }
+        void enable(boolean on) { editOptics(tuning, flags, ENABLE, 0, on ? 1 : 0); }
+        void rims(boolean on) { rims[flags[MODE_SELECTED]] = on; }
+        Draft copy() {
+            Draft other = new Draft();
+            System.arraycopy(tuning, 0, other.tuning, 0, tuning.length);
+            System.arraycopy(flags, 0, other.flags, 0, flags.length);
+            System.arraycopy(rims, 0, other.rims, 0, rims.length);
+            return other;
+        }
+        int[] keys() {
+            int[] plan = new int[TUNING_KEYS + 16];
+            planPanel(tuning, flags, false, true, true, plan);
+            int[] keys = Arrays.copyOfRange(plan, TUNING_KEYS - 1, TUNING_KEYS + plan[TUNING_COUNT]);
+            keys[0] = 1; // Intensity precedes the fine-tuning keys.
+            return keys;
+        }
+        int value(int key) { return tuning[key]; }
+        boolean reduced() { return tuning[18] != 0; }
+        void adjust(int key, int n) { editOptics(tuning, flags, SLIDER, key, n); }
+        void reduce(boolean b) { editOptics(tuning, flags, REDUCE, 0, b ? 1 : 0); }
+        void reset() { editOptics(tuning, flags, RECIPE, 0, -1); }
+        void style(int i) { editOptics(tuning, flags, GUIDE_STYLE, 0, i); }
+        int[] sample() {
+            int start = FLAGS + (h.prefs.getBoolean("blur", true) ? 0 : tuning.length);
+            return Arrays.copyOfRange(flags, start, start + tuning.length);
+        }
+        void apply() {
+            SharedPreferences.Editor e = h.prefs.edit();
+            boolean changed = false;
+            for (int i = 0; i < rims.length; i++) {
+                String key = i == 0 ? "pearIconRims" : "launcherIconRims";
+                if (rims[i] != h.prefs.getBoolean(key, true)) {
+                    changed = true;
+                    e.putBoolean(key, rims[i]);
+                }
+            }
+            if (!changed && Arrays.equals(state, flags) && Arrays.equals(values, tuning)) return;
+            System.arraycopy(tuning, 0, values, 0, tuning.length);
+            System.arraycopy(flags, 0, state, 0, flags.length);
+            GlassOptions.this.enabled = enabled();
+            save(e, false);
+        }
+    }
+    void save(boolean refresh) { save(h.prefs.edit(), refresh); }
+    private void save(SharedPreferences.Editor e, boolean refresh) {
+        e.putBoolean("glassOn", enabled).putInt("recipe", state[PRESET]);
         e.putBoolean("launcherGlass", state[MODE_SELECTED] != 0);
         for (int i = 0; i < values.length; i++) e.putInt("optic" + i, values[i]);
         e.apply();
@@ -90,7 +148,7 @@ final class GlassOptions {
         save(true);
     }
     void slider(LinearLayout box, int key) {
-        TextView label = h.title(labels[key] + "   " + values[key] + "%", 14);
+        TextView label = h.title(h.tr(labels[key]) + "   " + values[key] + "%", 14);
         label.setPadding(h.dp(4), h.dp(10), 0, 0);
         box.addView(label);
         SeekBar bar = new SeekBar(h);
@@ -110,7 +168,7 @@ final class GlassOptions {
                 if (!user)
                     return;
                 edit(SLIDER, key, n);
-                label.setText(labels[key] + "   " + n + "%");
+                label.setText(h.tr(labels[key]) + "   " + n + "%");
                 b.removeCallbacks(commit);
                 b.postDelayed(commit, 220);
             }
@@ -163,6 +221,7 @@ final class GlassOptions {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(box);
         outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        h.row(box, h.tr("Liquid Glass") + "    ›", () -> GlassEditor.open(h, this::panel));
         h.row(box, "Surface finishes & colors", () -> new Customize(h).materials());
         TextView section=h.title("Liquid Ass",21);
         section.setPadding(h.dp(3),h.dp(18),0,h.dp(10));
@@ -229,6 +288,7 @@ final class GlassOptions {
                     save(true);
                 });
             slider(box, 1);
+            slider(box, 4);
             box.addView(toggle(theme, "Reduce glass on controls", panel[REDUCED] != 0, true, (v, b) -> {
                 edit(REDUCE, 0, b ? 1 : 0);
                 save(false);
@@ -245,7 +305,8 @@ final class GlassOptions {
                     pro = !pro;
                     panel();
                 });
-                for (int i = EXTRA; i < panel[TUNING_COUNT]; i++) slider(box, panel[TUNING_KEYS + i]);
+                for (int i = EXTRA; i < panel[TUNING_COUNT]; i++)
+                    if (panel[TUNING_KEYS + i] != 4) slider(box, panel[TUNING_KEYS + i]);
             }
         }
         outer.setPadding(h.dp(18),h.dp(10),h.dp(18),h.dp(6));

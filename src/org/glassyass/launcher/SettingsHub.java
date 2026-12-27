@@ -803,7 +803,10 @@ final class SettingsHub {
         case FIND: item("Search", "search", this::search); break;
         case CONTROLS: item("Control Center", "ic_control_center", () -> ControlSettings.show(h)); break;
         case LOCK: item("App Lock", "ic_app_lock", h.guard::panel); break;
-        case GLASS: item("Liquid Ass", "ic_appearance", h.glass::panel); break;
+        case GLASS:
+            item("Liquid Glass", "ic_appearance", () -> GlassEditor.open(h, this::restore));
+            item("Rendering", "ic_green_grid", h.glass::panel);
+            break;
         case RELEASES:
             item(style != 0 ? "Launcher updates · Ready" : "Launcher updates",
                 "ic_force_reload_settings", this::updates);
@@ -1152,7 +1155,7 @@ final class SettingsHub {
     void style() {
         open("Homescreen Style", Page.STYLE);
         h.prefs.edit().putBoolean("styleSeen", true).apply();
-        if (h.lite()) note("These choices apply in Full mode. Change rendering in Liquid Ass.");
+        if (h.lite()) note("These choices apply in Full mode. Choose Rendering in Settings to change modes.");
         String modern = "Apply the modern OS 26 interface";
         String classic = "Experience the OS 18 visual style";
         TextView description = text(h.glass.enabled ? modern : classic, 14, false);
@@ -1185,7 +1188,7 @@ final class SettingsHub {
         option("Original icon pack", "icons", h.prefs.getBoolean("icons", true));
         item("Wallpaper", null, h::appearance);
         option("Moving wallpaper", "movingWallpaper", h.movingWallpaper);
-        item("Liquid Glass", null, h.glass::panel);
+        item("Liquid Glass", null, () -> GlassEditor.open(h, this::style));
     }
     void search() {
         open("Search Settings", Page.SEARCH);
@@ -1274,6 +1277,7 @@ final class SettingsHub {
         modeOption("System", cards[SYSTEM_MODE], cards[FOLLOW_SYSTEM] != 0);
         note("Your interface will be adjusted according to system settings.");
         section("Home Screen");
+        item("Liquid Glass", null, () -> GlassEditor.open(h, this::appearance));
         item("Surface finishes & colors", null, () -> new Customize(h).materials());
         item("Wallpaper", null, h::appearance);
         option("Moving wallpaper", "movingWallpaper", h.movingWallpaper);

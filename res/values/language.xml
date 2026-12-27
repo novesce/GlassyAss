@@ -102,6 +102,37 @@
     <string name="shortcuts_12">Wallpaper</string>
     <string name="shortcuts_13">Moving wallpaper</string>
     <string name="shortcuts_14">Choose a photo</string>
+    <string name="glass_0">Liquid Glass</string>
+    <string name="glass_1">Preview the dock and choose your glass style.</string>
+    <string name="glass_2">These settings apply in Full rendering mode.</string>
+    <string name="glass_3">App icon rims</string>
+    <string name="glass_4">Style</string>
+    <string name="glass_5">Intensity</string>
+    <string name="glass_6">Regular</string>
+    <string name="glass_7">Clear</string>
+    <string name="glass_8">Frosted</string>
+    <string name="glass_9">Vivid</string>
+    <string name="glass_10">Crystal</string>
+    <string name="glass_11">Launcher glass</string>
+    <string name="tune_0">Fine tune</string>
+    <string name="tune_1">Diffusion</string>
+    <string name="tune_2">Roundness</string>
+    <string name="tune_3">Refraction</string>
+    <string name="tune_4">Bevel depth</string>
+    <string name="tune_5">Dispersion</string>
+    <string name="tune_6">Specular</string>
+    <string name="tune_7">Rim width</string>
+    <string name="tune_8">Edge caustic</string>
+    <string name="tune_9">Fresnel sheen</string>
+    <string name="tune_10">Outer rim</string>
+    <string name="tune_11">Glass shadow</string>
+    <string name="tune_12">Surface fill</string>
+    <string name="tune_13">Saturation</string>
+    <string name="tune_14">Magnify</string>
+    <string name="tune_15">Light angle</string>
+    <string name="tune_16">Accent tint</string>
+    <string name="tune_17">Reduce glass on controls</string>
+    <string name="glass_render">Rendering</string>
     <string-array name="launcher_copy">
         <item>@string/welcome_0</item>
         <item>@string/welcome_1</item>
@@ -204,5 +235,36 @@
         <item>@string/shortcuts_12</item>
         <item>@string/shortcuts_13</item>
         <item>@string/shortcuts_14</item>
+        <item>@string/glass_0</item>
+        <item>@string/glass_1</item>
+        <item>@string/glass_2</item>
+        <item>@string/glass_3</item>
+        <item>@string/glass_4</item>
+        <item>@string/glass_5</item>
+        <item>@string/glass_6</item>
+        <item>@string/glass_7</item>
+        <item>@string/glass_8</item>
+        <item>@string/glass_9</item>
+        <item>@string/glass_10</item>
+        <item>@string/glass_11</item>
+        <item>@string/tune_0</item>
+        <item>@string/tune_1</item>
+        <item>@string/tune_2</item>
+        <item>@string/tune_3</item>
+        <item>@string/tune_4</item>
+        <item>@string/tune_5</item>
+        <item>@string/tune_6</item>
+        <item>@string/tune_7</item>
+        <item>@string/tune_8</item>
+        <item>@string/tune_9</item>
+        <item>@string/tune_10</item>
+        <item>@string/tune_11</item>
+        <item>@string/tune_12</item>
+        <item>@string/tune_13</item>
+        <item>@string/tune_14</item>
+        <item>@string/tune_15</item>
+        <item>@string/tune_16</item>
+        <item>@string/tune_17</item>
+        <item>@string/glass_render</item>
     </string-array>
 </resources>

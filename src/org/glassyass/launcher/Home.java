@@ -220,7 +220,7 @@ public final class Home extends Activity {
     GlassOptions glass;
     boolean themed;
     boolean widgets, labels, reduced;
-    Dialog popup, welcome;
+    Dialog popup, setupDialog;
     MiniTask tool;
     Activity owner() { return tool==null ? this : tool; }
     ShortcutMenu shortcuts;
@@ -991,7 +991,7 @@ public final class Home extends Activity {
         }
         // Neither the permissions sheet nor the glass preview owns catalog
         // rows. A refresh (including an icon size change) can leave them open.
-        if (popup != null && popup != controlSetup && popup != welcome && !apps.isEmpty()
+        if (popup != null && popup != controlSetup && popup != setupDialog && !apps.isEmpty()
             && (glass.preview == null || glass.preview.getRootView() != popup.getWindow().getDecorView()))
             popup.dismiss();
         Set<String> previous = prefs.getStringSet("known", Collections.emptySet());

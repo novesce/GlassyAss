@@ -27,7 +27,8 @@ void setting_guide(struct setting_guide_page *pages, bool is_home, int wallpaper
         struct setting_guide_page *p = &pages[page];
         p->previous = port_welcome_has_previous(page) ? port_welcome_previous(page) : -1;
         p->next = last ? -1 : port_welcome_next(page);
-        p->panel = port_welcome_second(page) ? wallpaper : port_welcome_third(page) ? size : 0;
+        p->panel = port_welcome_second(page) ? wallpaper : port_welcome_third(page) ? size :
+                   page == SET_GUIDE_PAGES - 2 ? SET_GUIDE_GLASS : 0;
         p->flags = (port_welcome_last_page(page) ? SET_GUIDE_CONTROLS : 0) |
                    (port_welcome_done(last, is_home) ? SET_GUIDE_HOME_NOTE : 0) |
                    (port_welcome_primary_action(page, last, is_home) ? SET_GUIDE_ACTION : 0);
@@ -157,6 +158,8 @@ void setting_guide_layout(int32_t *out, int width, int height, float d, int size
     out[5] = SET_SIZE_MAX - SET_SIZE_MIN;
     out[6] = dp(46, d);
     out[7] = inset;
+    // The landscape dock needs less height than the portrait phone.
+    out[8] = gnu_clamp(height, dp(68, d), gnu_max(dp(68, d), inner * 2 / 5));
 }
 
 struct setting_size setting_size(int progress, int saved, bool live,

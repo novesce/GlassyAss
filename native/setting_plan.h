@@ -23,7 +23,7 @@ struct setting_tab setting_tab(bool home, int settings_y, int tools_y);
 
 // Welcome binds one immutable row per title. A missing neighbor dismisses
 // on a button press, but swiping past either end leaves the page alone.
-enum { SET_GUIDE_PAGES = 5, SET_GUIDE_CONTROLS = 1, SET_GUIDE_HOME_NOTE = 2, SET_GUIDE_ACTION = 4 };
+enum { SET_GUIDE_PAGES = 6, SET_GUIDE_GLASS = 3, SET_GUIDE_CONTROLS = 1, SET_GUIDE_HOME_NOTE = 2, SET_GUIDE_ACTION = 4 };
 struct setting_guide_page {
     int previous, next, panel, flags, number;
     int32_t rail[SET_GUIDE_PAGES];
@@ -61,7 +61,7 @@ void setting_choices(int32_t *out, bool style, bool dark, bool enabled, int mode
                      int light, int night);
 
 enum { SET_SIZE_MIN = 80, SET_SIZE_MAX = 120 };
-enum { SET_WELCOME_LAYOUT = 8 };
+enum { SET_WELCOME_LAYOUT = 9 };
 void setting_guide_layout(int32_t *out, int width, int height, float density, int size);
 struct setting_size { int percent; bool commit; };
 struct setting_size setting_size(int progress, int saved, bool live, bool user, bool tracking, bool release);

@@ -40,7 +40,7 @@ struct prefs_glass {
     bool enabled, launcher;
 };
 enum prefs_edit {
-    PREFS_LOAD, PREFS_RECIPE, PREFS_STYLE, PREFS_SLIDER, PREFS_REDUCE, PREFS_ENABLE, PREFS_LAUNCHER
+    PREFS_LOAD, PREFS_RECIPE, PREFS_STYLE, PREFS_SLIDER, PREFS_REDUCE, PREFS_ENABLE, PREFS_LAUNCHER, PREFS_GUIDE_STYLE
 };
 struct prefs_material {
     int blurred[PREFS_OPTICS], sharp[PREFS_OPTICS], folder[PREFS_OPTICS];

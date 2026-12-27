@@ -119,6 +119,13 @@ bool prefs_edit(struct prefs_glass *g, enum prefs_edit action, int key, int valu
         g->enabled = true;
         g->preset = value;
         return value < 0;
+    case PREFS_GUIDE_STYLE:
+        // The guide combines Launcher glass and the five optical styles.
+        // Switching back to a tuned style must keep its recipe and diffusion.
+        if ((unsigned)value > gnu_countof(diffusion)) break;
+        g->launcher = (unsigned)value == gnu_countof(diffusion);
+        if (g->launcher || g->values[STYLE] == value + 2) break;
+        [[fallthrough]];
     case PREFS_STYLE:
         if ((unsigned)value >= gnu_countof(diffusion)) break;
         g->values[STYLE] = value + 2;
