@@ -4,7 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum widget_handle { WIDGET_MOVE, WIDGET_LEFT, WIDGET_TOP, WIDGET_RIGHT, WIDGET_BOTTOM };
+enum widget_handle {
+    WIDGET_MOVE, WIDGET_LEFT, WIDGET_TOP, WIDGET_RIGHT, WIDGET_BOTTOM,
+    WIDGET_TOP_LEFT, WIDGET_TOP_RIGHT, WIDGET_BOTTOM_LEFT, WIDGET_BOTTOM_RIGHT
+};
 // Touch coordinates are relative to the center of the outlined rectangle.
 int widget_grip(float x, float y, float width, float height, float reach);
 struct widget_cells widget_drag(const struct grid *g, struct widget_cells start, int handle,
@@ -106,7 +109,23 @@ unsigned widget_commit(int32_t slots[4], int index, int current, unsigned mask,
                        enum widget_visibility visibility);
 
 // Host inventory is consumed once on start. Leave only orphan IDs for deletion.
-enum { WIDGET_BUILTIN = -1, WIDGET_PHOTO = -2 };
+enum { WIDGET_BUILTIN = -1, WIDGET_PHOTO = -2, WIDGET_TODAY = -10, WIDGET_ZONE = -11,
+       WIDGET_BATTERY = -12, WIDGET_WEATHER = -13 };
+// Cached WidgetTile plan. Android supplies the width at the original value
+// size and three ascent/descent pairs. Keep ARGB words out of the float array.
+enum {
+    TILE_LINES = 3, TILE_VALUE = 1,
+    TILE_X = 0, TILE_CENTER, TILE_SIZE = TILE_CENTER + TILE_LINES,
+    TILE_BODY = TILE_SIZE + TILE_LINES, TILE_RADIUS, TILE_ELLIPSIS, TILE_BASE_SIZE,
+    TILE_MEASURED, TILE_METRICS, TILE_BASELINE = TILE_METRICS + 2 * TILE_LINES,
+    TILE_FLOATS = TILE_BASELINE + TILE_LINES
+};
+enum { TILE_START, TILE_END, TILE_INK, TILE_COUNT, TILE_BOLD, TILE_WORDS };
+void widget_tile(int w,int h,float density,int zoom,int corner,float out[TILE_FLOATS]);
+void widget_tile_paint(int kind, int mode, bool dark, int32_t ink, const float layout[TILE_FLOATS],
+                       int32_t paint[TILE_WORDS]);
+// True asks Android to measure the resized value's font metrics once more.
+bool widget_tile_fit(float layout[TILE_FLOATS]);
 unsigned widget_inventory(int *owned, int count, int left, int right, int pending);
 enum widget_restore { WIDGET_KEEP, WIDGET_LOAD_PHOTO, WIDGET_LOAD_PROVIDER, WIDGET_RETRY, WIDGET_MISSING };
 enum widget_restore widget_restore(int slot, int id, bool attached, bool failed, unsigned present);

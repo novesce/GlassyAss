@@ -41,6 +41,15 @@ enum { GALLERY_SELECTABLE=GALLERY_LAYOUT, GALLERY_INSETS, GALLERY_HIDDEN,
        GALLERY_SHOWN, GALLERY_IMMERSIVE, GALLERY_BARS, GALLERY_SCREEN };
 void gallery_screen(float density, int sdk, int out[GALLERY_SCREEN]);
 
+// Screen plan followed by drawable records and shared button metrics.
+enum { GS_FILL, GS_RADIUS, GS_STROKE, GS_EDGE, GS_FIELDS };
+enum gallery_shape { GS_GLASS, GS_ACTION, GS_CLEAR, GS_PAIR, GS_SEARCH, GS_ACTIVE,
+                     GS_INACTIVE, GS_COVER, GS_HEADING, GS_THUMB, GS_COUNT };
+enum { GS_BUTTON_SIZE=GALLERY_SCREEN+GS_COUNT*GS_FIELDS, GS_PAD, GS_ACTION_PAD, GS_PAD_Y,
+       GS_BUTTON_SP, GS_ARROW_SP, GS_RIPPLE, GS_INK, GS_ACTIVE_INK, GS_MUTED, GS_SUBTITLE,
+       GS_BAR_TOP, GS_BAR_MID, GS_BAR_END, GALLERY_GUI };
+void gallery_gui(float density,int sdk,int out[GALLERY_GUI]);
+
 // Exact target size for ImageDecoder (false if unnecessary), or power of two
 // sample factor in result[0] for BitmapFactory.
 bool gallery_decode(int width, int height, int edge, bool legacy, int result[2]);
@@ -55,8 +64,13 @@ enum { PHOTO_FACTOR, PHOTO_X, PHOTO_Y, PHOTO_DOWN_X, PHOTO_DOWN_Y, PHOTO_SWIPE,
 int gallery_event(float *state, int event, float a, float b, float value, int width, int height);
 
 // Raw event when index is negative, otherwise a target or a view action.
-enum { PHOTO_DISMISS=-3, PHOTO_DIRTY=-2, PHOTO_STILL=-1 };
+enum { PHOTO_RETURN=-4, PHOTO_DISMISS=-3, PHOTO_DIRTY=-2, PHOTO_STILL=-1 };
 int gallery_gesture(float *state,int event,float a,float b,float value,int w,int h,int index);
+
+// Resolve the final swipe with the drag axis, including reduced-motion releases
+// that never established an axis. Returns a photo index or a PHOTO_* action.
+int gallery_release(float *state,float x,float y,float threshold,int w,int h,
+                    int index,int count,int axis,bool dragging,bool widget);
 
 enum gallery_page { GALLERY_LIBRARY, GALLERY_COLLECTIONS, GALLERY_ALBUM, GALLERY_RESULTS,
                     GALLERY_BACK, GALLERY_SEARCH, GALLERY_FINISH = -1 };
@@ -91,5 +105,10 @@ enum gallery_motion { GM_OPEN, GM_CLOSE, GM_RETURN, GM_SLIDE, GM_ZOOM, GM_DRAG }
 enum { GM_IMAGE=0, GM_TILE=4, GM_DX=8, GM_DY, GM_BEGIN,
        GM_STEP, GM_X, GM_Y, GM_OPENNESS, GM_DIM, GM_CHROME, GM_NEIGHBOR,
        GM_CLIP, GM_DRAW=GM_CLIP+4, GM_LENGTH=GM_DRAW+4 };
+// The viewer keeps the neighbor fit across frames, replacing it only on
+// image or viewport changes. The original motion prefix remains compatible.
+enum { GM_ALPHA=GM_LENGTH, GM_FADE, GM_SIDE, GM_FIT=GM_SIDE+4, GM_FRAME=GM_FIT+4 };
+void gallery_neighbor(float p[static GM_FRAME],int bw,int bh,int w,int h);
+int gallery_render(float p[static GM_FRAME],int mode,float progress,int w,int h);
 enum { GM_HORIZONTAL=1, GM_VERTICAL=2 };
 int gallery_motion(float state[static GM_LENGTH], int mode, float progress, int width, int height);

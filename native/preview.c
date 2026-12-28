@@ -207,3 +207,31 @@ uint64_t preview_updates(unsigned changes) {
     }
     return list;
 }
+
+unsigned preview_ramps(const float before[3], const float hsv[3], bool slider) {
+    // A swatch or pasted color is authoritative RGB, not an HSV round trip.
+    // Only a slider sample has already been converted from this exact tuple.
+    bool hue = before[0] != hsv[0];
+    bool full = slider && hsv[2] == 1.f;
+    unsigned sat = PV_KEEP, value = PV_KEEP;
+    if (hue) sat = full && hsv[1] == 1.f ? PV_SAMPLE : PV_CONVERT;
+    if (hue || before[1] != hsv[1]) {
+        if (full) value = PV_SAMPLE;
+        else if (hsv[1] == 1.f) value = PV_SATURATION;
+        else value = PV_CONVERT;
+    }
+    return sat | (value << 2);
+}
+
+void preview_chips(float *out, const int32_t *sizes, int count, int sw, int sh, float d) {
+    // Weighted columns usually have one or two widths. Copy exact matches,
+    // including non-adjacent ones, without quantizing the sky crop.
+    for (int i = 0; i < count; ++i) {
+        int w = sizes[2*i], h = sizes[2*i+1];
+        float *dst = out + i * PV_CHIP;
+        int j = i - 1;
+        while (j >= 0 && (w != sizes[2*j] || h != sizes[2*j+1])) --j;
+        if (j >= 0) __builtin_memcpy(dst, out + j * PV_CHIP, PV_CHIP * sizeof *out);
+        else preview_chip(dst, w, h, sw, sh, d);
+    }
+}

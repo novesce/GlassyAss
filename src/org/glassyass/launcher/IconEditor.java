@@ -225,7 +225,7 @@ public final class IconEditor extends Activity {
         int gap = dp(16);
         body.setPadding(gap, gap, gap, gap);
         TextView title = text(getIntent().getStringExtra("name"), 20);
-        title.setTypeface(getResources().getFont(R.font.freesans_bold));
+        title.setTypeface(LauncherFonts.face(this,true));
         body.addView(title, -1, -2);
         preview = new Preview();
         int edge = Math.min(dp(208), getResources().getDisplayMetrics().heightPixels / 3);
@@ -264,7 +264,7 @@ public final class IconEditor extends Activity {
     private TextView text(String value, int size) {
         TextView view = new TextView(this);
         view.setText(value);
-        view.setTypeface(getResources().getFont(R.font.freesans));
+        view.setTypeface(LauncherFonts.face(this,false));
         view.setTextSize(size);
         view.setGravity(Gravity.CENTER);
         view.setPadding(0, dp(6), 0, dp(6));

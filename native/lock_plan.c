@@ -196,11 +196,24 @@ void lock_panel(int32_t layout[LOCK_LAYOUT_SIZE], float corners[4][8], float den
     lock_bindings(layout, nullptr, corners);
     // The summary reuses the corner slots once the profiles are ready.
     memset(layout + LOCK_SUMMARY, 0, (LOCK_SCALE - LOCK_SUMMARY) * sizeof *layout);
-    static const int dp[LOCK_SCALE_COUNT] = {20, 22, 24, 32, 52, 72};
+    // Menu, tab, search, clear, summary and picker. The clear button has
+    // a taller touch target but its glyph still fits the shorter axis.
+    static const struct { int width, height; bool enlarge; } marks[LOCK_SCALE_COUNT] = {
+        {20, 20, false}, {22, 22, false}, {24, 24, false},
+        {32, 40, false}, {52, 52, true}, {72, 72, true}
+    };
     for (int i = 0; i < LOCK_SCALE_COUNT; ++i) {
-        float size = layout[dp[i]] / density;
-        layout[LOCK_SCALE + i] = gp_bits(density * port_securityui_mark_scale(dp[i] >= 52, size));
+        int32_t *box = layout + LOCK_MARK_BOX + i * LOCK_BOX_WORDS;
+        int w = layout[marks[i].width], h = layout[marks[i].height];
+        box[LOCK_BOX_WIDTH] = w;
+        box[LOCK_BOX_HEIGHT] = h;
+        box[LOCK_BOX_CX] = gp_bits(w * .5f);
+        box[LOCK_BOX_CY] = gp_bits(h * .5f);
+        float size = gp_min(w, h) / density;
+        layout[LOCK_SCALE + i] = gp_bits(density * port_securityui_mark_scale(marks[i].enlarge, size));
     }
+    // Glass follows half the rounded height. The solid fallback uses rounded 27dp.
+    layout[LOCK_PILL_RADIUS] = gp_bits(layout[54] * .5f);
 }
 
 void lock_summary(int32_t *layout, int n, bool locked, int32_t line) {

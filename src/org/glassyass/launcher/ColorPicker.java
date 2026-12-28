@@ -12,14 +12,15 @@ import java.util.function.IntConsumer;
 // No clipboard reads. The editable RGB field also supports paste and selection.
 final class ColorPicker {
     private final Home h;
-    private final float[] hsv=new float[3], saturation=new float[3], brightness=new float[3];
-    private static final int SAT_RAMP=4, VALUE_RAMP=5;
+    // A missing previous hue forces both endpoints on the first render.
+    private final float[] hsv={-1,0,0}, input=new float[3], endpoint={0,1,1};
+    private static final int KEEP=0, SAMPLE=2, SATURATION=3;
+    private static final int RAMP_SHIFT=36;
     private static final String[] NAMES={"Hue","Saturation","Brightness"};
     private final GradientDrawable[] tracks=new GradientDrawable[3];
     private final int[] satColors={Color.WHITE,Color.WHITE}, valueColors={Color.BLACK,Color.WHITE};
     private final GradientDrawable sample;
-    private static native long planColor(float[] hsv,int channel,int value,
-        float[] saturation,float[] brightness);
+    private static native long editColor(float[] hsv,int channel,int value,float[] incoming);
     private static native int parseHex(String text);
     private static native void descriptions(int[] colors,String[] out);
     private final EditText hex;
@@ -32,6 +33,8 @@ final class ColorPicker {
     private int dp(float x) { return h.dp(x); }
     ColorPicker(Home h,String title,int initial,int[] recent,IntConsumer accept,Runnable reset) {
         this.h=h;
+        int[] colors=new int[19];
+        boolean dark=SettingsHub.readMode(h,colors);
         LinearLayout box=h.column();
         box.setPadding(dp(18),dp(10),dp(18),dp(8));
         LinearLayout top=new LinearLayout(h);
@@ -42,8 +45,9 @@ final class ColorPicker {
         top.addView(swatch,dp(66),dp(46));
         hex=h.field("#RRGGBB");
         hex.setTypeface(Typeface.MONOSPACE);
-        hex.setTextColor(Color.WHITE);
-        hex.setBackground(h.rounded(0xff222630,12));
+        hex.setTextColor(colors[0]);
+        hex.setBackground(h.rounded(colors[2],12));
+        hex.setTypeface(h.art.font);
         hex.setFilters(new InputFilter[]{new InputFilter.LengthFilter(7)});
         hex.setSelectAllOnFocus(true);
         hex.setContentDescription("Hex color");
@@ -53,7 +57,7 @@ final class ColorPicker {
         box.addView(top);
         for (int i=0;i<3;i++) {
             TextView label=values[i]=h.title(NAMES[i],14);
-            label.setTextColor(0xffe3e8fb);
+            label.setTextColor(colors[0]);
             box.addView(label,-1,dp(28));
             SeekBar bar=bars[i]=new SeekBar(h);
             bar.setContentDescription(NAMES[i]);
@@ -69,7 +73,7 @@ final class ColorPicker {
                 public void onStopTrackingTouch(SeekBar b) {}
                 public void onProgressChanged(SeekBar b,int value,boolean user) {
                     if (!user || updating) return;
-                    long changes=planColor(hsv,k,value,saturation,brightness);
+                    long changes=editColor(hsv,k,value,null);
                     setColor(Color.HSVToColor(hsv),true,changes);
                 }
             });
@@ -85,7 +89,7 @@ final class ColorPicker {
         if (recent.length>0) palette(box,recent);
         ScrollView scroll=new SpringScroll(h);
         scroll.addView(box);
-        dialog=new AlertDialog.Builder(h.owner(),android.R.style.Theme_Material_Dialog_Alert)
+        dialog=new AlertDialog.Builder(h.owner(),dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert)
             .setTitle(title).setView(scroll).setNegativeButton("Cancel",null)
             .setPositiveButton("Use color",(d,w)->accept.accept(color))
             .setNeutralButton("Reset",(d,w)->reset.run()).create();
@@ -125,8 +129,8 @@ final class ColorPicker {
             row.addView(new Space(h),new LinearLayout.LayoutParams(0,1,6-colors.length%6));
     }
     private void render(int c,boolean write) {
-        Color.colorToHSV(c,hsv);
-        setColor(c,write,planColor(hsv,-1,0,saturation,brightness));
+        Color.colorToHSV(c,input);
+        setColor(c,write,editColor(hsv,-1,0,input));
     }
     private void setColor(int c,boolean write,long changes) {
         updating=true;
@@ -134,21 +138,31 @@ final class ColorPicker {
         if(write) hex.setText(code(c));
         if(dialog.isShowing()) dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
         sample.setColor(c);
-        for(;changes!=0;changes>>>=12) {
-            int command=(int)changes&7;
-            if (command==SAT_RAMP) {
-                satColors[1]=Color.HSVToColor(saturation);
-                tracks[1].setColors(satColors);
-            } else if (command==VALUE_RAMP) {
-                valueColors[1]=Color.HSVToColor(brightness);
-                tracks[2].setColors(valueColors);
-            } else {
-                int i=command-1;
-                bars[i].setProgress(((int)changes>>>3)&511);
-                values[i].setText(NAMES[i]+"   "+bars[i].getProgress()+(i==0?"°":"%"));
-            }
+        int ramps=(int)(changes>>>RAMP_SHIFT);
+        for(changes&=(1L<<RAMP_SHIFT)-1;changes!=0;changes>>>=12) {
+            int i=((int)changes&7)-1;
+            bars[i].setProgress(((int)changes>>>3)&511);
+            values[i].setText(NAMES[i]+"   "+bars[i].getProgress()+(i==0?"°":"%"));
         }
+        // Resolve saturation first. The brightness endpoint can use its
+        // exact Android color when the selected saturation is 100%.
+        int sat=ramps&3, value=ramps>>>2;
+        if(sat!=KEEP) rampEnd(1,satColors,sat,1);
+        if(value!=KEEP) rampEnd(2,valueColors,value,hsv[1]);
         updating=false;
+    }
+    private void rampEnd(int index,int[] colors,int source,float saturation) {
+        int end;
+        if(source==SAMPLE) end=color;
+        else if(source==SATURATION) end=satColors[1];
+        else {
+            endpoint[0]=hsv[0];
+            endpoint[1]=saturation;
+            end=Color.HSVToColor(endpoint);
+        }
+        if(colors[1]==end) return;
+        colors[1]=end;
+        tracks[index].setColors(colors);
     }
     private void ramp(int i,int[] colors) {
         GradientDrawable track=tracks[i]=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,colors);

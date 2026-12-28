@@ -21,6 +21,16 @@ import java.util.*;
 public class Workspace {
     private final Activity home;
     private final boolean embedded;
+    public static final String ROTATE = "allowLandscape";
+
+    // Both Homes and the companion tasks share a single, per-app preference.
+    // USER respects Android's rotation lock. Never write a system setting.
+    public static void applyOrientation(Activity host) {
+        boolean rotate = host.getSharedPreferences("home", 0).getBoolean(ROTATE, false);
+        int mode = rotate ? ActivityInfo.SCREEN_ORIENTATION_USER : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        if (host.getRequestedOrientation() != mode) host.setRequestedOrientation(mode);
+    }
+
     public Workspace(Activity host, boolean embedded) {
         home = host;
         this.embedded = embedded;
@@ -333,11 +343,18 @@ public class Workspace {
         final SharedPreferences prefs=home.getPreferences(0);
         final int cols=prefs.getInt("columnsLegacy",0);
         final int scale=prefs.getInt("scaleLegacy",100);
+        final SharedPreferences display=home.getSharedPreferences("home",0);
+        final boolean rotate=display.getBoolean(ROTATE,false);
         String[] options={"Colors · "+COLORS[palette],"Columns · "+(cols==0?"Auto":String.valueOf(columns)),
-            "Icon size · "+scale+"%",names?"Hide Home labels":"Show Home labels","Reset appearance"};
+            "Icon size · "+scale+"%",names?"Hide Home labels":"Show Home labels","Reset appearance",
+            rotate?"Lock to portrait":"Allow landscape"};
         new android.app.AlertDialog.Builder(home).setTitle("Customize").setItems(options,
             new DialogInterface.OnClickListener() {
                 public void onClick(DialogInterface d,final int i) {
+                    if (i==5) {
+                        if (display.edit().putBoolean(ROTATE,!rotate).commit()) applyOrientation(home);
+                        return;
+                    }
                     final SharedPreferences.Editor edit=prefs.edit();
                     int immediate = styleValue(i, -1);
                     if (immediate >= 0) {

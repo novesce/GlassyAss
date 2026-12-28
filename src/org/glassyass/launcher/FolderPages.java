@@ -18,7 +18,6 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.view.*;
 import android.view.animation.Interpolator;
-import android.view.animation.OvershootInterpolator;
 import android.widget.*;
 import java.nio.ByteBuffer;
 import java.util.*;
@@ -509,7 +508,6 @@ final class FolderPages extends HorizontalScrollView {
             fade(dots, reset);
             if (open && DotHistory.shown.add(folder)) {
                 // The first multi-page expansion finishes before the dots pop in.
-                Interpolator bounce = new OvershootInterpolator(4.9f);
                 for (int i = 0; i < dots.getChildCount(); i++) {
                     FrameLayout hit = (FrameLayout) dots.getChildAt(i);
                     View dot = hit.getChildAt(0);
@@ -517,7 +515,7 @@ final class FolderPages extends HorizontalScrollView {
                     dot.setScaleY(0);
                     dot.animate().scaleX(1).scaleY(1).setDuration((long)motion[POP_DURATION])
                         .setStartDelay((long)motion[POP_START] + (long)motion[POP_STEP] * i)
-                        .setInterpolator(bounce).start();
+                        .setInterpolator(curve).start();
                 }
             }
         }

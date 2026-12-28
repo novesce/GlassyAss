@@ -286,6 +286,44 @@ static void reconstruct(const struct image *src, struct image *dst, float step,
 }
 #endif
 #ifndef GLASS_BENCH_REFERENCE
+// Exactly aligned RGBA blocks can be averaged as bytes widened to 10 bits.
+// Keep the bias until after summing both rows. Two successive rounded
+// half-adds would brighten some pixels. tests/blur.c bounds every pair sum.
+#if defined(__SSE2__)
+static inline __m128i sum_pairs(const uint32_t *a, const uint32_t *b) {
+    __m128i top = _mm_loadu_si128((const __m128i_u *)a);
+    __m128i bottom = _mm_loadu_si128((const __m128i_u *)b);
+    __m128i mask = _mm_set1_epi16(255);
+    __m128i rb = _mm_add_epi16(_mm_and_si128(top, mask), _mm_and_si128(bottom, mask));
+    __m128i ga = _mm_add_epi16(_mm_srli_epi16(top, 8), _mm_srli_epi16(bottom, 8));
+    __m128i lo = _mm_unpacklo_epi16(rb, ga), hi = _mm_unpackhi_epi16(rb, ga);
+    return _mm_add_epi16(_mm_unpacklo_epi64(lo, hi), _mm_unpackhi_epi64(lo, hi));
+}
+#endif
+#if (defined(__aarch64__) && defined(__AARCH64EL__)) || defined(__SSE2__)
+#define GA_PACKED_REDUCE 1
+[[gnu::always_inline]]
+static inline void reduce_four(const uint32_t *a, const uint32_t *b, uint32_t *dst) {
+#if defined(__aarch64__)
+    // Deinterleave adjacent pixels in the load. No alignment requirement.
+    uint32x4x2_t top = vld2q_u32(a), bottom = vld2q_u32(b);
+    uint8x16_t x = vreinterpretq_u8_u32(top.val[0]), y = vreinterpretq_u8_u32(top.val[1]);
+    uint8x16_t u = vreinterpretq_u8_u32(bottom.val[0]), v = vreinterpretq_u8_u32(bottom.val[1]);
+    uint16x8_t lo = vaddq_u16(vaddl_u8(vget_low_u8(x), vget_low_u8(y)),
+                               vaddl_u8(vget_low_u8(u), vget_low_u8(v)));
+    uint16x8_t hi = vaddq_u16(vaddl_high_u8(x, y), vaddl_high_u8(u, v));
+    vst1q_u8((uint8_t *)dst, vrshrn_high_n_u16(vrshrn_n_u16(lo, 2), hi, 2));
+#else
+    __m128i bias = _mm_set1_epi16(2);
+    __m128i lo = _mm_srli_epi16(_mm_add_epi16(sum_pairs(a, b), bias), 2);
+    __m128i hi = _mm_srli_epi16(_mm_add_epi16(sum_pairs(a + 4, b + 4), bias), 2);
+    _mm_storeu_si128((__m128i_u *)dst, _mm_packus_epi16(lo, hi));
+#endif
+}
+static inline bool exact_pair(const struct coord c[5], int at) {
+    return c[1].a == at * 2 && c[3].a == at * 2 + 1 && c[1].frac == 0 && c[3].frac == 0;
+}
+#endif
 // A half-resolution reduction often lands exactly on source texels.
 // Test the quantized fractions, including at odd sizes. A weight rounded
 // UP to one must still blend: a + (b-a) can differ from b by one ULP.
@@ -332,10 +370,42 @@ static inline void filter_range(void *ctx, int first, int last, bool shortcuts) 
             struct coord columns[TW][5];
             for (int x = x0; x < end; x++)
                 taps(columns[x - x0], x, dst->w, src->w, (1.f / src->w) * step, up);
+#ifdef GA_PACKED_REDUCE
+            // Only set a bit for four complete pairs. Never read the next
+            // tile, a clamped border or a tap whose fraction rounded to one.
+            static_assert(TW == 64);
+            uint64_t exact = 0;
+            if (reduce && src->w == 2 * dst->w && src->h == 2 * dst->h) {
+                for (int x = x0; x < end; ++x)
+                    exact |= (uint64_t)exact_pair(columns[x-x0], x) << (x-x0);
+                exact &= exact >> 1;
+                exact &= exact >> 2;
+            }
+#endif
             for (int y = by * TH; y < bottom; y++) {
                 struct coord v[5] = {};
                 taps(v, y, dst->h, src->h, (1.f / src->h) * step, up);
+#ifdef GA_PACKED_REDUCE
+                uint64_t blocks = exact && exact_pair(v, y) ? exact : 0;
+#endif
                 for (int x = x0; x < end; x++) {
+#ifdef GA_PACKED_REDUCE
+                    if ((blocks >> (x-x0)) & 1) {
+                        const uint32_t *a = src->pixels + (2*y)*src->w + 2*x;
+                        uint32_t *q = dst->pixels + y*dst->w + x;
+                        reduce_four(a, a + src->w, q);
+#ifdef COMPARE_GLASS
+                        for (int k = 0; k < 4; ++k) {
+                            const struct coord *c = columns[x-x0+k];
+                            color pair = bilinear(src,c[3],v[3]) + bilinear(src,c[1],v[1]);
+                            color other = bilinear(src,c[3],v[1]) + bilinear(src,c[1],v[3]);
+                            assert(q[k] == pack((pair + other)*.25f));
+                        }
+#endif
+                        x += 3;
+                        continue;
+                    }
+#endif
                     const struct coord *u = columns[x - x0];
 #ifndef GLASS_BENCH_REFERENCE
                     if (reduce) {

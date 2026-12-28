@@ -1158,6 +1158,10 @@ final class LibraryShelf extends SpringScroll {
     private static native int layerChanges(int[] out, int count, int pitch, int limit, int scroll,
         int padding, int height, int first, int end);
     private int rowBudget;
+    private static native int rowWindows(int[] out, int count, int pitch, int capacity,
+        int padding, int height);
+    private int[] windows;
+    private int windowCount, windowHeight, windowPadding, windowPitch;
     int rowPitch() { return layout[PITCH]; }
 
     void trimRows(int limit) {
@@ -1166,8 +1170,34 @@ final class LibraryShelf extends SpringScroll {
     }
 
     void cacheRows(int limit) {
-        if (rowBudget == limit) return;
+        int count = stack.getChildCount(), height = h.surface.getHeight(), padding = getPaddingTop();
+        if (rowBudget == Math.min(count, limit) && (rowBudget == 0 || rowBudget == count ||
+                (windowHeight == height && windowPadding == padding && windowPitch == rowPitch()
+                    && windows != null && windows.length == 4 * count))) return;
         updateRows(getScrollY(), limit);
+        windowCount = 0;
+        if (rowBudget <= 0 || rowBudget >= count) return;
+        if (windows == null || windows.length != count * 4) windows = new int[count * 4];
+        windowHeight = height;
+        windowPadding = padding;
+        windowPitch = rowPitch();
+        windowCount = rowWindows(windows, count, windowPitch, rowBudget, padding, height);
+    }
+
+    // An adjacent band replaces exactly one layer. Jumps use the native run plan.
+    private void shiftRows(int y) {
+        int first = layout[BAND], end = layout[BAND + 1];
+        boolean forward = y > layout[BAND + 3];
+        int next = first + (forward ? 1 : -1), at = next * 4;
+        if (next < 0 || next >= windowCount || y < windows[at + 2] || y > windows[at + 3]
+                || windowHeight != h.surface.getHeight() || windowPadding != getPaddingTop()
+                || windowPitch != rowPitch() || windows.length != stack.getChildCount() * 4) {
+            updateRows(y, rowBudget);
+            return;
+        }
+        System.arraycopy(windows, at, layout, BAND, 4);
+        stack.getChildAt(forward ? first : end - 1).setLayerType(LAYER_TYPE_NONE, null);
+        stack.getChildAt(forward ? end : next).setLayerType(LAYER_TYPE_SOFTWARE, null);
     }
 
     private static final int BEGIN = 0, SAMPLE = 1, INTERCEPT = 2, FINISH = 3, SCROLLED = 4;
@@ -1251,7 +1281,7 @@ final class LibraryShelf extends SpringScroll {
         if (!adjusting && contact != 0)
             adjustContact(SCROLLED, null, false);
         invalidateScrollWindow();
-        if (rowBudget > 0 && (y < layout[BAND + 2] || y > layout[BAND + 3])) updateRows(y, rowBudget);
+        if (rowBudget > 0 && (y < layout[BAND + 2] || y > layout[BAND + 3])) shiftRows(y);
         // A fling can move ScrollView during draw, after the tree's pre-draw.
         if (lenses != null)
             lenses.scrolled();

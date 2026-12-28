@@ -82,7 +82,10 @@ enum control_page_result {
 };
 int control_navigate(int page, int request, float down, float y, float density, bool reduced);
 
-// Replay prefix followed by six setup-only words per icon. Word 3 is the
-// exclusive end of drawing commands. Returns total words including setup.
-enum { PREVIEW_WORDS = 4 + 8*PREVIEW_CAPACITY };
+// Replay prefix followed by symbol, ink, four bounds and three vector
+// transform words per icon. Word 3 ends the drawing commands.
+enum { PREVIEW_WORDS = 4 + 10*PREVIEW_CAPACITY };
 int control_preview_pack(int32_t out[PREVIEW_WORDS], const struct control_preview *, int page);
+
+// Consume the editor grid header and reuse it for the scaled Canvas preview.
+int control_preview_background(int32_t out[PREVIEW_WORDS], int32_t grid[7]);

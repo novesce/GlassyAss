@@ -43,7 +43,11 @@ void lock_switches(double out[2][LOCK_FRAME + 3]);
 // Per-dialog display decisions. The Java caller supplies the actual names.
 enum { LOCK_SUMMARY = LOCK_CORNERS, LOCK_STATUS, LOCK_FILTER_ON, LOCK_FILTER_OFF,
        LOCK_FILTER_ON_FILL, LOCK_FILTER_OFF_FILL, LOCK_EMPTY, LOCK_CHANGE, LOCK_SCALE = LOCK_CHANGE + 2,
-       LOCK_SCALE_COUNT = 6, LOCK_TOTAL = LOCK_SCALE + LOCK_SCALE_COUNT, LOCK_PRESELECTED, LOCK_LAYOUT_SIZE };
+       LOCK_SCALE_COUNT = 6, LOCK_TOTAL = LOCK_SCALE + LOCK_SCALE_COUNT, LOCK_PRESELECTED,
+       LOCK_MARK_BOX, LOCK_BOX_WORDS = 4, LOCK_PILL_RADIUS = LOCK_MARK_BOX + LOCK_SCALE_COUNT * LOCK_BOX_WORDS,
+       LOCK_LAYOUT_SIZE };
+// Fixed mark boxes follow the scale order. Centers use float bits for odd pixel sizes.
+enum { LOCK_BOX_WIDTH, LOCK_BOX_HEIGHT, LOCK_BOX_CX, LOCK_BOX_CY };
 void lock_panel(int32_t layout[LOCK_LAYOUT_SIZE], float corners[4][8], float density,
                 bool dark, int32_t card, int32_t ink, int32_t line);
 void lock_summary(int32_t *layout, int n, bool locked, int32_t line);

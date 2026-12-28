@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_edit.h"
+#include "control_layout.h"
 #include "gnu23.h"
 #include "launcher_math.h"
 #include "ported.h"
@@ -319,6 +320,19 @@ int control_preview_words(int32_t *out, const struct control_preview *p, int pag
     return words;
 }
 
+int control_preview_background(int32_t out[PREVIEW_WORDS], int32_t grid[7]) {
+    struct control_edit_grid g={.left=grid[0],.top=grid[1],.small=grid[2],.large=grid[3],.gap=grid[4]};
+    struct control_preview p;
+    control_preview(&p,&g,0,0,0,0);
+    float scale=grid[5]/100.f;
+    memcpy(grid,&scale,sizeof scale);
+    grid[1]=0x40ffffff;
+    grid[2]=g.small/2;
+    grid[3]=0xff16161a;
+    grid[4]=18;
+    return control_preview_pack(out,&p,0);
+}
+
 int control_navigate(int page, int request, float down, float y, float density, bool reduced) {
     if (page < 0 || page > 2) return CONTROL_KEEP;
     if (request == CONTROL_PROBE) {
@@ -367,6 +381,9 @@ int control_preview_pack(int32_t out[PREVIEW_WORDS], const struct control_previe
         out[at++] = src[port_offset_3(i)];
         out[at++] = src[port_offset_4(i)];
         out[at++] = src[port_offset_5(i)];
+        struct control_pose pose=control_pose(src[i+2],src[i+3],src[i+4],src[i+5]);
+        memcpy(out+at,&pose,sizeof pose);
+        at+=3;
     }
     return at;
 }

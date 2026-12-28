@@ -10,7 +10,7 @@ mkdir -p "$out"
 jdk=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
 gcc "${gnu23_flags[@]}" -O2 -ffp-contract=off -Wall -Wextra -Werror -fPIC -shared -Wl,-z,defs \
     -I"$jdk/include" -I"$jdk/include/linux" native/{widgets,custom,look,pane,material,mini,setting_plan,mini_history,calculator,gallery,weather_plan}{,_jni}.c \
-    native/spring_jni.c native/{workspace,preview,textures_jni,home,indicator,panels,labels_jni,label_cache,icon_cache}.c -lm -o "$out/libglassyass.so"
+    native/spring_jni.c native/settings_ui_jni.c native/{workspace,preview,textures_jni,home,indicator,panels,labels_jni,label_cache,icon_cache}.c -lm -o "$out/libglassyass.so"
 sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.local/share/pear-music/android-player/sdk}}
 jar=${ANDROID_JAR:-$sdk/platforms/android-36/android.jar}
 if [[ ! -f "$jar" ]]; then jar="$HOME/.cache/pear-launcher/android-36/android.jar"; fi

@@ -55,6 +55,7 @@ final class GlassOptions {
     private boolean rimsSelected() { return h.prefs.getBoolean(iconKey(), true); }
     boolean iconRims() { return !h.lite() && state[RIMS] != 0 && rimsSelected(); }
     // Pane construction and shader publication run synchronously on the UI thread.
+    final GlassPane.Cache paneCache = new GlassPane.Cache();
     final int[] paneStyle = new int[5];
     final Matrix shaderMatrix = new Matrix();
     final int[] position = new int[2], base = new int[2];

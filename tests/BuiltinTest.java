@@ -53,7 +53,7 @@ final class BuiltinTest {
     }
 
     private static void weather() {
-        int[] sizes=new int[Weather.LAYOUT_SIZE+27];
+        int[] sizes=new int[Weather.SCREEN];
         Weather.rowSizes(2.625f,sizes);
         for (int n=0,at=Weather.LAYOUT_SIZE;n<=8;n++) {
             assert sizes[at++]==n*166 && sizes[at++]==n*34 && sizes[at++]==n+1;

@@ -128,6 +128,7 @@ final class ControlEditor {
     private void open() {
         h.popup = window;
         Window w = window.getWindow();
+        w.setWindowAnimations(0);
         w.setBackgroundDrawable(new ColorDrawable(0xff142034));
         w.setStatusBarColor(Color.TRANSPARENT);
         w.setNavigationBarColor(Color.TRANSPARENT);
@@ -169,6 +170,7 @@ final class ControlEditor {
         root.addView(title, new FrameLayout.LayoutParams(-2, h.dp(58), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         headerButton(root, "‹", "Back", false, this::leave);
         headerButton(root, "✓", "Save Edits", true, this::save);
+        SpringMotion.sheet(root);
         window.setContentView(root);
         window.setOnDismissListener(d -> {
             if (child != null) child.dismiss();
@@ -319,26 +321,34 @@ final class ControlEditor {
     }
     private final class Slot extends FrameLayout {
         final int index;
+        private SpringMotion hover;
         Slot(int index) {
             super(ControlEditor.this.h);
             this.index = index;
-            setOnDragListener((v, e) -> drag(v, e, index));
+            setOnDragListener((v, e) -> drag(this, e));
+        }
+        void highlight(boolean entered) {
+            if (entered && !Mini.motion(h)) entered = false;
+            if (entered && hover == null) {
+                hover = new SpringMotion(this, SpringMotion.BOUNCY, t -> {
+                    setScaleX(1 + .1f * t);
+                    setScaleY(getScaleX());
+                });
+            }
+            if (hover != null) hover.to(entered ? 1 : 0);
         }
     }
-    private boolean drag(View target, DragEvent e, int index) {
+    private boolean drag(Slot target, DragEvent e) {
         Object source = e.getLocalState();
         if (!(source instanceof Slot)) return false;
-        int from = ((Slot)source).index;
+        int from = ((Slot)source).index, index = target.index;
         if (from >= count || index >= count || slots[from] != source) return false;
         int action = e.getAction();
         if (action == DragEvent.ACTION_DROP) {
             if (from != index) edit(SWAP, from, index);
         }
-        if (action != DragEvent.ACTION_DRAG_LOCATION) {
-            float scale = action == DragEvent.ACTION_DRAG_ENTERED && !h.reduced ? 1.1f : 1;
-            target.setScaleX(scale);
-            target.setScaleY(scale);
-        }
+        if (action != DragEvent.ACTION_DRAG_LOCATION)
+            target.highlight(action == DragEvent.ACTION_DRAG_ENTERED);
         return true;
     }
 
@@ -402,14 +412,22 @@ final class ControlEditor {
         if (plan < 0) return;
         int index = plan & 3;
         if (pages.getDisplayedChild() != index) {
-            if ((plan & (BACK | FORWARD)) != 0) {
+            if ((plan & (BACK | FORWARD)) != 0 && Mini.motion(h)) {
                 int delta = (plan & FORWARD) != 0 ? pages.getHeight() : -pages.getHeight();
                 TranslateAnimation in = new TranslateAnimation(0, 0, delta, 0);
                 TranslateAnimation out = new TranslateAnimation(0, 0, 0, -delta);
                 in.setDuration(250);
                 out.setDuration(250);
+                in.setInterpolator(SpringMotion.TIMING);
+                out.setInterpolator(SpringMotion.TIMING);
                 pages.setInAnimation(in);
                 pages.setOutAnimation(out);
+            } else {
+                // ViewFlipper retains both animations across page changes.
+                pages.setInAnimation(null);
+                pages.setOutAnimation(null);
+                for (int i = 0; i < pages.getChildCount(); i++)
+                    pages.getChildAt(i).clearAnimation();
             }
             pages.setDisplayedChild(index);
         }

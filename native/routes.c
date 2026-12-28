@@ -164,6 +164,7 @@ bool route_zoom_start(float out[RZ_WORDS], int width, int height, float d, bool 
     struct rect tile = {(int32_t)((uint32_t)x - screen_x), (int32_t)((uint32_t)y - screen_y), w, h};
     if (!out || !launch_curve(out + RZ_CURVE, width, height, d, tile)) return false;
     route_zoom_tick(out + RZ_CURVE, -1, 0, out + ROUTE_HEADER);
+    out[RZ_ALPHA] = launch_icon_alpha(0, false);
     out[ROUTE_DURATION] = ZOOM_MS;
     out[ROUTE_HANDOFF] = 2.f / 3;
     out[ROUTE_DEADLINE] = 300;

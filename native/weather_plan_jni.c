@@ -99,9 +99,29 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Weather_rangeBands(
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Weather_motionFrame(
-        JNIEnv *env,jclass,jfloat arrival,jint scroll,jint height,jfloatArray values) {
-    if (!values || (*env)->GetArrayLength(env,values)!=WM_FIELDS) return;
+        JNIEnv *env,jclass,jfloat arrival,jint scroll,jint height,jfloat density,jboolean pin,
+        jfloatArray values) {
+    if (!(density>0 && density<=64) || !values || (*env)->GetArrayLength(env,values)!=WM_FIELDS) return;
     float out[WM_FIELDS];
-    weather_motion(arrival,scroll,height,out);
+    weather_motion(arrival,scroll,height,density,pin,out);
     (*env)->SetFloatArrayRegion(env,values,0,WM_FIELDS,out);
+}
+
+JNIEXPORT jobjectArray JNICALL Java_org_glassyass_launcher_Weather_currentTile(
+        JNIEnv *env, jclass, jstring city, jfloat celsius, jint code, jboolean day, jboolean unit,
+        jlong fetched, jlong now) {
+    char degrees[8];
+    const char *condition=weather_current(celsius,code,day,unit,fetched,now,degrees);
+    if (!condition || !city) return nullptr;
+    jclass string=(*env)->GetObjectClass(env,city);
+    if (!string) return nullptr;
+    jobjectArray tile=(*env)->NewObjectArray(env,3,string,city);
+    if (!tile) return nullptr;
+    jstring number=(*env)->NewStringUTF(env,degrees);
+    if (!number) return nullptr;
+    jstring caption=(*env)->NewStringUTF(env,condition);
+    if (!caption) return nullptr;
+    (*env)->SetObjectArrayElement(env,tile,1,number);
+    if (!(*env)->ExceptionCheck(env)) (*env)->SetObjectArrayElement(env,tile,2,caption);
+    return tile;
 }

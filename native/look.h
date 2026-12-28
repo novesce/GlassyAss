@@ -41,6 +41,13 @@ static inline const int32_t *look_surface(const int32_t *v, unsigned area) {
     const int32_t *p=v+LK_OFFSET+area*LK_STRIDE;
     return p[LK_MODE]<0 ? v+LK_OFFSET : p;
 }
+enum {
+    LK_MIX_COLORS=1, LK_MIX_MATERIALS=2, LK_MIX_ICONS=4, LK_MIX_WIDGETS=8, LK_MIX_MOTION=16,
+    LK_MIX_ALL=LK_MIX_COLORS|LK_MIX_MATERIALS|LK_MIX_ICONS|LK_MIX_WIDGETS|LK_MIX_MOTION
+};
+void look_mix(int32_t v[static LK_COUNT], const int32_t source[static LK_COUNT], unsigned mask);
+bool look_recipe(int32_t v[static LK_COUNT],unsigned area,unsigned index);
+bool look_copy_surface(int32_t v[static LK_COUNT], unsigned from, unsigned to);
 bool look_edit(int32_t v[static LK_COUNT], unsigned op, unsigned area, unsigned key, int32_t value);
 bool look_decode(int32_t *restrict v, const char *restrict code, size_t length);
 size_t look_encode(const int32_t *restrict v, char *restrict code);

@@ -103,15 +103,6 @@ JNIEXPORT jint JNICALL INDICATOR(drawSample)(
 
 #define BACKGROUND(f) Java_org_glassyass_launcher_ControlBackground_##f
 
-JNIEXPORT jintArray JNICALL BACKGROUND(previewPlan)(JNIEnv *env, jclass, jint count,
-        jint height, jfloat density) {
-    jint values[BACKGROUND_WORDS];
-    int n = background_preview(values, count, height, density);
-    jintArray plan = (*env)->NewIntArray(env, n);
-    if (plan) (*env)->SetIntArrayRegion(env, plan, 0, n, values);
-    return plan;
-}
-
 JNIEXPORT void JNICALL BACKGROUND(crop)(JNIEnv *env, jclass, jfloatArray out,
         jint w, jint h, jint sw, jint sh) {
     float bounds[4];

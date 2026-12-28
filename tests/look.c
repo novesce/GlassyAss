@@ -6,6 +6,52 @@
 #include <stdio.h>
 #include <string.h>
 
+static void mixing(void) {
+    static constexpr unsigned group[LK_COUNT]={
+        [LK_SIZE ... LK_ICON_MODE]=LK_MIX_ICONS,
+        [LK_WASH]=LK_MIX_COLORS,
+        [LK_TRANSITION ... LK_DOWN]=LK_MIX_MOTION,
+        [LK_INK ... LK_WIDGET_INK]=LK_MIX_COLORS,
+        [LK_DIAL ... LK_CAPTIONS]=LK_MIX_WIDGETS,
+        [LK_OFFSET ... LK_COUNT-1]=LK_MIX_MATERIALS
+    };
+    LookValues source,before,v;
+    assert(look_edit(source,LK_PRESET,LK_ALL,0,3));
+    assert(look_edit(source,LK_PICTURE,LK_RIGHT,0,42));
+    memcpy(before,source,sizeof before);
+    for(unsigned mask=0;mask<=LK_MIX_ALL;mask++) {
+        // Give every receiver field a distinct sentinel, including linked records.
+        for(int i=0;i<LK_COUNT;i++) v[i]=1000+i;
+        look_mix(v,source,mask|0x80000000u);
+        for(int i=0;i<LK_COUNT;i++)
+            assert(v[i]==((mask&group[i]) ? before[i] : 1000+i));
+    }
+    assert(!memcmp(v,before,sizeof v));
+    look_mix(source,source,LK_MIX_ALL);
+    assert(!memcmp(source,before,sizeof source));
+}
+
+static void copy_surface(void) {
+    LookValues before,expected,v;
+    assert(look_edit(before,LK_PRESET,LK_ALL,0,4));
+    assert(look_edit(before,LK_FINISH,LK_DOCK,0,LK_METAL));
+    assert(look_edit(before,LK_PICTURE,LK_DOCK,0,77));
+    assert(look_edit(before,LK_SET,LK_DOCK,LK_LIGHT,0xffabcdef));
+    for(int from=-1;from<=LK_AREAS;from++)
+        for(int to=-1;to<=LK_AREAS;to++) {
+            memcpy(v,before,sizeof v);
+            memcpy(expected,before,sizeof expected);
+            bool valid=from>=0 && from<LK_AREAS && to>=0 && to<LK_AREAS;
+            assert(look_copy_surface(v,from,to)==valid);
+            if(valid && from!=to) {
+                int effective=from==LK_DOCK ? LK_DOCK : LK_ALL;
+                memcpy(expected+LK_OFFSET+to*LK_STRIDE,before+LK_OFFSET+effective*LK_STRIDE,
+                       LK_STRIDE*sizeof(*v));
+            }
+            assert(!memcmp(v,expected,sizeof v));
+        }
+}
+
 static void surfaces(void) {
     LookValues before, v;
     assert(look_edit(before,LK_PRESET,0,0,0));
@@ -140,9 +186,11 @@ static void palette(void) {
 }
 
 int main(void) {
+    mixing();
+    copy_surface();
     surfaces();
     globals();
     history();
     palette();
-    puts("Look draft planning, controls, history, palette, linked edits and previews passed");
+    puts("Look mixing, surface copies, draft planning, controls, history, palette, linked edits and previews passed");
 }

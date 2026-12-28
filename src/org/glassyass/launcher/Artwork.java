@@ -72,8 +72,8 @@ final class Artwork {
         } catch (IOException ignored) {}
         File dir = IconPack.directory(c.getFilesDir());
         downloaded = !hasAsset && dir.isDirectory() ? dir : null;
-        font = c.getResources().getFont(R.font.freesans);
-        bold = c.getResources().getFont(R.font.freesans_bold);
+        font = LauncherFonts.face(c,false);
+        bold = LauncherFonts.face(c,true);
         boolean compact = keepClock && c.powerBudget.direct;
         int loaded = 0;
         while (loaded < face.length) {

@@ -89,9 +89,61 @@ static void scenes(void) {
     }
 }
 
+static void chips(void) {
+    int32_t sizes[2 * PV_CHIPS];
+    float plan[PV_CHIP * PV_CHIPS + 1], reference[PV_CHIP];
+    for (int count = 1; count <= PV_CHIPS; ++count) {
+        // Include unfilled saved slots, alternating weighted columns, and
+        // unique sizes to exercise both the copy and projection paths.
+        for (int i = 0; i < count; ++i) {
+            sizes[2*i] = i % 7 ? 113 + i % 2 : 0;
+            sizes[2*i+1] = i % 7 ? (i < 14 ? 70 : i + 80) : 0;
+        }
+        for (int sky = 0; sky <= 2; ++sky) {
+            int sw = sky * 537, sh = sky == 1 ? 965 : 370;
+            float d = .75f + count * .125f;
+            plan[count * PV_CHIP] = -123;
+            preview_chips(plan, sizes, count, sw, sh, d);
+            assert(plan[count * PV_CHIP] == -123);
+            for (int i = 0; i < count; ++i) {
+                preview_chip(reference, sizes[2*i], sizes[2*i+1], sw, sh, d);
+                assert(!memcmp(reference, plan + i * PV_CHIP, sizeof reference));
+            }
+        }
+    }
+}
+
+// Compare the exact triples Android would convert, including unrounded
+// values from hex input. A pasted RGB sample cannot substitute for HSV.
+static void ramps(void) {
+    float before[] = {-1, 0, 0};
+    float initial[] = {60, 1, 1};
+    assert(preview_ramps(before, initial, false) == (PV_CONVERT | PV_SATURATION << 2));
+    for (int h = 0; h <= 360; ++h) {
+        for (int s = 0; s <= 100; ++s) {
+            for (unsigned bits = 0; bits < 16; ++bits) {
+                bool slider = bits & 1;
+                float hsv[] = {h, s / 100.f, bits & 2 ? 1.f : .99999994f};
+                before[0] = bits & 4 ? h : h + .0625f;
+                before[1] = bits & 8 ? hsv[1] : .377123f;
+                unsigned plan = preview_ramps(before, hsv, slider);
+                unsigned sat = plan & 3, value = plan >> 2;
+                assert((sat == PV_KEEP) == (before[0] == hsv[0]));
+                assert((value == PV_KEEP) == (before[0] == hsv[0] && before[1] == hsv[1]));
+                if (sat == PV_SAMPLE) assert(slider && hsv[1] == 1 && hsv[2] == 1);
+                if (value == PV_SAMPLE) assert(slider && hsv[2] == 1);
+                if (value == PV_SATURATION) assert(hsv[1] == 1);
+                assert(sat != PV_SATURATION && value <= PV_SATURATION);
+            }
+        }
+    }
+}
+
 int main(void) {
     frames();
     scenes();
+    chips();
+    ramps();
     float tiles[PREVIEW_WORDS * PREVIEW_TILES];
     float sample[PREVIEW_WORDS * PREVIEW_TILES];
     int full = preview_tiles(tiles, 144, 288, 4, -1);
@@ -132,5 +184,5 @@ int main(void) {
         assert(f[5] == (effect == 4 ? .875f : 1));
         assert(f[13] == (effect == 5 ? .25f : effect == 4 ? .625f : 1));
     }
-    puts("Settings grid, icon sizes, captions and page transitions passed");
+    puts("Settings grid, icon sizes, captions, page transitions, preview chips and color ramps passed");
 }

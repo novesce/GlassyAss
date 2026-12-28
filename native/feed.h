@@ -33,6 +33,12 @@ struct feed_metrics { int top, edit_top; float clock; int alpha, night; };
 struct feed_plan { int flags, duration, bar, clock_max; uint32_t fill, shade; };
 struct feed_plan feed_plan(struct feed, enum feed_event, unsigned effects, struct feed_metrics);
 
+// Predict the same padded, centered suggestion panel used by ZeroPage.
+// This is a sizing hint only. The live view always verifies the crop.
+struct zero_layout;
+struct feed_lens { int left, top, width, height; float radius; uint32_t fill; };
+struct feed_lens feed_lens(const struct zero_layout *, int width, int inset, int top, bool rtl, bool night);
+
 // Low nibble first, in dispatch order. Render options travel with the
 // transition so a delayed fade callback can retain its own snapshot.
 enum feed_command {

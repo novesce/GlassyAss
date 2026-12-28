@@ -90,6 +90,44 @@ static void dials(void) {
     }
 }
 
+static void dial_render(void) {
+    float centers[DIAL_CENTERS], raw[DIAL_PLAN_FLOATS], plan[DIAL_RENDER_FLOATS];
+    for (int i = 0; i < 12; ++i) {
+        centers[2*i] = i < 9 ? 17.5f + i : 34.f;
+        centers[2*i+1] = -23.5f + i * .5f;
+    }
+    for (int icon = 0; icon <= 1; ++icon) {
+        int end = surface_dial(icon, raw);
+        int used = surface_dial_render(icon, centers, plan);
+        assert(used == end + (icon ? 240 : 0));
+        assert(!memcmp(raw, plan, (DIAL_MARKS + 2) * sizeof(float)));
+        // Compare screen coordinates to the old per-digit transform for
+        // fractional folder, adaptive icon and full widget sizes.
+        for (int at = DIAL_DIGITS; at < end; at += DIGIT_STRIDE) {
+            assert(plan[at] == raw[at] + 6);
+            int k = 2 * ((int)raw[at] - 1);
+            for (int axis = 0; axis < 2; ++axis)
+                for (int s = 1; s <= 2048; ++s) {
+                    float scale = s * .375f, origin = axis ? 1081.75f : -27.5f;
+                    float before = origin + raw[at + 1 + axis] * scale
+                        - centers[k + axis] * (raw[DIAL_MARKS + 2] * scale / 64.f);
+                    float after = origin + plan[at + 1 + axis] * (scale * plan[DIAL_MARKS + 2]);
+                    assert(fabsf(before - after) < .0005f);
+                }
+        }
+        if (!icon) continue;
+        assert(end == DIAL_ICON_END && used == DIAL_RENDER_FLOATS);
+        for (int tick = 0; tick < 60; ++tick) {
+            const float *line = plan + end + tick * 4;
+            double angle = tick * 6 * M_PI / 180;
+            assert(fabs(line[0] + .066 * sin(angle)) < 1e-7);
+            assert(fabs(line[1] - .066 * cos(angle)) < 1e-7);
+            assert(fabs(line[2] - .388 * sin(angle)) < 1e-7);
+            assert(fabs(line[3] + .388 * cos(angle)) < 1e-7);
+        }
+    }
+}
+
 static void calendar(void) {
     const int32_t ink = 0xff101112, weekend = 0x7fe1a320, highlight = 0xffffffff;
     struct surface_month m;
@@ -137,6 +175,7 @@ int main(void) {
     icons();
     replay();
     dials();
+    dial_render();
     calendar();
     puts("Surface folder replay, dial and calendar plans passed");
 }

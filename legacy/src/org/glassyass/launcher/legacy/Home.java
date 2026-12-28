@@ -11,6 +11,7 @@ public final class Home extends Activity {
     private Workspace desktop;
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        Workspace.applyOrientation(this);
         desktop = new Workspace(this, false);
         desktop.attach(R.drawable.pinned_glass, R.drawable.legacy_sky, R.layout.viewport, null, true);
     }

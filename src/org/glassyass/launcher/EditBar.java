@@ -120,7 +120,7 @@ final class EditBar extends FrameLayout {
         option(menu, pen, "Customize", EditMotion.GRID, () -> new Customize(h).show());
         option(menu, pen, "Mini Apps", EditMotion.GRID, () -> new SettingsHub(h).miniApps());
         option(menu, pen, "Edit Wallpaper", EditMotion.WALLPAPER, h::appearance);
-        if (!h.reduced) {
+        if (Mini.motion(h)) {
             popup.setExitTransition(new android.transition.Visibility() {
                 @Override
                 public Animator onDisappear(ViewGroup root, View view, TransitionValues start,
@@ -130,7 +130,7 @@ final class EditBar extends FrameLayout {
                         PropertyValuesHolder.ofFloat(View.SCALE_Y, .8f),
                         PropertyValuesHolder.ofFloat(View.ALPHA, 0f)).setDuration(200);
                 }
-            });
+            }.setInterpolator(SpringMotion.TIMING));
             menu.setClipBounds(new Rect());
             menu.post(() -> {
                 if (!popup.isShowing())
@@ -138,6 +138,7 @@ final class EditBar extends FrameLayout {
                 Rect clip = new Rect(0, 0, menu.getWidth(), 0);
                 ValueAnimator reveal = ValueAnimator.ofInt(0, menu.getHeight());
                 reveal.setDuration(200);
+                reveal.setInterpolator(SpringMotion.TIMING);
                 reveal.addUpdateListener(a -> {
                     clip.bottom = (int) a.getAnimatedValue();
                     menu.setClipBounds(clip);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package org.glassyass.launcher;
 
+import android.animation.ValueAnimator;
 import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
@@ -49,6 +50,7 @@ final class ZeroPage {
     }
     private EditText filter;
     private View bar;
+    private ValueAnimator scrollToTop;
 
     static void populate(Home h, LinearLayout box) {
         attach(h, box);
@@ -58,17 +60,32 @@ final class ZeroPage {
         return new ZeroPage(h, box);
     }
 
-    private ZeroPage(Home home, LinearLayout box) {
-        h = home;
-        viewport = box.getParent() instanceof ScrollView ? (ScrollView) box.getParent() : null;
-        panel = viewport != null && viewport.getParent() instanceof View ? (View) viewport.getParent() : box;
+    private static native void predict(ByteBuffer layout, int width, int inset, int top, boolean rtl, boolean night);
+    private static void measure(Home h,ByteBuffer layout) {
         Surface s = h.surface;
         Configuration config = h.getResources().getConfiguration();
-        // Read struct zero_layout once, including both spans for live edits.
         measure(layout, s.getWidth() - s.left - s.right, h.getResources().getDisplayMetrics().widthPixels,
             s.getHeight(), s.cellWidth, s.cellHeight, s.iconSize, s.top, config.smallestScreenWidthDp,
             config.screenWidthDp, h.prefs.getInt("zero.columns", 4),
             config.orientation == Configuration.ORIENTATION_LANDSCAPE, h.density);
+    }
+    static void prewarm(Home h) {
+        Surface s=h.surface;
+        if (!h.active || !h.glass.active() || (!h.glass.launcher() && h.glass.values[1]==0) ||
+            h.powerBudget.tiny || s.wallpaper==null ||
+            h.look.get(Look.MENU,Look.MODE)>Look.GLASS || h.prefs.getInt("zero.columns",4)==0) return;
+        ByteBuffer preview=ByteBuffer.allocateDirect(58*4).order(ByteOrder.nativeOrder());
+        measure(h,preview);
+        predict(preview,s.getWidth()-s.left-s.right,s.left,s.top,h.panels.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL,h.night);
+        GlassPane.warmSuggestions(h,preview.getInt(),preview.getInt(),preview.getInt(),preview.getInt(),
+            preview.getFloat(),preview.getInt());
+    }
+
+    private ZeroPage(Home home, LinearLayout box) {
+        h = home;
+        viewport = box.getParent() instanceof ScrollView ? (ScrollView) box.getParent() : null;
+        panel = viewport != null && viewport.getParent() instanceof View ? (View) viewport.getParent() : box;
+        measure(h,layout);
         icon = layout.getInt();
         pad = layout.getInt();
         buttonW = layout.getInt();
@@ -131,17 +148,38 @@ final class ZeroPage {
         return true;
     }
 
+    void stopScroll() {
+        if (scrollToTop == null) return;
+        scrollToTop.cancel();
+        scrollToTop = null;
+    }
+
+    private void top(boolean animate) {
+        if (viewport == null) return;
+        if (!animate || viewport.getScrollY() == 0) {
+            viewport.scrollTo(0, 0);
+            return;
+        }
+        scrollToTop = ValueAnimator.ofInt(viewport.getScrollY(), 0);
+        scrollToTop.setDuration(250);
+        scrollToTop.setInterpolator(SpringMotion.TIMING);
+        scrollToTop.addUpdateListener(a -> viewport.scrollTo(0, (int) a.getAnimatedValue()));
+        scrollToTop.start();
+    }
+
     private boolean dispatch(int event) {
         boolean clock = event == SHOW && h.prefs.getBoolean("zero.clock", false);
-        if (!step(layout, event, h.reduced, h.night, clock)) return false;
+        boolean reduced = !Mini.motion(h);
+        if (!step(layout, event, reduced, h.night, clock)) return false;
+        stopScroll();
         int flags = layout.getInt(FLAGS);
         for (int at = COMMANDS; ; ++at) {
             switch (layout.get(at)) {
             case 0: return true;
             case 1: hidePicker(); break;
             case 2: if (bar != null) bar.animate().cancel(); break;
-            case 3: if (viewport != null) viewport.scrollTo(0, 0); break;
-            case 4: if (viewport != null) viewport.smoothScrollTo(0, 0); break;
+            case 3: top(false); break;
+            case 4: top(!reduced); break;
             case 5:
                 h.prefs.edit().putInt("zero.columns", layout.getInt(0))
                     .putBoolean("zero.clock", layout.getInt(4) != 0).apply();
@@ -149,9 +187,9 @@ final class ZeroPage {
             case 6: picker(); return true;
             case 7:
                 View closing = bar;
-                closing.animate().alpha(0).setDuration(layout.getInt(DURATION)).withEndAction(() -> {
+                SpringMotion.fade(closing, 0, layout.getInt(DURATION), () -> {
                     if (bar == closing) render(flags, false);
-                }).start();
+                });
                 return true;
             case 8: render(flags, false); return true;
             case 9: render(flags, true); return true;
@@ -185,6 +223,7 @@ final class ZeroPage {
         sheet.setPadding(inset, h.dp(12), inset, inset);
         sheet.setMinimumHeight(viewport == null ? 0 : viewport.getHeight());
         stack.addView(sheet, -1, -2);
+        SpringMotion.sheet(sheet);
         View handle = new View(h);
         handle.setBackground(h.rounded(0x77ffffff, 2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(h.dp(36), h.dp(4));
@@ -229,7 +268,7 @@ final class ZeroPage {
             bar.addView(control("Done", this::back), buttonW, buttonH);
             if (fade) {
                 bar.setAlpha(0);
-                bar.animate().alpha(1).setDuration(layout.getInt(DURATION)).start();
+                SpringMotion.fade(bar, 1, layout.getInt(DURATION), null);
             }
         }
         LinearLayout line = new LinearLayout(h);
@@ -290,7 +329,7 @@ final class ZeroPage {
         FrameLayout frame = new FrameLayout(h);
         int fill = layout.getInt(FILL);
         GradientDrawable glass =
-            isClock ? h.rounded(fill, 0) : GlassPane.wallpaper(h, content, fill, radius, .2f);
+            isClock ? h.rounded(fill, 0) : GlassPane.suggestions(h, content, fill, radius);
         glass.setCornerRadius(radius);
         content.setBackground(glass);
         content.setOnLongClickListener(this::edit);

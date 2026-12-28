@@ -46,6 +46,18 @@ final class WidgetEditor extends View {
             prefs.getInt("slot0", -1), prefs.getInt("slot1", -1));
     }
     static void open(Home h, int slot) {
+        if (h.tool!=null) {
+            // The transparent editor must own the Home window, even when
+            // settings was opened in a separate task over another app.
+            h.pendingWidget=slot;
+            MiniTask task=h.tool;
+            h.close();
+            h.startActivity(new android.content.Intent(h,Home.class)
+                .setAction(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+            task.finishAndRemoveTask();
+            return;
+        }
         int[] p = h.surface.screenProfile;
         if (p == null || !editable(slot, p[38], h.slots.mask())) {
             Toast.makeText(h, "Make the Home grid taller to arrange widgets.", Toast.LENGTH_SHORT).show();
@@ -130,6 +142,8 @@ final class WidgetEditor extends View {
                 if (home.ptr != 0) surface.layoutScene(false);
             }
         });
+        SpringMotion.enter(controls,0,h.dp(24),.97f,SpringMotion.SHEET);
+        w.setWindowAnimations(0);
         dialog.show();
         w.setLayout(-1, -1);
         updateHint(slot);
@@ -172,7 +186,7 @@ final class WidgetEditor extends View {
             hintWidth = p[i+2];
             hintHeight = p[i+3];
             hint.setText(label + "  ·  " + hintWidth + "×" + hintHeight
-                + "  ·  Drag center or edges");
+                + "  ·  Drag center, edges or corners");
             setContentDescription(hint.getText());
         }
         invalidate();
@@ -193,6 +207,8 @@ final class WidgetEditor extends View {
             e == null || i < 0 ? 0 : e.getY(i), home.density, dx, dy, outline);
         if (result < 0) return;
         if ((result & LAYOUT) != 0) {
+            if (action==MotionEvent.ACTION_MOVE && !home.reduced)
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             surface.widgetPreview = preview;
             surface.layoutScene(false);
         }
@@ -200,21 +216,30 @@ final class WidgetEditor extends View {
     }
     @Override protected void onDraw(Canvas c) {
         edit(0, 0, null, bounds);
+        // Leave a gap between corner and edge dots on compact grids.
+        float side = Math.min(bounds[2] - bounds[0], bounds[3] - bounds[1]);
+        if (side <= 0) return;
+        float scale = Math.min(1f, side / (5 * bounds[8]));
+        float radius = Math.min(bounds[7], 1.5f * bounds[8] * scale);
         brush.setStyle(Paint.Style.STROKE);
         brush.setColor(0xff89f5d9);
         brush.setStrokeWidth(bounds[6]);
-        c.drawRoundRect(bounds[0], bounds[1], bounds[2], bounds[3], bounds[7], bounds[7], brush);
+        c.drawRoundRect(bounds[0], bounds[1], bounds[2], bounds[3], radius, radius, brush);
         brush.setStyle(Paint.Style.FILL);
-        dot(c, bounds[0], bounds[5]);
-        dot(c, bounds[2], bounds[5]);
-        dot(c, bounds[4], bounds[1]);
-        dot(c, bounds[4], bounds[3]);
+        dot(c, bounds[0], bounds[1], scale);
+        dot(c, bounds[4], bounds[1], scale);
+        dot(c, bounds[2], bounds[1], scale);
+        dot(c, bounds[0], bounds[5], scale);
+        dot(c, bounds[2], bounds[5], scale);
+        dot(c, bounds[0], bounds[3], scale);
+        dot(c, bounds[4], bounds[3], scale);
+        dot(c, bounds[2], bounds[3], scale);
     }
-    private void dot(Canvas c, float x, float y) {
+    private void dot(Canvas c, float x, float y, float scale) {
         brush.setColor(0xff162d30);
-        c.drawCircle(x, y, bounds[8], brush);
+        c.drawCircle(x, y, bounds[8] * scale, brush);
         brush.setColor(0xff89f5d9);
-        c.drawCircle(x, y, bounds[9], brush);
+        c.drawCircle(x, y, bounds[9] * scale, brush);
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();

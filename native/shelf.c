@@ -146,19 +146,39 @@ static int pixel(int64_t value) {
     return (int)gnu_clamp(value, INT32_MIN, INT32_MAX);
 }
 
-struct shelf_band shelf_canvas(int count, int pitch, int limit, int scroll, int padding,
-                               int height, int previous) {
-    struct shelf_band b = {.min_scroll = INT32_MIN, .max_scroll = INT32_MAX};
-    int capacity = gnu_min(limit, count);
-    if (capacity <= 0 || pitch <= 0) return b;
-    int top = pixel((int64_t)scroll - padding);
-    int first = canvas_first(count, pitch, capacity, top, pixel((int64_t)top + height), previous);
+static struct shelf_band window(int count, int pitch, int capacity, int padding, int height,
+                                int first, int margin) {
     int end = first + capacity;
-    int margin = canvas_margin(pitch, capacity, height);
-    b.rows = (struct shelf_rows){first, end};
+    struct shelf_band b = {{first, end}, INT32_MIN, INT32_MAX};
     if (first) b.min_scroll = pixel((int64_t)first * pitch + padding - margin);
     if (end != count) b.max_scroll = pixel((int64_t)end * pitch + padding - height + margin);
     return b;
+}
+
+// Same four-word prefix as library_layers. A short cache needs the full
+// viewport comparison on each miss, so leave it on the general path.
+int shelf_windows(int32_t *out, int words, int count, int pitch, int capacity, int padding, int height) {
+    if (!out || capacity <= 0 || capacity >= count || height <= 0 ||
+        (int64_t)pitch * capacity < height || words / 4 <= count - capacity) return 0;
+    int margin = canvas_margin(pitch, capacity, height);
+    for (int i = 0; i <= count - capacity; ++i) {
+        struct shelf_band b = window(count, pitch, capacity, padding, height, i, margin);
+        *out++ = b.rows.first;
+        *out++ = b.rows.end;
+        *out++ = b.min_scroll;
+        *out++ = b.max_scroll;
+    }
+    return count - capacity + 1;
+}
+
+struct shelf_band shelf_canvas(int count, int pitch, int limit, int scroll, int padding,
+                               int height, int previous) {
+    int capacity = gnu_min(limit, count);
+    if (capacity <= 0 || pitch <= 0)
+        return (struct shelf_band){.min_scroll = INT32_MIN, .max_scroll = INT32_MAX};
+    int top = pixel((int64_t)scroll - padding);
+    int first = canvas_first(count, pitch, capacity, top, pixel((int64_t)top + height), previous);
+    return window(count, pitch, capacity, padding, height, first, canvas_margin(pitch, capacity, height));
 }
 
 static void difference(struct shelf_rows a, struct shelf_rows b, struct shelf_rows runs[2]) {

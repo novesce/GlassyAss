@@ -153,7 +153,7 @@ final class Surface extends View {
     private final float[] dialData = new float[1 + 60 + 60];
     final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     final Paint dialType = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-    final float[] digitLeft = new float[13], digitBaseline = new float[13];
+    private final float[] roundDial, iconDial;
     private final Camera camera = new Camera();
     private final Matrix flip = new Matrix();
     final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -431,12 +431,15 @@ final class Surface extends View {
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeCap(Paint.Cap.ROUND);
         for (int i = 1; i <= 31; i++) dates[i + 6] = Integer.toString(i);
+        float[] centers = new float[24];
         for (int i = 1; i <= 12; i++) {
             String digit = dates[i + 6];
             dialType.getTextBounds(digit, 0, digit.length(), glyphBounds);
-            digitLeft[i] = -glyphBounds.exactCenterX();
-            digitBaseline[i] = -glyphBounds.exactCenterY();
+            centers[2*i - 2] = glyphBounds.exactCenterX();
+            centers[2*i - 1] = glyphBounds.exactCenterY();
         }
+        roundDial = dialPlan(false, centers);
+        iconDial = dialPlan(true, centers);
         setContentDescription("Home. Activate to search apps.");
         syncTime();
     }
@@ -758,6 +761,7 @@ final class Surface extends View {
         fastSky = null;
         if ((flags & KEEP_SCENE) != 0) return;
         baking = true;
+        host.glass.paneCache.clear();
         int id = ++generation;
         int width = (int) layout[7], height = (int) layout[8];
         final Bitmap reuse = (flags & REUSE_SKY) != 0 ? wallpaper : null;
@@ -933,6 +937,7 @@ final class Surface extends View {
                         iconRim = readyRim;
                         glass = ok ? readyGlassPlane : null;
                         bindMaterial(style);
+                        ZeroPage.prewarm(host);
                         if (!shown) invalidate();
                         if (host.glass.preview != null)
                             host.glass.preview.invalidate();
@@ -1271,9 +1276,9 @@ final class Surface extends View {
     }
     // C computes both normalized dials once. Batching the tick marks
     // reduces sixty separate line draws and rotations to two draw calls.
-    private static native float[] dialPlan(boolean icon);
-    private static final float[] roundDial = dialPlan(false), iconDial = dialPlan(true);
-    private static final int DIAL_MARKS = 240, DIAL_DIGITS = DIAL_MARKS + 3;
+    private static native float[] dialPlan(boolean icon, float[] centers);
+    private static final int DIAL_MARKS = 240, DIAL_DIGITS = DIAL_MARKS + 3,
+        ICON_SECONDS = DIAL_DIGITS + 4 * 3;
     private void drawDial(Canvas c, float[] marks, float cx, float cy, float scale, boolean icon, boolean bare) {
         c.save();
         c.translate(cx, cy);
@@ -1284,19 +1289,15 @@ final class Surface extends View {
         line.setColor(icon ? 0xff97979c : 0xffaaaaaa);
         line.setStrokeWidth(marks[DIAL_MARKS + 1]);
         c.drawLines(marks, 48, 192, line);
-        c.restore();
-        if (bare) return;
-        dialType.setColor(icon ? 0xff29292a : host.look.color(Look.MARK,Color.BLACK));
-        // Keep translation in screen space and scale only the 64px glyph.
-        float digitScale = marks[DIAL_MARKS + 2] * scale / 64f;
-        for (int at = DIAL_DIGITS; at < marks.length;) {
-            int number = (int) marks[at++];
-            c.save();
-            c.translate(cx + marks[at++] * scale, cy + marks[at++] * scale);
+        if (!bare) {
+            dialType.setColor(icon ? 0xff29292a : host.look.color(Look.MARK,Color.BLACK));
+            float digitScale = marks[DIAL_MARKS + 2];
             c.scale(digitScale, digitScale);
-            c.drawText(dates[number + 6], digitLeft[number], digitBaseline[number], dialType);
-            c.restore();
+            int end = icon ? ICON_SECONDS : marks.length;
+            for (int at = DIAL_DIGITS; at < end; at += 3)
+                c.drawText(dates[(int)marks[at]], marks[at + 1], marks[at + 2], dialType);
         }
+        c.restore();
     }
     private void hand(Canvas c, float angle, float end) {
         c.save();
@@ -1322,8 +1323,8 @@ final class Surface extends View {
         if (!host.lite()) {
             line.setColor(0xffff9200);
             line.setStrokeWidth(.011f);
-            c.rotate(dialData[61 + tick]);
-            c.drawLine(0, .066f, 0, -.388f, line);
+            int at = ICON_SECONDS + tick * 4;
+            c.drawLine(iconDial[at], iconDial[at + 1], iconDial[at + 2], iconDial[at + 3], line);
             paint.setColor(0xffff9200);
             c.drawCircle(0, 0, .0165f, paint);
         }
@@ -1354,7 +1355,8 @@ final class Surface extends View {
     float folderUnit(float width) {
         return folderScale * width;
     }
-    private static final int FOLDER_COLUMNS = 4, FOLDER_ROWS = 7, TILE = 12;
+    private static final int FOLDER_COLUMNS = 4, TILE = 12;
+    private final float[] folderColumns = new float[3];
     private static final int OPACITY = 13, OPAQUE = 0x30ffff;
     // Return the live-tile flags while the item is in hand. The optional
     // native folder map can be absent on a low-memory layout.
@@ -1389,9 +1391,14 @@ final class Surface extends View {
             if (folderFinish != null) folderFinish.draw(c,x,y,w,w,radius);
             float size = plan.get(at + TILE);
             int count = Math.min(9, it.members.size());
-            for (int k = 0; k < count; k++) {
-                float l = plan.get(at + FOLDER_COLUMNS + k % 3), t = plan.get(at + FOLDER_ROWS + k / 3);
-                clock |= tile(c, it.members.get(k), l, t, size, opacity, second);
+            // Native lays out three columns followed by three rows. Read
+            // each coordinate just once, including on retained-page misses.
+            plan.position(at + FOLDER_COLUMNS);
+            for (int col = 0; col < 3; col++) folderColumns[col] = plan.get();
+            for (int k = 0; k < count;) {
+                float top = plan.get();
+                for (int col = 0; col < 3 && k < count; col++)
+                    clock |= tile(c, it.members.get(k++), folderColumns[col], top, size, opacity, second);
             }
             clock &= recording;
             op &= ~BADGE;

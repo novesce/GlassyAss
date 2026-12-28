@@ -2,6 +2,7 @@
 #include "surface_plan.h"
 #include "look.h"
 #include "power.h"
+#include <math.h>
 #include <string.h>
 #include "ported.h"
 
@@ -117,6 +118,33 @@ int surface_dial(bool icon, float out[DIAL_PLAN_FLOATS]) {
         out[port_offset_1(used)] = marks[index];
         out[port_offset_2(used)] = marks[port_dial_number_y(index)];
         used += DIGIT_STRIDE;
+    }
+    return used;
+}
+
+int surface_dial_render(bool icon, const float centers[DIAL_CENTERS], float out[DIAL_RENDER_FLOATS]) {
+    int used = surface_dial(icon, out);
+    // Normalize once to glyph space. At draw time the face supplies the
+    // common translation and scale, including in folder miniatures.
+    float scale = out[DIAL_MARKS + 2] / 64.f;
+    out[DIAL_MARKS + 2] = scale;
+    for (int at = DIAL_DIGITS; at < used; at += DIGIT_STRIDE) {
+        int number = (int)out[at], index = 2 * (number - 1);
+        out[at] = number + 6; // Surface.dates starts with seven weekdays.
+        out[at + 1] = out[at + 1] / scale - centers[index];
+        out[at + 2] = out[at + 2] / scale - centers[index + 1];
+    }
+    if (icon) {
+        // Canvas rotates clockwise. Store tail and tip in the same unit
+        // space as the hour/minute hands, without rotating the center cap.
+        for (int s = 0; s < 60; ++s) {
+            double angle = s * (3.14159265358979323846 / 30);
+            float x = sin(angle), y = -cos(angle);
+            out[used++] = -.066f * x;
+            out[used++] = -.066f * y;
+            out[used++] = .388f * x;
+            out[used++] = .388f * y;
+        }
     }
     return used;
 }

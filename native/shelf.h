@@ -115,6 +115,7 @@ struct shelf_band {
     struct shelf_rows rows;
     int min_scroll, max_scroll;
 };
+int shelf_windows(int32_t *out, int words, int count, int pitch, int capacity, int padding, int height);
 struct shelf_band shelf_canvas(int count, int pitch, int limit, int scroll, int padding,
                                int height, int previous);
 // Retire the old layers before allocating replacements. Each difference

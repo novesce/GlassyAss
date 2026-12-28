@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_edge.h"
+#include "launcher_math.h"
+#include <string.h>
 #include "ported.h"
 #include <math.h>
 
@@ -104,8 +106,9 @@ int cc_direction(int side, float dx, float dy, int slop) {
     return ((side == CC_LEFT && dx > 0) || (side == CC_RIGHT && dx < 0)) ? 1 : -1;
 }
 
+static constexpr int sides[] = {CC_LEFT, CC_TOP, CC_BOTTOM, CC_RIGHT};
+
 struct cc_diagrams cc_diagrams(float d) {
-    static constexpr int sides[] = {CC_LEFT, CC_TOP, CC_BOTTOM, CC_RIGHT};
     struct cc_diagrams plan = {
         .outer_x=port_control_diagram_outer_rx(d), .outer_y=port_control_diagram_outer_ry(d), .left=port_control_diagram_left(d), .top=port_control_diagram_top(d),
         .right=port_control_diagram_right(d), .bottom=port_control_diagram_bottom(d), .inner_x=port_control_diagram_inner_rx(d), .inner_y=port_control_diagram_inner_ry(d)
@@ -121,4 +124,21 @@ struct cc_diagrams cc_diagrams(float d) {
         plan.grip[i].ry = port_control_diagram_grip_ry(d);
     }
     return plan;
+}
+
+void cc_diagram_words(int out[CC_DIAGRAM_WORDS], float density, bool dark) {
+    struct cc_diagrams p=cc_diagrams(density);
+    int w=ga_dp(40,density), h=ga_dp(72,density);
+    out[0]=dark ? 0xff48484a : 0xffc7c7cc;
+    out[1]=dark ? 0xff19191c : 0xfff2f2f7;
+    out[2]=dark ? 0xff0a84ff : 0xff007aff;
+    out[3]=dark ? 0xffffffff : 0xff000000;
+    out[4]=w;
+    out[5]=h;
+    memcpy(out+6,sides,sizeof sides);
+    float frames[]={0,0,w,h,p.outer_x,p.outer_y,
+                    p.left,p.top,w-p.right,h-p.bottom,p.inner_x,p.inner_y};
+    static_assert(sizeof frames+sizeof p.grip==(CC_DIAGRAM_WORDS-10)*sizeof *out);
+    memcpy(out+10,frames,sizeof frames);
+    memcpy(out+22,p.grip,sizeof p.grip);
 }

@@ -37,6 +37,18 @@ static struct page *page(JNIEnv *env, jobject layout) {
     return (*env)->GetDirectBufferAddress(env, layout);
 }
 
+// A throwaway measurement buffer can return the lens in its first six words.
+JNIEXPORT void JNICALL PAGE(predict)(JNIEnv *env, jclass, jobject layout, jint width, jint inset,
+                                      jint top, jboolean rtl, jboolean night) {
+    struct page *p = page(env, layout);
+    if (!p) return;
+    struct zero_layout z;
+    memcpy(&z, p, sizeof z);
+    auto lens = feed_lens(&z, width, inset, top, rtl, night);
+    static_assert(sizeof lens == 6 * sizeof(jint));
+    memcpy(p, &lens, sizeof lens);
+}
+
 JNIEXPORT jboolean JNICALL PAGE(step)(JNIEnv *env, jclass, jobject layout, jint event,
                                       jboolean reduced, jboolean night, jboolean clock) {
     struct page *p = page(env, layout);

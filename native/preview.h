@@ -44,3 +44,13 @@ unsigned preview_changes(const float *before, const float *after);
 
 // Low nibble first, one-based indices into the unchanged transform buffer.
 uint64_t preview_updates(unsigned changes);
+
+// Two two-bit sources in saturation, brightness order. Android still owns
+// HSV conversion, including its rounding near hue sector boundaries.
+enum preview_ramp_source { PV_KEEP, PV_CONVERT, PV_SAMPLE, PV_SATURATION };
+unsigned preview_ramps(const float before[3], const float hsv[3], bool slider);
+
+// Width/height pairs are indexed by the same sample IDs as Coating.Samples.
+enum { PV_CHIPS = 32 };
+void preview_chips(float *out, const int32_t *sizes, int count, int sky_width, int sky_height,
+                   float density);

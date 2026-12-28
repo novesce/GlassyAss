@@ -299,3 +299,92 @@ int setting_locale(const char *tag) {
         if (locales[i][n] == '-' && !__builtin_memcmp(locales[i], code, n)) return (int)i;
     return 0;
 }
+
+int setting_guide_swipe(float x, float y, float up_x, float up_y, float density,
+                        bool rtl, int previous, int next) {
+    float dx = up_x - x, distance = __builtin_fabsf(dx);
+    if (distance >= dp(42, density) && distance > __builtin_fabsf(up_y - y))
+        return (dx < 0) != rtl ? next : previous;
+    return SET_GUIDE_PASS;
+}
+
+float setting_guide_preview(int32_t *out, int width, int height, int box_height, int hero_height,
+                            int surface_width, int surface_height, float density, int size, bool glass) {
+    // Replace the previous hero's share of the measured column with the available room.
+    setting_guide_layout(out, width, height - box_height + hero_height, density, size);
+    if (glass) out[1] = out[8];
+    // Preserve Java's unconstrained axis when the surface hasn't been sized yet.
+    float sx = surface_width ? (float)out[0] / surface_width : __builtin_inff();
+    float sy = surface_height ? (float)out[1] / surface_height : __builtin_inff();
+    return gnu_min(sx, sy);
+}
+
+static void guide_button(int32_t *slot, enum setting_guide_button action, bool primary) {
+    slot[0] = action;
+    slot[1] = primary ? (int32_t)0xffffffff : (int32_t)0xff141418;
+    slot[2] = primary ? (int32_t)0xff3080ea : (int32_t)0xffe4e4ea;
+}
+
+float setting_guide_slide(int32_t *out, const int32_t *row, int width, int surface_width,
+                          int surface_height, float d, int size, bool lite, bool labels) {
+    // Even the glass page starts at phone height until Android measures the column.
+    float scale = setting_guide_preview(out, width, 0, 0, 0, surface_width, surface_height, d, size, false);
+    enum { VISIBLE = 0, GONE = 8, HOME_NOTE = SET_GUIDE_PAGES, LITE_NOTE };
+    int page = row[SET_GUIDE_WORDS], panel = row[2];
+    bool controls = row[3] == VISIBLE, home = row[SET_GUIDE_WORDS + 1];
+    bool show_action = row[SET_GUIDE_WORDS + 2] == VISIBLE;
+    bool last = row[SET_GUIDE_WORDS + 3] != VISIBLE;
+    out[GUIDE_BODY] = controls ? GUIDE_CONTROL_CENTER :
+        last ? (home ? GUIDE_HOME_TIPS : GUIDE_HOME_SETUP) : panel;
+    out[GUIDE_NOTE] = panel == GUIDE_GLASS && lite ? LITE_NOTE : home ? HOME_NOTE : page;
+    out[GUIDE_LABEL_VISIBILITY] = labels ? VISIBLE : GONE;
+
+    // Round each dimension independently. Text sizes stay in sp for Android's font scaling.
+    out[GUIDE_TOP] = dp(14, d);
+    out[GUIDE_BOTTOM] = dp(16, d);
+    out[GUIDE_DOT_SIZE] = dp(7, d);
+    out[GUIDE_DOT_MARGIN] = dp(4, d);
+    out[GUIDE_DOT_RADIUS] = dp(4, d);
+    out[GUIDE_RAIL_HEIGHT] = dp(12, d);
+    out[GUIDE_TITLE_SP] = 24;
+    out[GUIDE_TITLE_GAP] = dp(14, d);
+    out[GUIDE_NOTE_SP] = 16;
+    out[GUIDE_NOTE_GAP] = dp(8, d);
+    out[GUIDE_HERO_GAP] = dp(18, d);
+    out[GUIDE_HERO_RADIUS] = dp(24, d);
+    out[GUIDE_HERO_FILL] = (int32_t)0xffe4e4eb;
+    out[GUIDE_PHONE_RADIUS] = dp(15, d);
+    out[GUIDE_PHONE_FILL] = (int32_t)0xff1b1b20;
+    out[GUIDE_PHONE_STROKE] = dp(3, d);
+    out[GUIDE_CARD_GAP] = dp(14, d);
+    out[GUIDE_CARD_PADDING] = dp(8, d);
+    out[GUIDE_CARD_RADIUS] = dp(18, d);
+    out[GUIDE_HINT_SP] = 15;
+    out[GUIDE_HINT_GAP] = dp(12, d);
+    out[GUIDE_STRIP_HEIGHT] = dp(76, d);
+    out[GUIDE_THUMB_INSET] = dp(4, d);
+    out[GUIDE_THUMB_RADIUS] = dp(12, d);
+    out[GUIDE_THUMB_STROKE] = dp(3, d);
+    out[GUIDE_LABEL_SP] = 13;
+    out[GUIDE_VALUE_SP] = 16;
+    out[GUIDE_VALUE_HEIGHT] = dp(28, d);
+    out[GUIDE_SLIDER_HEIGHT] = dp(46, d);
+    out[GUIDE_FOOTER_GAP] = dp(6, d);
+    out[GUIDE_BUTTON_GAP] = dp(10, d);
+    out[GUIDE_BUTTON_RADIUS] = dp(24, d);
+    out[GUIDE_BUTTON_SP] = 16;
+    out[GUIDE_RIPPLE] = 0x30000000;
+
+    int32_t *first = out + GUIDE_FIRST_BUTTON, *second = out + GUIDE_SECOND_BUTTON;
+    if (last) {
+        guide_button(first, show_action ? GUIDE_SET_DEFAULT : GUIDE_DONE, true);
+        guide_button(second, show_action ? GUIDE_NOT_NOW : GUIDE_NONE, false);
+    } else if (controls) {
+        guide_button(first, GUIDE_SETUP_CONTROLS, true);
+        guide_button(second, GUIDE_CONTINUE, false);
+    } else {
+        guide_button(first, panel == GUIDE_WALLPAPER ? GUIDE_SET_WALLPAPER : GUIDE_CONTINUE, true);
+        guide_button(second, page == 0 ? GUIDE_SKIP_SETUP : GUIDE_SKIP, false);
+    }
+    return scale;
+}

@@ -14,6 +14,11 @@ static void widget_edits(void) {
         assert(widget_grip(edge, 0, size, size, 22) == WIDGET_RIGHT);
         assert(widget_grip(0, -edge, size, size, 22) == WIDGET_TOP);
         assert(widget_grip(0, edge, size, size, 22) == WIDGET_BOTTOM);
+        assert(widget_grip(-edge, -edge, size, size, 22) == WIDGET_TOP_LEFT);
+        assert(widget_grip(edge, -edge, size, size, 22) == WIDGET_TOP_RIGHT);
+        assert(widget_grip(-edge, edge, size, size, 22) == WIDGET_BOTTOM_LEFT);
+        assert(widget_grip(edge, edge, size, size, 22) == WIDGET_BOTTOM_RIGHT);
+        assert(widget_grip(edge / 2, edge / 2, size, size, 22) == WIDGET_MOVE);
         assert(widget_grip(edge + 24, 0, size, size, 22) == WIDGET_MOVE);
     }
     struct grid g = {.cols = 4, .rows = 4, .capacity = 16, .cell_w = 64, .cell_h = 72,
@@ -23,11 +28,28 @@ static void widget_edits(void) {
     assert(r.col == 0 && r.row == 2 && r.w == 2 && r.h == 2);
     r = widget_drag(&g, start, WIDGET_MOVE, 31, -35);
     assert(r.col == 1 && r.row == 1);
+    // Snap the two axes independently, with the far corner fixed.
+    constexpr int corners[2][2] = {{WIDGET_TOP_LEFT, WIDGET_TOP_RIGHT},
+                                   {WIDGET_BOTTOM_LEFT, WIDGET_BOTTOM_RIGHT}};
+    for (int y = -1; y <= 1; y += 2)
+        for (int x = -1; x <= 1; x += 2) {
+            int handle = corners[y > 0][x > 0];
+            r = widget_drag(&g, start, handle, x * 32, y * 35);
+            assert(r.w == 3 && r.h == 2 && r.col == (x > 0) && r.row == 1);
+            r = widget_drag(&g, start, handle, x * 32, y * 36);
+            assert(r.w == 3 && r.h == 3 && r.col == (x > 0) && r.row == (y > 0));
+            r = widget_drag(&g, start, handle, -x * 500, -y * 500);
+            assert(r.w == 1 && r.h == 1 && r.col == 1 + (x < 0) && r.row == 1 + (y < 0));
+        }
     // Growing to 4x4 would otherwise cause the fitter to shorten the
     // untouched dimension or move the edge opposite the user's finger.
     start = (struct widget_cells){1, 0, 3, 4};
     r = widget_drag(&g, start, WIDGET_LEFT, -64, 0);
     assert(r.col == 1 && r.w == 3 && r.h == 4);
+    r = widget_drag(&g, start, WIDGET_TOP_LEFT, -64, 0);
+    assert(r.col == 1 && r.w == 3 && r.h == 4);
+    r = widget_drag(&g, start, WIDGET_TOP_LEFT, -64, 72);
+    assert(r.col == 0 && r.row == 1 && r.w == 4 && r.h == 3);
     start = (struct widget_cells){0, 1, 4, 3};
     r = widget_drag(&g, start, WIDGET_TOP, 0, -72);
     assert(r.row == 1 && r.h == 3 && r.w == 4);
@@ -38,7 +60,7 @@ static void widget_edits(void) {
             int budget = g.capacity - 1 - (g.widgets == BOTH_WIDGETS);
             for (int h = 1; h <= g.rows; ++h)
                 for (int w = 1; w <= g.cols && w * h <= budget; ++w)
-                    for (int handle = WIDGET_MOVE; handle <= WIDGET_BOTTOM; ++handle)
+                    for (int handle = WIDGET_MOVE; handle <= WIDGET_BOTTOM_RIGHT; ++handle)
                         for (int delta = -500; delta <= 500; delta += 50) {
                             start = (struct widget_cells){g.cols - w, g.rows - h, w, h};
                             r = widget_drag(&g, start, handle, delta, delta);
@@ -52,6 +74,12 @@ static void widget_edits(void) {
                             if (handle == WIDGET_TOP || handle == WIDGET_BOTTOM) {
                                 assert(r.col == start.col && r.w == w);
                                 assert(handle == WIDGET_TOP ? r.row + r.h == g.rows : r.row == start.row);
+                            }
+                            if (handle >= WIDGET_TOP_LEFT) {
+                                bool left = handle == WIDGET_TOP_LEFT || handle == WIDGET_BOTTOM_LEFT;
+                                bool top = handle == WIDGET_TOP_LEFT || handle == WIDGET_TOP_RIGHT;
+                                assert(left ? r.col + r.w == g.cols : r.col == start.col);
+                                assert(top ? r.row + r.h == g.rows : r.row == start.row);
                             }
                         }
         }
@@ -101,8 +129,9 @@ static void editor(void) {
     assert(initial[0] == 0x02020000 && initial[1] == 0x02020002);
     struct widget_frame f = widget_bounds(v, fit[0]);
     assert(f.left == 16 && f.right == 132 && f.top == 26 && f.bottom == 158);
-    assert(widget_select(&e, fit, v, 132, 26) < 0); // exclusive right
-    assert(widget_select(&e, fit, v, 16, 26) == 0);
+    assert(widget_select(&e, fit, v, 132, 55) < 0); // exclusive right between grips
+    assert(widget_select(&e, fit, v, 132, 26) == 0 && e.handle == WIDGET_TOP_RIGHT);
+    assert(widget_select(&e, fit, v, 16, 26) == 0 && e.handle == WIDGET_TOP_LEFT);
     assert(widget_select(&e, fit, v, 145, 92) == 0 && e.handle == WIDGET_RIGHT);
     assert(widget_select(&e, fit, v, 202, 92) == 1 && e.handle == WIDGET_MOVE);
     assert(!widget_change(&e, fit, WIDGET_TRACK, 0, &g, 171, 92));
@@ -124,6 +153,40 @@ static void editor(void) {
     assert(widget_change(&e, fit, WIDGET_RESIZE, 2, &g, 0, 0));
     assert(e.preview.cells[1].w == 4 && e.preview.cells[1].h == 2);
     assert(!widget_change(&e, fit, WIDGET_RESIZE, 4, &g, 0, 0));
+
+    // A corner drag can displace the neighbor. Cancel restores both slots,
+    // even after a second finger lifts or an invalid sample arrives.
+    widget_begin(&e, fit, 0, initial);
+    assert(widget_input(&e, fit, &g, v, WI_DOWN, 7, 0, 132, 158) == WI_IDLE);
+    assert(e.pointer == 7 && e.handle == WIDGET_BOTTOM_RIGHT);
+    assert(widget_input(&e, fit, &g, v, WI_MOVE, 0, 0, 196, 230) == WI_LAYOUT);
+    struct widget_cells expanded[2] = {{0, 0, 3, 3}, {3, 0, 1, 2}};
+    assert(widget_input(&e, expanded, &g, v, WI_POINTER_UP, 0, 1, 132, 158) == WI_IDLE);
+    assert(widget_input(&e, expanded, &g, v, WI_MOVE, 0, 0, NAN, 158) == WI_IDLE);
+    assert(e.pointer == 7 && e.preview.cells[0].w == 3 && e.preview.cells[0].h == 3);
+    assert(widget_input(&e, expanded, &g, v, WI_CANCEL, 0, 0, 0, 0) == WI_LAYOUT);
+    assert(e.pointer == -1 && e.preview.cells[0].w == 2 && e.preview.cells[0].h == 2);
+    assert(e.preview.cells[1].col == 2 && e.preview.cells[1].w == 2);
+
+    // A 22dp grip can cover the center of an adjacent 1x1 tile.
+    struct widget_cells tiny[2] = {{2, 3, 1, 1}, {3, 3, 1, 1}};
+    v = (struct widget_view){0, 0, 24, 24, 16, 1};
+    widget_begin(&e, tiny, 0, initial);
+    assert(widget_select(&e, tiny, v, 84, 84) == 1 && e.handle == WIDGET_MOVE);
+    assert(widget_select(&e, tiny, v, 60, 84) == 0 && e.handle == WIDGET_MOVE);
+
+    // Shrinking after a preset hit the grid boundary must not jump back
+    // to the pre-expansion position or overwrite the displaced request.
+    widget_begin(&e, tiny, 1, initial);
+    assert(!widget_change(&e, tiny, WIDGET_RESIZE, 3, &g, 0, 0));
+    assert(widget_change(&e, tiny, WIDGET_RESIZE, 2, &g, 0, 0));
+    assert(e.preview.cells[1].col == 0 && e.preview.cells[1].row == 2);
+    struct widget_cells wide[2] = {{2, 1, 1, 1}, {0, 2, 4, 2}};
+    assert(!widget_change(&e, wide, WIDGET_RESIZE, 2, &g, 0, 0));
+    assert(widget_change(&e, wide, WIDGET_RESIZE, 0, &g, 0, 0));
+    assert(e.preview.cells[1].col == 0 && e.preview.cells[1].row == 2);
+    assert(e.preview.cells[0].col == 2 && e.preview.cells[0].row == 3);
+
     v = (struct widget_view){-13, 9, 10, 6, 5, 3};
     f = widget_bounds(v, (struct widget_cells){0, 0, 1, 1});
     assert(f.top == 10.5f && f.bottom == 13.5f && f.left == -11.5f);
@@ -340,7 +403,61 @@ static void hosted_frames(void) {
     assert(!widget_frames(&host, plan, 64, slots, 3, 0));
 }
 
+static void tile_rendering(void) {
+    float a[TILE_FLOATS];
+    int32_t paint[TILE_WORDS];
+    constexpr uint32_t gradients[] = {0xff9a334c, 0xff393254, 0xff186744, 0xff2671c2};
+    widget_tile(176, 188, 2, 100, 4, a);
+    assert(a[TILE_X] == 88 && a[TILE_RADIUS] == 88 && a[TILE_ELLIPSIS] == a[TILE_BODY] + 1);
+    for (int id = WIDGET_TODAY; id >= WIDGET_WEATHER; --id) {
+        widget_tile_paint(id, LK_ORIGINAL, false, 0, a, paint);
+        assert((uint32_t)paint[TILE_START] == gradients[WIDGET_TODAY-id]);
+        assert((uint32_t)paint[TILE_END] == 0xff161b2b && paint[TILE_INK] == -1);
+        assert(paint[TILE_COUNT] == 3 && paint[TILE_BOLD] == 1);
+    }
+    widget_tile_paint(WIDGET_ZONE, LK_MATTE, false, 0, a, paint);
+    assert(!paint[TILE_START] && !paint[TILE_END] && (uint32_t)paint[TILE_INK] == 0xff17171a);
+    widget_tile_paint(WIDGET_ZONE, LK_GLASS, true, 0, a, paint);
+    assert(paint[TILE_INK] == -1);
+    widget_tile_paint(WIDGET_ZONE, LK_ORIGINAL, true, 0xff123457, a, paint);
+    assert((uint32_t)paint[TILE_INK] == 0xff123457);
+
+    // Use the actual resized font metrics. Subsequent narrow values must
+    // recover their original size without requiring a new layout.
+    float base = a[TILE_BASE_SIZE];
+    a[TILE_MEASURED] = 2 * a[TILE_BODY];
+    assert(widget_tile_fit(a));
+    assert(fabsf(a[TILE_SIZE + 1] - base * .5f) < .0001f);
+    for (int i = 0; i < TILE_LINES; ++i) {
+        a[TILE_METRICS + 2*i] = -10 - 2*i;
+        a[TILE_METRICS + 2*i + 1] = 2;
+    }
+    assert(!widget_tile_fit(a));
+    for (int i = 0; i < TILE_LINES; ++i)
+        assert(a[TILE_BASELINE + i] == a[TILE_CENTER + i] + (4 + i));
+    a[TILE_MEASURED] = a[TILE_BODY];
+    assert(widget_tile_fit(a) && a[TILE_SIZE + 1] == base);
+    assert(!widget_tile_fit(a));
+    widget_tile(176, 187, 2, 100, 1, a);
+    widget_tile_paint(WIDGET_TODAY, LK_ORIGINAL, true, 0, a, paint);
+    assert(paint[TILE_COUNT] == 2 && a[TILE_RADIUS] == 0 && !a[TILE_MEASURED]);
+}
+
 int main(void) {
+    tile_rendering();
+    for (int id=WIDGET_WEATHER;id<=WIDGET_TODAY;id++) {
+        auto initial=widget_requests(3,0,0,id,id);
+        assert(initial.cells[0].w==2 && initial.cells[1].col==2);
+        assert(widget_restore(0,id,false,false,0)==WIDGET_KEEP);
+        assert(widget_commit((int[4]){id,id,0,0},0,-1,3,WV_REMOVE)&WIDGET_CLEAR_CELLS);
+    }
+    for (int w=1;w<1100;w+=23) for (int h=1;h<1200;h+=53) for (int shape=-1;shape<6;shape++) {
+        float a[TILE_FLOATS];
+        widget_tile(w,h,2,140,shape,a);
+        assert(a[1]<a[2] && a[2]<a[3] && a[3]<h);
+        assert(a[7]>0 && a[7]<=w && a[8]>=0 && a[8]<=fminf(w,h)*.5f);
+        if(w<176 || h<188) assert(a[6]==0);
+    }
     hosted_frames();
     host_inventory();
     activity_results();

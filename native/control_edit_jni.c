@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_edit.h"
+#include "lock_controls.h"
 #include "ported.h"
 #include "gnu23.h"
 #include <jni.h>
@@ -137,15 +138,22 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlCatalog_scan(
 }
 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlEditorPreview_plan(
-        JNIEnv *env, jclass, jintArray out, jintArray grid, jint page, jint width, jint height, jfloat density) {
-    struct control_edit_grid g = {};
-    if (!page) {
-        if (!grid || (*env)->GetArrayLength(env,grid) < 5) return 0;
-        jint fields[5];
-        (*env)->GetIntArrayRegion(env,grid,0,5,fields);
-        if ((*env)->ExceptionCheck(env)) return 0;
-        g = (struct control_edit_grid){.left=fields[0], .top=fields[1], .small=fields[2],
-                                       .large=fields[3], .gap=fields[4]};
-    }
-    return preview(env,out,&g,page,width,height,density);
+        JNIEnv *env, jclass, jintArray out, jint page, jint width, jint height, jfloat density) {
+    return preview(env,out,nullptr,page,width,height,density);
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_ControlEditorPreview_background(
+        JNIEnv *env, jclass, jintArray out, jintArray grid, jint height, jfloat density) {
+    if (!out || !grid) return 0;
+    int size=(*env)->GetArrayLength(env,grid);
+    if (size<BACKGROUND_GRID || size>BACKGROUND_WORDS || (size-BACKGROUND_GRID)%BACKGROUND_SLOT) return 0;
+    jint data[BACKGROUND_WORDS], commands[PREVIEW_WORDS];
+    int count=(size-BACKGROUND_GRID)/BACKGROUND_SLOT;
+    if (background_preview(data,count,height,density)!=size) return 0;
+    int end=control_preview_background(commands,data);
+    if ((*env)->GetArrayLength(env,out)<end) return 0;
+    (*env)->SetIntArrayRegion(env,grid,0,size,data);
+    if ((*env)->ExceptionCheck(env)) return 0;
+    (*env)->SetIntArrayRegion(env,out,0,end,commands);
+    return end;
 }

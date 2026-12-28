@@ -84,7 +84,9 @@ final class IconCache implements AutoCloseable {
         Bitmap image, boolean put);
     private static native void finish(long handle, boolean commit);
 
-    IconCache(Home h, int edge, boolean usePack, int revision) {
+    final InstalledIcons pack;
+    IconCache(Home h, int edge, boolean usePack, int revision, InstalledIcons pack) {
+        this.pack = pack;
         home = h;
         art = h.art;
         this.revision = revision;
@@ -99,7 +101,7 @@ final class IconCache implements AutoCloseable {
             // host APK update so replacing local artwork invalidates old pixels.
             String context = RENDER_VERSION + "/" + pkg.lastUpdateTime + "/" + pkg.versionCode
                 + "/" + Build.VERSION.SDK_INT + "/" + Build.VERSION.INCREMENTAL
-                + "/" + usePack + "/" + art.local
+                + "/" + usePack + "/" + art.local + "/" + pack.identity
                 + "/" + (usePack && art.downloaded != null ? art.downloaded.lastModified() : 0)
                 + "/" + c.densityDpi + "/" + c.uiMode
                 + "/" + c.getLocales().toLanguageTags() + "/" + c.screenLayout + "/" + c.colorMode

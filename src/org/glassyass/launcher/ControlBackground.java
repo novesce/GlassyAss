@@ -13,7 +13,6 @@ final class ControlBackground {
     private Bitmap sharp, soft;
     private boolean loading, photo, image, blur;
     private int generation;
-    private static native int[] previewPlan(int count, int height, float density);
     private static native void crop(float[] out, int w, int h, int sw, int sh);
     private final RectF dest = new RectF();
     private int viewW, viewH, sourceW, sourceH;
@@ -120,9 +119,10 @@ final class ControlBackground {
         ControlBackground cache = h.controlBackground;
         cache.prepare(h);
         String[] ids = ControlEditor.items(h);
-        // Five editor fields, preview size, then bounds and center per symbol.
-        int[] grid = previewPlan(ids.length, h.surface.getHeight(), h.density);
+        // The preview fills both its commands and this grid in one call.
+        int[] grid = new int[7+6*ids.length];
         ControlEditorPreview controls = new ControlEditorPreview(h,0,grid);
+        float scale = Float.intBitsToFloat(grid[0]);
         android.graphics.drawable.Drawable[] symbols = new android.graphics.drawable.Drawable[ids.length];
         for (int i=0, at=7;i<ids.length;i++, at+=2) {
             Bitmap app = ControlEditor.icon(h,ids[i]);
@@ -135,12 +135,12 @@ final class ControlBackground {
             @Override protected void onDraw(Canvas canvas) {
                 paint(h,canvas,getWidth(),getHeight());
                 canvas.save();
-                canvas.scale(getWidth()/100f,getWidth()/100f);
+                canvas.scale(scale,scale);
                 controls.onDraw(canvas);
-                ink.setColor(0x40ffffff);
+                ink.setColor(grid[1]);
                 int at = 11;
                 for (android.graphics.drawable.Drawable symbol : symbols) {
-                    canvas.drawCircle(grid[at++],grid[at++],9,ink);
+                    canvas.drawCircle(grid[at++],grid[at++],grid[2],ink);
                     symbol.draw(canvas);
                     at += 4;
                 }
@@ -148,7 +148,7 @@ final class ControlBackground {
             }
         };
         cache.preview = new java.lang.ref.WeakReference<>(sample);
-        sample.setBackground(h.rounded(0xff16161a,18));
+        sample.setBackground(h.rounded(grid[3],grid[4]));
         sample.setClipToOutline(true);
         sample.setContentDescription("Preview Control Center");
         sample.setOnClickListener(v -> h.showControls(() -> show(h)));

@@ -113,6 +113,25 @@ bool weather_screen(float density,int out[WEATHER_SCREEN]) {
         *p++=port_weather_city_time_capacity(n);
         *p++=port_offset_1(n);
     }
+    // In Weather.java role order. All states share this immutable palette.
+    // One transfer at creation covers both the city list and the forecast.
+    static constexpr uint32_t ink=0xffffffffu;
+    static constexpr uint32_t soft=0xcfeef5feu;
+    static constexpr unsigned b=WEATHER_BOLD;
+    static constexpr uint32_t type[][2]={
+        {34|b,ink}, {16,0xffc3c3cbu}, {24|b,ink}, {19|b,ink}, {15,ink},
+        {15|b,ink}, {42,ink}, {14|b,ink}, {24,ink}, {32|b,ink}, {19,soft},
+        {13|b,soft}, {13,soft}, {34,ink}, {94,ink}, {21|b,ink}, {18|b,ink},
+        {12|b,0xff70dcffu}, {18,soft}, {16,ink}, {14,soft}, {16|b,ink}, {17,ink}
+    };
+    static constexpr uint32_t paint[]={
+        0x30000000u, 0xffacacb2u, 0xff1c1c1eu, 0x30ffffffu, 0x36041c38u,
+        ink, 0xff63d4f3u, 0xff8fe197u, 0xffffd655u, 0xffff9e27u, 0xff000000u
+    };
+    static_assert(gnu_countof(type)==WEATHER_TEXT_COUNT);
+    static_assert(sizeof type+sizeof paint==(WEATHER_SCREEN-WEATHER_STYLES)*sizeof *p);
+    __builtin_memcpy(p,type,sizeof type);
+    __builtin_memcpy(out+WEATHER_PAINTS,paint,sizeof paint);
     return true;
 }
 
@@ -121,7 +140,8 @@ static inline float reveal(float t,float begin,float end) {
     return x*x*(3-2*x);
 }
 
-void weather_motion(float arrival,int scroll,int height,float out[static WM_FIELDS]) {
+void weather_motion(float arrival,int scroll,int height,float density,bool pin,
+                    float out[static WM_FIELDS]) {
     float y=gnu_clamp((float)scroll/gnu_max(1,height),0.f,1.f);
     float collapse=reveal(y,.04f,.88f);
     out[WM_HEADING]=reveal(arrival,0,.68f)*(1-collapse);
@@ -132,4 +152,11 @@ void weather_motion(float arrival,int scroll,int height,float out[static WM_FIEL
     out[WM_DAYS]=reveal(arrival,.27f,.97f);
     out[WM_DETAILS]=reveal(arrival,.43f,1);
     out[WM_BANDS]=reveal(arrival,.58f,1);
+    if (!pin) out[WM_COMPACT]=0;
+    // Round the dp offsets once before scaling. Retain signed overshoot.
+    out[WM_PIN_Y]=-port_dp(9,density)*(1-out[WM_COMPACT]);
+    out[WM_HERO_Y]=port_dp(18,density)*(1-arrival);
+    out[WM_HOURS_Y]=port_dp(28,density)*(1-out[WM_HOURS]);
+    out[WM_DAYS_Y]=port_dp(40,density)*(1-out[WM_DAYS]);
+    out[WM_DETAILS_Y]=port_dp(52,density)*(1-out[WM_DETAILS]);
 }

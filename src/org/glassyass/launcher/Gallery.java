@@ -27,8 +27,7 @@ import static android.Manifest.permission.*;
 import static android.os.Build.VERSION.SDK_INT;
 import static android.view.View.*;
 
-public final class Gallery extends Activity {
-    private static final int BLUE = 0xff006be6, GLASS = 0x9828282c;
+public final class Gallery extends LauncherActivity {
     private static final int READ = 1;
     private static final String PHOTOS = SDK_INT >= 33 ? READ_MEDIA_IMAGES : READ_EXTERNAL_STORAGE;
     private final HandlerThread thread = new HandlerThread("Gallery", android.os.Process.THREAD_PRIORITY_BACKGROUND);
@@ -70,11 +69,13 @@ public final class Gallery extends Activity {
     private Library library;
     private Viewer viewer;
     private boolean motionEnabled, lowMemory;
+    private static native int releasePhoto(float[] state,float x,float y,float threshold,
+        int width,int height,int index,int count,int axis,boolean dragging,boolean widget);
+    private static native void fitNeighbor(float[] data,int bw,int bh,int width,int height);
     static native int photoFrame(float[] data,int mode,float progress,int width,int height);
     private int photoCount, widgetSlot = -1;
 
     private int row(int position) { return subset == null ? position : subset[position]; }
-    private static final int ink=Color.WHITE, muted=0xffaeaeb2, panel=0xff1c1c1e;
     private int first;
     private long reopen = -1;
     private boolean resumed;
@@ -83,47 +84,54 @@ public final class Gallery extends Activity {
     // width, thumbnail and preview edges, and the available decoder paths.
     private static final int NOTE_WIDTH=85, TILE=86, PREVIEW=87, PROVIDER_THUMBS=88, IMAGE_DECODER=89;
     private static final int SELECTABLE=90, INSETS=91, HIDDEN=92, SHOWN=93, IMMERSIVE=94, BARS=95;
-    private final int[] layout=new int[BARS+1];
+    // Each shape holds fill, pixel radius, stroke width and stroke color.
+    private static final int GLASS=96, ACTION=100, CLEAR_SHAPE=104, PAIR=108, SEARCH_SHAPE=112,
+        ACTIVE=116, INACTIVE=120, COVER=124, HEADING=128, THUMB=132;
+    private static final int BUTTON_SIZE=136, PAD=137, ACTION_PAD=138, PAD_Y=139, BUTTON_SP=140,
+        ARROW_SP=141, RIPPLE=142, INK=143, ACTIVE_INK=144, MUTED=145, SUBTITLE=146,
+        BAR_TOP=147, BAR_MID=148, BAR_END=149;
+    private final int[] layout=new int[BAR_END+1];
     // Decodes are serialized on the Gallery worker.
     private final int[] target=new int[2];
     private Size tileSize;
     static native void layoutPlan(float density,int sdk,int[] layout);
     private int dp(int n) { return layout[n]; }
 
-    private Button button(String text, int fill, Runnable action) {
+    private Button button(String text, int shape, Runnable action) {
         Button b = new Button(this);
-        b.setTypeface(getResources().getFont(R.font.freesans_bold));
+        b.setTypeface(LauncherFonts.face(this,true));
         b.setAllCaps(false);
         b.setStateListAnimator(null);
         b.setIncludeFontPadding(false);
         b.setLetterSpacing(0);
-        b.setTextSize(16);
-        b.setMinWidth(dp(48));
-        b.setMinHeight(dp(48));
-        int pad = dp(fill == BLUE ? 28 : 14);
-        b.setPadding(pad, dp(6), pad, dp(6));
+        b.setTextSize(layout[BUTTON_SP]);
+        b.setMinWidth(layout[BUTTON_SIZE]);
+        b.setMinHeight(layout[BUTTON_SIZE]);
+        int pad=layout[shape==ACTION ? ACTION_PAD : PAD];
+        b.setPadding(pad,layout[PAD_Y],pad,layout[PAD_Y]);
         b.setText(text);
-        b.setTextColor(fill == panel ? ink : Color.WHITE);
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x407f8490), rounded(fill, 32), null));
+        b.setTextColor(layout[INK]);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(layout[RIPPLE]),rounded(shape),null));
         b.setOnClickListener(v -> action.run());
         return b;
     }
 
-    private GradientDrawable rounded(int color, int radius) {
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(color);
-        shape.setCornerRadius(dp(radius));
-        if (color == GLASS) shape.setStroke(1, 0x55ffffff);
-        return shape;
+    private GradientDrawable rounded(int at) {
+        return Mini.rounded(layout[at],layout[at+1],layout[at+2],layout[at+3]);
     }
 
-    private Button arrow(boolean next, int fill, String description, Runnable action) {
-        Button b = button(next ? "›" : "‹", fill, action);
-        b.setTextSize(30);
+    private Button arrow(boolean next, int shape, String description, Runnable action) {
+        Button b = button(next ? "›" : "‹", shape, action);
+        b.setTextSize(layout[ARROW_SP]);
         b.setContentDescription(description);
         return b;
     }
 
+    private final int fonts = LauncherFonts.generation();
+    @Override protected void onRestart() {
+        super.onRestart();
+        if (fonts!=LauncherFonts.generation()) recreate();
+    }
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         MiniTask.begin(this);
@@ -149,15 +157,15 @@ public final class Gallery extends Activity {
         bar.setPadding(dp(14), dp(6), dp(14), dp(16));
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[] {0xcb000000, 0x91000000, 0x00000000}));
+            new int[] {layout[BAR_TOP],layout[BAR_MID],layout[BAR_END]}));
         LinearLayout titles = Mini.column(this);
-        title = Mini.label(this,"Library", 34, ink, true);
+        title = Mini.label(this,"Library", 34, layout[INK], true);
         title.setGravity(Gravity.START);
         title.setMaxLines(1);
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setAutoSizeTextTypeUniformWithConfiguration(18, 34, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         titles.addView(title, -1, -2);
-        subtitle = Mini.label(this,"", 14, 0xffeeeeef, false);
+        subtitle = Mini.label(this,"", 14, layout[SUBTITLE], false);
         subtitle.setGravity(Gravity.START);
         subtitle.setSingleLine(true);
         titles.addView(subtitle, -1, -2);
@@ -173,10 +181,10 @@ public final class Gallery extends Activity {
         tabs = new LinearLayout(this);
         tabs.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout pair = new LinearLayout(this);
-        pair.setBackground(rounded(0xd627272a,32));
+        pair.setBackground(rounded(PAIR));
         pair.setPadding(dp(4),dp(4),dp(4),dp(4));
-        libraryTab = button("Library", 0, () -> browse(LIBRARY));
-        albumsTab = button("Collections", 0, () -> browse(COLLECTIONS));
+        libraryTab = button("Library", CLEAR_SHAPE, () -> browse(LIBRARY));
+        albumsTab = button("Collections", CLEAR_SHAPE, () -> browse(COLLECTIONS));
         for (Button b : new Button[]{libraryTab,albumsTab}) {
             b.setPadding(dp(11),0,dp(11),0);
             b.setMaxLines(1);
@@ -188,7 +196,7 @@ public final class Gallery extends Activity {
         ImageButton search = new ImageButton(this);
         search.setContentDescription("Search photos");
         search.setImageResource(R.drawable.search);
-        search.setBackground(rounded(GLASS,30));
+        search.setBackground(rounded(SEARCH_SHAPE));
         search.setOnClickListener(v -> search());
         tabs.addView(search,dp(52),dp(52));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
@@ -266,13 +274,13 @@ public final class Gallery extends Activity {
         box.setGravity(Gravity.CENTER);
         // Leave the first and last lines reachable under the floating bars.
         box.setPadding(dp(24), dp(84), dp(24), tabs.getVisibility()==VISIBLE ? dp(82) : dp(44));
-        box.addView(Mini.label(Gallery.this,title, 26, ink, true));
-        TextView note = Mini.label(this,detail, 17, muted, false);
+        box.addView(Mini.label(Gallery.this,title, 26, layout[INK], true));
+        TextView note = Mini.label(this,detail, 17, layout[MUTED], false);
         note.setMaxWidth(layout[NOTE_WIDTH]);
         note.setLineSpacing(dp(3), 1);
         note.setPadding(0, dp(10), 0, dp(24));
         box.addView(note, -2, -2);
-        box.addView(button(action, BLUE, click), -2, -2);
+        box.addView(button(action, ACTION, click), -2, -2);
         scroll.addView(box);
         body.addView(scroll);
     }
@@ -434,7 +442,7 @@ public final class Gallery extends Activity {
             return;
         }
         ProgressBar spinner = new ProgressBar(this);
-        spinner.setIndeterminateTintList(ColorStateList.valueOf(muted));
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(layout[MUTED]));
         body.addView(spinner, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
         CancellationSignal signal = session = new CancellationSignal();
         worker.post(() -> {
@@ -607,8 +615,8 @@ public final class Gallery extends Activity {
     }
 
     private void tab(Button button,boolean active) {
-        button.setBackground(rounded(active ? 0xff434347 : Color.TRANSPARENT,26));
-        button.setTextColor(active ? 0xff69b5ff : Color.WHITE);
+        button.setBackground(rounded(active ? ACTIVE : INACTIVE));
+        button.setTextColor(layout[active ? ACTIVE_INK : INK]);
         button.setSelected(active);
     }
 
@@ -744,12 +752,12 @@ public final class Gallery extends Activity {
     private final class AlbumRow extends LinearLayout {
         final Cell cover=new Cell();
         final TextView name=Mini.label(Gallery.this,"",19,Color.WHITE,true);
-        final TextView size=Mini.label(Gallery.this,"",15,muted,false);
+        final TextView size=Mini.label(Gallery.this,"",15,layout[MUTED],false);
         AlbumRow() {
             super(Gallery.this);
             setGravity(Gravity.CENTER_VERTICAL);
             setPadding(0,dp(7),0,dp(7));
-            cover.setBackground(rounded(panel,15));
+            cover.setBackground(rounded(COVER));
             cover.setClipToOutline(true);
             addView(cover,dp(82),dp(82));
             LinearLayout labels=Mini.column(Gallery.this);
@@ -761,7 +769,7 @@ public final class Gallery extends Activity {
                 labels.addView(v,-1,-2);
             }
             addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            addView(Mini.label(Gallery.this,"›",26,muted,false));
+            addView(Mini.label(Gallery.this,"›",26,layout[MUTED],false));
         }
     }
 
@@ -771,7 +779,7 @@ public final class Gallery extends Activity {
         Cell() {
             super(Gallery.this);
             setScaleType(ScaleType.CENTER_CROP);
-            setBackgroundColor(panel);
+            setBackgroundColor(layout[COVER]);
         }
         @Override protected void onMeasure(int width, int height) {
             int side = MeasureSpec.getSize(width);
@@ -898,16 +906,15 @@ public final class Gallery extends Activity {
         int index = -1;
         boolean dirty=true;
         // Same event and state order as gallery.h. No allocations on MOVE or DRAW.
-        static final int DOWN=1, CANCEL=2, UP=3, PAN=4, SCALE=5, TOGGLE=6, DRAW=7;
+        static final int DOWN=1, CANCEL=2, PAN=4, SCALE=5, TOGGLE=6, DRAW=7;
         final float[] viewport=new float[10];
 
         // gallery.h packs the image, anchor, gesture start and output geometry
         // into a single per-view buffer. No bitmap copies or per-frame objects.
         static final int OPEN=0, CLOSE=1, RETURN=2, SLIDE=3, ZOOM=4, DRAG=5, REST=-1;
-        static final int TILE_RECT=4, START=8, X=12, Y=13, OPEN_AMOUNT=14, DIM=15, CHROME=16,
-            NEIGHBOR=17, CLIP=18, DRAW_RECT=22, HORIZONTAL=1, VERTICAL=2, DISMISS=-3;
-        final float[] motion=new float[26];
-        final float[] adjacentView=new float[10];
+        static final int TILE_RECT=4, START=8, X=12, Y=13, OPEN_AMOUNT=14, CHROME=16,
+            CLIP=18, DRAW_RECT=22, DIM_ALPHA=26, FADE=27, SIDE=28, HORIZONTAL=1, DISMISS=-3, SNAP_BACK=-4;
+        final float[] motion=new float[36];
         final RectF moving=new RectF(), neighborBounds=new RectF();
         final int[] location=new int[2];
         final android.animation.ValueAnimator timeline=android.animation.ValueAnimator.ofFloat(0,1);
@@ -981,7 +988,7 @@ public final class Gallery extends Activity {
                     bindNeighbor(thumbnail(adjacent));
                 }
             }
-            if (!hiding && (transition==OPEN || transition==CLOSE || transition==DRAG || transition==RETURN))
+            if (!hiding && motion[FADE]!=0)
                 controls.setAlpha(motion[CHROME]);
             invalidate();
         }
@@ -991,8 +998,7 @@ public final class Gallery extends Activity {
         private void bindNeighbor(Bitmap image) {
             neighbor=image;
             if (image==null) return;
-            adjacentView[0]=1;
-            Mini.photoGesture(adjacentView,DRAW,image.getWidth(),image.getHeight(),0,getWidth(),getHeight(),-1);
+            fitNeighbor(motion,image.getWidth(),image.getHeight(),getWidth(),getHeight());
         }
 
         private Bitmap thumbnail(int i) {
@@ -1056,7 +1062,7 @@ public final class Gallery extends Activity {
             zoom = button("2×", GLASS, () -> magnify(TOGGLE,getWidth() / 2f,getHeight() / 2f,0));
             addControl(zoom, Gravity.TOP | Gravity.END);
             LinearLayout heading = Mini.column(Gallery.this);
-            heading.setBackground(rounded(GLASS, 28));
+            heading.setBackground(rounded(HEADING));
             heading.setPadding(dp(18), dp(6), dp(18), dp(6));
             heading.setMinimumHeight(dp(48));
             heading.setGravity(Gravity.CENTER);
@@ -1069,15 +1075,15 @@ public final class Gallery extends Activity {
             if (window[NAV]!=0) {
                 LinearLayout nav = new LinearLayout(Gallery.this);
                 nav.setGravity(Gravity.CENTER);
-                nav.setBackground(rounded(GLASS, 32));
+                nav.setBackground(rounded(GLASS));
                 nav.setMinimumHeight(dp(54));
-                previous = arrow(false, Color.TRANSPARENT, "Previous photo", () -> go(window[BACK_TARGET]));
-                next = arrow(true, Color.TRANSPARENT, "Next photo", () -> go(window[NEXT_TARGET]));
+                previous = arrow(false, CLEAR_SHAPE, "Previous photo", () -> go(window[BACK_TARGET]));
+                next = arrow(true, CLEAR_SHAPE, "Next photo", () -> go(window[NEXT_TARGET]));
                 nav.addView(previous,dp(48),dp(48));
                 for (int i = 0; i < strip.length; i++) {
                     final int slot = i;
                     Cell cell = strip[i] = new Cell();
-                    cell.setBackground(rounded(0xff333336, 5));
+                    cell.setBackground(rounded(THUMB));
                     cell.setClipToOutline(true);
                     cell.setOnClickListener(v -> go(window[6+slot]));
                     // Shrink thumbnails inside the inset-safe width before clipping either arrow.
@@ -1139,15 +1145,10 @@ public final class Gallery extends Activity {
         private void toggleControls() {
             if (!dialog.isShowing() || transition==CLOSE) return;
             boolean hide=hiding=!hiding;
-            controls.animate().cancel();
-            if (!motionEnabled) {
-                controls.setAlpha(1);
-                controls.setVisibility(layout[hide ? HIDDEN : SHOWN]);
-            } else {
-                controls.setVisibility(VISIBLE);
-                controls.animate().alpha(hide ? 0 : 1).setDuration(155)
-                    .withEndAction(() -> { if (hiding) controls.setVisibility(layout[HIDDEN]); }).start();
-            }
+            controls.setVisibility(layout[SHOWN]);
+            SpringMotion.fade(controls,hide ? 0 : 1,155,() -> {
+                if (hiding) controls.setVisibility(layout[HIDDEN]);
+            });
             Window w = dialog.getWindow();
             if (layout[INSETS]!=0) {
                 WindowInsetsController bars = w.getInsetsController();
@@ -1211,7 +1212,7 @@ public final class Gallery extends Activity {
                 cell.bind(row(position),position);
                 cell.setSelected(window[5]==j);
                 if (movingStrip) cell.animate().alpha(style[j]).scaleX(style[5+j]).scaleY(style[5+j])
-                    .setDuration(180).start();
+                    .setDuration(180).setInterpolator(SpringMotion.TIMING).start();
                 else {
                     cell.setAlpha(style[j]);
                     cell.setScaleX(style[5+j]);
@@ -1238,10 +1239,11 @@ public final class Gallery extends Activity {
                     }
                     break;
                 case MotionEvent.ACTION_UP:
-                    int target=event(UP,e.getX(),e.getY(),dp(48));
-                    if (target==DISMISS && axis!=HORIZONTAL && !widget) closePhoto();
-                    else if (axis!=VERTICAL && target>=0 && target<photoCount) go(target);
-                    else if (transition==DRAG) animateTo(RETURN,0);
+                    int target=releasePhoto(viewport,e.getX(),e.getY(),dp(48),getWidth(),getHeight(),
+                        index,photoCount,axis,transition==DRAG,widget);
+                    if (target==DISMISS) closePhoto();
+                    else if (target>=0) go(target);
+                    else if (target==SNAP_BACK) animateTo(RETURN,0);
                     break;
             }
             return true;
@@ -1290,7 +1292,7 @@ public final class Gallery extends Activity {
                 resolveBounds();
                 photoFrame(motion,transition,fraction,getWidth(),getHeight());
             }
-            c.drawColor(Math.round(255*motion[DIM])<<24);
+            c.drawColor((int)motion[DIM_ALPHA]<<24);
             if (bitmap!=null) {
                 int save=c.save();
                 c.clipRect(motion[CLIP],motion[CLIP+1],motion[CLIP+2],motion[CLIP+3]);
@@ -1299,8 +1301,7 @@ public final class Gallery extends Activity {
                 c.restoreToCount(save);
             }
             if (neighbor!=null && motion[X]!=0) {
-                float dx=motion[NEIGHBOR];
-                neighborBounds.set(adjacentView[6]+dx,adjacentView[7],adjacentView[8]+dx,adjacentView[9]);
+                neighborBounds.set(motion[SIDE],motion[SIDE+1],motion[SIDE+2],motion[SIDE+3]);
                 c.drawBitmap(neighbor,null,neighborBounds,paint);
             }
         }

@@ -54,6 +54,14 @@ static void background(void) {
     int32_t grid[BACKGROUND_WORDS];
     for (int n=0; n<=CONTROL_SLOTS; ++n) {
         assert(background_preview(grid,n,1920,2.625f)==7+6*n);
+        int32_t commands[PREVIEW_WORDS];
+        int width=grid[5], height=grid[6];
+        int end=control_preview_background(commands,grid);
+        float scale=width/100.f;
+        assert(end==commands[3]+9*12 && end<=195+3*12);
+        assert(!memcmp(grid,&scale,sizeof scale) && grid[1]==0x40ffffff && grid[2]==9);
+        assert((uint32_t)grid[3]==0xff16161a && grid[4]==18);
+        assert(grid[5]==width && grid[6]==height);
         int at=7, center=11;
         for (int i=0; i<n; ++i) {
             int x=13+22*(i%4), y=128+22*(i/4);

@@ -39,20 +39,6 @@ JNIEXPORT void JNICALL PICKER(descriptions)(JNIEnv *env, jclass, jintArray color
     }
 }
 
-JNIEXPORT jlong JNICALL PICKER(planColor)(JNIEnv *env, jclass, jfloatArray hsv, jint channel,
-        jint progress, jfloatArray saturation, jfloatArray brightness) {
-    if (!hsv || !saturation || !brightness || (*env)->GetArrayLength(env, hsv) < 3 ||
-        (*env)->GetArrayLength(env, saturation) < 3 ||
-        (*env)->GetArrayLength(env, brightness) < 3) return 0;
-    float values[3];
-    (*env)->GetFloatArrayRegion(env, hsv, 0, 3, values);
-    struct custom_picker p = custom_picker(values, channel, progress);
-    if (channel >= 0) (*env)->SetFloatArrayRegion(env, hsv, 0, 3, p.hsv);
-    if (p.changed & CUSTOM_SAT_RAMP) (*env)->SetFloatArrayRegion(env, saturation, 0, 3, p.saturation);
-    if (p.changed & CUSTOM_VALUE_RAMP) (*env)->SetFloatArrayRegion(env, brightness, 0, 3, p.brightness);
-    return custom_picker_updates(&p);
-}
-
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_measureEditor(JNIEnv *env, jclass,
         jintArray out, jint width, jint height, jint insets, jfloat density, jfloat font_scale) {
     if (!out || (*env)->GetArrayLength(env, out) < 3) return;

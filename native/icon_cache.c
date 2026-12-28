@@ -10,6 +10,10 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#if defined(__linux__) && __has_include(<linux/fs.h>)
+#include <sys/ioctl.h>
+#include <linux/fs.h>
+#endif
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -31,7 +35,7 @@ struct record {
 static_assert(sizeof(struct header) == 32 && sizeof(struct record) == 24, "cache layout");
 
 struct icon_cache {
-    int dir;
+    int dir, source;
     unsigned edge, count, capacity, victim;
     uint64_t context;
     size_t bytes, mapped;
@@ -169,6 +173,7 @@ struct icon_cache *icon_cache_open_bounded(const char *directory, unsigned edge,
         return nullptr;
     }
     c->dir = dir;
+    c->source = -1;
     c->edge = edge;
     c->context = context;
     c->bytes = bytes;
@@ -183,7 +188,12 @@ struct icon_cache *icon_cache_open_bounded(const char *directory, unsigned edge,
     c->limit = planes < c->capacity ? (unsigned)planes : c->capacity;
     int fd = openat(dir, ICON_CACHE_FILE, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd >= 0) {
-        if (!load(c, fd) && c->file) {
+        if (load(c, fd)) {
+            // Hold the verified inode, even if another scan replaces the cache.
+            c->source = fd;
+            return c;
+        }
+        if (c->file) {
             munmap((void *)c->file, c->mapped);
             c->file = nullptr;
             memset(c->table, 0, slots * sizeof *c->table);
@@ -375,9 +385,31 @@ static bool write_planes(struct icon_cache *c, int fd) {
     }
     bool ok = true;
     unsigned n = 0, filled = 0;
+    bool cloned = false;
+#ifdef FICLONE
+    // Only a same-size index preserves all pixel offsets. A reflink lets
+    // Linux share unchanged extents with the last verified inode. Filesystems
+    // without cloning use the ordinary contiguous writev path below.
+    if (c->source >= 0 && c->staged * 4 <= c->count &&
+        c->mapped == sizeof(struct header) + c->count * (sizeof(struct record) + c->bytes))
+        cloned = ioctl(fd, FICLONE, c->source) == 0;
+#endif
     for (unsigned i = 0; i < c->count; i++) {
         void *pixels;
-        if (strip && c->plane[i]) {
+        size_t bytes = c->bytes;
+        if (!c->plane[i]) {
+            unsigned end = i + 1;
+            while (end < c->count && !c->plane[end]) ++end;
+            bytes *= end - i;
+            pixels = (void *)c->data[i].pixels;
+            i = end - 1;
+            if (cloned) {
+                if (n && !write_batch(fd, batch, n)) { ok = false; break; }
+                n = filled = 0;
+                if (lseek(fd, bytes, SEEK_CUR) < 0) { ok = false; break; }
+                continue;
+            }
+        } else if (strip) {
             pixels = strip + filled++ * c->bytes;
             if (!c->provider.copy(c->provider.context, c->data[i].image, c->edge, pixels, c->edge * 4u)) {
                 ok = false;
@@ -388,7 +420,7 @@ static bool write_planes(struct icon_cache *c, int fd) {
         } else {
             pixels = (void *)c->data[i].pixels;
         }
-        batch[n++] = (struct iovec){pixels, c->bytes};
+        batch[n++] = (struct iovec){pixels, bytes};
         if (n == gnu_countof(batch) || filled == limit || i + 1 == c->count) {
             if (!write_batch(fd, batch, n)) {
                 ok = false;
@@ -440,6 +472,7 @@ void icon_cache_discard(struct icon_cache *c) {
                 c->provider.release(c->provider.context, c->data[i].image);
     if (c->changes)
         munmap(c->changes, c->limit * c->bytes);
+    if (c->source >= 0) close(c->source);
     close(c->dir);
     free(c);
 }

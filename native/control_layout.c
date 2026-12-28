@@ -99,7 +99,9 @@ struct control_parts control_parts(const struct control_grid *g) {
 }
 
 static struct control_gauge gauge(int w, int h) {
-    struct control_gauge a = {w/4, h-w/5-w/2, w-w/4, h-w/5, {}};
+    struct control_gauge a = {.left=w/4, .top=h-w/5-w/2, .right=w-w/4, .bottom=h-w/5,
+                              .width=w, .height=h};
+    a.pose = control_pose(a.left,a.top,a.right,a.bottom);
     for (int n = 0; n <= 100; ++n) a.fill[n] = (int)((1 - n/100.f)*h);
     return a;
 }
@@ -122,6 +124,8 @@ struct control_details control_details(const struct control_grid *g, const struc
         d.bar[i].left = i*w;
         d.bar[i].top = d.bars_h*(3-i)*.23f;
         d.bar[i].right = i*w + .77f*w;
+        d.bar[i].bottom = d.bars_h;
+        d.bar[i].radius = 2;
     }
     return d;
 }
@@ -720,7 +724,10 @@ int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet
     struct control_grid g = control_grid(w,h,tablet,count);
     struct control_parts p = control_parts(&g);
     struct control_details d = control_details(&g,&p);
-    static_assert(sizeof p == 84*4 && sizeof d == 245*4 && sizeof p+sizeof d == CC_EXTENT*4);
+    static_assert(sizeof p == 84*4 && sizeof p+sizeof d == CC_EXTENT*4);
+    static_assert(offsetof(struct control_details,normal)==(127-84)*4 &&
+                  offsetof(struct control_details,expanded)==(237-84)*4 &&
+                  offsetof(struct control_gauge,fill)==9*4);
     memcpy(out,&p,42 * sizeof *out);
     memcpy(out+84,&d,sizeof d);
     // The visual radio order differs from the connection list's id order.
@@ -747,7 +754,7 @@ int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet
         slots[port_offset_2(i)] = r.w;
         slots[port_offset_3(i)] = r.h;
     }
-    return port_control_layout_bytes(port_control_slot_offset(total))/4;
+    return CC_EXTENT + port_control_slot_offset(total);
 }
 
 // A binding packs the vector, optional Android artwork and optional live

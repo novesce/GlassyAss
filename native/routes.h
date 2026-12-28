@@ -67,7 +67,7 @@ bool route_zoom(float out[ROUTE_ZOOM_FLOATS], int width, int height, float densi
                 int screen_x, int screen_y, int x, int y, int w, int h);
 
 // The overlay retains only the clock, the current draw record and the curve.
-enum { RZ_CURVE = ROUTE_HEADER + ROUTE_STRIDE, RZ_WORDS = RZ_CURVE + Z_PARAMS,
+enum { RZ_ALPHA = ROUTE_HEADER + ROUTE_STRIDE, RZ_CURVE = RZ_ALPHA + 1, RZ_WORDS = RZ_CURVE + Z_PARAMS,
        RZ_ICON_ONLY = -1, RZ_FILLED = -2 };
 bool route_zoom_start(float out[RZ_WORDS], int width, int height, float density, bool night,
                       int screen_x, int screen_y, int x, int y, int w, int h);

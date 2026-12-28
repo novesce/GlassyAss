@@ -79,6 +79,10 @@ static void zoom(void) {
     assert(a[33 * ZOOM_FIELDS] > tile.x * .70f);
     const float *handoff = a + (2 * ZOOM_MS / 3) * ZOOM_FIELDS;
     assert(handoff[0] > 0 && handoff[0] < .05f * tile.x && handoff[7] == 255);
+    assert(launch_icon_alpha(0, false)==255 && launch_icon_alpha(2*ZOOM_MS/3, false)==0);
+    assert(launch_icon_alpha(0, true)==255 && launch_icon_alpha(ZOOM_MS, true)==176);
+    int mid=ZOOM_MS/3;
+    assert(a[mid*ZOOM_FIELDS+5] > 1.5f * tile.w && launch_icon_alpha(mid, false)>160);
     float speed = 0;
     for (int i = 1; i <= ZOOM_MS; ++i) {
         const float *p = a + i * ZOOM_FIELDS, *prev = p - ZOOM_FIELDS;
@@ -86,6 +90,9 @@ static void zoom(void) {
         assert(p[2] >= prev[2] && p[3] >= prev[3]);
         assert(p[4] >= 0 && p[5] <= p[2] - p[0] && p[5] <= p[3] - p[1]);
         assert(p[6] >= prev[6] && p[6] <= 88 && p[7] >= prev[7] && p[7] <= 255);
+        assert(p[5] >= prev[5]);
+        assert(launch_icon_alpha(i, false) >= 0 && launch_icon_alpha(i, false) <= launch_icon_alpha(i-1, false));
+        assert(launch_icon_alpha(i,true) >= 176 && launch_icon_alpha(i,true) <= launch_icon_alpha(i-1,true));
         float step = (prev[1] - p[1]) / tile.y;
         assert(fabsf(step - speed) < .001f);
         speed = step;

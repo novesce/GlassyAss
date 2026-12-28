@@ -7,6 +7,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void shared_style(void) {
+    for (int i=8;i<=80;++i) {
+        float d=i/16.f;
+        int p[MINI_STYLE];
+        mini_style(d,p);
+        for (int j=0;j<MINI_OUTLINE;++j) assert(p[j]==(int)roundf(d*j));
+        assert(p[MINI_OUTLINE]==(int)fmaxf(1,roundf(d*.5f)) && p[MINI_EDGE]==0x40ffffff);
+        assert(p[MINI_BUTTON_PAD]==p[12] && p[MINI_BUTTON_SIZE]==p[46] && p[MINI_BUTTON_RADIUS]==p[50]);
+        assert(p[MINI_BUTTON_FILL]==0x55293141 && p[MINI_BUTTON_RIPPLE]==0x44ffffff);
+        assert(p[MINI_INK]==-1 && p[MINI_BUTTON_SP]==17);
+        assert(p[MINI_GAME_ICON]==p[61] && p[MINI_GAME_ROW]==p[9] && p[MINI_GAME_MARGIN]==p[20]);
+        assert(p[MINI_PLAY_WIDTH]==p[72] && p[MINI_PLAY_HEIGHT]==p[34]);
+        assert((uint32_t)p[MINI_GAME_HINT]==0xffaeaeb2 && (uint32_t)p[MINI_PLAY_FILL]==0xff29292b);
+    }
+}
+
 static void controls(void) {
     int box[MINI_BOXES][4];
     int styles[MINI_KEYS][KEY_FIELDS];
@@ -245,6 +261,7 @@ static void tasks(void) {
     assert(mini_task(true,1,true,3,3,false,0,2)==(MINI_READY|MINI_OPEN));
 }
 int main(void) {
+    shared_style();
     tasks();
     controls();
     library();

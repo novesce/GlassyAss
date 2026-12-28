@@ -16,6 +16,39 @@ static void sequence(struct calculator *c, const char *keys, const char *expecte
     }
 }
 
+static void appearance(void) {
+    for (int i=8;i<=80;++i) {
+        float d=i/16.f;
+        int p[CALC_STYLE];
+        calculator_style(d,p);
+        assert(p[CALC_KEY_RADIUS]==(int)roundf(200*d) && p[CALC_KEY_STROKE]==1);
+        assert(p[CALC_KEY_RIPPLE]==0x66ffffff && p[CALC_KEY_INK]==-1 && p[CALC_KEY_SELECTED]==-1);
+        assert(p[CALC_KEY_SP]==36 && p[CALC_READOUT_PAD]==(int)roundf(9*d));
+        const int rows[]={35,(int)0xffc7c7cc,8,38,1,80,-1,8,86,2};
+        assert(!memcmp(p+CALC_EXPRESSION_ROW,rows,sizeof rows));
+        assert(p[CALC_HISTORY_PAD]==(int)roundf(18*d) && p[CALC_EMPTY_PAD]==4*(int)roundf(18*d));
+        assert(p[CALC_HISTORY_MIN]==12 && p[CALC_HISTORY_MAX]==32 && p[CALC_HISTORY_SP]==24);
+        assert((unsigned)p[CALC_EMPTY_INK]==0xffadadaf && (unsigned)p[CALC_HISTORY_BG]==0xff101010);
+    }
+}
+
+static void controls(void) {
+    const char actions[]="<C%/789*456-123+~0.=";
+    const int roles[MINI_KEYS]={[0]=CALC_DELETE_BUTTON,[1]=CALC_CLEAR_BUTTON,
+                                [3]=1,[7]=2,[11]=3,[15]=4};
+    int keys[MINI_KEYS][KEY_FIELDS], plan[MINI_KEYS][CALC_FIELDS];
+    for (int i=0;i<MINI_KEYS;++i) {
+        keys[i][KEY_ACTION]=actions[i];
+        for (int j=1;j<KEY_FIELDS;++j) keys[i][j]=i*KEY_FIELDS+j;
+    }
+    calculator_controls(keys,plan);
+    for (int i=0;i<MINI_KEYS;++i) {
+        assert(!memcmp(keys[i],plan[i],sizeof keys[i]));
+        assert(plan[i][CALC_ROLE]==roles[i]);
+        assert(plan[i][CALC_TINT]==(roles[i]>0 ? (int)0xffc86400 : 0));
+    }
+}
+
 static void entry(void) {
     struct calculator c;
     calculator_reset(&c);
@@ -130,6 +163,8 @@ static void malformed(void) {
 }
 
 int main(void) {
+    appearance();
+    controls();
     entry();
     arithmetic();
     formatting();

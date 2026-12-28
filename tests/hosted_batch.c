@@ -91,7 +91,26 @@ static void feed(void) {
     }
 }
 
+static void backdrop(void) {
+    struct zero_layout z = {.columns=2, .pad=19, .top=82, .inner_height=272, .radius=41.25f,
+        .two={.width=310,.inner=272}, .four={.width=620,.inner=582}};
+    for (int width=620; width<720; ++width) {
+        auto left = feed_lens(&z,width,7,25,false,true);
+        auto right = feed_lens(&z,width,7,25,true,false);
+        assert(left.left==7+(width-620)/2+19 && right.left==left.left+310);
+        assert(left.top==126 && left.width==272 && left.height==272 && left.radius==41.25f);
+        assert(left.fill==0x40868587 && right.fill==0x33efefef);
+        z.columns=4;
+        auto wide=feed_lens(&z,width,7,25,true,true);
+        assert(wide.left==left.left && wide.width==582 && wide.top==left.top);
+        z.columns=2;
+    }
+    z.columns=0;
+    assert(!feed_lens(&z,720,0,0,true,true).width);
+}
+
 int main(void) {
+    backdrop();
     setters();
     menus();
     feed();

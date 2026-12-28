@@ -5,6 +5,59 @@
 #include <string.h>
 #include <limits.h>
 
+void look_mix(int32_t v[static LK_COUNT],const int32_t source[static LK_COUNT],unsigned mask) {
+    if(v==source) return;
+    if(mask&LK_MIX_COLORS) {
+        v[LK_WASH]=source[LK_WASH];
+        memcpy(v+LK_INK,source+LK_INK,(LK_DIAL-LK_INK)*sizeof(*v));
+    }
+    if(mask&LK_MIX_MATERIALS)
+        memcpy(v+LK_OFFSET,source+LK_OFFSET,(LK_COUNT-LK_OFFSET)*sizeof(*v));
+    if(mask&LK_MIX_ICONS)
+        memcpy(v,source,LK_WASH*sizeof(*v));
+    if(mask&LK_MIX_WIDGETS)
+        memcpy(v+LK_DIAL,source+LK_DIAL,(LK_OFFSET-LK_DIAL)*sizeof(*v));
+    if(mask&LK_MIX_MOTION)
+        memcpy(v+LK_TRANSITION,source+LK_TRANSITION,(LK_INK-LK_TRANSITION)*sizeof(*v));
+}
+
+bool look_copy_surface(int32_t v[static LK_COUNT],unsigned from,unsigned to) {
+    if(from>=LK_AREAS || to>=LK_AREAS) return false;
+    // A linked source resolves to All, which can itself be the destination.
+    if(from!=to)
+        memmove(v+LK_OFFSET+to*LK_STRIDE,look_surface(v,from),LK_STRIDE*sizeof(*v));
+    return true;
+}
+
+// Keep each material recipe atomic. Preserve all unmentioned user controls,
+// including a linked surface's effective values before the first override.
+bool look_recipe(int32_t v[static LK_COUNT],unsigned area,unsigned index) {
+    struct recipe {
+        uint32_t tint,end;
+        uint8_t mode,pattern,depth,grain,opacity;
+    };
+    static constexpr struct recipe recipes[] = {
+        {0xff53c9df,0xff285fab,LK_GLASS,0,20,28,24},
+        {0xffcb8174,0xff633a44,LK_CLAY,3,20,28,92},
+        {0xff333840,0xff090e19,LK_METAL,9,45,28,92},
+        {0xffe5deff,0xffd6fafb,LK_PEARL,6,20,28,92},
+        {0xffce8846,0xff78462e,LK_GRADIENT,11,20,64,92},
+        {0xff405d91,0xff16274e,LK_MATTE,1,20,28,92}
+    };
+    if (index>=gnu_countof(recipes) || area>=LK_AREAS) return false;
+    auto r=recipes[index];
+    look_edit(v,LK_FINISH,area,0,r.mode);
+    int32_t *p=v+LK_OFFSET+area*LK_STRIDE;
+    p[LK_PATTERN]=r.pattern;
+    p[LK_TINT]=r.tint;
+    p[LK_END]=r.end;
+    p[LK_DEPTH]=r.depth;
+    p[LK_GRAIN]=r.grain;
+    p[LK_OPACITY]=r.opacity;
+    p[LK_PIGMENT]=0;
+    return true;
+}
+
 static void link_area(int32_t *p) {
     memset(p,0,LK_STRIDE*sizeof(*p));
     p[LK_MODE]=-1;

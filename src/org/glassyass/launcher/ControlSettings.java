@@ -31,7 +31,7 @@ final class ControlSettings {
     private static native void options(int[] out, float density, int screenWidth, boolean dark, int ink);
     private static final int PLAIN=0, ICON=7, START=1, SYMBOL=14, NEXT=15, TRACK_W=16, TRACK_H=17,
         LINE=18, CHECK_SIZE=19, ACCENT=20, RIPPLE=21, STROKE=22, HINT=23, NOTE=24,
-        TILES=27, MARKS=41, TICK=51, RADIUS=59, STYLE_WORDS=60;
+        TILES=27, MARKS=41, TICK=51, RADIUS=59, TRANSFORMS=60, STYLE_WORDS=100;
     private final int[] metrics;
     private Switches switches;
     private static final int MUTED = 0xff8b8b8b;
@@ -537,7 +537,7 @@ final class ControlSettings {
             start = progress;
             lastWidth = -1;
             on = !on;
-            if (h.reduced) {
+            if (!Mini.motion(h)) {
                 fraction = 1;
                 invalidate();
                 return;
@@ -754,9 +754,14 @@ final class ControlSettings {
             program=ControlGlyphs.markProgram(index);
         }
         @Override protected void onDraw(Canvas c) {
-            c.scale(getWidth()/30f,getHeight()/30f);
-            if (index<2 && (index==0)!=(getLayoutDirection()==LAYOUT_DIRECTION_RTL))
-                c.scale(-1,1,15,15);
+            int at=TRANSFORMS+4*index;
+            float scale=Float.intBitsToFloat(metrics[at]);
+            c.scale(scale,scale);
+            float mirror=Float.intBitsToFloat(metrics[at+(getLayoutDirection()==LAYOUT_DIRECTION_RTL ? 2 : 1)]);
+            if (mirror<0) {
+                float pivot=Float.intBitsToFloat(metrics[at+3]);
+                c.scale(mirror,1,pivot,pivot);
+            }
             ControlGlyphs.drawMark(c,metrics[MARKS+index],program);
         }
     }

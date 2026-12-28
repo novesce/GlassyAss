@@ -109,3 +109,38 @@ void setting_bindings(int32_t *out, const struct setting_row *rows, int count);
 // First-run picker and Settings share one ordered locale list.
 const char *setting_language(int index);
 int setting_locale(const char *tag);
+
+// Welcome consumes horizontal swipes even at a missing neighbor (-1).
+enum { SET_GUIDE_PASS = -2 };
+int setting_guide_swipe(float x, float y, float up_x, float up_y, float density,
+                        bool rtl, int previous, int next);
+
+// Recompute all page metrics and the Control Center scale together.
+float setting_guide_preview(int32_t *out, int width, int height, int box_height, int hero_height,
+                            int surface_width, int surface_height, float density, int size, bool glass);
+
+// Welcome slide bindings. Android remeasures only the first SET_WELCOME_LAYOUT
+// words. The remaining presentation stays fixed until the next slide.
+enum setting_guide_body {
+    GUIDE_ARRANGE, GUIDE_WALLPAPER, GUIDE_ICON_SIZE, GUIDE_GLASS = SET_GUIDE_GLASS,
+    GUIDE_CONTROL_CENTER, GUIDE_HOME_SETUP, GUIDE_HOME_TIPS
+};
+enum setting_guide_button {
+    GUIDE_NONE, GUIDE_CONTINUE, GUIDE_SET_WALLPAPER, GUIDE_SKIP_SETUP, GUIDE_SKIP,
+    GUIDE_SETUP_CONTROLS, GUIDE_SET_DEFAULT, GUIDE_DONE, GUIDE_NOT_NOW
+};
+enum setting_guide_slot {
+    GUIDE_BODY = SET_WELCOME_LAYOUT, GUIDE_NOTE, GUIDE_LABEL_VISIBILITY,
+    GUIDE_TOP, GUIDE_BOTTOM, GUIDE_DOT_SIZE, GUIDE_DOT_MARGIN, GUIDE_DOT_RADIUS, GUIDE_RAIL_HEIGHT,
+    GUIDE_TITLE_SP, GUIDE_TITLE_GAP, GUIDE_NOTE_SP, GUIDE_NOTE_GAP,
+    GUIDE_HERO_GAP, GUIDE_HERO_RADIUS, GUIDE_HERO_FILL, GUIDE_PHONE_RADIUS, GUIDE_PHONE_FILL,
+    GUIDE_PHONE_STROKE, GUIDE_CARD_GAP, GUIDE_CARD_PADDING, GUIDE_CARD_RADIUS, GUIDE_HINT_SP,
+    GUIDE_HINT_GAP, GUIDE_STRIP_HEIGHT, GUIDE_THUMB_INSET, GUIDE_THUMB_RADIUS, GUIDE_THUMB_STROKE,
+    GUIDE_LABEL_SP, GUIDE_VALUE_SP, GUIDE_VALUE_HEIGHT, GUIDE_SLIDER_HEIGHT,
+    GUIDE_FOOTER_GAP, GUIDE_BUTTON_GAP, GUIDE_BUTTON_RADIUS, GUIDE_BUTTON_SP, GUIDE_RIPPLE,
+    // Each button is a label/action ID followed by text and background colors.
+    GUIDE_FIRST_BUTTON, GUIDE_SECOND_BUTTON = GUIDE_FIRST_BUTTON + 3,
+    GUIDE_SLIDE_WORDS = GUIDE_SECOND_BUTTON + 3
+};
+float setting_guide_slide(int32_t *out, const int32_t *row, int width, int surface_width,
+                          int surface_height, float density, int size, bool lite, bool labels);

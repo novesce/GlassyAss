@@ -46,23 +46,45 @@ JNIEXPORT jint JNICALL MINI(photoGesture)(JNIEnv *env, jclass, jfloatArray state
 
 #define GALLERY(name) Java_org_glassyass_launcher_Gallery_##name
 
+JNIEXPORT jint JNICALL GALLERY(releasePhoto)(JNIEnv *env,jclass,jfloatArray state,
+        jfloat x,jfloat y,jfloat threshold,jint w,jint h,jint index,jint count,jint axis,
+        jboolean dragging,jboolean widget) {
+    if (!state || (*env)->GetArrayLength(env,state)!=PHOTO_STATE) return PHOTO_STILL;
+    float s[PHOTO_STATE];
+    (*env)->GetFloatArrayRegion(env,state,0,PHOTO_STATE,s);
+    int action=gallery_release(s,x,y,threshold,w,h,index,count,axis,dragging,widget);
+    (*env)->SetFloatArrayRegion(env,state,0,PHOTO_STATE,s);
+    return action;
+}
+
 JNIEXPORT jint JNICALL GALLERY(photoFrame)(JNIEnv *env, jclass, jfloatArray data,
         jint mode, jfloat progress, jint width, jint height) {
-    if (!data || (*env)->GetArrayLength(env,data)!=GM_LENGTH) return 0;
-    float p[GM_LENGTH];
-    (*env)->GetFloatArrayRegion(env,data,0,GM_LENGTH,p);
-    int axis=gallery_motion(p,mode,progress,width,height);
-    (*env)->SetFloatArrayRegion(env,data,GM_X,GM_LENGTH-GM_X,p+GM_X);
+    int n=data ? (*env)->GetArrayLength(env,data) : 0;
+    if (n!=GM_LENGTH && n!=GM_FRAME) return 0;
+    float p[GM_FRAME];
+    (*env)->GetFloatArrayRegion(env,data,0,n,p);
+    int axis=n==GM_LENGTH ? gallery_motion(p,mode,progress,width,height)
+                          : gallery_render(p,mode,progress,width,height);
+    int end=n==GM_LENGTH ? GM_LENGTH : GM_FIT;
+    (*env)->SetFloatArrayRegion(env,data,GM_X,end-GM_X,p+GM_X);
     return axis;
 }
 
+JNIEXPORT void JNICALL GALLERY(fitNeighbor)(JNIEnv *env,jclass,jfloatArray data,
+        jint bw,jint bh,jint width,jint height) {
+    if (!data || (*env)->GetArrayLength(env,data)!=GM_FRAME) return;
+    float p[GM_FRAME];
+    (*env)->GetFloatArrayRegion(env,data,GM_NEIGHBOR,1,p+GM_NEIGHBOR);
+    gallery_neighbor(p,bw,bh,width,height);
+    (*env)->SetFloatArrayRegion(env,data,GM_SIDE,GM_FRAME-GM_SIDE,p+GM_SIDE);
+}
 
 JNIEXPORT void JNICALL GALLERY(layoutPlan)(JNIEnv *env, jclass, jfloat density, jint sdk, jintArray out) {
     if (!out) return;
     int n=(*env)->GetArrayLength(env,out);
-    if (n!=GALLERY_LAYOUT && n!=GALLERY_SCREEN) return;
-    jint plan[GALLERY_SCREEN];
-    gallery_screen(density,sdk,plan);
+    if (n!=GALLERY_LAYOUT && n!=GALLERY_SCREEN && n!=GALLERY_GUI) return;
+    jint plan[GALLERY_GUI];
+    gallery_gui(density,sdk,plan);
     (*env)->SetIntArrayRegion(env,out,0,n,plan);
 }
 

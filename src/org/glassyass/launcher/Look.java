@@ -33,8 +33,15 @@ final class Look {
     static { System.loadLibrary("glassyass"); }
     static final int PRESET=0, SET=1, LINK=2, MATCH=3, FINISH=4, TEXTURE=5,
         PICTURE=6, RESET_COLORS=7, LINK_ALL=8, STYLE_SAMPLE=9, TEXTURE_SAMPLE=10;
+    // Colors include wash and all global swatches. Surface colors travel with materials.
+    // Icons include label styling. Motion includes both swipe actions.
+    static final int MIX_COLORS=1, MIX_MATERIALS=2, MIX_ICONS=4, MIX_WIDGETS=8, MIX_MOTION=16,
+        MIX_ALL=MIX_COLORS|MIX_MATERIALS|MIX_ICONS|MIX_WIDGETS|MIX_MOTION;
     private static final int COUNT=OFFSET + STRIDE * surfaces.length;
     static final int HISTORY_WORDS=40*COUNT;
+    private static native void mixInto(int[] v,int[] source,int mask);
+    private static native void copyFinish(int[] v,int from,int mask);
+    private static native void recipe(int[] v,int area,int index);
     private static native void change(int[] v,int operation,int area,int key,int value);
     private static native void variants(int[] v,int operation,int area,int[][] out);
     private static native int gallery(int[] v,int[][] styles,String[] codes,int[][] saved);
@@ -46,6 +53,22 @@ final class Look {
     private Look(int[] values) { v=values; }
     Look() { this(new int[COUNT]); change(v,PRESET,ALL,0,0); }
     Look copy() { return new Look(v.clone()); }
+    Look mix(Look source,int mask) {
+        Look result=copy();
+        if(source!=null) mixInto(result.v,source.v,mask);
+        return result;
+    }
+    // Snapshot the effective finish, even when the source inherits from ALL.
+    Look copySurfaces(int from,int mask) {
+        Look result=copy();
+        copyFinish(result.v,from,mask);
+        return result;
+    }
+    Look finishRecipe(int area,int index) {
+        Look result=copy();
+        recipe(result.v,area,index);
+        return result;
+    }
     // Hot reads use the existing flat snapshot. No native calls for individual
     // colors or material properties while drawing the workspace.
     int color(int key,int fallback) { return v[key]==0 ? fallback : v[key]; }

@@ -64,12 +64,18 @@ different on Home. Use Undo and Redo while editing.
   locally. A saved look includes the editor's colors, finishes, widget
   styling, icons, swipe actions and motion choices. Your app layout,
   installed widgets, wallpaper image, rendering mode and optics stay separate.
+  Use **Import look** or **Export look** to share a GA1 text file. You can
+  preview just the colors, materials, icons and labels, widget style or motion
+  from an imported or saved look. The file contains settings only. It does
+  not embed personal images, font files or icon packs.
 - **Surfaces** starts with **All surfaces**. Use the selector to change the
   dock, search, folders, App Library, Control Center, menus or either widget
   independently. **Use All surfaces again** reconnects an override.
   **Original** preserves your existing rendering. **Tinted glass** adds
   color and texture over it. Choose **Clay** for a raised edge, or try
   gradients, gloss, metal, pearl, patterns, an outline or a bare surface.
+  **Quick finishes** previews six combinations of color, relief and texture.
+  **Copy finish** applies the same treatment to the surfaces you select.
 - **Texture** offers 13 built-in patterns and up to eight local images.
   Pick an image up to 12 MiB. GlassyAss stores a private copy up to 192
   pixels on its long side. Importing adds it to the collection immediately.
@@ -83,10 +89,18 @@ different on Home. Use Undo and Redo while editing.
   Photo and installed widgets get a customizable frame. Other apps control
   what appears inside their widgets.
 - **Icons** controls icon size, color filters, label weight, size and shadow.
+  **Icon Packs** reads matching icons from compatible installed Android packs.
+  A custom image for an individual app takes priority. **Fonts** previews
+  and imports up to eight private TTF or OTF files of up to 12 MiB each.
+  Select **GNU Free Modern Sans** to return to bundled FreeSans.
   **Swipes** assigns vertical Home gestures and page transitions.
   **More** opens the other settings pages, including grid and optics.
 
 ## Using the launcher
+
+Home starts in portrait. Enable **Settings → General → Allow landscape**
+to follow Android’s rotation preference. Mini Apps and the welcome guide follow
+the same setting. Android can override app orientation on large screens.
 
 - The regular launcher starts with a language picker and **Welcome Guide**.
   Preview Auto Arrange, wallpaper, icon size and Flexible Text Size. Continue
@@ -122,7 +136,8 @@ different on Home. Use Undo and Redo while editing.
   scanner. GlassyAss does not need camera access.
 - Tapping an app expands its icon in the launcher window. Home, the dock,
   folders, App Library and search use the bounds recorded before the view
-  closes. GlassyAss requests that Android skip the additional transition.
+  closes. The artwork expands and fades into a rounded launch surface.
+  GlassyAss requests that Android skip the additional transition.
   Turn off **App Animations** or enable **Reduce motion** to skip the zoom.
   Android controls splash screens, returning tasks and system transitions.
 - Hold a blank area to enter edit mode. Tap **−** on an app to remove its
@@ -136,7 +151,7 @@ different on Home. Use Undo and Redo while editing.
 - **Edit → Add Widget** lists installed Android widgets. Search by app or
   widget name and choose one of two slots on the first Home page. Android
   may ask you to approve or configure it. Hold a widget, choose **Move or
-  resize**, drag its center to move it or drag an edge handle to resize it.
+  resize**, drag its center to move it or drag an edge or corner to resize it.
   Try the size presets or **Swap**, then tap **Done** to keep the arrangement.
   **Cancel** restores the previous layout. Removing an Android widget releases
   its binding. Replacing one in the same slot keeps its position and size.
@@ -242,8 +257,10 @@ different on Home. Use Undo and Redo while editing.
   refract a softened copy of Home. Both glass styles keep a thin tint so
   colors behind the panel remain visible. A custom opaque material replaces
   this effect. Choose Original in the folder surface editor to restore it.
-- The two built-in widgets show the local time and month. An Android widget
-  can replace either slot with the user's approval. Android app shortcuts
+- Home has two slots. The default clock and calendar can be replaced with
+  Today, World Clock, Battery, Weather, a photo or an installed Android widget.
+  Weather reads the last forecast saved by the Weather Mini App. Battery
+  uses Android’s change notifications. Android app shortcuts
   are available when GlassyAss has permission as the Home app.
 - App Lock requests the Android device credential on launches through
   GlassyAss. Other launch paths, notifications, Recents, and other launchers
@@ -741,9 +758,21 @@ third-party code, user data or fonts.
   hold one bitmap lock at a time. A single layout call returns the full
   Control Center grid. GNU23 also computes handle bounds, swipe decisions,
   page settling, switch motion and shortcut edits.
-- Java handles Android activities, the widget host, touch delivery, text
-  measurement, settings and Canvas drawing. System dialogs and third-party
-  widgets control their own fonts.
+- GNU23 prepares the geometry, palette and motion records for Home, widgets,
+  Settings, the welcome guide, Control Center and Mini Apps. Java still
+  creates Android views and handles activities, touch, accessibility,
+  text shaping, Canvas calls and hosted widgets. Third-party widgets control
+  their own contents.
+- Today prepares the suggestions lens on the optics worker. A per-Home
+  cache holds at most four static wallpaper lenses within 768 KiB and
+  clears on memory pressure. Live controls and captured views stay outside
+  this cache. Tiny devices skip the prefetch.
+- Aligned 2×2 glass reductions use packed integer averages on ARM64 and
+  x86-64. Fractional taps retain their original interpolation. The optional
+  desktop check in `tools/bench-filter.sh` compares the CPU results with
+  CUDA. No GPU runtime is required on the phone. Sparse icon cache updates
+  can share unchanged disk blocks on filesystems with Linux reflink support.
+  Other filesystems use batched writes of contiguous icon planes.
 - The launcher code is GPL-3.0-only. See [LICENSE](LICENSE).
   The CPU glass renderer and optical presets are adapted from
   [Pear Music](https://github.com/novesce/pear-music/tree/bb75c654b3f062258171ae9edb7a3351943f4a32/native).

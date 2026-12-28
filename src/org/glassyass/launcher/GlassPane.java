@@ -50,6 +50,64 @@ final class GlassPane extends GradientDrawable
     private Bitmap viewport;
     private Canvas capture;
     private int panelScrim, minimumTint;
+    private boolean inPanel;
+
+    // Cache only immutable wallpaper results. Never retain a view, a folder
+    // screenshot, a capture of another control, or a live navigation buffer.
+    // Each entry carries the complete native sample plan, including the crop.
+    static final class Cache {
+        private static final int LIMIT = 768 << 10;
+        private static final class Entry {
+            final int texture,flags,scrim;
+            final float depth;
+            final int[] plan;
+            final Bitmap bitmap;
+            Entry(int texture,int flags,int scrim,float depth,int[] plan,Bitmap bitmap) {
+                this.texture=texture; this.flags=flags; this.scrim=scrim;
+                this.depth=depth; this.plan=plan; this.bitmap=bitmap;
+            }
+        }
+        private final Entry[] entries=new Entry[4];
+        private int bytes,count;
+        private volatile int epoch;
+        synchronized void clear() {
+            ++epoch;
+            java.util.Arrays.fill(entries,null);
+            bytes=count=0;
+        }
+        synchronized Bitmap find(int texture,int flags,int scrim,float depth,int[] plan) {
+            for (int i=0;i<count;++i) {
+                Entry e=entries[i];
+                if (e.texture==texture && e.flags==flags && e.scrim==scrim && e.depth==depth &&
+                        java.util.Arrays.equals(plan,e.plan)) return e.bitmap;
+            }
+            return null;
+        }
+        synchronized void keep(int token,int texture,int flags,int scrim,float depth,int[] plan,Bitmap bitmap) {
+            int size=bitmap.getAllocationByteCount();
+            if (token!=epoch || size>LIMIT) return;
+            while (count==entries.length || bytes+size>LIMIT) {
+                bytes-=entries[--count].bitmap.getAllocationByteCount();
+                entries[count]=null; // Android may still replay a display list with this image.
+            }
+            System.arraycopy(entries,0,entries,1,count);
+            entries[0]=new Entry(texture,flags,scrim,depth,plan,bitmap);
+            ++count;
+            bytes+=size;
+        }
+    }
+    static GlassPane suggestions(Home h,View owner,int fill,float radius) {
+        GlassPane pane=new GlassPane(h,owner,null,fill,radius,.2f);
+        pane.inPanel=true;
+        return pane;
+    }
+    static void warmSuggestions(Home h,int x,int y,int w,int height,float radius,int fill) {
+        // Surface ownership skips listeners. Only a matching view can publish
+        // this render, so a prediction never changes the geometry on screen.
+        if (w<2 || height<2 || h.optics.isShutdown()) return;
+        GlassPane pane=suggestions(h,h.surface,fill,radius);
+        pane.submit(h.surface,w,height,x,y,h.panels.getWidth(),h.panels.getHeight(),true);
+    }
     private void cancelSample() {
         request++;
         sampledX = Integer.MIN_VALUE;
@@ -119,7 +177,7 @@ final class GlassPane extends GradientDrawable
         if (area == Look.MENU || attached) finish = Coating.forArea(h,Look.MENU);
         if (listen) {
             v.addOnAttachStateChangeListener(this);
-            v.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, i) -> schedule(48));
+            v.addOnLayoutChangeListener((view, a, b, c, d, e, f, g, i) -> schedule(0));
             if (attached) {
                 v.getViewTreeObserver().addOnScrollChangedListener(this);
                 schedule(0);
@@ -177,7 +235,7 @@ final class GlassPane extends GradientDrawable
                 && revision == h.surface.generation)
                 return;
         }
-        schedule(64);
+        schedule(0);
     }
     private void schedule(int delay) {
         if (h.lite() || (finish != null && finish.replaces())) return;
@@ -187,7 +245,7 @@ final class GlassPane extends GradientDrawable
         }
         if (!queued && owner.isAttachedToWindow()) {
             queued = true;
-            if (navigation) owner.postOnAnimation(this);
+            if (navigation || delay==0) owner.postOnAnimation(this);
             else owner.postDelayed(this, delay);
         }
     }
@@ -245,6 +303,13 @@ final class GlassPane extends GradientDrawable
             super.draw(c);
             return;
         }
+        // The first frame can arrive before the next Choreographer callback.
+        // A cache lookup only binds a shader. All sampling stays on the worker.
+        if (queued && source==null && !blurContainer && homeCell==null && sw==0 &&
+                h.surface.wallpaper!=null && owner.isShown()) {
+            owner.removeCallbacks(this);
+            run();
+        }
         if (paint.getShader() != null && revision == h.surface.generation) {
             Rect b = getBounds();
             c.drawRoundRect(b.left, b.top, b.right, b.bottom, round, round, paint);
@@ -292,7 +357,7 @@ final class GlassPane extends GradientDrawable
             origin.getLocationOnScreen(base);
             x = position[0] - base[0] + owner.getLeft() - parent.getScrollX();
             y = position[1] - base[1] + owner.getTop() - parent.getScrollY();
-        } else if ((flags & PANEL) != 0 && owner.getWindowToken()==h.panels.getWindowToken()) {
+        } else if ((inPanel || (flags & PANEL) != 0) && owner.getWindowToken()==h.panels.getWindowToken()) {
             // The fixed header and its shaded wallpaper move as one. Use
             // layout coordinates even while the panel is still off screen.
             // Screen coordinates clamp the first sample to a wallpaper edge
@@ -308,7 +373,9 @@ final class GlassPane extends GradientDrawable
             x = homeCell == null ? position[0] - base[0] : homeCell.left;
             y = homeCell == null ? position[1] - base[1] : homeCell.top;
         }
-        int fullW = origin.getWidth(), fullH = origin.getHeight();
+        submit(screen,w,height,x,y,origin.getWidth(),origin.getHeight(),false);
+    }
+    private void submit(Surface screen,int w,int height,int x,int y,int fullW,int fullH,boolean warm) {
         if (fullW <= 0 || fullH <= 0 || h.optics.isShutdown())
             return;
         // Surface advances its generation before publishing the new textures.
@@ -337,7 +404,21 @@ final class GlassPane extends GradientDrawable
         textureId = texture;
         originWidth = fullW;
         originHeight = fullH;
+        Cache cache=source==null && !navigation && !blurContainer && homeCell==null && !h.powerBudget.tiny
+            ? h.glass.paneCache : null;
+        int token=cache==null ? 0 : cache.epoch;
+        if (cache!=null) {
+            Bitmap ready=cache.find(texture,flags,panelScrim,depth,style);
+            if (ready!=null) {
+                if (!warm) apply(ready,style);
+                if (h.traceLoad && inPanel) android.util.Log.d("GlassyLoad","suggestions-lens hit");
+                return;
+            }
+        }
+        if (h.traceLoad && inPanel) android.util.Log.d("GlassyLoad",
+            "suggestions-lens "+(warm?"warm":"miss")+" "+x+","+y+" "+w+"x"+height);
         int bw = style[BITMAP_W], bh = style[BITMAP_H];
+        if (warm && (cache==null || (long)bw*bh > Cache.LIMIT/4)) return;
         Bitmap content = null;
         if (source != null) {
             // Only our own list behind the dock. No screen capture, file or credential window.
@@ -360,6 +441,20 @@ final class GlassPane extends GradientDrawable
                 try {
                     if (serial != request || gen != screen.generation)
                         return;
+                    if (cache!=null) {
+                        if (warm && token!=cache.epoch) return;
+                        // The single optics worker might just have completed a
+                        // matching prefetch while this request was queued.
+                        Bitmap ready=cache.find(texture,flags,panelScrim,depth,style);
+                        if (ready!=null) {
+                            posted=warm || h.ui.post(() -> {
+                                if (serial==request && gen==screen.generation && h.ptr!=0 &&
+                                        owner.isAttachedToWindow() && wallpaper==backdrop(screen))
+                                    apply(ready,style);
+                            });
+                            return;
+                        }
+                    }
                     if (bg == null) {
                         if (wallpaper == null)
                             return;
@@ -393,6 +488,14 @@ final class GlassPane extends GradientDrawable
                     if (serial != request || gen != screen.generation)
                         return;
                     if (!h.powerBudget.direct) done.prepareToDraw();
+                    if (cache!=null) {
+                        cache.keep(token,texture,flags,panelScrim,depth,style,done);
+                        // Once handed to the cache a bitmap can already be
+                        // bound to the UI. Never recycle it on a failed post.
+                        if (bg==result) bg=null;
+                        result=null;
+                        if (warm) { posted=true; return; }
+                    }
                     posted = h.ui.post(() -> {
                         try {
                             if (h.ptr == 0 || serial != request || gen != screen.generation
@@ -419,7 +522,7 @@ final class GlassPane extends GradientDrawable
                     if (blurContainer) Surface.sceneIdle();
                     // A failed lens is not a cache hit. Allow the next layout
                     // or reposition to retry, without looping under memory pressure.
-                    if (!posted && (navigation || serial == request))
+                    if (!posted && !warm && (navigation || serial == request))
                         h.ui.post(() -> {
                             if (serial == request) sampledX = Integer.MIN_VALUE;
                             if (navigation) finished();

@@ -12,7 +12,7 @@ final class ControlPosition {
     private static native int bounds(int[] out, int left, int top, int w, int h, int side, int thickness,
             int length, int offset, int dp, int opacity, int overlayDepth);
     private static native int[] channels(int color);
-    private static native float[] diagrams(float density);
+    private static native int[] diagrams(float density, boolean dark);
     static native int direction(int side, float dx, float dy, int slop);
     private final Home h;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -97,34 +97,36 @@ final class ControlPosition {
         parent.addView(v, -1, -2);
     }
 
+    private static void drawFrame(Canvas c, Paint p, int[] frame, int at, int ink) {
+        p.setColor(ink);
+        c.drawRoundRect(Float.intBitsToFloat(frame[at++]), Float.intBitsToFloat(frame[at++]),
+            Float.intBitsToFloat(frame[at++]), Float.intBitsToFloat(frame[at++]),
+            Float.intBitsToFloat(frame[at++]), Float.intBitsToFloat(frame[at]), p);
+    }
+
     static void show(Home h) {
         ControlSettings settings = new ControlSettings(h);
         LinearLayout page = settings.page("Position", () -> ControlSettings.show(h));
         heading(h, page, "Change The Location Of Control Center");
         LinearLayout choices = new LinearLayout(h);
         group(h, page).addView(choices, -1, -2);
-        int[] sides = {3, 1, 2, 4};
-        float[] frame = diagrams(h.density);
+        int[] frame = diagrams(h.density, dark(h));
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         String[] names = {"Left", "Top", "Bottom", "Right"};
-        int color = dark(h) ? 0xff0a84ff : 0xff007aff;
-        for (int i = 0; i < sides.length; ++i) {
-            int side = sides[i], grip = 8 + 6*i;
+        int color = frame[2];
+        for (int i = 0; i < names.length; ++i) {
+            int side = frame[6+i], grip = 22 + 6*i;
             LinearLayout column = h.column();
             column.setGravity(Gravity.CENTER);
             column.setPadding(0, h.dp(14), 0, h.dp(12));
             View diagram = new View(h) {
                 @Override protected void onDraw(Canvas c) {
-                    p.setColor(dark(h) ? 0xff48484a : 0xffc7c7cc);
-                    c.drawRoundRect(0,0,getWidth(),getHeight(),frame[0],frame[1],p);
-                    p.setColor(dark(h) ? 0xff19191c : 0xfff2f2f7);
-                    c.drawRoundRect(frame[2],frame[3],getWidth()-frame[4],getHeight()-frame[5],frame[6],frame[7],p);
-                    p.setColor(color);
-                    int at = grip;
-                    c.drawRoundRect(frame[at++],frame[at++],frame[at++],frame[at++],frame[at++],frame[at],p);
+                    drawFrame(c,p,frame,10,frame[0]);
+                    drawFrame(c,p,frame,16,frame[1]);
+                    drawFrame(c,p,frame,grip,color);
                 }
             };
-            column.addView(diagram, h.dp(40), h.dp(72));
+            column.addView(diagram, frame[4], frame[5]);
             TextView name = label(h, names[i]);
             name.setGravity(Gravity.CENTER);
             name.setPadding(0, h.dp(7), 0, 0);
@@ -134,11 +136,10 @@ final class ControlPosition {
             column.setOnClickListener(v -> {
                 h.prefs.edit().putInt("cc_side", side).apply();
                 h.panels.updateControlEdge();
-                for (int j = 0; j < sides.length; j++) {
+                for (int j = 0; j < names.length; j++) {
                     LinearLayout col = (LinearLayout)choices.getChildAt(j);
-                    col.setSelected(sides[j] == side);
-                    ((TextView)col.getChildAt(1)).setTextColor(col.isSelected() ? color
-                        : dark(h) ? Color.WHITE : Color.BLACK);
+                    col.setSelected(frame[6+j] == side);
+                    ((TextView)col.getChildAt(1)).setTextColor(col.isSelected() ? color : frame[3]);
                 }
             });
             column.setSelected(h.prefs.getInt("cc_side", 1) == side);

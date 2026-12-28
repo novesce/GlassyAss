@@ -79,6 +79,19 @@ final class SpringMotion implements Choreographer.FrameCallback, View.OnAttachSt
         if (running) Choreographer.getInstance().postFrameCallback(this);
     }
 
+    // Keep the caller's deadline. A reversal cancels the old completion,
+    // while reduced motion applies both the final alpha and its action now.
+    static void fade(View v,float alpha,long duration,Runnable end) {
+        v.animate().cancel();
+        if (!Mini.motion(v.getContext()) || duration<=0 || v.getAlpha()==alpha) {
+            v.setAlpha(alpha);
+            if (end!=null) end.run();
+            return;
+        }
+        v.animate().alpha(alpha).setDuration(duration).setInterpolator(TIMING)
+            .withEndAction(end).start();
+    }
+
     static void enter(View v,float dx,float dy,float scale,int preset) {
         if (!Mini.motion(v.getContext())) return;
         Frame draw=t -> {
@@ -98,6 +111,15 @@ final class SpringMotion implements Choreographer.FrameCallback, View.OnAttachSt
     // without jumping the presentation scale or restarting a timer.
     void pulse() {
         state[1]=Math.min(5,state[1]+3.6);
+        to(0);
+    }
+
+    // A new page replaces the previous one. Carry any outstanding velocity
+    // into its approach instead of scheduling competing view animators.
+    void displace(float pixels) {
+        if (!Mini.motion(view.getContext())) { finish(); return; }
+        state[0] = pixels;
+        frame.draw(pixels);
         to(0);
     }
 

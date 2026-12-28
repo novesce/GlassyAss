@@ -9,6 +9,31 @@
 static bool valid(JNIEnv *env,jintArray a) {
     return a && (*env)->GetArrayLength(env,a)==LK_COUNT;
 }
+JNIEXPORT void JNICALL LOOK(mixInto)(JNIEnv *env,UNUSED,jintArray a,jintArray source,jint mask) {
+    if(!valid(env,a) || !valid(env,source)) return;
+    LookValues v,src;
+    (*env)->GetIntArrayRegion(env,a,0,LK_COUNT,v);
+    (*env)->GetIntArrayRegion(env,source,0,LK_COUNT,src);
+    look_mix(v,src,mask);
+    (*env)->SetIntArrayRegion(env,a,0,LK_COUNT,v);
+}
+JNIEXPORT void JNICALL LOOK(copyFinish)(JNIEnv *env,UNUSED,jintArray a,jint from,jint mask) {
+    if (!valid(env,a) || (unsigned)from>=LK_AREAS) return;
+    LookValues v;
+    (*env)->GetIntArrayRegion(env,a,LK_OFFSET,LK_COUNT-LK_OFFSET,v+LK_OFFSET);
+    for (int to=LK_AREAS-1;to>=0;--to)
+        if (mask & (1<<to)) look_copy_surface(v,from,to);
+    (*env)->SetIntArrayRegion(env,a,LK_OFFSET,LK_COUNT-LK_OFFSET,v+LK_OFFSET);
+}
+JNIEXPORT void JNICALL LOOK(recipe)(JNIEnv *env,UNUSED,jintArray a,jint area,jint index) {
+    if (!valid(env,a)) return;
+    LookValues v;
+    (*env)->GetIntArrayRegion(env,a,LK_OFFSET,LK_COUNT-LK_OFFSET,v+LK_OFFSET);
+    if (look_recipe(v,area,index)) {
+        int start=port_look_record_start(area);
+        (*env)->SetIntArrayRegion(env,a,start,LK_STRIDE,v+start);
+    }
+}
 JNIEXPORT void JNICALL LOOK(change)(JNIEnv *env,UNUSED,jintArray a,jint op,jint area,jint key,jint value) {
     if(!valid(env,a)) return;
     LookValues v;

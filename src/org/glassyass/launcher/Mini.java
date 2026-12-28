@@ -97,27 +97,55 @@ final class Mini {
     }
     static TextView label(Context c,CharSequence value,int size,int color,boolean bold) {
         TextView v=new TextView(c);
-        v.setTypeface(c.getResources().getFont(bold?R.font.freesans_bold:R.font.freesans));
+        v.setTypeface(LauncherFonts.face(c,bold));
         v.setGravity(Gravity.CENTER);
         v.setTextColor(color);
         v.setTextSize(size);
         v.setText(value);
         return v;
     }
-    static GradientDrawable glass(Context c,int tint,int radius) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(tint);
-        bg.setCornerRadius(dp(c,radius));
-        bg.setStroke(Math.max(1,dp(c,.5f)),0x40ffffff);
+    // Immutable after publication. Keep no Activity or Resources references.
+    private static native int[] controlStyle(float density);
+    private static final int OUTLINE=73, EDGE=74, BUTTON_SIZE=75, BUTTON_PAD=76, BUTTON_RADIUS=77,
+        BUTTON_FILL=78, BUTTON_RIPPLE=79, BUTTON_SP=80, INK=81, GAME_MARGIN=82, GAME_TOP=83,
+        GAME_SECTION=84, GAME_ROW=85, GAME_ICON=86, GAME_START=87, GAME_END=88, PLAY_WIDTH=89,
+        PLAY_HEIGHT=90, PLAY_FILL=91, GAME_HINT=92;
+    private static final class Style {
+        final float density;
+        final int[] plan;
+        Style(float density) {
+            this.density=density;
+            plan=controlStyle(density);
+        }
+    }
+    private static volatile Style cached;
+    private static int[] style(Context c) {
+        float density=c.getResources().getDisplayMetrics().density;
+        Style s=cached;
+        if (s==null || s.density!=density) cached=s=new Style(density);
+        return s.plan;
+    }
+    static GradientDrawable rounded(int fill,int radiusPx,int strokePx,int edge) {
+        GradientDrawable bg=new GradientDrawable();
+        bg.setColor(fill);
+        bg.setCornerRadius(radiusPx);
+        if (strokePx>0) bg.setStroke(strokePx,edge);
         return bg;
     }
+    static GradientDrawable glass(Context c,int tint,int radius) {
+        int[] p=style(c);
+        int px=radius>=0 && radius<OUTLINE ? p[radius] : dp(c,radius);
+        return rounded(tint,px,p[OUTLINE],p[EDGE]);
+    }
     static TextView button(Context c,String value,String name,Runnable click) {
-        TextView v=text(c,value,17,Color.WHITE,true);
+        int[] p=style(c);
+        TextView v=text(c,value,p[BUTTON_SP],p[INK],true);
         v.setContentDescription(name);
-        v.setMinWidth(dp(c,46));
-        v.setMinHeight(dp(c,46));
-        v.setPadding(dp(c,12),0,dp(c,12),0);
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ffffff),glass(c,0x55293141,50),null));
+        v.setMinWidth(p[BUTTON_SIZE]);
+        v.setMinHeight(p[BUTTON_SIZE]);
+        v.setPadding(p[BUTTON_PAD],0,p[BUTTON_PAD],0);
+        GradientDrawable bg=rounded(p[BUTTON_FILL],p[BUTTON_RADIUS],p[OUTLINE],p[EDGE]);
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(p[BUTTON_RIPPLE]),bg,null));
         v.setOnClickListener(ignore -> click.run());
         SpringMotion.press(v,.065f);
         v.setFocusable(true);
@@ -130,8 +158,9 @@ final class Mini {
     }
     static void games(Home h, java.util.ArrayList<Home.Item> games) {
         LinearLayout page=column(h);
-        int margin=dp(h,20);
-        page.setPadding(margin,dp(h,10),margin,0);
+        int[] p=style(h);
+        int margin=p[GAME_MARGIN];
+        page.setPadding(margin,p[GAME_TOP],margin,0);
         LinearLayout header=new LinearLayout(h);
         header.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=text(h,"Library",34,Color.WHITE,true);
@@ -141,14 +170,14 @@ final class Mini {
         page.addView(header);
         TextView label=text(h,"Your Games",22,Color.WHITE,true);
         label.setGravity(Gravity.START);
-        label.setPadding(0,dp(h,28),0,dp(h,10));
+        label.setPadding(0,p[GAME_SECTION],0,p[GAME_TOP]);
         page.addView(label);
         if (games.isEmpty()) {
             LinearLayout empty=column(h);
             empty.setGravity(Gravity.CENTER);
             empty.addView(text(h,"No Games",24,Color.WHITE,true));
-            TextView hint=text(h,"Games installed on this device appear here.",16,0xffaeaeb2,false);
-            hint.setPadding(0,dp(h,8),0,margin);
+            TextView hint=text(h,"Games installed on this device appear here.",16,p[GAME_HINT],false);
+            hint.setPadding(0,p[GAME_END],0,margin);
             empty.addView(hint);
             empty.addView(button(h,"Browse Apps","Open App Library",() -> {h.close();h.library(false,null);}));
             ScrollView scroll=new SpringScroll(h);
@@ -168,17 +197,17 @@ final class Mini {
                     if (row==null) {
                         row=new LinearLayout(h);
                         row.setGravity(Gravity.CENTER_VERTICAL);
-                        row.setPadding(0,dp(h,9),0,dp(h,9));
-                        row.addView(h.new Tile(),dp(h,61),dp(h,61));
+                        row.setPadding(0,p[GAME_ROW],0,p[GAME_ROW]);
+                        row.addView(h.new Tile(),p[GAME_ICON],p[GAME_ICON]);
                         TextView name=text(h,"",17,Color.WHITE,true);
                         name.setMaxLines(2);
                         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
                         name.setGravity(Gravity.START);
-                        name.setPadding(dp(h,12),0,dp(h,8),0);
+                        name.setPadding(p[GAME_START],0,p[GAME_END],0);
                         row.addView(name,new LinearLayout.LayoutParams(0,-2,1));
                         TextView play=text(h,"Play",16,Color.WHITE,true);
-                        play.setBackground(h.rounded(0xff29292b,24));
-                        row.addView(play,dp(h,72),dp(h,34));
+                        play.setBackground(h.rounded(p[PLAY_FILL],24));
+                        row.addView(play,p[PLAY_WIDTH],p[PLAY_HEIGHT]);
                     }
                     Home.Tile tile=(Home.Tile)row.getChildAt(0);
                     tile.item=getItem(i);

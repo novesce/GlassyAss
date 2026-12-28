@@ -15,7 +15,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
     // Keep the compact launch.h binding for existing JNI clients.
     private static native float[] plan(int width, int height, float density,
         int x, int y, int tileWidth, int tileHeight);
-    private static native float[] startFrame(int width, int height, float density, boolean night,
+    private static native float[] startFrame(int width, int height, float density, boolean night, boolean mini,
         int screenX, int screenY, int x, int y, int tileWidth, int tileHeight);
     private static native int sampleFrame(float[] frame, int pos, float fraction);
     // routes.h supplies the clock settings and one reusable Canvas record.
@@ -51,7 +51,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         root.getLocationOnScreen(screen);
         int mode = home.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         float[] rows = startFrame(root.getWidth(), root.getHeight(), home.density,
-            mini || mode == Configuration.UI_MODE_NIGHT_YES, screen[0], screen[1],
+            mini || mode == Configuration.UI_MODE_NIGHT_YES, mini, screen[0], screen[1],
             source.left, source.top, source.width(), source.height());
         if (rows == null) return false;
         LaunchZoom zoom = new LaunchZoom(home, (ViewGroup)root, image, rows, open);
@@ -150,8 +150,9 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
             paint.setAlpha(alpha);
             canvas.drawRoundRect(frame[5], frame[6], frame[7], frame[8], frame[9], frame[9], paint);
         }
-        if (image.isRecycled()) return;
-        paint.setAlpha(255);
+        int opacity = (int)frame[16]; // RZ_ALPHA
+        if (opacity == 0 || image.isRecycled()) return;
+        paint.setAlpha(opacity);
         icon.set(frame[12], frame[13], frame[14], frame[15]);
         canvas.drawBitmap(image, null, icon, paint);
     }

@@ -27,10 +27,12 @@ JNIEXPORT jint JNICALL API(replayPlan)(JNIEnv *env, jclass, jobject frame, jint 
     return surface_folder(f, count, view, tick);
 }
 
-// Called once per dial at Surface class initialization.
-JNIEXPORT jfloatArray JNICALL API(dialPlan)(JNIEnv *env, jclass, jboolean icon) {
-    jfloat values[DIAL_PLAN_FLOATS];
-    int n = surface_dial(icon, values);
+// One pair of plans per Surface, after measuring the actual Android face.
+JNIEXPORT jfloatArray JNICALL API(dialPlan)(JNIEnv *env, jclass, jboolean icon, jfloatArray metrics) {
+    if (!metrics || (*env)->GetArrayLength(env, metrics) < DIAL_CENTERS) return nullptr;
+    jfloat centers[DIAL_CENTERS], values[DIAL_RENDER_FLOATS];
+    (*env)->GetFloatArrayRegion(env, metrics, 0, DIAL_CENTERS, centers);
+    int n = surface_dial_render(icon, centers, values);
     jfloatArray out = (*env)->NewFloatArray(env, n);
     if (out) (*env)->SetFloatArrayRegion(env, out, 0, n, values);
     return out;

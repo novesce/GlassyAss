@@ -56,6 +56,29 @@ static void decode(void) {
     assert(gallery_decode(INT_MAX,1,1,true,out) && out[0]==1<<30);
 }
 
+static void gui(void) {
+    const uint32_t fill[]={0x9828282c,0xff006be6,0,0xd627272a,0x9828282c,
+                           0xff434347,0,0xff1c1c1e,0x9828282c,0xff333336};
+    const int radius[]={32,32,32,32,30,26,26,15,28,5};
+    for (int k=8;k<=80;++k) {
+        int p[GALLERY_GUI], screen[GALLERY_SCREEN];
+        float d=k/16.f;
+        gallery_gui(d,34,p);
+        gallery_screen(d,34,screen);
+        assert(!memcmp(p,screen,sizeof screen));
+        for (int i=0;i<GS_COUNT;++i) {
+            int *shape=p+GALLERY_SCREEN+i*GS_FIELDS;
+            bool glass=i==GS_GLASS || i==GS_SEARCH || i==GS_HEADING;
+            assert((uint32_t)shape[GS_FILL]==fill[i] && shape[GS_RADIUS]==(int)roundf(radius[i]*d));
+            assert(shape[GS_STROKE]==glass && shape[GS_EDGE]==(glass?0x55ffffff:0));
+        }
+        assert(p[GS_PAD]==p[14] && p[GS_ACTION_PAD]==p[28] && p[GS_PAD_Y]==p[6]);
+        assert(p[GS_BUTTON_SIZE]==p[48] && p[GS_BUTTON_SP]==16 && p[GS_ARROW_SP]==30);
+        assert(p[GS_RIPPLE]==0x407f8490 && (uint32_t)p[GS_ACTIVE_INK]==0xff69b5ff);
+        assert((uint32_t)p[GS_BAR_TOP]==0xcb000000 && (uint32_t)p[GS_BAR_MID]==0x91000000 && !p[GS_BAR_END]);
+    }
+}
+
 static void viewer(void) {
     float s[PHOTO_STATE]={};
 #define event(action,a,b,v) gallery_event(s,PHOTO_##action,a,b,v,400,600)
@@ -93,6 +116,26 @@ static void viewer(void) {
     event(TOGGLE,70,50,0);
     assert(s[PHOTO_FACTOR]==1 && !s[PHOTO_X] && !s[PHOTO_Y]);
 #undef event
+}
+
+static void releases(void) {
+    for (int axis=0;axis<=GM_VERTICAL;++axis)
+    for (int drag=0;drag<=1;++drag)
+    for (int widget=0;widget<=1;++widget)
+    for (int index=0;index<3;++index) {
+        float s[PHOTO_STATE]={[PHOTO_FACTOR]=1};
+        int fallback=drag ? PHOTO_RETURN : PHOTO_STILL;
+        const int moves[][2]={{-49,0},{49,0},{48,0},{0,108},{0,109},{0,-109},{120,120}};
+        for (int i=0;i<7;++i) {
+            gallery_event(s,PHOTO_DOWN,0,0,0,400,600);
+            int expected=fallback;
+            if (i==0 && axis!=GM_VERTICAL && index<2) expected=index+1;
+            if (i==1 && axis!=GM_VERTICAL && index>0) expected=index-1;
+            if (i==4 && axis!=GM_HORIZONTAL && !widget) expected=PHOTO_DISMISS;
+            assert(gallery_release(s,moves[i][0],moves[i][1],48,400,600,index,3,axis,drag,widget)==expected);
+            assert(!s[PHOTO_SWIPE]);
+        }
+    }
 }
 
 static void navigation(void) {
@@ -153,6 +196,22 @@ static void navigation(void) {
             assert(out[STRIP_PREVIOUS]==(i>0) && out[STRIP_NEXT]==(i+1<n));
         }
     }
+}
+
+static void render(void) {
+    float p[GM_FRAME]={0,0,400,600};
+    gallery_neighbor(p,800,400,400,600);
+    for (int mode=GM_OPEN;mode<=GM_DRAG;++mode) for (int i=0;i<=100;++i) {
+        p[GM_DX]=i-50;
+        p[GM_DY]=i;
+        gallery_render(p,mode,i/100.f,400,600);
+        assert(p[GM_ALPHA]==roundf(255*p[GM_DIM]));
+        assert(p[GM_FADE]==(mode!=GM_SLIDE && mode!=GM_ZOOM));
+        assert(p[GM_SIDE]==p[GM_NEIGHBOR] && p[GM_SIDE+2]==400+p[GM_NEIGHBOR]);
+        assert(p[GM_SIDE+1]==200 && p[GM_SIDE+3]==400);
+    }
+    gallery_neighbor(p,400,600,400,600);
+    assert(p[GM_SIDE]==p[GM_NEIGHBOR] && p[GM_SIDE+1]==0 && p[GM_SIDE+3]==600);
 }
 
 static void motion(void) {
@@ -217,6 +276,9 @@ static void motion(void) {
 }
 
 int main(void) {
+    render();
+    gui();
+    releases();
     motion();
     navigation();
     search();

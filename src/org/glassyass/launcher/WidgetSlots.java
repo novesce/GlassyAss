@@ -114,6 +114,13 @@ final class WidgetSlots extends FrameLayout {
             // In safe mode a temporarily absent provider is still ours.
             if (id > 0 && present != 3 && home.getPackageManager().isSafeMode()) present = 3;
             Slot child = children[index];
+            if (WidgetTile.valid(id)) {
+                if (child==null) {
+                    attach(index,tile(index,id));
+                    home.surface.layoutScene(false);
+                } else ((WidgetTile)child.widget).refresh(true);
+                return;
+            }
             switch (restoreAction(index, id, child != null, child != null && child.sizeFailed, present)) {
             case MISSING:
                 replace(index, null, KEEP);
@@ -139,7 +146,13 @@ final class WidgetSlots extends FrameLayout {
             message("Could not load the " + SIDE[index] + " widget");
         }
     }
+    void tick() {
+        for (Slot slot : children) if (slot!=null && slot.widget instanceof WidgetTile)
+            ((WidgetTile)slot.widget).refresh(false);
+    }
     void stop() {
+        for (Slot slot : children) if (slot!=null && slot.widget instanceof WidgetTile)
+            ((WidgetTile)slot.widget).pause();
         clearDown();
         try {
             host.stopListening();
@@ -241,15 +254,18 @@ final class WidgetSlots extends FrameLayout {
                 home.close();
                 replace(index, children[index], SHOW);
             }); break;
-            case 2: row(box, "Customize widget", () -> new Customize(home).widget(index)); break;
+            case 2:
+                row(box, "Customize widget", () -> new Customize(home).widget(index));
+                row(box, "Widget options", () -> options(index));
+                break;
             case 3: case 4:
                 row(box, slotPlan[at] == 3 ? "Change Photo" : "Choose a photo", () -> choosePhoto(index));
                 break;
-            case 5: row(box, "Choose installed widget", () -> pick(index)); break;
+            case 5: row(box, "Widget gallery", () -> pick(index)); break;
             case 6: row(box, "Configure " + label(index), () -> {
                 home.close();
                 try {
-                    host.startAppWidgetConfigureActivityForResult(home, slots[index], 0, RECONFIGURE, null);
+                    host.startAppWidgetConfigureActivityForResult(home.owner(), slots[index], 0, RECONFIGURE, null);
                 } catch (RuntimeException e) {
                     message("Cannot configure that widget");
                 }
@@ -275,6 +291,127 @@ final class WidgetSlots extends FrameLayout {
         // After a move or swap the slot number no longer implies a side.
         boolean moved = home.prefs.contains("widgetCells0") || home.prefs.contains("widgetCells1");
         return (moved ? "Slot " + slotPlan[1] : SIDE[index]) + "   ·   " + name;
+    }
+    private Slot tile(int index, int id) {
+        return new Slot(index,new WidgetTile(home,index,id),WidgetTile.NAMES[WidgetTile.TODAY-id]);
+    }
+    private void insertTile(int index,int id) {
+        if (index<0) {
+            StyleSheet page=new StyleSheet(home,WidgetTile.NAMES[WidgetTile.TODAY-id]);
+            page.note("Choose a slot. Its current widget will be replaced, keeping the position and size.");
+            for (int i=0;i<children.length;i++) {
+                int slot=i;
+                page.row(slotTitle(i),null,false,()->insertTile(slot,id));
+            }
+            page.show();
+            return;
+        }
+        if (slots[index]>0) {
+            home.catalog.confirm("Replace "+label(index)+"?",
+                "This releases its Android widget binding.","Replace",()->placeTile(index,id));
+        } else placeTile(index,id);
+    }
+    private void placeTile(int index,int id) {
+        home.close();
+        replace(index,tile(index,id),SHOW);
+        home.surface.event(5,0,0,0);
+    }
+    private void update(int index,SharedPreferences.Editor edit) {
+        edit.apply();
+        if (active(index)) {
+            Slot slot=children[index];
+            slot.styled=null;
+            if (slot.widget instanceof WidgetTile) ((WidgetTile)slot.widget).refresh(true);
+        }
+        home.surface.layoutScene(false);
+        options(index);
+    }
+    private void choice(StyleSheet page,int index,String title,String key,int fallback,
+                        String[] choices,int... values) {
+        int selected=home.prefs.getInt(key+index,fallback);
+        int at=0;
+        for(int i=0;i<values.length;i++) if(values[i]==selected) at=i;
+        int checked=at;
+        page.row(title,choices[at],false,()->new AlertDialog.Builder(home.owner()).setTitle(title)
+            .setSingleChoiceItems(choices,checked,(d,i)->{
+                d.dismiss();
+                update(index,home.prefs.edit().putInt(key+index,values[i]));
+            }).setNegativeButton("Cancel",null).show());
+    }
+    void options(int index) {
+        StyleSheet page=new StyleSheet(home,"Widget Options");
+        int id=slots[index];
+        page.section(label(index));
+        page.row("Name",label(index),false,()->{
+            EditText text=home.field("Use original name");
+            text.setText(home.prefs.getString("widgetLabel"+index,""));
+            text.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(36)});
+            new AlertDialog.Builder(home.owner()).setTitle("Widget name").setView(text)
+                .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
+                    String name=text.getText().toString().trim();
+                    update(index,home.prefs.edit().putString("widgetLabel"+index,name.isEmpty()?null:name));
+                }).show();
+        });
+        if(id==WidgetTile.CLOCK) page.row("Time zone",home.prefs.getString("widgetZone"+index,"Device time"),
+            false,()->{
+                java.util.TreeSet<String> zones=new java.util.TreeSet<>(java.time.ZoneId.getAvailableZoneIds());
+                String[] names=new String[zones.size()+1];
+                names[0]="Device time";
+                int n=1;
+                // Android's list filter matches the start of each word.
+                // Keep the real IANA ID separate from its searchable label.
+                java.util.HashMap<String,String> zoneIds=new java.util.HashMap<>();
+                for(String zone:zones) {
+                    String name=zone.replace('_',' ').replace("/", " / ");
+                    names[n++]=name;
+                    zoneIds.put(name,zone);
+                }
+                android.widget.ArrayAdapter<String> adapter=new ArrayAdapter<>(home,
+                    android.R.layout.simple_list_item_1,names);
+                EditText search=home.field("Search cities or regions");
+                ListView results=new ListView(home);
+                results.setAdapter(adapter);
+                LinearLayout panel=home.column();
+                home.header(panel,"Time zone",null,null);
+                panel.addView(search);
+                panel.addView(results,new LinearLayout.LayoutParams(-1,0,1));
+                results.setOnItemClickListener((v,item,pos,row)->{
+                    String zone=adapter.getItem(pos);
+                    update(index,home.prefs.edit().putString("widgetZone"+index,zoneIds.get(zone)));
+                });
+                search.addTextChangedListener(new TextWatcher(){
+                    public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+                    public void afterTextChanged(Editable s) { adapter.getFilter().filter(s); }
+                    public void onTextChanged(CharSequence s,int start,int before,int count) {}
+                });
+                home.sheet(panel,true,null);
+            });
+        if(id==WidgetTile.WEATHER) page.note("Shows the most recently selected city and saved forecast. Tap the widget to refresh in Weather.");
+        if (WidgetTile.valid(id)) choice(page,index,"Text size","widgetZoom",100,
+            new String[]{"Small","Standard","Large","Extra large"},80,100,118,140);
+        if (active(index)) {
+            page.section("Frame");
+            choice(page,index,"Corners","widgetShape",0,
+                new String[]{"Match surface","Square","Soft","Rounded","Capsule"},0,1,2,3,4);
+            choice(page,index,"Padding","widgetInset",-1,
+                new String[]{"Match surface","None","4 dp","8 dp","12 dp","16 dp"},-1,0,4,8,12,16);
+            if (id==PhotoWidget.ID) {
+                boolean fit=home.prefs.getBoolean("widgetFit"+index,false);
+                page.row("Fit entire photo",fit?"Fit":"Fill",fit,()->update(index,
+                    home.prefs.edit().putBoolean("widgetFit"+index,!fit)));
+            }
+            boolean locked=home.prefs.getBoolean("widgetLocked"+index,false);
+            page.row("Ignore taps","Keep swipes and long press",locked,()->update(index,
+                home.prefs.edit().putBoolean("widgetLocked"+index,!locked)));
+        }
+        page.row("Material and colors",null,false,()->new Customize(home).widget(index));
+        page.row("Reset widget options","Keeps your widget and its position",false,()->{
+            SharedPreferences.Editor edit=home.prefs.edit();
+            for(String key:new String[]{"Label","Shape","Inset","Fit","Locked","Zone","Zoom"})
+                edit.remove("widget"+key+index);
+            update(index,edit);
+        });
+        page.show();
     }
     private void choosePhoto(int index) {
         slots[2 + index]++;
@@ -329,6 +466,10 @@ final class WidgetSlots extends FrameLayout {
         TextView status = home.title("Loading Android widgets…", 15);
         status.setGravity(Gravity.CENTER);
         rows.addView(status, -1, home.dp(56));
+        for (int i=0;i<WidgetTile.NAMES.length;i++) {
+            int id=WidgetTile.TODAY-i;
+            row(rows,WidgetTile.NAMES[i]+"   ·   GlassyAss",()->insertTile(index,id));
+        }
         row(rows, "Photos   ·   Choose a photo", () -> {
             if (index < 0) chooseSlot(null, "Photos");
             else choosePhoto(index);
@@ -374,7 +515,9 @@ final class WidgetSlots extends FrameLayout {
                 });
             }
             // Fold once off the UI thread. Row listeners retain no duplicate search strings.
-            PickerFilter labels = new PickerFilter(choices.size() + 1, i -> {
+            PickerFilter labels = new PickerFilter(choices.size() + 1 + WidgetTile.NAMES.length, i -> {
+                if (i<WidgetTile.NAMES.length) return WidgetTile.NAMES[i]+" GlassyAss";
+                i-=WidgetTile.NAMES.length;
                 if (i == 0) return "photos gallery choose a photo";
                 Choice choice = choices.get(i - 1);
                 return choice.title + " " + choice.info.provider.getPackageName();
@@ -474,12 +617,19 @@ final class WidgetSlots extends FrameLayout {
             // bindSize leaves the output untouched for an unmeasured grid.
             slotPlan[0] = 0;
             bindSize(home.ptr, index, mask(), slotPlan);
-            if (slotPlan[0] > 0 && slotPlan[1] > 0) sizeOptions(options, slotPlan[0], slotPlan[1]);
+            if (slotPlan[0] > 0 && slotPlan[1] > 0) {
+                int w=slotPlan[0], height=slotPlan[1], area=Look.LEFT+index;
+                appearance(home.look.get(area, Look.MODE), home.look.get(area,Look.CURVE),
+                    home.look.v[Look.FRAME],home.density,slotPlan);
+                int padding=home.prefs.getInt("widgetInset"+index,-1);
+                long size=contentSize(w,height,padding<0?slotPlan[1]:Math.min(padding,16));
+                sizeOptions(options,(int)(size>>32),(int)size);
+            }
             UserHandle profile = provider.getProfile();
             if (manager.bindAppWidgetIdIfAllowed(allocated, profile, requested, options))
                 result(BIND, Activity.RESULT_OK, null);
             else
-                home.startActivityForResult(new Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                home.owner().startActivityForResult(new Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, requested)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, profile)
                     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, options)
@@ -548,7 +698,7 @@ final class WidgetSlots extends FrameLayout {
             }
             if (next == PROMPT) {
                 pending = CONFIGURE;
-                host.startAppWidgetConfigureActivityForResult(home, allocated, 0, CONFIGURE, null);
+                host.startAppWidgetConfigureActivityForResult(home.owner(), allocated, 0, CONFIGURE, null);
                 return true;
             }
             slot = new Slot(picking, allocated, info);
@@ -577,7 +727,8 @@ final class WidgetSlots extends FrameLayout {
     private void replace(int index, Slot slot, int visibility) {
         int previous = slots[index];
         attach(index, slot);
-        int current = slot == null ? -1 : slot.provider == null ? PhotoWidget.ID : slot.provider.getAppWidgetId();
+        int current = slot == null ? -1 : slot.widget instanceof WidgetTile
+            ? ((WidgetTile)slot.widget).kind : slot.provider == null ? PhotoWidget.ID : slot.provider.getAppWidgetId();
         int actions = replacement(slots, index, current, mask(), visibility);
         SharedPreferences.Editor prefs = home.prefs.edit().putInt("slot" + index, current);
         if ((actions & WRITE_MASK) != 0) {
@@ -586,6 +737,7 @@ final class WidgetSlots extends FrameLayout {
             prefs.putInt("widgetMask", nextMask).putBoolean("widgets", home.widgets);
         }
         if ((actions & CLEAR_CELLS) != 0) prefs.remove("widgetCells" + index);
+        if (current!=previous) prefs.remove("widgetLabel"+index).remove("widgetLocked"+index);
         prefs.apply();
         if ((actions & DELETE_PHOTO) != 0) PhotoWidget.remove(home, index);
         if ((actions & RELEASE_ID) != 0) release(previous);
@@ -598,7 +750,7 @@ final class WidgetSlots extends FrameLayout {
         for (int i=0;i<children.length;i++) if (children[i]!=null) children[i].style(i);
     }
     String label(int index) {
-        return active(index) ? children[index].name : BUILTIN[index];
+        return home.prefs.getString("widgetLabel"+index, active(index) ? children[index].name : BUILTIN[index]);
     }
 
     private static void sizeOptions(Bundle options, int dw, int dh) {
@@ -680,7 +832,7 @@ final class WidgetSlots extends FrameLayout {
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) touchedSlot = true;
             hold.onTouchEvent(e);
-            super.dispatchTouchEvent(e);
+            if (!locked) super.dispatchTouchEvent(e);
             // Even empty provider space must not launch the clock/calendar behind it.
             return true;
         }
@@ -693,6 +845,7 @@ final class WidgetSlots extends FrameLayout {
             setFocusable(enabled);
         }
         private float corners=1;
+        private boolean locked;
         private int inset;
         private Look styled;
         void style(int index) {
@@ -701,8 +854,21 @@ final class WidgetSlots extends FrameLayout {
             int area = Look.LEFT + index;
             corners = appearance(styled.get(area, Look.MODE), styled.get(area, Look.CURVE),
                 styled.v[Look.FRAME], home.density, slotPlan);
+            int shape = home.prefs.getInt("widgetShape"+index,0);
+            if (shape!=0) corners=shape==1?0:shape==2?.09f/.19f:shape==3?.27f/.19f:.5f/.19f;
+            widget.setClipToOutline(shape!=1);
+            locked = home.prefs.getBoolean("widgetLocked"+index,false);
+            if (widget instanceof PhotoWidget) {
+                ((PhotoWidget)widget).setScaleType(home.prefs.getBoolean("widgetFit"+index,false)
+                    ? ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP);
+            } else if (widget instanceof WidgetTile) ((WidgetTile)widget).style();
             inset = slotPlan[1];
             int p = slotPlan[2];
+            int override = home.prefs.getInt("widgetInset"+index,-1);
+            if (override>=0) {
+                inset=Math.min(override,16);
+                p=home.dp(inset);
+            }
             setPadding(p, p, p, p);
             setBackground(slotPlan[0] != 0
                 ? new Coating(home, styled, area).over(home.rounded(0x44282939, 24), home.dp(24)) : null);

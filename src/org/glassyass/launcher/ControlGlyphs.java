@@ -7,7 +7,7 @@ import android.graphics.drawable.Drawable;
 // Original 24-unit artwork. The level on the meters is a percentage.
 final class ControlGlyphs extends Drawable {
     private int binding, program, color=Color.WHITE;
-    private float extent;
+    private float extent, centerX, centerY, unit;
     private ColorFilter filter;
     private final int size;
     private Drawable artwork, alt;
@@ -84,9 +84,24 @@ final class ControlGlyphs extends Drawable {
     @Override public int getAlpha() { return color>>>24; }
     @Override public void setColorFilter(ColorFilter filter) { this.filter=filter; invalidateSelf(); }
     @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    // Standalone Canvas callers have native geometry for the whole group.
+    // ImageView owns its own drawable bounds and may resize independently.
+    void place(int[] plan, int at) {
+        if (artwork!=null || alt!=null) {
+            setBounds(plan[at],plan[at+1],plan[at+2],plan[at+3]);
+            return;
+        }
+        centerX=Float.intBitsToFloat(plan[at+4]);
+        centerY=Float.intBitsToFloat(plan[at+5]);
+        unit=Float.intBitsToFloat(plan[at+6]);
+    }
+
     // Play/pause can swap without another bounds change. Size both layers
     // here so the draw path only has to replay the selected artwork.
     @Override protected void onBoundsChange(Rect b) {
+        centerX=b.exactCenterX();
+        centerY=b.exactCenterY();
+        unit=Math.min(b.width(),b.height()) / 24f;
         if (artwork == null && alt == null) return;
         int side = Math.min(b.width(),b.height());
         int x = b.centerX() - side/2, y = b.centerY() - side/2;
@@ -98,10 +113,8 @@ final class ControlGlyphs extends Drawable {
             artwork.draw(c);
             return;
         }
-        Rect b = getBounds();
-        float unit = Math.min(b.width(),b.height()) / 24f;
         c.save();
-        c.translate(b.exactCenterX(), b.exactCenterY());
+        c.translate(centerX,centerY);
         c.scale(unit,unit);
         c.translate(-12,-12);
         Paint p=Vectors.paint.get();

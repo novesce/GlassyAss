@@ -7,6 +7,30 @@
 #include <stdlib.h>
 #include <string.h>
 
+void mini_style(float density,int out[MINI_STYLE]) {
+    for (int i=0;i<MINI_OUTLINE;++i) out[i]=port_dp(i,density);
+    out[MINI_OUTLINE]=gnu_max(1,port_dp(.5f,density));
+    out[MINI_EDGE]=0x40ffffff;
+    out[MINI_BUTTON_SIZE]=out[46];
+    out[MINI_BUTTON_PAD]=out[12];
+    out[MINI_BUTTON_RADIUS]=out[50];
+    out[MINI_BUTTON_FILL]=0x55293141;
+    out[MINI_BUTTON_RIPPLE]=0x44ffffff;
+    out[MINI_BUTTON_SP]=17;
+    out[MINI_INK]=0xffffffff;
+    out[MINI_GAME_MARGIN]=out[20];
+    out[MINI_GAME_TOP]=out[10];
+    out[MINI_GAME_SECTION]=out[28];
+    out[MINI_GAME_ROW]=out[9];
+    out[MINI_GAME_ICON]=out[61];
+    out[MINI_GAME_START]=out[12];
+    out[MINI_GAME_END]=out[8];
+    out[MINI_PLAY_WIDTH]=out[72];
+    out[MINI_PLAY_HEIGHT]=out[34];
+    out[MINI_PLAY_FILL]=0xff29292b;
+    out[MINI_GAME_HINT]=0xffaeaeb2;
+}
+
 static const char key_actions[] = "<C%/789*456-123+~0.=";
 static_assert(sizeof key_actions == MINI_KEYS + 1);
 
@@ -295,6 +319,14 @@ static void reading(char text[8], int value, bool rain) {
     if (rain) *text++='%';
     else { *text++=(char)0xc2; *text++=(char)0xb0; }
     *text=0;
+}
+
+// Home needs one reading. Skip allocating and formatting the other 34 rows.
+const char *weather_current(float celsius, int code, bool day, bool fahrenheit, int64_t fetched,
+                            int64_t now, char degrees[static 8]) {
+    if (!(fabsf(celsius)<=200) || code < -200 || code > 200) return nullptr;
+    reading(degrees, temperature(celsius,fahrenheit), false);
+    return (uint64_t)now - (uint64_t)fetched < 900000 ? weather_name(code,day) : "Saved forecast";
 }
 
 bool weather_summary(const double *source, bool fahrenheit, struct weather_summary *out) {

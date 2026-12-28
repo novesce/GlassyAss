@@ -19,17 +19,21 @@ import java.util.concurrent.*;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.*;
 import static android.view.ViewGroup.LayoutParams.*;
-import static android.graphics.Color.WHITE;
 
 // Android handles TLS, JSON and local storage. One native plan drives the whole
 // forecast, including its condition artwork, unit conversion and range geometry.
-public final class Weather extends Activity {
+public final class Weather extends LauncherActivity {
     private static final String BASE="https://api.open-meteo.com/v1/forecast?";
     private static final String FIELDS="&current=temperature_2m,is_day,weather_code,apparent_temperature,"
         +"relative_humidity_2m,wind_speed_10m&hourly=temperature_2m,weather_code,is_day,precipitation_probability"
         +"&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=10&forecast_hours=24";
     private static final String CITIES="https://geocoding-api.open-meteo.com/v1/search?count=10&name=";
-    private static final int SOFT=0xcfeef5fe, BLUE=0xff70dcff;
+    // Weather presentation in native/weather_plan.c. Role indices point
+    // directly into the display record. No JNI per label or day.
+    private static final int TITLE=0, NOTICE=1, CITY=2, RESULT=3, AREA=4,
+        SAVED=5, CITY_TEMP=6, HOUR=7, ADD=8, LOADING=9, STATUS=10,
+        SECTION=11, CREDIT=12, LOCATION=13, DEGREES=14, SKY_LABEL=15,
+        DAILY=16, CHANCE=17, LOW=18, DETAIL=19, STAMP=20, PIN=21, INPUT=22;
     private final ExecutorService worker=Executors.newFixedThreadPool(2);
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Bitmap[] symbols=new Bitmap[10], skies=new Bitmap[10];
@@ -39,7 +43,9 @@ public final class Weather extends Activity {
     private ImageView sky;
     private ScrollView forecastScroll;
     private HorizontalScrollView hourStrip;
-    static native void motionFrame(float arrival,int scroll,int height,float[] out);
+    static native void motionFrame(float arrival,int scroll,int height,float density,boolean pin,float[] out);
+    static native String[] currentTile(String city,float temperature,int code,boolean day,
+                                      boolean unit,long fetched,long now);
     private boolean selecting, fahrenheit;
     private int generation, background=-1;
     // Returning from Cities can reuse the last immutable sky without
@@ -69,16 +75,19 @@ public final class Weather extends Activity {
     // Per city count, the value and time offsets also give the total
     // storage for that many cities. The last slot reserves the sky mask.
     private static final int CITIES_MAX=8, CITY_FIELDS=3;
-    private final int[] sizes=new int[LAYOUT_SIZE+(CITIES_MAX+1)*CITY_FIELDS];
+    static final int TYPE=LAYOUT_SIZE+(CITIES_MAX+1)*CITY_FIELDS, PAINT=TYPE+2*(INPUT+1),
+        SCREEN=PAINT+11;
+    private final int[] sizes=new int[SCREEN];
 
     static native void rowSizes(float density,int[] sizes);
     static native String[] citySummaries(String[] times,double[] values,boolean unit,int[] skies);
     private static native void rangeBands(int[] plan,int width,int height,int inset,float[] bounds);
 
     private int dp(int n) { return sizes[PX+n]; }
-    private TextView text(String s, int size, int color, boolean bold) {
-        TextView v=Mini.text(this,s,size,color,bold);
-        v.setShadowLayer(3,0,1,0x30000000);
+    private TextView text(String s, int role) {
+        int at=TYPE+2*role, style=sizes[at];
+        TextView v=Mini.text(this,s,style&255,sizes[at+1],(style&256)!=0);
+        v.setShadowLayer(3,0,1,sizes[PAINT]);
         return v;
     }
     private LinearLayout row() {
@@ -123,6 +132,11 @@ public final class Weather extends Activity {
         return v;
     }
 
+    private final int fonts = LauncherFonts.generation();
+    @Override protected void onRestart() {
+        super.onRestart();
+        if (fonts!=LauncherFonts.generation()) recreate();
+    }
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         MiniTask.begin(this);
@@ -135,7 +149,7 @@ public final class Weather extends Activity {
             for (int i=0;i<list.length() && saved.size()<CITIES_MAX;i++) saved.add(list.getJSONObject(i));
         } catch (JSONException ignored) {}
         FrameLayout canvas=new FrameLayout(this);
-        canvas.setBackgroundColor(Color.BLACK);
+        canvas.setBackgroundColor(sizes[PAINT+10]);
         sky=new ImageView(this);
         sky.setScaleType(ImageView.ScaleType.FIT_XY);
         canvas.addView(sky,-1,-1);
@@ -144,7 +158,7 @@ public final class Weather extends Activity {
         Mini.insets(getWindow(),root,false);
         setContentView(canvas);
         if (saved.isEmpty() || (state!=null && state.getBoolean("cities"))) cities();
-        else select(saved.get(0));
+        else select(saved.get(0),state==null);
     }
     @Override protected void onSaveInstanceState(Bundle b) {
         b.putBoolean("cities",selecting);
@@ -180,7 +194,7 @@ public final class Weather extends Activity {
         } finally { c.disconnect(); }
     }
 
-    private String key(JSONObject city) { return "city-"+city.optLong("id"); }
+    private static String key(JSONObject city) { return "city-"+city.optLong("id"); }
     private String region(JSONObject city) {
         String area=city.optString("admin1"),country=city.optString("country");
         return area.isEmpty() || area.equals(city.optString("name")) ? country : area+", "+country;
@@ -201,7 +215,7 @@ public final class Weather extends Activity {
         root.addView(page,-1,-1);
         if (entering) SpringMotion.sheet(page);
         LinearLayout bar=row();
-        TextView title=text("Weather",34,WHITE,true);
+        TextView title=text("Weather",TITLE);
         title.setMaxLines(1);
         title.setAutoSizeTextTypeUniformWithConfiguration(12,34,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         title.setGravity(Gravity.START);
@@ -213,14 +227,15 @@ public final class Weather extends Activity {
         bar.addView(button("×","Close",this::onBackPressed));
         page.addView(bar);
         input=new EditText(this);
-        input.setTextSize(17);
-        input.setTextColor(WHITE);
+        input.setTypeface(LauncherFonts.face(this,false));
+        input.setTextSize(sizes[TYPE+2*INPUT]);
+        input.setTextColor(sizes[TYPE+2*INPUT+1]);
         input.setHint("Search for a city or postcode");
-        input.setHintTextColor(0xffacacb2);
+        input.setHintTextColor(sizes[PAINT+1]);
         input.setSingleLine();
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         input.setPadding(dp(16),0,dp(16),0);
-        input.setBackground(Mini.glass(this,0xff1c1c1e,24));
+        input.setBackground(Mini.glass(this,sizes[PAINT+2],24));
         LinearLayout.LayoutParams searchBox=new LinearLayout.LayoutParams(-1,dp(48));
         searchBox.setMargins(0,dp(14),0,dp(12));
         // With a landscape keyboard the search box alone can fill the
@@ -244,7 +259,7 @@ public final class Weather extends Activity {
         listCities();
     }
     private void notice(String message) {
-        TextView t=text(message,16,0xffc3c3cb,false);
+        TextView t=text(message,NOTICE);
         t.setPadding(dp(12),dp(20),dp(12),dp(14));
         t.setLineSpacing(dp(3),1);
         results.addView(t);
@@ -277,7 +292,7 @@ public final class Weather extends Activity {
         boolean recent=cards!=null;
         LinearLayout line=row(), names=Mini.column(this);
         line.setPadding(dp(16),dp(14),dp(10),dp(14));
-        if (backdrop==null) line.setBackground(Mini.glass(this,0xff1c1c1e,22));
+        if (backdrop==null) line.setBackground(Mini.glass(this,sizes[PAINT+2],22));
         else {
             line.setBackground(new BitmapDrawable(getResources(),backdrop));
             line.setOutlineProvider(new ViewOutlineProvider() {
@@ -288,15 +303,15 @@ public final class Weather extends Activity {
             line.setClipToOutline(true);
             line.setMinimumHeight(dp(124));
         }
-        TextView name=text(city.optString("name"),recent?24:19,WHITE,true);
+        TextView name=text(city.optString("name"),recent?CITY:RESULT);
         name.setGravity(Gravity.START);
         name.setMaxLines(2);
         names.addView(name);
-        TextView area=text(backdrop==null?region(city):time.substring(time.indexOf(' ')+1),15,WHITE,false);
+        TextView area=text(backdrop==null?region(city):time.substring(time.indexOf(' ')+1),AREA);
         area.setGravity(Gravity.START);
         names.addView(area);
         if (backdrop!=null) {
-            TextView condition=text(cards[at++],15,WHITE,true);
+            TextView condition=text(cards[at++],SAVED);
             condition.setPadding(0,dp(14),0,0);
             condition.setGravity(Gravity.START);
             names.addView(condition);
@@ -307,17 +322,16 @@ public final class Weather extends Activity {
         if (recent) {
             if (backdrop!=null) {
                 LinearLayout readings=Mini.column(this);
-                TextView temp=text(cards[at++],42,WHITE,false);
-                temp.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));
+                TextView temp=text(cards[at++],CITY_TEMP);
                 readings.addView(temp);
-                readings.addView(text(cards[at],14,WHITE,true));
+                readings.addView(text(cards[at],HOUR));
                 line.addView(readings,dp(98),-2);
             }
             line.addView(button("−","Remove "+city.optString("name"),() -> {
                 saveCities(city,true);
                 listCities();
             }));
-        } else line.addView(text("＋",24,WHITE,false),dp(42),-2);
+        } else line.addView(text("＋",ADD),dp(42),-2);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.bottomMargin=dp(10);
         results.addView(line,lp);
@@ -367,20 +381,44 @@ public final class Weather extends Activity {
         for (int i=0;i<ids.length;i++) ids[i]=saved.get(i).optLong("id");
         int evict=cityEdits(ids,city.optLong("id"),at);
         SharedPreferences.Editor edit=prefs.edit();
-        if (evict>=0) edit.remove(key(saved.get(evict)));
+        if (evict>=0) edit.remove(key(saved.get(evict))).remove("tile-"+key(saved.get(evict)));
         for (int i=ids.length-1;i>=0;i--) if (ids[i]!=0) saved.remove(i);
         if (!remove) saved.add(0,city);
         edit.putString("cities",new JSONArray(saved).toString()).apply();
     }
-    private void select(JSONObject city) {
+    private void select(JSONObject city) { select(city,false); }
+    private void select(JSONObject city, boolean cold) {
         cancel();
         if (input!=null) getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(),0);
         input=null;
         results=null;
         selecting=false;
         place=city;
-        saveCities(city,false);
+        if (saved.isEmpty() || saved.get(0)!=city) saveCities(city,false);
         forecast=cached(city);
+        if (cold && forecast!=null && Mini.motion(this)) {
+            // Present the first native sky frame before inflating 34 rows.
+            // Recreated activities must bind their scroll views synchronously
+            // for Android's saved view state. Do not defer reduced motion.
+            background(forecast.plan[SKY]);
+            float[] frame=new float[13];
+            motionFrame(0,0,0,getResources().getDisplayMetrics().density,false,frame);
+            sky.setScaleX(frame[3]);
+            sky.setScaleY(frame[3]);
+            int id=generation;
+            root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                public boolean onPreDraw() {
+                    root.getViewTreeObserver().removeOnPreDrawListener(this);
+                    ui.post(() -> {
+                        if (generation!=id || isFinishing() || isDestroyed()) return;
+                        render();
+                        if (!forecast.fresh()) refresh();
+                    });
+                    return true;
+                }
+            });
+            return;
+        }
         if (forecast!=null) render();
         if (forecast==null || !forecast.fresh()) refresh();
     }
@@ -407,9 +445,12 @@ public final class Weather extends Activity {
                 JSONObject data=get(address).put("fetched",System.currentTimeMillis());
                 Forecast fresh=new Forecast();
                 fresh.read(data,unit);
+                String savedForecast=data.toString();
+                String current=new JSONObject().put("current",data.getJSONObject("current"))
+                    .put("fetched",fresh.fetched).toString();
                 ui.post(() -> {
                     if (generation!=id) return;
-                    prefs.edit().putString(key(place),data.toString()).apply();
+                    prefs.edit().putString(key(place),savedForecast).putString("tile-"+key(place),current).apply();
                     forecast=fresh;
                     render();
                 });
@@ -460,6 +501,25 @@ public final class Weather extends Activity {
         return time;
     }
 
+    // Same forecast parser and unit conversions as the full-screen app.
+    static String[] tile(Context c) {
+        SharedPreferences prefs=c.getSharedPreferences("Weather",MODE_PRIVATE);
+        try {
+            JSONObject city=new JSONArray(prefs.getString("cities","[]")).getJSONObject(0);
+            // A compact current snapshot is saved atomically with the forecast.
+            // Older installations fall back to the last full response.
+            String snapshot=prefs.getString("tile-"+key(city),null);
+            JSONObject data=new JSONObject(snapshot!=null?snapshot:prefs.getString(key(city),""));
+            JSONObject current=data.getJSONObject("current");
+            String[] lines=currentTile(city.optString("name","Weather"),
+                (float)current.getDouble("temperature_2m"),current.getInt("weather_code"),
+                current.getInt("is_day")==1,prefs.getBoolean("fahrenheit",false),
+                data.getLong("fetched"),System.currentTimeMillis());
+            if(lines!=null) return lines;
+        } catch (JSONException ignored) {}
+        return new String[]{"Weather","—","Choose city"};
+    }
+
     private final class Forecast {
         final double[] values=new double[INPUTS];
         final int[] plan=new int[CONTROLS+1];
@@ -478,8 +538,8 @@ public final class Weather extends Activity {
         }
         TextView units;
         final TextView[] readings=new TextView[RAIN];
-        TextView reading(int at,int size,int color,boolean bold) {
-            return readings[at]=text(labels[at],size,color,bold);
+        TextView reading(int at,int role) {
+            return readings[at]=text(labels[at],role);
         }
         void updateUnit() {
             if (unit==fahrenheit) return;
@@ -493,8 +553,8 @@ public final class Weather extends Activity {
         background(1);
         LinearLayout center=Mini.column(this);
         center.setGravity(Gravity.CENTER);
-        center.addView(text(place.optString("name"),32,WHITE,true));
-        TextView msg=text(error?"Forecast unavailable":"Loading forecast…",19,SOFT,false);
+        center.addView(text(place.optString("name"),LOADING));
+        TextView msg=text(error?"Forecast unavailable":"Loading forecast…",STATUS);
         msg.setPadding(0,dp(16),0,dp(24)); center.addView(msg);
         if (error) center.addView(button("Try Again","Retry forecast",this::refresh));
         center.addView(button("Cities","Choose city",this::cities));
@@ -505,7 +565,7 @@ public final class Weather extends Activity {
         SpringMotion.enter(scroll,0,dp(15),.98f,SpringMotion.CRISP);
     }
     private void divider(LinearLayout card) {
-        View line=new View(this); line.setBackgroundColor(0x30ffffff);
+        View line=new View(this); line.setBackgroundColor(sizes[PAINT+3]);
         card.addView(line,-1,sizes[DIVIDER]);
     }
     private LinearLayout card(LinearLayout page,String label) {
@@ -515,14 +575,14 @@ public final class Weather extends Activity {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.bottomMargin=dp(12);
         page.addView(card,lp);
-        TextView title=text(label,13,SOFT,true);
+        TextView title=text(label,SECTION);
         title.setGravity(Gravity.START);
         title.setPadding(0,0,0,dp(10));
         card.addView(title);
         return card;
     }
     private void credit(LinearLayout page) {
-        TextView v=text("Weather by Open-Meteo  ·  Locations by GeoNames",13,SOFT,false);
+        TextView v=text("Weather by Open-Meteo  ·  Locations by GeoNames",CREDIT);
         v.setMinHeight(dp(48)); v.setOnClickListener(b -> {
             try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://open-meteo.com/"))); }
             catch (ActivityNotFoundException ignored) {}
@@ -554,18 +614,17 @@ public final class Weather extends Activity {
         root.addView(scroll);
         LinearLayout hero=Mini.column(this);
         page.addView(hero);
-        TextView name=text(place.optString("name"),34,WHITE,false);
+        TextView name=text(place.optString("name"),LOCATION);
         name.setMaxLines(2); name.setEllipsize(TextUtils.TruncateAt.END);
         hero.addView(name);
-        TextView degrees=f.reading(TEMP,94,WHITE,false);
-        degrees.setTypeface(Typeface.create("sans-serif-thin",Typeface.NORMAL));
+        TextView degrees=f.reading(TEMP,DEGREES);
         degrees.setPadding(dp(20),0,0,0);
         hero.addView(degrees);
-        hero.addView(text(f.labels[CONDITION],21,WHITE,true));
-        TextView range=f.reading(RANGE,18,WHITE,true);
+        hero.addView(text(f.labels[CONDITION],SKY_LABEL));
+        TextView range=f.reading(RANGE,DAILY);
         range.setPadding(0,dp(3),0,dp(22)); hero.addView(range);
         if (!f.fresh()) {
-            TextView stale=text("Saved forecast · "+f.time,15,WHITE,true);
+            TextView stale=text("Saved forecast · "+f.time,SAVED);
             stale.setPadding(0,0,0,dp(15)); page.addView(stale);
         }
         LinearLayout hour=card(page,"HOURLY FORECAST");
@@ -578,12 +637,12 @@ public final class Weather extends Activity {
         while (at<DAY_ROWS) {
             LinearLayout cell=Mini.column(this);
             cell.setGravity(Gravity.CENTER);
-            cell.addView(text(f.labels[sizes[at++]],14,WHITE,true));
+            cell.addView(text(f.labels[sizes[at++]],HOUR));
             cell.addView(icon(p[sizes[at++]]),sizes[HOUR_ICON_W],sizes[HOUR_ICON_H]);
             String rain=f.labels[sizes[at++]];
-            if (rain!=null) cell.addView(text(rain,12,BLUE,true));
+            if (rain!=null) cell.addView(text(rain,CHANCE));
             else cell.addView(new Space(this),1,sizes[SPACER]);
-            cell.addView(f.reading(sizes[at++],19,WHITE,true));
+            cell.addView(f.reading(sizes[at++],RESULT));
             cells.addView(cell,sizes[HOUR_W],sizes[HOUR_H]);
         }
         strip.addView(cells);
@@ -593,24 +652,24 @@ public final class Weather extends Activity {
         while (at<LAYOUT_SIZE) {
             divider(daily);
             LinearLayout line=row();
-            TextView dow=text(f.labels[sizes[at++]],18,WHITE,true);
+            TextView dow=text(f.labels[sizes[at++]],DAILY);
             dow.setGravity(Gravity.START);
             line.addView(dow,sizes[DAY_NAME_W],-2);
             line.addView(icon(p[sizes[at++]]),sizes[DAY_ICON_W],sizes[DAY_ICON_H]);
-            line.addView(f.reading(sizes[at++],18,SOFT,false),sizes[LOW_W],-2);
+            line.addView(f.reading(sizes[at++],LOW),sizes[LOW_W],-2);
             int high=sizes[at++];
             line.addView(new Range(bands,sizes[at++],sizes[at++]),weight());
-            line.addView(f.reading(high,18,WHITE,true),sizes[HIGH_W],-2);
+            line.addView(f.reading(high,DAILY),sizes[HIGH_W],-2);
             daily.addView(line,-1,sizes[DAY_H]);
         }
         LinearLayout info=card(page,"CURRENT CONDITIONS");
         divider(info);
-        TextView details=f.reading(DETAILS,16,WHITE,false);
+        TextView details=f.reading(DETAILS,DETAIL);
         details.setPadding(0,dp(10),0,dp(10));
         info.addView(details);
-        page.addView(text("Local time of forecast · "+f.time,14,SOFT,false));
+        page.addView(text("Local time of forecast · "+f.time,STAMP));
         credit(page);
-        TextView compact=text(summary(f),16,WHITE,true);
+        TextView compact=text(summary(f),PIN);
         compact.setSingleLine();
         compact.setEllipsize(TextUtils.TruncateAt.END);
         compact.setPadding(dp(16),dp(9),dp(16),dp(9));
@@ -661,7 +720,8 @@ public final class Weather extends Activity {
         // are kept alive for an idle forecast.
         boolean motion=Mini.motion(this);
         class Presentation implements SpringMotion.Frame {
-            final float[] frame=new float[8]; // WM_* order in weather_plan.h
+            final float density=getResources().getDisplayMetrics().density;
+            final float[] frame=new float[13]; // WM_* order in weather_plan.h
             // Reserve space once per layout, even with enlarged system text.
             void fit() {
                 int bottom=controls.getHeight()+dp(14);
@@ -671,25 +731,31 @@ public final class Weather extends Activity {
                 collapse(scroll.getScrollY());
             }
             float progress=1;
-            void section(View card,float visible,int lift) {
-                card.setAlpha(visible);
-                card.setTranslationY(dp(lift)*(1-visible));
+            void section(View card,int at) {
+                card.setAlpha(frame[at]);
+                card.setTranslationY(frame[at+6]);
             }
-            void pin(float amount) {
-                if (scroll.getPaddingTop()==0) amount=0;
-                compact.setAlpha(amount);
-                if (motion) compact.setTranslationY(-dp(9)*(1-amount));
-            }
+            // Once the small title is pinned every deeper scroll has the
+            // same visual state. Resume sampling immediately on reversal.
+            int lastOffset=-1, lastHeight=-1;
+            float lastProgress=-1;
+            boolean lastPin;
             void collapse(int offset) {
+                boolean pin=scroll.getPaddingTop()!=0;
+                int height=hero.getBottom();
+                int bounded=Math.min(Math.max(1,height),Math.max(0,offset));
+                if (lastOffset==bounded && lastHeight==height && lastPin==pin && lastProgress==progress) return;
+                lastOffset=bounded; lastHeight=height; lastPin=pin; lastProgress=progress;
                 if (!motion) {
-                    pin(offset>=hero.getBottom() ? 1 : 0);
+                    compact.setAlpha(pin && offset>=hero.getBottom() ? 1 : 0);
                     return;
                 }
-                motionFrame(progress,offset,hero.getBottom(),frame);
+                motionFrame(progress,bounded,height,density,pin,frame);
                 hero.setAlpha(frame[0]);
                 hero.setScaleX(frame[1]);
                 hero.setScaleY(frame[1]);
-                pin(frame[2]);
+                compact.setAlpha(frame[2]);
+                compact.setTranslationY(frame[8]);
                 sky.setScaleX(frame[3]);
                 sky.setScaleY(frame[3]);
             }
@@ -697,10 +763,10 @@ public final class Weather extends Activity {
                 progress=value;
                 collapse(scroll.getScrollY());
                 if (!motion) return;
-                hero.setTranslationY(dp(18)*(1-value));
-                section(hour,frame[4],28);
-                section(daily,frame[5],40);
-                section(info,frame[6],52);
+                hero.setTranslationY(frame[9]);
+                section(hour,4);
+                section(daily,5);
+                section(info,6);
                 if (bands.reveal!=frame[7]) {
                     bands.reveal=frame[7];
                     for (Range bar:bands.ranges) if (bar!=null) bar.invalidate();
@@ -737,16 +803,16 @@ public final class Weather extends Activity {
             this.plan=plan;
             track.setStrokeWidth(sizes[STROKE]);
             track.setStrokeCap(Paint.Cap.ROUND);
-            track.setColor(0x36041c38);
+            track.setColor(sizes[PAINT+4]);
         }
         void layout(int w,int h) {
             if (w==width && h==height) return;
             rangeBands(plan,w,h,sizes[INSET],bounds);
             if (w!=width) {
                 segment=new Paint(track);
-                segment.setColor(WHITE);
+                segment.setColor(sizes[PAINT+5]);
                 segment.setShader(new LinearGradient(0,0,bounds[3],0,
-                    new int[]{0xff63d4f3,0xff8fe197,0xffffd655,0xffff9e27},null,Shader.TileMode.CLAMP));
+                    java.util.Arrays.copyOfRange(sizes,PAINT+6,PAINT+10),null,Shader.TileMode.CLAMP));
             }
             width=w;
             height=h;

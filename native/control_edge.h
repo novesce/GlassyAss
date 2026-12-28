@@ -19,3 +19,8 @@ struct cc_diagrams {
     struct { float left, top, right, bottom, rx, ry; } grip[4];
 };
 struct cc_diagrams cc_diagrams(float density);
+
+// Four palette words, two rounded pixel dimensions, four sides, then
+// six complete round rectangles (outer, inset and four grips).
+enum { CC_DIAGRAM_WORDS = 10 + 6*6 };
+void cc_diagram_words(int out[CC_DIAGRAM_WORDS], float density, bool dark);

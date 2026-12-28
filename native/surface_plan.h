@@ -29,6 +29,13 @@ enum {
 };
 int surface_dial(bool icon, float out[DIAL_PLAN_FLOATS]);
 
+// Measured centers in the 64px Android font. The prepared run draws all
+// digits under one transform. The icon also includes 60 second-hand lines.
+enum { DIAL_CENTERS = 12 * 2, DIAL_ICON_END = DIAL_DIGITS + 4 * DIGIT_STRIDE,
+       DIAL_RENDER_FLOATS = DIAL_ICON_END + 60 * 4 };
+static_assert((int)DIAL_RENDER_FLOATS >= (int)DIAL_PLAN_FLOATS);
+int surface_dial_render(bool icon, const float centers[DIAL_CENTERS], float out[DIAL_RENDER_FLOATS]);
+
 // Weekday headings followed by day numbers. Keep ARGB out of float words.
 enum { MONTH_CELLS = 7 + 31, MONTH_STRIDE = 3 };
 struct surface_month {

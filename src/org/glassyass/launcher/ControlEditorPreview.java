@@ -13,7 +13,8 @@ final class ControlEditorPreview extends View {
         "GlassyAss","1:20","-2:20","Airplane Mode","Off","Wi-Fi","Connected","Cellular Data","On",
         "Bluetooth","AirPods Pro","Personal Hotspot","2 Connections","Sync","On"};
     private static final int BOX=0, METER=1, ICON=2, TITLE=3, TEXT=4;
-    private static native int plan(int[] out, int[] grid, int page, int width, int height, float density);
+    private static native int plan(int[] out, int page, int width, int height, float density);
+    private static native int background(int[] out, int[] grid, int height, float density);
     final int[] commands;
     // Each drawing occurrence owns its bounds. Music has two volume glyphs.
     private final ControlGlyphs[] icons;
@@ -29,17 +30,17 @@ final class ControlEditorPreview extends View {
         // Capacities for controls, music and network. The native packing
         // test covers all three, including both volume occurrences.
         int[] values = Presets.values;
-        commands = new int[values[Presets.PREVIEW_WORDS+page]];
         icons = new ControlGlyphs[values[Presets.PREVIEW_ICONS+page]];
+        commands = new int[values[Presets.PREVIEW_WORDS+page]+3*icons.length];
         setImportantForAccessibility(values[Presets.PREVIEW_ACCESS+page]);
         int label = values[Presets.PREVIEW_LABEL+page];
         if (label != 0) setContentDescription(DESCRIPTIONS[label]);
-        else if (grid != null) prepare(plan(commands,grid,0,0,0,h.density));
+        else if (grid != null) prepare(background(commands,grid,h.surface.getHeight(),h.density));
     }
 
     @Override protected void onSizeChanged(int w, int ht, int oldW, int oldH) {
         super.onSizeChanged(w,ht,oldW,oldH);
-        if (page != 0) prepare(plan(commands,null,page,w,ht,h.density));
+        if (page != 0) prepare(plan(commands,page,w,ht,h.density));
     }
     void prepare(int end) {
         for (int j=0, i=commands[3]; i<end; j++) {
@@ -50,7 +51,8 @@ final class ControlEditorPreview extends View {
                 glyph.setLevel(70);
                 glyph.ink(color);
             }
-            glyph.setBounds(commands[i++],commands[i++],commands[i++],commands[i++]);
+            glyph.place(commands,i);
+            i+=7;
         }
     }
     private float px(int i) { return Float.intBitsToFloat(commands[i]); }

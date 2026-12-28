@@ -153,6 +153,38 @@ void gallery_screen(float density,int sdk,int out[GALLERY_SCREEN]) {
     out[GALLERY_BARS]=port_gallery_system_flags(false);
 }
 
+void gallery_gui(float density,int sdk,int out[GALLERY_GUI]) {
+    gallery_screen(density,sdk,out);
+    static constexpr uint32_t glass=0x9828282c;
+    static const struct { uint32_t color; int radius; } shapes[GS_COUNT]={
+        [GS_GLASS]={glass,32}, [GS_ACTION]={0xff006be6,32}, [GS_CLEAR]={0,32},
+        [GS_PAIR]={0xd627272a,32}, [GS_SEARCH]={glass,30}, [GS_ACTIVE]={0xff434347,26},
+        [GS_INACTIVE]={0,26}, [GS_COVER]={0xff1c1c1e,15}, [GS_HEADING]={glass,28},
+        [GS_THUMB]={0xff333336,5}
+    };
+    for (int i=0;i<GS_COUNT;++i) {
+        int *p=out+GALLERY_SCREEN+i*GS_FIELDS;
+        p[GS_FILL]=(int)shapes[i].color;
+        p[GS_RADIUS]=out[shapes[i].radius];
+        p[GS_STROKE]=shapes[i].color==glass ? 1 : 0;
+        p[GS_EDGE]=p[GS_STROKE] ? 0x55ffffff : 0;
+    }
+    out[GS_BUTTON_SIZE]=out[48];
+    out[GS_PAD]=out[14];
+    out[GS_ACTION_PAD]=out[28];
+    out[GS_PAD_Y]=out[6];
+    out[GS_BUTTON_SP]=16;
+    out[GS_ARROW_SP]=30;
+    out[GS_RIPPLE]=0x407f8490;
+    out[GS_INK]=0xffffffff;
+    out[GS_ACTIVE_INK]=0xff69b5ff;
+    out[GS_MUTED]=0xffaeaeb2;
+    out[GS_SUBTITLE]=0xffeeeeef;
+    out[GS_BAR_TOP]=0xcb000000;
+    out[GS_BAR_MID]=0x91000000;
+    out[GS_BAR_END]=0;
+}
+
 bool gallery_decode(int w, int h, int edge, bool legacy, int result[2]) {
     if (w <= 0 || h <= 0 || edge <= 0 || !result) return false;
     int side = gnu_max(w, h);
@@ -237,6 +269,14 @@ int gallery_gesture(float *state,int event,float a,float b,float value,int w,int
     if (dismiss) return PHOTO_DISMISS;
     if (port_gallery_transform_changed(event)) return PHOTO_DIRTY;
     return port_gallery_swipe_moved(step) ? port_gallery_swipe_target(index,step) : PHOTO_STILL;
+}
+
+int gallery_release(float *state,float x,float y,float threshold,int w,int h,
+                    int index,int count,int axis,bool dragging,bool widget) {
+    int target=gallery_gesture(state,PHOTO_UP,x,y,threshold,w,h,index);
+    if (target==PHOTO_DISMISS && axis!=GM_HORIZONTAL && !widget) return PHOTO_DISMISS;
+    if (axis!=GM_VERTICAL && target>=0 && target<count) return target;
+    return dragging ? PHOTO_RETURN : PHOTO_STILL;
 }
 
 int gallery_page(int current, int request, bool loaded, bool empty_query) {
@@ -380,5 +420,29 @@ int gallery_motion(float p[static GM_LENGTH], int mode, float progress, int widt
     dst[1]=cy-ih*.5f*cover;
     dst[2]=cx+iw*.5f*cover;
     dst[3]=cy+ih*.5f*cover;
+    return axis;
+}
+
+static void place_neighbor(float *p) {
+    const float dx=p[GM_NEIGHBOR];
+    p[GM_SIDE]=p[GM_FIT]+dx;
+    p[GM_SIDE+1]=p[GM_FIT+1];
+    p[GM_SIDE+2]=p[GM_FIT+2]+dx;
+    p[GM_SIDE+3]=p[GM_FIT+3];
+}
+
+void gallery_neighbor(float p[static GM_FRAME],int bw,int bh,int w,int h) {
+    float s[PHOTO_STATE]={[PHOTO_FACTOR]=1};
+    gallery_event(s,PHOTO_DRAW,bw,bh,0,w,h);
+    for (int i=0;i<4;++i) p[GM_FIT+i]=s[PHOTO_LEFT+i];
+    // During a drag the new thumbnail can arrive after this frame was planned.
+    place_neighbor(p);
+}
+
+int gallery_render(float p[static GM_FRAME],int mode,float progress,int w,int h) {
+    int axis=gallery_motion(p,mode,progress,w,h);
+    p[GM_ALPHA]=gp_round(255.f*p[GM_DIM]);
+    p[GM_FADE]=mode==GM_OPEN || mode==GM_CLOSE || mode==GM_DRAG || mode==GM_RETURN;
+    place_neighbor(p);
     return axis;
 }

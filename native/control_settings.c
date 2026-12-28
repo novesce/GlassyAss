@@ -126,8 +126,16 @@ void control_style_words(int32_t out[CONTROL_STYLE_WORDS], float density, int wi
         out[CONTROL_MARKS+index]=port_cc_directional_mark(index) ? out[port_cc_arrow_ink_index(index)] :
                                  index==2 ? style.accent : -1;
     static constexpr int tick[]={20,2,3,10,8,15,18,5,7};
-    static_assert(CONTROL_TICK+gnu_countof(tick)==CONTROL_STYLE_WORDS);
+    static_assert(CONTROL_TICK+gnu_countof(tick)==CONTROL_TRANSFORMS);
     for (size_t i=0; i<gnu_countof(tick); ++i) out[CONTROL_TICK+i]=ga_dp(tick[i],density);
+    // Match the fixed square layout params. Only Back and Next mirror.
+    for (int i=0; i<10; ++i) {
+        int side = i==0 ? ga_dp(40,density) : i==1 ? style.metrics.next :
+                   i==2 ? style.metrics.check : style.metrics.symbol;
+        float scale=side/30.f;
+        float transform[]={scale,i==0 ? -1.f : 1.f,i==1 ? -1.f : 1.f,15.f};
+        memcpy(out+CONTROL_TRANSFORMS+4*i,transform,sizeof transform);
+    }
 }
 
 void control_switch_rows(int32_t *rows, int count, float density, bool dark) {

@@ -6,6 +6,14 @@
 
 #define MINI(name) Java_org_glassyass_launcher_Mini_##name
 
+JNIEXPORT jintArray JNICALL MINI(controlStyle)(JNIEnv *env,jclass,jfloat density) {
+    jint plan[MINI_STYLE];
+    mini_style(density,plan);
+    jintArray out=(*env)->NewIntArray(env,MINI_STYLE);
+    if (out) (*env)->SetIntArrayRegion(env,out,0,MINI_STYLE,plan);
+    return out;
+}
+
 static bool put_string(JNIEnv *env, jobjectArray out, int at, const char *text) {
     jstring label=(*env)->NewStringUTF(env,text);
     if (!label) return false;

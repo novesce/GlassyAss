@@ -7,24 +7,40 @@ import java.util.Arrays;
 final class WeatherBridgeTest {
     public static void main(String[] args) {
         System.loadLibrary("glassyass");
-        float[] motion=new float[8];
-        Weather.motionFrame(1,0,500,motion);
-        assert Arrays.equals(motion,new float[]{1,1,0,1,1,1,1,1});
-        Weather.motionFrame(1,501,500,motion);
+        float[] motion=new float[13];
+        Weather.motionFrame(1,0,500,2,true,motion);
+        assert Arrays.equals(Arrays.copyOf(motion,8),new float[]{1,1,0,1,1,1,1,1});
+        Weather.motionFrame(1,501,500,2,true,motion);
         assert motion[0]==0 && motion[2]==1;
-        Weather.motionFrame(.48f,0,0,motion);
+        Weather.motionFrame(.48f,0,0,2,true,motion);
         assert motion[4]>motion[5] && motion[5]>motion[6] && motion[7]==0;
+        assert Arrays.equals(Weather.currentTile("Kyoto",-2.5f,0,true,false,0,900000),
+            new String[]{"Kyoto","-3°","Saved forecast"});
+        assert Weather.currentTile("Kyoto",Float.NaN,0,true,true,0,0)==null;
+        assert Weather.currentTile("Kyoto",15,0,true,true,0,0)[1].equals("59°");
         double[] spring={.2,5,1};
         assert SpringMotion.step(spring,0,16666667,0) && spring[0]>.2 && spring[1]>0;
         double[] list={40,0,0,0};
         assert SpringMotion.scroll(list,1,500,800,2000,true,0,0);
         assert SpringMotion.scroll(list,2,0,800,2000,true,16666667,0) && list[0]>40;
         assert !SpringMotion.step(list,0,16666667,0);
+        int[] screen=new int[Weather.SCREEN];
+        Weather.rowSizes(2,screen);
+        int[] sp={34,16,24,19,15,15,42,14,24,32,19,13,13,34,94,21,18,12,18,16,14,16,17};
+        for (int i=0;i<sp.length;i++) {
+            int at=Weather.TYPE+i*2;
+            assert (screen[at]&255)==sp[i] && screen[at+1]!=0;
+        }
+        assert screen[Weather.TYPE]==(34|256) && screen[Weather.PAINT+8]==0xffffd655;
         int[] sizes=new int[16];
         float[] units={33,30,36,14,61,112,64,28,30,47,49,52,20,5,3,.5f};
         for (int dpi=80;dpi<=960;dpi++) {
             float density=dpi/160f;
             Weather.rowSizes(density,sizes);
+            Weather.motionFrame(.81f,501,500,density,false,motion);
+            assert motion[2]==0 && motion[8]==-Math.round(density*9);
+            assert motion[9]==Math.round(density*18)*(1-.81f);
+            for(int k=0;k<3;k++) assert motion[k+10]==Math.round((28+12*k)*density)*(1-motion[k+4]);
             for (int i=0;i<sizes.length;i++) {
                 int expected=Math.round(units[i]*density);
                 if (i==0) expected=Math.min(expected,112);

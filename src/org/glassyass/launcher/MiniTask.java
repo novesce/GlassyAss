@@ -13,7 +13,7 @@ import java.util.WeakHashMap;
 
 // Android owns the task stack. The six launcher tools keep using the same live
 // catalog, settings and C scene. None starts a second widget host or Home scan.
-public abstract class MiniTask extends Activity {
+public abstract class MiniTask extends LauncherActivity {
     public static final class Settings extends MiniTask {}
     public static final class Themes extends MiniTask {}
     public static final class Lock extends MiniTask {}

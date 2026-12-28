@@ -53,7 +53,7 @@ static void artwork(void) {
 }
 
 static void previews(void) {
-    const int limits[] = {195,130,202};
+    const int limits[] = {195+3*12,130+3*6,202+3*6};
     for (int width=1; width<2000; width+=13) {
         struct control_edit_grid g = control_edit_grid(width,width*2,width,false,60,44,16);
         for (int page=0; page<3; ++page) {
@@ -71,6 +71,10 @@ static void previews(void) {
                     assert(dst[icon++] == src[i+1] && dst[icon++] == src[i+6]);
                     assert(!memcmp(dst+icon,src+i+2,16));
                     icon+=4;
+                    float pose[]={(src[i+2]+src[i+4])*.5f,(src[i+3]+src[i+5])*.5f,
+                                  (src[i+4]-src[i+2])/24.f};
+                    assert(!memcmp(dst+icon,pose,sizeof pose));
+                    icon+=3;
                     ++count;
                 } else if (op == PREVIEW_TITLE || op == PREVIEW_TEXT) {
                     assert(dst[j++] == src[i+1] && dst[j++] == src[i+7] && dst[j++] == src[i+6]);
@@ -94,6 +98,21 @@ static void layouts(void) {
         struct control_details d = control_details(&g,&p);
         int end = control_panel_layout(out,w,970,w%2,n);
         assert(!memcmp(out,&p,sizeof p) && !memcmp(out+84,&d,sizeof d));
+        for (int i=0; i<4; ++i) {
+            assert(d.bar[i].bottom==d.bars_h && d.bar[i].radius==2);
+        }
+        for (int expanded=0; expanded<=1; ++expanded) {
+            int at=expanded ? 237 : 127;
+            int width=expanded ? p.meter_w : g.small;
+            int height=expanded ? p.meter_h : control_rect(&g,CC_LIGHT).h;
+            assert(out[at+7]==width && out[at+8]==height);
+            int side=out[at+2]-out[at], other=out[at+3]-out[at+1];
+            float pose[]={(out[at]+out[at+2])*.5f,(out[at+1]+out[at+3])*.5f,
+                          (side<other ? side : other)/24.f};
+            assert(!memcmp(out+at+4,pose,sizeof pose));
+            for (int level=0; level<=100; ++level)
+                assert(out[at+9+level]==(int)((1-level/100.f)*height));
+        }
         int j = CC_EXTENT;
         assert(out[j++] == g.extent);
         for (int i=0; i<CC_SHORTCUT+n; ++i,j+=4) {
@@ -112,6 +131,25 @@ static void settings(void) {
             3*d,15*d,7*d,39*d,2*d,2*d,21*d,3*d,37*d,7*d,2*d,2*d,
             21*d,65*d,37*d,69*d,2*d,2*d,33*d,15*d,37*d,39*d,2*d,2*d};
         assert(!memcmp(&plan,expected,sizeof expected));
+        for (int dark=0; dark<2; ++dark) {
+            int diagram[CC_DIAGRAM_WORDS];
+            cc_diagram_words(diagram,d,dark);
+            int w=(int)(40*d+.5f), h=(int)(72*d+.5f);
+            assert(diagram[4]==w && diagram[5]==h);
+            assert((uint32_t)diagram[2]==(dark ? 0xff0a84ff : 0xff007aff));
+            int sides[]={3,1,2,4};
+            float frames[]={0,0,w,h,9*d,9*d,2*d,2*d,w-2*d,h-2*d,7*d,7*d};
+            assert(!memcmp(diagram+6,sides,sizeof sides));
+            assert(!memcmp(diagram+10,frames,sizeof frames));
+            assert(!memcmp(diagram+22,plan.grip,sizeof plan.grip));
+            int32_t style[CONTROL_STYLE_WORDS];
+            control_style_words(style,d,1081,dark,0);
+            for (int i=0; i<10; ++i) {
+                int side=i==0 ? w : i==1 ? style[15] : i==2 ? 43 : style[14];
+                float t[]={side/30.f,i==0 ? -1.f : 1.f,i==1 ? -1.f : 1.f,15.f};
+                assert(!memcmp(style+60+4*i,t,sizeof t));
+            }
+        }
         for (int mask=0; mask<16; ++mask) {
             int32_t rows[4][7] = {};
             bool dark = k%2;

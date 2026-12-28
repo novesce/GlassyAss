@@ -15,7 +15,8 @@ import static org.glassyass.launcher.Look.*;
 final class Customize {
     private static final int LOOKS=0, MATERIALS=1, COLORS=2, WIDGETS=3, ICONS=4, MOTION=5, MORE=6;
     private static final String[] tabs={"Looks","Surfaces","Colors","Widgets","Icons","Swipes","More"};
-    private static final int MINT=0xff99f3d8, MUTED=0xffbdc7da, TILE=0xff2b2f3c;
+    private final int accent, muted, card, ink, backdrop, selection;
+    private final boolean dark;
     private final Home h;
     private final SettingsHub hub;
     private final Look before;
@@ -53,6 +54,11 @@ final class Customize {
     Customize(Home h) {
         this.h=h;
         hub=new SettingsHub(h);
+        int[] colors=new int[19];
+        dark=SettingsHub.readMode(h,colors);
+        ink=colors[0]; backdrop=colors[1]; card=colors[2]; muted=colors[3];
+        accent=dark?0xff70bbff:0xff0062cc;
+        selection=dark?0xff203b57:0xffdeedff;
         before=h.look.copy();
         before.v[SIZE]=h.percent;
         before.v[LABELS]=h.labels?1:0;
@@ -62,6 +68,10 @@ final class Customize {
     }
     void materials() { page=MATERIALS; show(); }
     void widget(int index) { page=WIDGETS; slot=index; show(); }
+    private AlertDialog.Builder alert() {
+        return new AlertDialog.Builder(h.owner(),dark?android.R.style.Theme_Material_Dialog_Alert:
+            android.R.style.Theme_Material_Light_Dialog_Alert);
+    }
     private int dp(float n) { return h.dp(n); }
     private TextView label(String name,int size,int color) {
         TextView v=h.title(name,size);
@@ -79,30 +89,33 @@ final class Customize {
         row.addView(child,p);
     }
     private TextView plainButton(String name, Runnable tap) {
-        TextView b=label(name,14,Color.WHITE);
+        TextView b=label(name,14,ink);
         b.setGravity(Gravity.CENTER);
         b.setPadding(dp(6),dp(8),dp(6),dp(8));
         b.setMinHeight(dp(42));
         b.setOnClickListener(v->tap.run());
+        SpringMotion.press(b,.045f);
         b.setFocusable(true);
         return b;
     }
     private TextView button(String name,Runnable tap) {
         TextView b=plainButton(name,tap);
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),h.rounded(TILE,13),null));
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),h.rounded(card,13),null));
         return b;
     }
     void show() {
         LinearLayout shell=h.column(), header=bar();
         TextView cancel=plainButton("Cancel",h::close);
+        cancel.setTextColor(accent);
         header.addView(cancel,dp(64),-2);
-        TextView title=label("Customize",19,Color.WHITE);
+        TextView title=label("Customize",19,ink);
+        title.setTypeface(h.art.bold);
         title.setGravity(Gravity.CENTER);
         flex(header,title,1);
         apply=plainButton("Apply",()->commit(h::close));
-        apply.setTextColor(0xff12312c);
+        apply.setTextColor(dark?0xff071628:Color.WHITE);
         apply.setTypeface(h.art.bold);
-        apply.setBackground(h.rounded(MINT,18));
+        apply.setBackground(h.rounded(accent,18));
         header.addView(apply,dp(68),dp(40));
         shell.addView(header);
         preview=new LookPreview(h,null);
@@ -132,6 +145,8 @@ final class Customize {
         nav=new SpringScroll.Row(h);
         nav.setHorizontalScrollBarEnabled(false);
         LinearLayout strip=bar();
+        strip.setPadding(dp(3),dp(3),dp(3),dp(3));
+        strip.setBackground(h.rounded(card,20));
         for(int i=0;i<tabs.length;i++) {
             int k=i;
             TextView tab=headings[i]=plainButton(tabs[i],()->select(k));
@@ -141,7 +156,7 @@ final class Customize {
         nav.addView(strip);
         LinearLayout sections=bar();
         sections.addView(nav,new LinearLayout.LayoutParams(0,-2,1));
-        TextView jump=button("•••",()->new AlertDialog.Builder(h.owner()).setTitle("Customize")
+        TextView jump=button("•••",()->alert().setTitle("Customize")
             .setItems(tabs,(dialog,which)->select(which)).show());
         jump.setContentDescription("All customization sections");
         sections.addView(jump,dp(42),-2);
@@ -155,18 +170,32 @@ final class Customize {
         shell.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         select(page);
         h.sheet(shell,true,null);
+        shell.setBackground(h.rounded(backdrop,28));
     }
     private void select(int k) {
+        int direction=Integer.compare(k,page);
         page=k; session[FOCUS]=-1;
         for(int i=0;i<tabs.length;i++) {
             TextView v=headings[i];
             v.setSelected(k==i);
-            v.setTextColor(k==i?MINT:MUTED);
+            v.setTextColor(k==i?accent:muted);
             v.setTypeface(k==i?h.art.bold:h.art.font);
-            v.setBackground(k==i?h.rounded(0xff224c48,14):null);
+            v.setBackground(k==i?h.rounded(selection,18):null);
         }
         nav.post(()->nav.smoothScrollTo(headings[k].getLeft()-(nav.getWidth()-headings[k].getWidth())/2,0));
         render(0);
+        if (direction!=0) transition.slide(direction);
+    }
+    private final PageTransition transition=new PageTransition();
+    private final class PageTransition {
+        SpringMotion spring;
+        void slide(int direction) {
+            if (spring==null) spring=new SpringMotion(body,SpringMotion.CRISP,p->{
+                body.setTranslationX(p);
+                body.setAlpha(Math.max(.45f,1-Math.abs(p)/Math.max(1,dp(60))));
+            });
+            spring.displace(direction*dp(24));
+        }
     }
     private boolean has(int flag) { return (session[FLAGS]&flag)!=0; }
     private void commit(Runnable next) {
@@ -185,7 +214,7 @@ final class Customize {
     }
     private void leave(Runnable next) {
         if (!has(DIRTY)) { next.run(); return; }
-        new AlertDialog.Builder(h.owner()).setTitle("Apply your changes first?")
+        alert().setTitle("Apply your changes first?")
             .setPositiveButton("Apply and open",(d,w)->commit(next))
             .setNegativeButton("Stay here",null).show();
     }
@@ -240,14 +269,14 @@ final class Customize {
         scroll.post(()->scroll.scrollTo(0,y));
     }
     private TextView section(String name) {
-        TextView t=label(name,17,Color.WHITE);
+        TextView t=label(name,17,ink);
         t.setTypeface(h.art.bold);
         t.setPadding(dp(3),dp(15),0,dp(6));
         body.addView(t);
         return t;
     }
     private void note(String name) {
-        TextView t=label(name,13,MUTED);
+        TextView t=label(name,13,muted);
         t.setPadding(dp(4),dp(6),dp(3),dp(6));
         body.addView(t);
     }
@@ -280,8 +309,8 @@ final class Customize {
         grid(names.length,(i,active,background,value)->{
             TextView b=plainButton(names[i],()->{if (value>=0) change.accept(value);});
             b.setSelected(active);
-            b.setBackground(h.rounded(background,13));
-            b.setTextColor(active?MINT:Color.WHITE);
+            b.setBackground(h.rounded(active?selection:card,14));
+            b.setTextColor(active?accent:ink);
             b.setTypeface(active?h.art.bold:h.art.font);
             return b;
         });
@@ -294,15 +323,20 @@ final class Customize {
         int at=SLIDERS+id*SLIDER_WORDS;
         int op=controls[at], key=controls[at+1], min=controls[at+2], value=controls[at+4];
         LinearLayout row=bar();
-        flex(row,label(name,14,Color.WHITE),1);
-        TextView number=label(value+unit,14,MINT);
+        flex(row,label(name,14,ink),1);
+        TextView number=label(value+unit,14,accent);
         row.addView(number);
         body.addView(row);
         SeekBar seek=new SeekBar(h);
         seek.setMax(controls[at+3]); seek.setProgress(value-min);
         seek.setContentDescription(name);
-        seek.setProgressTintList(ColorStateList.valueOf(MINT));
-        seek.setThumbTintList(ColorStateList.valueOf(MINT));
+        seek.setProgressTintList(ColorStateList.valueOf(accent));
+        GradientDrawable thumb=h.rounded(Color.WHITE,14);
+        thumb.setSize(dp(27),dp(24));
+        thumb.setStroke(1,0x30000000);
+        seek.setThumb(thumb);
+        seek.setThumbOffset(dp(13));
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(dark?0xff4a4a4f:0xffd1d1d6));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             boolean drag,recorded;
             public void onStartTrackingTouch(SeekBar v) { drag=true; recorded=false; }
@@ -325,17 +359,18 @@ final class Customize {
         if (op==0) return;
         String code=swatchLabels[key];
         LinearLayout row=bar();
-        row.setBackground(h.rounded(TILE,13));
+        row.setBackground(h.rounded(card,13));
         row.setPadding(dp(10),dp(7),dp(10),dp(7));
         row.setMinimumHeight(dp(48));
         View chip=new View(h);
         GradientDrawable bg=h.rounded(value,10); bg.setStroke(1,0x66ffffff);
         chip.setBackground(bg);
         row.addView(chip,dp(35),dp(31));
-        TextView title=label(name,14,Color.WHITE);
+        TextView title=label(name,14,ink);
         title.setPaddingRelative(dp(8),0,dp(2),0);
         flex(row,title,1);
-        row.addView(label(code==null?"Auto":code,13,MUTED));
+        row.addView(label(code==null?"Auto":code,13,muted));
+        SpringMotion.press(row,.02f);
         row.setFocusable(true);
         row.setOnClickListener(v->new ColorPicker(h,name,value,
             Arrays.copyOfRange(session,RECENT,RECENT+session[COUNT_RECENT]),
@@ -346,14 +381,15 @@ final class Customize {
     private void tiles(String[] names,Coating.Samples samples,int size,IntConsumer change) {
         grid(size,(i,active,background,sample)->{
             LinearLayout tile=h.column();
-            GradientDrawable bg=h.rounded(background,14);
-            if (active) bg.setStroke(dp(1.5f),MINT);
+            GradientDrawable bg=h.rounded(active?selection:card,16);
+            if (active) bg.setStroke(dp(1.5f),accent);
             tile.setBackground(bg);
+            SpringMotion.press(tile,.045f);
             tile.setFocusable(true); tile.setSelected(active);
             tile.setPadding(dp(4),dp(4),dp(4),dp(7));
             tile.setOnClickListener(v->{if (sample>=0) change.accept(i);});
             tile.addView(new LookPreview(h,chips,samples,sample<0?i:sample),-1,dp(45));
-            TextView name=label(names[i],13,active?MINT:Color.WHITE);
+            TextView name=label(names[i],13,active?accent:ink);
             name.setGravity(Gravity.CENTER);
             name.setMinHeight(dp(22));
             tile.addView(name);
@@ -361,6 +397,12 @@ final class Customize {
         });
     }
     private void looks() {
+        LinearLayout share=bar();
+        flex(share,button("Import look",()->StyleFiles.importLook(h,source->{
+            if (body.isAttachedToWindow()) mix("Imported look",source);
+        })),1);
+        flex(share,button("Export look",()->StyleFiles.exportLook(h,look.copy())),1);
+        body.addView(share);
         section("Start with a look");
         String[] codes=new String[8];
         for(int i=0;i<codes.length;i++) codes[i]=h.prefs.getString("look."+i,null);
@@ -370,6 +412,8 @@ final class Customize {
         gridAt=0;
         tiles(presets,samples,presets.length,i->edit(STYLE_SAMPLE,0,i));
         note("Looks change colors and finishes. Your layout, swipes and widget choices stay in place.");
+        body.addView(button("Choose parts of a look…",()->alert().setTitle("Mix a look")
+            .setItems(presets,(d,i)->mix(presets[i],Look.preset(i))).show()));
         section("My looks");
         for(int i=0;i<gallery.saved.length;i++) {
             int id=i;
@@ -379,10 +423,12 @@ final class Customize {
             LinearLayout row=bar();
             row.addView(new LookPreview(h,chips,samples,presets.length+i),dp(58),dp(42));
             flex(row,button(name,()->edit(REPLACE,0,0,false,l)),1);
-            TextView manage=button("•••",()->new AlertDialog.Builder(h.owner()).setTitle(name)
-                .setItems(new String[]{"Replace with current draft","Delete saved look"},(d,which)->{
-                    if(which==0) save(id,name);
-                    else new AlertDialog.Builder(h.owner()).setTitle("Delete saved look?")
+            TextView manage=button("•••",()->alert().setTitle(name)
+                .setItems(new String[]{"Choose parts","Export","Replace with current draft","Delete saved look"},(d,which)->{
+                    if(which==0) { mix(name,l); return; }
+                    if(which==1) { StyleFiles.exportLook(h,l); return; }
+                    if(which==2) save(id,name);
+                    else alert().setTitle("Delete saved look?")
                         .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,w)->{
                             h.prefs.edit().remove("look."+id).remove("lookName."+id).apply();
                             render(scroll.getScrollY());
@@ -404,13 +450,39 @@ final class Customize {
         field.setSingleLine();
         field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(32)});
         field.setText(name); field.selectAll();
-        new AlertDialog.Builder(h.owner()).setTitle("Save look").setView(field).setNegativeButton("Cancel",null)
+        alert().setTitle("Save look").setView(field).setNegativeButton("Cancel",null)
             .setPositiveButton("Save",(d,w)->{
                 String title=field.getText().toString().trim();
                 h.prefs.edit().putString("look."+id,look.encode())
                     .putString("lookName."+id,title.isEmpty()?name:title).apply();
                 render(scroll.getScrollY());
             }).show();
+    }
+    private void mix(String title,Look source) {
+        int[] bits={MIX_COLORS,MIX_MATERIALS,MIX_ICONS,MIX_WIDGETS,MIX_MOTION};
+        boolean[] selected={true,true,false,false,false};
+        alert().setTitle(title).setMultiChoiceItems(new String[]{"Colors","Materials and textures",
+            "Icons and labels","Widget style","Swipes and motion"},selected,(d,i,on)->selected[i]=on)
+            .setNegativeButton("Cancel",null).setPositiveButton("Preview",(d,i)->{
+                int mask=0;
+                for(int at=0;at<bits.length;at++) if(selected[at]) mask|=bits[at];
+                if(mask!=0) edit(REPLACE,0,0,false,look.mix(source,mask));
+            }).show();
+    }
+    private void copyMaterial() {
+        String[] names=targets();
+        boolean[] checked=new boolean[names.length];
+        alert().setTitle("Copy finish to").setMultiChoiceItems(names,checked,(d,i,on)->checked[i]=on)
+            .setNegativeButton("Cancel",null).setPositiveButton("Copy",(d,i)->{
+                int mask=0;
+                for(int k=0;k<checked.length;k++) if(checked[k] && k!=area) mask|=1<<k;
+                if(mask!=0) edit(REPLACE,0,0,false,look.copySurfaces(area,mask));
+            }).show();
+    }
+    private void materialRecipes() {
+        String[] names={"Sea glass","Blush ceramic","Graphite weave","Pearl waves","Honey oak","Blue linen"};
+        alert().setTitle("Quick finishes").setItems(names,(d,i)->
+            edit(REPLACE,0,0,false,look.finishRecipe(area,i))).show();
     }
     private String[] targets() {
         String[] names=surfaces.clone();
@@ -419,9 +491,9 @@ final class Customize {
     }
     private void surfaces() {
         String[] names=targets();
-        TextView target=button(names[area]+"    ▾",()->new AlertDialog.Builder(h.owner())
+        TextView target=button(names[area]+"    ▾",()->alert()
             .setTitle("Apply finish to").setItems(names,(d,i)->{area=i;render(0);}).show());
-        target.setTextColor(MINT);
+        target.setTextColor(accent);
         body.addView(target,-1,-2);
         if (has(LINKED)) note("Uses All surfaces. Edit here to give this one its own finish.");
         else if ((controls[ACTIONS]&LINK_ONE)!=0)
@@ -435,6 +507,18 @@ final class Customize {
         flex(shortcuts,button("Texture",()->jump(true)),1);
         flex(shortcuts,button("Edges",()->jump(false,true)),1);
         body.addView(shortcuts);
+        LinearLayout quick=bar();
+        flex(quick,button("Quick finishes",this::materialRecipes),1);
+        flex(quick,button("Copy finish",this::copyMaterial),1);
+        body.addView(quick);
+        body.addView(button("Import texture…",()->h.textures.pick(h,id->{
+            if (!body.isAttachedToWindow()) return;
+            Look v=look.copy();
+            if(!has(PALETTE)) v.finish(area,GLASS);
+            v.picture(area,id);
+            edit(REPLACE,0,0,false,v);
+            jumpTo(textureTitle);
+        })));
         section("Finish");
         Coating.Samples samples=new Coating.Samples(h,look,area,has(PALETTE));
         tiles(finishes,samples,finishes.length,i->edit(FINISH,0,i));
@@ -475,7 +559,7 @@ final class Customize {
     }
     private void jump(boolean texture,boolean edges) {
         if((controls[ACTIONS] & (texture?PROMPT_TEXTURE:PROMPT_COLORS))!=0) {
-            new AlertDialog.Builder(h.owner()).setTitle("Start with tinted glass?")
+            alert().setTitle("Start with tinted glass?")
                 .setMessage("Try a colored layer over the original finish for "+targets()[area]+". You can switch materials before applying.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Try it",(d,w)->{
                     edit(FINISH,0,GLASS);
@@ -501,13 +585,13 @@ final class Customize {
             ImageView image=new ImageView(h);
             image.setImageBitmap(h.textures.images.valueAt(i));
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            image.setBackground(h.rounded(has(IMAGE_PATTERN) && id==photo?MINT:TILE,12));
+            image.setBackground(h.rounded(has(IMAGE_PATTERN) && id==photo?accent:card,12));
             image.setPadding(dp(3),dp(3),dp(3),dp(3));
             image.setClipToOutline(true);
             image.setContentDescription("Texture "+(i+1));
             image.setOnClickListener(v->photo(id));
             image.setOnLongClickListener(v->{
-                new AlertDialog.Builder(h.owner()).setTitle("Delete this texture?")
+                alert().setTitle("Delete this texture?")
                     .setMessage("Removes this image from all saved and active looks, even if you cancel the draft.")
                     .setNegativeButton("Keep",null).setPositiveButton("Delete",(d,w)->{
                         h.textures.remove(h,id);
@@ -563,7 +647,7 @@ final class Customize {
         flex(direct,button("Texture",()->{ area=session[TARGET]; select(MATERIALS); jump(true); }),1);
         body.addView(direct);
         if (active) {
-            note("A finish frames your photo or installed widget. Apps control the contents inside their frames.");
+            note("Change the frame here. Open Widget options for size, shape and interaction settings.");
             slider("Frame padding",S_FRAME," dp");
         } else if(slot==0) {
             options("Clock",DIAL,"Analog","Minimal","Digital");
@@ -583,11 +667,14 @@ final class Customize {
             if(has(LABEL_HINT)) note("Turn on icon names to make room for widget names.");
             ink("Widget names",WIDGET_INK);
         }
+        link("Widget options",()->h.slots.options(slot));
         section("Placement");
         link("Move, resize or replace",()->h.slots.change(slot));
         link("Add a widget",h.slots::addWidget);
     }
     private void icons() {
+        link("Icon Packs",()->InstalledIcons.open(h));
+        link("Fonts",()->LauncherFonts.open(h));
         section("Icon size");
         slider("Size",S_SIZE,"%");
         options("Icon colors",ICON_MODE,"Original","Mono","Tint");

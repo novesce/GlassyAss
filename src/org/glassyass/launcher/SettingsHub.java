@@ -41,7 +41,44 @@ final class SettingsHub {
     static final int MARGIN = 0, FUNCTION_WIDTH = 1, GRID_WIDTH = 2, GRID_HEIGHT = 3,
         PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7, NAV_WIDTH = 8;
     // Welcome and Home also construct a hub solely to query the launcher role.
-    private int[] theme, layout, plan;
+    private int[] theme, layout, plan, px;
+    private static final int ROW_PAD = 0, ROW_HEIGHT = 1, SWITCH_GAP = 2, TRACK_WIDTH = 3,
+        TRACK_HEIGHT = 4, THUMB_WIDTH = 5, THUMB_HEIGHT = 6, THUMB_INSET = 7, TRACK_RADIUS = 8,
+        THUMB_RADIUS = 9, TITLE_PAD = 10, BAR_BUTTON_SIZE = 11, BACK_LIFT = 12, BAR_HEIGHT = 13,
+        SHADE_HEIGHT = 14, FADE_HEIGHT = 15, NAV_LIFT = 16, NAV_ICON = 17, NAV_LABEL = 18,
+        HAIRLINE = 19, FUNCTION_HEIGHT = 20, FUNCTION_INSET = 21, HEADING_TOP = 22,
+        SECTION_GAP = 23, INNER_GAP = 24, DETAIL_PAD = 25, BADGE_X = 26, BADGE_Y = 27,
+        MINI_HEIGHT = 28, MINI_ICON = 29, ACTION_MARGIN = 30, SLIDER_TOP = 31, CAPTION_TOP = 32,
+        SAMPLE_EXTRA = 33, PICKER_BOTTOM = 34, PICKER_MARK = 35, POSITION_HEIGHT = 36,
+        TAB_PAD = 37, TAB_MIN = 38, GEAR_TEETH = 45;
+    static final int CARD_RADIUS = 39, PREVIEW_RADIUS = 40, GRID_START = 41, GRID_END = 42,
+        GRID_INK = 43, WALL_SHADE = 44, DOCK_ART = 47;
+    private static final int BACK_ART = 0, GEAR_ART = 7, LAYERS_ART = 15, STRIPES_ART = 23,
+        PICK_ART = 36, CHECK_POINTS = 6, CHECK_ROW = 2 * CHECK_POINTS;
+    private static native void planDrawing(int[] pixels, float[] shapes, float density);
+    private static native void planChecks(float[] out, int[] sizes, float density);
+
+    // Shared by the dialog, its previews and GlassOptions. Only density-dependent
+    // geometry and fixed paint values are cached. Theme colors stay live.
+    static final class Drawing {
+        final float density;
+        final int[] px = new int[GEAR_TEETH + 1];
+        final float[] art = new float[DOCK_ART + 6];
+        Drawing(float density) {
+            this.density = density;
+            planDrawing(px, art, density);
+        }
+    }
+    private static Drawing cachedDrawing;
+    static Drawing drawing(float density) {
+        Drawing d = cachedDrawing;
+        if (d == null || d.density != density) cachedDrawing = d = new Drawing(density);
+        return d;
+    }
+    private static void drawPair(Canvas c, Paint pen, float[] points, int i) {
+        c.drawLine(points[i], points[i+1], points[i+2], points[i+3], pen);
+        c.drawLine(points[i+2], points[i+3], points[i+4], points[i+5], pen);
+    }
     private android.util.ArrayMap<String, Bitmap> menuIcons, largeIcons;
     private static native void paintMenu(Bitmap[] images, String[] names);
     private enum Entry {
@@ -61,7 +98,13 @@ final class SettingsHub {
     private static native void planPage(int[] out, int page, float density, boolean pinned,
         boolean functions, int settings, int tools, boolean themed);
     private static native void planTab(int[] out, boolean home, int settings, int tools);
-    private static native int bulkState(float[] alpha, int visible, int total);
+    private static native int shortcutChanges(byte[] states, float[] alpha);
+    private static native int gridOptions(int[] out, int[] tabs, int columns);
+    private static final int RESIZE_SAMPLE = 1, HIDE_LABEL = 2, ICON_VALUE = 4, FONT_VALUE = 8,
+        SAVE_ICON = 16, SAVE_FONT = 32;
+    private static native int sizePreview(int[] out, int edge, int pitch, float density, boolean compact,
+        int progress, int font, boolean fixed, boolean hidden, int saved, int savedFont, boolean live,
+        boolean user, boolean tracking, boolean release, int width, int height, int displayed, int displayedFont);
     private static native void planChoices(int[] out, boolean style, boolean dark, boolean first, int mode, float density,
         int light, int night);
     private static native boolean resolveMode(int mode, boolean systemDark, int now, int light,
@@ -100,6 +143,7 @@ final class SettingsHub {
             layout = new int[9];
             plan = new int[FONT_RANGE + 1];
         }
+        px = drawing(h.density).px;
         dark = readMode(h, theme);
         ink = theme[0];
         background = theme[1];
@@ -218,31 +262,31 @@ final class SettingsHub {
             TextView title = text(name, 16, true);
             title.setSingleLine();
             title.setEllipsize(TextUtils.TruncateAt.END);
-            title.setPadding(dp(72), 0, dp(72), 0);
+            title.setPadding(px[TITLE_PAD], 0, px[TITLE_PAD], 0);
             title.setGravity(Gravity.CENTER);
             nav.addView(title, -1, -1);
+            float[] art = drawing(h.density).art;
             View back = new View(h) {
                 final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
                 @Override protected void onDraw(Canvas canvas) {
                     canvas.translate(getWidth() / 2f, getHeight() / 2f);
                     canvas.scale(getLayoutDirection() == LAYOUT_DIRECTION_RTL ? -h.density : h.density, h.density);
-                    pen.setStrokeWidth(2.5f);
+                    pen.setStrokeWidth(art[BACK_ART]);
                     pen.setStrokeCap(Paint.Cap.ROUND);
                     pen.setColor(ink);
-                    canvas.drawLine(3, -7, -4, 0, pen);
-                    canvas.drawLine(-4, 0, 3, 7, pen);
+                    drawPair(canvas, pen, art, BACK_ART + 1);
                 }
             };
             back.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), h.rounded(fill, 20), null));
-            back.setElevation(dp(4));
+            back.setElevation(px[BACK_LIFT]);
             back.setFocusable(true);
             back.setContentDescription("Back");
             back.setOnClickListener(v -> backAction.run());
-            FrameLayout.LayoutParams leading = new FrameLayout.LayoutParams(dp(40), dp(40),
+            FrameLayout.LayoutParams leading = new FrameLayout.LayoutParams(px[BAR_BUTTON_SIZE], px[BAR_BUTTON_SIZE],
                 Gravity.CENTER_VERTICAL | Gravity.START);
-            leading.setMarginStart(dp(16));
+            leading.setMarginStart(px[ROW_PAD]);
             nav.addView(back, leading);
-            content.addView(nav, -1, dp(52));
+            content.addView(nav, -1, px[BAR_HEIGHT]);
             dialog.setOnKeyListener((d, key, e) -> {
                 if (key != KeyEvent.KEYCODE_BACK)
                     return false;
@@ -294,24 +338,24 @@ final class SettingsHub {
         View shade = new View(h);
         shade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[] {background, theme[FADE]}));
-        backdrop.addView(shade, -1, dp(44));
+        backdrop.addView(shade, -1, px[SHADE_HEIGHT]);
         TextView compact = text(functionsSelected ? "Functions" : "Settings", 14, true);
         compact.setGravity(Gravity.CENTER);
         compact.setAlpha(0);
         compact.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        backdrop.addView(compact, -1, dp(44));
+        backdrop.addView(compact, -1, px[SHADE_HEIGHT]);
         View fade = new View(h);
         fade.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[] {theme[FADE], background}));
-        backdrop.addView(fade, new FrameLayout.LayoutParams(-1, dp(56), Gravity.BOTTOM));
+        backdrop.addView(fade, new FrameLayout.LayoutParams(-1, px[FADE_HEIGHT], Gravity.BOTTOM));
 
         LinearLayout nav = new LinearLayout(h);
         int pad = plan[NAV_PAD], height = plan[NAV_HEIGHT];
         FrameLayout.LayoutParams dock = new FrameLayout.LayoutParams(layout[NAV_WIDTH], height,
             Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        dock.bottomMargin = dp(16);
+        dock.bottomMargin = px[ROW_PAD];
         nav.setPadding(pad, pad, pad, pad);
-        nav.setElevation(dp(8));
+        nav.setElevation(px[NAV_LIFT]);
         nav.setClickable(true);
         int tint = theme[TINT];
         boolean glass = h.glass.enabled && h.blur() && h.glass.controls();
@@ -346,8 +390,7 @@ final class SettingsHub {
             if (visible == compact.isSelected())
                 return;
             compact.setSelected(visible);
-            compact.animate().cancel();
-            compact.animate().alpha(visible ? 1 : 0).setDuration(h.reduced ? 0 : 200).start();
+            SpringMotion.fade(compact, visible ? 1 : 0, 200, null);
         };
         scroll.setOnScrollChangeListener((v, x, y, px, py) -> {
             if (main.isSelected())
@@ -406,7 +449,7 @@ final class SettingsHub {
         page.addView(text("Functions", 28, true));
         TextView heading = text("LAUNCHER FUNCTIONS", 14, true);
         heading.setTextColor(muted);
-        heading.setPadding(0, dp(32), 0, dp(8));
+        heading.setPadding(0, px[HEADING_TOP], 0, px[INNER_GAP]);
         page.addView(heading);
         HorizontalScrollView strip = new SpringScroll.Row(h);
         strip.setHorizontalScrollBarEnabled(false);
@@ -444,13 +487,13 @@ final class SettingsHub {
             String title, String detail, String icon, Runnable open) {
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPaddingRelative(0, 0, dp(16), 0);
+        row.setPaddingRelative(0, 0, px[ROW_PAD], 0);
         Home.Item app = icons.get(icon);
         Home.Tile art = app == null ? null : h.new Tile();
         if (art != null) art.item = app;
         row.addView(art != null ? art : image(icon, HERO), plan[HERO+1], plan[HERO+1]);
         LinearLayout labels = h.column();
-        labels.setPaddingRelative(dp(8), 0, 0, 0);
+        labels.setPaddingRelative(px[INNER_GAP], 0, 0, 0);
         TextView name = text(title, 18, true);
         TextView des = text(detail, 13, false);
         des.setTextColor(muted);
@@ -465,13 +508,22 @@ final class SettingsHub {
             h.rounded(Color.WHITE, 14)));
         row.setOnClickListener(v -> open.run());
         SpringMotion.press(row,.04f);
-        column.addView(row, -1, dp(72));
+        column.addView(row, -1, px[FUNCTION_HEIGHT]);
         View line = new View(h);
         line.setBackgroundColor(rule);
-        LinearLayout.LayoutParams inset = new LinearLayout.LayoutParams(-1, dp(1));
-        inset.setMarginStart(dp(64));
-        inset.setMarginEnd(dp(16));
+        LinearLayout.LayoutParams inset = new LinearLayout.LayoutParams(-1, px[HAIRLINE]);
+        inset.setMarginStart(px[FUNCTION_INSET]);
+        inset.setMarginEnd(px[ROW_PAD]);
         column.addView(line, inset);
+    }
+
+    private static Path layerPath(float[] art) {
+        Path path = new Path();
+        path.moveTo(art[LAYERS_ART], art[LAYERS_ART + 1]);
+        for (int i = LAYERS_ART + 2; i < STRIPES_ART; i += 2)
+            path.lineTo(art[i], art[i+1]);
+        path.close();
+        return path;
     }
 
     private View tab(String label, boolean settings) {
@@ -504,46 +556,40 @@ final class SettingsHub {
             icon = image;
         } else icon = new View(h) {
             final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            final Path layers = new Path();
+            final float[] art = drawing(h.density).art;
+            final Path layers = settings ? null : layerPath(art);
             @Override protected void onDraw(Canvas c) {
                 c.translate(getWidth() / 2f, getHeight() / 2f);
                 c.scale(h.density, h.density);
                 paint.setColor(isSelected() ? h.look.color(Look.ACCENT) : ink);
                 if (settings) {
                     paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(4);
-                    c.drawCircle(0, 0, 5.4f, paint);
+                    int k = GEAR_ART;
+                    paint.setStrokeWidth(art[k]);
+                    c.drawCircle(0, 0, art[k+1], paint);
                     paint.setStyle(Paint.Style.FILL);
-                    for (int i = 0; i < 8; i++) {
-                        c.drawRoundRect(-1.6f, -9.5f, 1.6f, -6, 1, 1, paint);
-                        c.rotate(45);
+                    for (int i = 0; i < px[GEAR_TEETH]; ++i) {
+                        c.drawRoundRect(art[k+2], art[k+3], art[k+4], art[k+5], art[k+6], art[k+6], paint);
+                        c.rotate(art[k+7]);
                     }
                 } else {
-                    layers.rewind();
-                    layers.moveTo(-8, -4);
-                    layers.lineTo(0, -9);
-                    layers.lineTo(8, -4);
-                    layers.lineTo(0, 1);
-                    layers.close();
                     paint.setStyle(Paint.Style.FILL);
                     c.drawPath(layers, paint);
-                    paint.setStrokeWidth(2);
-                    for (int y = 0; y <= 4; y += 4) {
-                        c.drawLine(-8, y, 0, y + 5, paint);
-                        c.drawLine(0, y + 5, 8, y, paint);
-                    }
+                    paint.setStrokeWidth(art[STRIPES_ART]);
+                    drawPair(c, paint, art, STRIPES_ART + 1);
+                    drawPair(c, paint, art, STRIPES_ART + 7);
                 }
             }
         };
-        button.addView(icon, dp(24), dp(24));
+        button.addView(icon, px[NAV_ICON], px[NAV_ICON]);
         caption.setGravity(Gravity.CENTER);
         caption.setIncludeFontPadding(false);
         caption.setSingleLine();
         caption.setTextColor(colors);
         caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         // Keep a common baseline area so selection never displaces the icons.
-        LinearLayout.LayoutParams labelBox = new LinearLayout.LayoutParams(-1, dp(18));
-        labelBox.topMargin = dp(1);
+        LinearLayout.LayoutParams labelBox = new LinearLayout.LayoutParams(-1, px[NAV_LABEL]);
+        labelBox.topMargin = px[HAIRLINE];
         button.addView(caption, labelBox);
         return button;
     }
@@ -551,7 +597,7 @@ final class SettingsHub {
         if (title != null) {
             TextView t = text(title, 14, false);
             t.setTextColor(muted);
-            t.setPadding(dp(16), dp(stack.getChildCount() == 0 ? 8 : 24), 0, dp(8));
+            t.setPadding(px[ROW_PAD], px[stack.getChildCount() == 0 ? INNER_GAP : SECTION_GAP], 0, px[INNER_GAP]);
             stack.addView(t);
         }
         block = h.column();
@@ -642,7 +688,7 @@ final class SettingsHub {
         divider(icon != null);
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(16), 0, dp(16), 0);
+        row.setPadding(px[ROW_PAD], 0, px[ROW_PAD], 0);
         row.setMinimumHeight(plan[icon == null ? TEXT_HEIGHT : style]);
         row.setBackground(
             new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null, new ColorDrawable(Color.WHITE)));
@@ -659,9 +705,9 @@ final class SettingsHub {
             line.addView(name);
             TextView badge = text("New", 10, false);
             badge.setTextColor(Color.WHITE);
-            badge.setPadding(dp(7), dp(4), dp(7), dp(4));
+            badge.setPadding(px[BADGE_X], px[BADGE_Y], px[BADGE_X], px[BADGE_Y]);
             badge.setBackground(h.rounded(0xffff2121, 12));
-            line.addView(new Space(h), dp(4), 1);
+            line.addView(new Space(h), px[BADGE_Y], 1);
             line.addView(badge);
             labels.addView(line);
         } else {
@@ -676,7 +722,7 @@ final class SettingsHub {
         TextView arrow = text(h.language.direction == View.LAYOUT_DIRECTION_RTL ? "‹" : "›", 24, false);
         arrow.setTextColor(muted);
         arrow.setGravity(Gravity.CENTER);
-        row.addView(arrow, dp(16), -2);
+        row.addView(arrow, px[ROW_PAD], -2);
         row.setOnClickListener(v -> action.run());
         block.addView(row, -1, -2);
     }
@@ -687,27 +733,33 @@ final class SettingsHub {
         return styleSwitch(s);
     }
     private Switch styleSwitch(Switch s) {
-        return styleSwitch(h,s,theme);
+        return bindSwitch(s, theme, px);
     }
     static Switch styleSwitch(Home h, Switch s, int[] theme) {
-        s.setMinHeight(h.dp(48));
+        return bindSwitch(s, theme, drawing(h.density).px);
+    }
+    private static Switch bindSwitch(Switch s, int[] theme, int[] px) {
+        s.setMinHeight(px[ROW_HEIGHT]);
         s.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
         s.setTextColor(theme[0]);
-        s.setPadding(h.dp(16), 0, h.dp(16), 0);
-        s.setSwitchPadding(h.dp(8));
+        s.setPadding(px[ROW_PAD], 0, px[ROW_PAD], 0);
+        s.setSwitchPadding(px[SWITCH_GAP]);
         s.setSplitTrack(false);
         int[][] states = {{android.R.attr.state_checked}, {}};
-        GradientDrawable track = h.rounded(Color.WHITE, 16);
-        track.setSize(h.dp(60), h.dp(26));
+        GradientDrawable track = new GradientDrawable();
+        track.setCornerRadius(px[TRACK_RADIUS]);
+        track.setSize(px[TRACK_WIDTH], px[TRACK_HEIGHT]);
         track.setColor(new ColorStateList(states, new int[] {
             theme[TRACK_ON], theme[TRACK_OFF]}));
-        GradientDrawable thumb = h.rounded(Color.WHITE, 14);
-        thumb.setSize(h.dp(35), h.dp(22));
+        GradientDrawable thumb = new GradientDrawable();
+        thumb.setColor(Color.WHITE);
+        thumb.setCornerRadius(px[THUMB_RADIUS]);
+        thumb.setSize(px[THUMB_WIDTH], px[THUMB_HEIGHT]);
         s.setTrackTintList(null);
         s.setThumbTintList(null);
         s.setTrackDrawable(track);
-        s.setThumbDrawable(new InsetDrawable(thumb, h.dp(2)));
-        s.setSwitchMinWidth(h.dp(60));
+        s.setThumbDrawable(new InsetDrawable(thumb, px[THUMB_INSET]));
+        s.setSwitchMinWidth(px[TRACK_WIDTH]);
         return s;
     }
     boolean isDefaultHome() {
@@ -841,15 +893,36 @@ final class SettingsHub {
         TextView hide = bulkAction(actions, "Hide All");
         TextView show = bulkAction(actions, "Show All");
         java.util.ArrayList<Switch> toggles = new java.util.ArrayList<>();
+        for (Home.Item app : h.apps) {
+            if (!app.mini) continue;
+            divider(false);
+            Switch s = styleSwitch(new Switch(h));
+            s.setTypeface(h.art.font);
+            s.setText(app.name);
+            s.setMaxLines(2);
+            s.setEllipsize(TextUtils.TruncateAt.END);
+            s.setMinHeight(px[MINI_HEIGHT]);
+            if (app.image != null) {
+                BitmapDrawable icon = new BitmapDrawable(h.getResources(), app.image);
+                icon.setBounds(0, 0, px[MINI_ICON], px[MINI_ICON]);
+                s.setCompoundDrawablesRelative(icon, null, null, null);
+                s.setCompoundDrawablePadding(px[DETAIL_PAD]);
+            }
+            s.setChecked(!app.miniHidden);
+            s.setTag(app);
+            toggles.add(s);
+            block.addView(s, -1, -2);
+        }
+        byte[] states = new byte[toggles.size()];
         float[] alpha = new float[2];
         Runnable refresh = () -> {
-            int visible = 0;
-            for (Switch s : toggles) {
-                boolean checked = !((Home.Item) s.getTag()).miniHidden;
-                if (checked) ++visible;
-                if (checked != s.isChecked()) s.setChecked(checked);
+            for (int i = 0; i < states.length; ++i) {
+                Switch s = toggles.get(i);
+                states[i] = (byte) ((((Home.Item) s.getTag()).miniHidden ? 1 : 0) | (s.isChecked() ? 2 : 0));
             }
-            int enabled = bulkState(alpha, visible, toggles.size());
+            int enabled = shortcutChanges(states, alpha);
+            for (int i = 0; i < states.length; ++i)
+                if (states[i] != 0) toggles.get(i).setChecked(states[i] > 0);
             hide.setEnabled((enabled & 1) != 0);
             show.setEnabled((enabled & 2) != 0);
             hide.setAlpha(alpha[0]);
@@ -861,27 +934,7 @@ final class SettingsHub {
             h.miniVisible(app, checked);
             refresh.run();
         };
-        for (Home.Item app : h.apps) {
-            if (!app.mini) continue;
-            divider(false);
-            Switch s = styleSwitch(new Switch(h));
-            s.setTypeface(h.art.font);
-            s.setText(app.name);
-            s.setMaxLines(2);
-            s.setEllipsize(TextUtils.TruncateAt.END);
-            s.setMinHeight(dp(56));
-            if (app.image != null) {
-                BitmapDrawable icon = new BitmapDrawable(h.getResources(), app.image);
-                icon.setBounds(0, 0, dp(32), dp(32));
-                s.setCompoundDrawablesRelative(icon, null, null, null);
-                s.setCompoundDrawablePadding(dp(12));
-            }
-            s.setChecked(!app.miniHidden);
-            s.setTag(app);
-            s.setOnCheckedChangeListener(changed);
-            toggles.add(s);
-            block.addView(s, -1, -2);
-        }
+        for (Switch toggle : toggles) toggle.setOnCheckedChangeListener(changed);
         hide.setOnClickListener(v -> { h.miniVisible(null, false); refresh.run(); });
         show.setOnClickListener(v -> { h.miniVisible(null, true); refresh.run(); });
         refresh.run();
@@ -891,9 +944,9 @@ final class SettingsHub {
         TextView v = text(label, 16, true);
         v.setGravity(Gravity.CENTER);
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), h.rounded(fill, 22), null));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), 1);
-        p.topMargin = dp(14);
-        if (actions.getChildCount() > 0) p.setMarginStart(dp(12));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, px[ROW_HEIGHT], 1);
+        p.topMargin = px[ACTION_MARGIN];
+        if (actions.getChildCount() > 0) p.setMarginStart(px[DETAIL_PAD]);
         actions.addView(v, p);
         return v;
     }
@@ -992,6 +1045,12 @@ final class SettingsHub {
             h.prefs.edit().putBoolean("full_screen_option", checked).apply();
             applyNavigation(h);
         });
+        String rotation = org.glassyass.launcher.legacy.Workspace.ROTATE;
+        Switch landscape = option("Allow landscape", rotation, h.prefs.getBoolean(rotation, false));
+        landscape.setOnCheckedChangeListener((v, enabled) -> {
+            h.prefs.edit().putBoolean(rotation, enabled).apply();
+            org.glassyass.launcher.legacy.Workspace.applyOrientation(h.owner());
+        });
         option("Auto Arrange Home Screen", "arrange", h.prefs.getBoolean("arrange", false));
         if (h.lite()) item("Rendering", null, h.glass::panel);
         else option("Blur effect", "blur", h.prefs.getBoolean("blur", true));
@@ -1013,7 +1072,7 @@ final class SettingsHub {
     private SeekBar sizeSlider(String name, TextView percent, int range, int position) {
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(16), dp(6), dp(16), 0);
+        row.setPadding(px[ROW_PAD], px[SLIDER_TOP], px[ROW_PAD], 0);
         row.addView(text(name, 16, false), new LinearLayout.LayoutParams(0, -2, 1));
         percent.setTextColor(muted);
         row.addView(percent);
@@ -1026,7 +1085,7 @@ final class SettingsHub {
         bar.setProgressBackgroundTintList(ColorStateList.valueOf(dark ? 0xff545459 : 0xffd1d1d6));
         bar.setProgressTintList(tint);
         bar.setThumbTintList(tint);
-        block.addView(bar, -1, dp(48));
+        block.addView(bar, -1, px[ROW_HEIGHT]);
         return bar;
     }
 
@@ -1041,9 +1100,9 @@ final class SettingsHub {
         preview.setGravity(Gravity.CENTER);
         preview.setBackground(h.rounded(theme[PREVIEW], 16));
         LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-1, -2);
-        slot.topMargin = slot.bottomMargin = slot.leftMargin = slot.rightMargin = dp(16);
-        preview.setPadding(0, dp(12), 0, dp(12));
-        preview.setMinimumHeight(pitch + dp(24));
+        slot.topMargin = slot.bottomMargin = slot.leftMargin = slot.rightMargin = px[ROW_PAD];
+        preview.setPadding(0, px[DETAIL_PAD], 0, px[DETAIL_PAD]);
+        preview.setMinimumHeight(pitch + px[SAMPLE_EXTRA]);
         block.addView(preview, slot);
         Home.Tile sample = h.new Tile();
         for (Home.Item app : h.apps) {
@@ -1062,7 +1121,7 @@ final class SettingsHub {
         caption.setEllipsize(TextUtils.TruncateAt.END);
         caption.setGravity(Gravity.CENTER);
         caption.setIncludeFontPadding(false);
-        caption.setPadding(0, dp(3), 0, 0);
+        caption.setPadding(0, px[CAPTION_TOP], 0, 0);
         caption.setTextColor(dark ? Color.WHITE : 0xff1c1c1e);
         caption.setTypeface(h.surface.captions.getTypeface());
         preview.addView(caption, pitch, -2);
@@ -1075,7 +1134,7 @@ final class SettingsHub {
         reset.setGravity(Gravity.CENTER);
         reset.setTextColor(h.look.color(Look.ACCENT));
         reset.setBackground(new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null, new ColorDrawable(Color.WHITE)));
-        block.addView(reset, -1, dp(48));
+        block.addView(reset, -1, px[ROW_HEIGHT]);
         note("Flexible text fits the space below each Home icon. Text size also adjusts labels in folders and App Library.");
         boolean compact = layout[COMPACT] != 0;
         int shortEdge = layout[SHORT_EDGE];
@@ -1083,35 +1142,29 @@ final class SettingsHub {
         // events commit on change. Never relayout Home on a preview refresh.
         class SizeEditor implements SeekBar.OnSeekBarChangeListener {
             final int[] sizes = new int[4];
-            int displayed, displayedFont;
             boolean tracking;
             void change(boolean user, boolean release) {
-                boolean commit = SettingsPreview.sizeChange(sizes, shortEdge, pitch, h.density, compact,
-                    slider.getProgress(), fontMin + font.getProgress(), !flexible.isChecked(), hide.isChecked(),
-                    h.percent, h.look.v[Look.FONT], h.ptr != 0, user, tracking, release);
                 ViewGroup.LayoutParams params = sample.getLayoutParams();
-                if (params.width != sizes[0] || params.height != sizes[0]) {
+                int changes = sizePreview(sizes, shortEdge, pitch, h.density, compact,
+                    slider.getProgress(), fontMin + font.getProgress(), !flexible.isChecked(), hide.isChecked(),
+                    h.percent, h.look.v[Look.FONT], h.ptr != 0, user, tracking, release,
+                    params.width, params.height, sizes[2], sizes[3]);
+                if ((changes & RESIZE_SAMPLE) != 0) {
                     params.width = params.height = sizes[0];
                     sample.requestLayout();
                 }
-                caption.setVisibility(hide.isChecked() ? View.GONE : View.VISIBLE);
+                caption.setVisibility((changes & HIDE_LABEL) != 0 ? View.GONE : View.VISIBLE);
                 caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Float.intBitsToFloat(sizes[1]));
-                if (displayed != sizes[2]) {
-                    displayed = sizes[2];
-                    value.setText(displayed + "%");
-                }
-                if (displayedFont != sizes[3]) {
-                    displayedFont = sizes[3];
-                    textValue.setText(displayedFont + "%");
-                }
-                if (commit) {
-                    boolean resize = h.percent != sizes[2];
+                if ((changes & ICON_VALUE) != 0) value.setText(sizes[2] + "%");
+                if ((changes & FONT_VALUE) != 0) textValue.setText(sizes[3] + "%");
+                if ((changes & (SAVE_ICON | SAVE_FONT)) != 0) {
+                    boolean resize = (changes & SAVE_ICON) != 0;
                     SharedPreferences.Editor save = h.prefs.edit();
                     if (resize) {
                         h.percent = sizes[2];
                         save.putInt("size", h.percent);
                     }
-                    if (h.look.v[Look.FONT] != sizes[3]) {
+                    if ((changes & SAVE_FONT) != 0) {
                         h.look.v[Look.FONT] = sizes[3];
                         save.putString("look", h.look.encode());
                     }
@@ -1160,7 +1213,7 @@ final class SettingsHub {
     private TextView note(String message) {
         TextView detail = text(message, 14, false);
         detail.setTextColor(muted);
-        detail.setPadding(dp(12), dp(8), dp(12), 0);
+        detail.setPadding(px[DETAIL_PAD], px[INNER_GAP], px[DETAIL_PAD], 0);
         stack.addView(detail, -1, -2);
         return detail;
     }
@@ -1170,6 +1223,7 @@ final class SettingsHub {
     private static final int AUTO_MODE = 10, SCHEDULED = 11,
         SYSTEM_MODE = 12, FOLLOW_SYSTEM = 13;
     private int[] picker(boolean style, boolean first, int current, Selection select) {
+        float[] art = drawing(h.density).art;
         int[] cards = plan; // The page layout is complete. Only card fields are read below.
         planChoices(cards, style, dark, first, current, h.density,
             current == AUTO ? h.prefs.getInt("settingsLight", LIGHT_START) : LIGHT_START,
@@ -1184,32 +1238,31 @@ final class SettingsHub {
             int mode = cards[k++];
             LinearLayout column = h.column();
             column.setGravity(Gravity.CENTER_HORIZONTAL);
-            column.setPaddingRelative(start, dp(16), end, dp(18));
+            column.setPaddingRelative(start, px[ROW_PAD], end, px[PICKER_BOTTOM]);
             SettingsPreview scene = new SettingsPreview(h, color, 0, false);
             scene.card(style, left);
             column.addView(scene, -1, -2);
             String name = style ? (left ? "OS 26" : "OS 18") : (left ? "Light" : "Dark");
             TextView label = text(name, 14, true);
-            label.setPadding(0, dp(8), 0, dp(8));
+            label.setPadding(0, px[INNER_GAP], 0, px[INNER_GAP]);
             column.addView(label);
             View tick = new View(h) {
                 final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 @Override protected void onDraw(Canvas canvas) {
                     canvas.scale(h.density, h.density);
-                    paint.setStrokeWidth(1.6f);
+                    paint.setStrokeWidth(art[PICK_ART]);
                     paint.setStrokeCap(Paint.Cap.ROUND);
                     paint.setStyle(isSelected() ? Paint.Style.FILL : Paint.Style.STROKE);
                     paint.setColor(isSelected() ? h.look.color(Look.ACCENT) : muted);
-                    canvas.drawCircle(12, 12, 11, paint);
+                    canvas.drawCircle(art[PICK_ART+1], art[PICK_ART+2], art[PICK_ART+3], paint);
                     if (isSelected()) {
                         paint.setColor(Color.WHITE);
-                        paint.setStrokeWidth(2);
-                        canvas.drawLine(7, 12, 11, 16, paint);
-                        canvas.drawLine(11, 16, 17, 8, paint);
+                        paint.setStrokeWidth(art[PICK_ART+4]);
+                        drawPair(canvas, paint, art, PICK_ART + 5);
                     }
                 }
             };
-            column.addView(tick, dp(24), dp(24));
+            column.addView(tick, px[PICKER_MARK], px[PICKER_MARK]);
             column.setSelected(selected);
             column.setFocusable(true);
             column.setOnClickListener(v -> {
@@ -1255,6 +1308,8 @@ final class SettingsHub {
                     () -> h.slots.change(slot));
             }
         }
+        item("Icon Packs", null, () -> InstalledIcons.open(h));
+        item("Fonts", null, () -> LauncherFonts.open(h));
         option("Original icon pack", "icons", h.prefs.getBoolean("icons", true));
         item("Wallpaper", null, h::appearance);
         option("Moving wallpaper", "movingWallpaper", h.movingWallpaper);
@@ -1362,16 +1417,16 @@ final class SettingsHub {
         SettingsPreview.Grid selected = preview.new Grid();
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(layout[GRID_WIDTH], layout[GRID_HEIGHT]);
         size.gravity = Gravity.CENTER_HORIZONTAL;
-        size.topMargin = dp(16);
-        size.bottomMargin = dp(16);
+        size.topMargin = px[ROW_PAD];
+        size.bottomMargin = px[ROW_PAD];
         stack.addView(preview, size);
 
         LinearLayout rows = gridTabs();
         HorizontalScrollView scroll = new SpringScroll.Row(h);
         scroll.setFillViewport(true);
         scroll.setHorizontalScrollBarEnabled(false);
-        scroll.addView(rows, -2, dp(48));
-        stack.addView(scroll, -1, dp(48));
+        scroll.addView(rows, -2, px[ROW_HEIGHT]);
+        stack.addView(scroll, -1, px[ROW_HEIGHT]);
 
         LinearLayout positionBar = new LinearLayout(h);
         positionBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -1381,32 +1436,41 @@ final class SettingsHub {
         offset.setContentDescription("Vertical position");
         offset.setMax(100);
         offset.setProgress(selected.offset);
-        positionBar.addView(offset, new LinearLayout.LayoutParams(0, dp(48), 1));
-        stack.addView(positionBar, -1, dp(58));
+        positionBar.addView(offset, new LinearLayout.LayoutParams(0, px[ROW_HEIGHT], 1));
+        stack.addView(positionBar, -1, px[POSITION_HEIGHT]);
         TextView columns = text("Columns", 14, false);
         stack.addView(columns);
         LinearLayout cols = gridTabs();
-        stack.addView(cols, -1, dp(48));
+        stack.addView(cols, -1, px[ROW_HEIGHT]);
 
-        int[] tabs = selected.tabs;
-        Runnable populate = () -> {
-            rows.removeAllViews();
-            for (int r = tabs[2], at = 9; r <= tabs[3]; ++r) {
-                int value = tabs[at++];
-                gridTab(rows, tabs[1] + " × " + r, tabs[4] == r, () -> {
-                    selected.rows = value;
-                    selected.adjust();
-                });
+        class GridTabs {
+            // Each tab carries its stored value, selected state and Auto flag or row number.
+            static final int COLUMNS = 4, WORDS = 3;
+            final int[] options = new int[(COLUMNS + 10) * WORDS];
+            void populate() {
+                int count = gridOptions(options, selected.tabs, selected.cols);
+                if (cols.getChildCount() == 0) {
+                    for (int i = 0; i < COLUMNS && i < count; ++i) {
+                        int at = i * WORDS, value = options[at];
+                        String name = options[at + 2] != 0 ? "Auto" : String.valueOf(value);
+                        gridTab(cols, name, options[at + 1] != 0, () -> {
+                            selected.selectColumn(value);
+                            populate();
+                        });
+                    }
+                }
+                rows.removeAllViews();
+                for (int i = COLUMNS; i < count; ++i) {
+                    int at = i * WORDS, value = options[at];
+                    String name = selected.tabs[1] + " × " + options[at + 2];
+                    gridTab(rows, name, options[at + 1] != 0, () -> {
+                        selected.rows = value;
+                        selected.adjust();
+                    });
+                }
             }
-        };
-        for (int i = 5; i < 9; ++i) {
-            int count = tabs[i];
-            gridTab(cols, count == 0 ? "Auto" : String.valueOf(count), count == selected.cols, () -> {
-                selected.selectColumn(count);
-                populate.run();
-            });
         }
-        populate.run();
+        new GridTabs().populate();
         offset.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar v, int value, boolean user) {
                 selected.offset = value;
@@ -1419,7 +1483,7 @@ final class SettingsHub {
         done.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
             h.rounded(h.look.color(Look.ACCENT), 20), null));
         done.setTextColor(Color.WHITE);
-        done.setPadding(dp(12), 0, dp(12), 0);
+        done.setPadding(px[DETAIL_PAD], 0, px[DETAIL_PAD], 0);
         done.setGravity(Gravity.CENTER);
         Runnable save = () -> {
             h.columns = selected.cols;
@@ -1438,21 +1502,21 @@ final class SettingsHub {
                     .setPositiveButton("Confirm", (d, which) -> save.run()).show();
             } else save.run();
         });
-        FrameLayout.LayoutParams trailing = new FrameLayout.LayoutParams(-2, dp(40),
+        FrameLayout.LayoutParams trailing = new FrameLayout.LayoutParams(-2, px[BAR_BUTTON_SIZE],
             Gravity.END | Gravity.CENTER_VERTICAL);
-        trailing.setMarginEnd(dp(14));
+        trailing.setMarginEnd(px[ACTION_MARGIN]);
         toolbar.addView(done, trailing);
     }
     private LinearLayout gridTabs() {
         LinearLayout tabs = new LinearLayout(h);
         tabs.setBackground(h.rounded(theme[TABS], 24));
-        tabs.setPadding(dp(4), dp(4), dp(4), dp(4));
+        tabs.setPadding(px[TAB_PAD], px[TAB_PAD], px[TAB_PAD], px[TAB_PAD]);
         return tabs;
     }
     private void gridTab(LinearLayout parent, String name, boolean selected, Runnable choose) {
         TextView tab = text(name, 15, false);
         tab.setGravity(Gravity.CENTER);
-        tab.setMinWidth(dp(60));
+        tab.setMinWidth(px[TAB_MIN]);
         tab.setSelected(selected);
         StateListDrawable bg = new StateListDrawable();
         bg.addState(new int[] {android.R.attr.state_selected}, h.rounded(theme[TAB], 20));
@@ -1501,12 +1565,24 @@ final class SettingsHub {
         section(null);
         String[] effects = {"Default", "Rotation", "Flip", "Zoom In", "Alpha"};
         TextView[] rows = new TextView[effects.length];
-        // A single pixel plan for all five rows, including independent
-        // rounding of the two check strokes and both direction anchors.
+        // Resolve both check positions together after Android measures the
+        // five labels. Selecting a different effect needs no new geometry.
         int[] marks = new int[10];
+        int[] measured = new int[2 * rows.length];
+        float[] checks = new float[CHECK_ROW * rows.length];
+        block.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            boolean changed = false;
+            for (int i = 0; i < rows.length; ++i) {
+                int w = rows[i].getWidth(), height = rows[i].getHeight();
+                changed |= measured[2*i] != w || measured[2*i+1] != height;
+                measured[2*i] = w;
+                measured[2*i+1] = height;
+            }
+            if (changed) planChecks(checks, measured, h.density);
+        });
         planEffects(marks, h.prefs.getInt("transition", 1), 0, h.density);
         for (int i = 0; i < effects.length; i++) {
-            int effect = i + 1;
+            int effect = i + 1, check = i * CHECK_ROW;
             divider(false);
             TextView row = rows[i] = new TextView(h) {
                 final Paint tick = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1514,13 +1590,11 @@ final class SettingsHub {
                     super.onDraw(canvas);
                     if (!isSelected())
                         return;
-                    float x = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? marks[2] : getWidth() - marks[5];
-                    float y = getHeight() * .5f;
+                    int at = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? check + CHECK_POINTS : check;
                     tick.setColor(h.look.color(Look.ACCENT));
                     tick.setStrokeWidth(marks[6]);
                     tick.setStrokeCap(Paint.Cap.ROUND);
-                    canvas.drawLine(x + marks[7], y, x + marks[8], y + marks[8], tick);
-                    canvas.drawLine(x + marks[8], y + marks[8], x + marks[9], y - marks[8], tick);
+                    drawPair(canvas, tick, checks, at);
                 }
             };
             row.setTypeface(h.art.font);

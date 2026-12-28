@@ -100,20 +100,24 @@ JNIEXPORT jint JNICALL FIND(resultRows)(JNIEnv *env, jclass cls, jobject state, 
     return FIND(hitStart)(env, cls, state, width, padding, text_width);
 }
 
-JNIEXPORT jfloatArray JNICALL ZOOM(startFrame)(JNIEnv *env, jclass, jint w, jint h, jfloat d, jboolean night,
+JNIEXPORT jfloatArray JNICALL ZOOM(startFrame)(JNIEnv *env, jclass, jint w, jint h, jfloat d, jboolean night, jboolean mini,
         jint screen_x, jint screen_y, jint x, jint y, jint tw, jint th) {
     jfloat data[RZ_WORDS];
     if (!route_zoom_start(data, w, h, d, night, screen_x, screen_y, x, y, tw, th)) return nullptr;
+    data[RZ_CURVE + Z_MINI] = mini;
     jfloatArray out = (*env)->NewFloatArray(env, RZ_WORDS);
     if (out) (*env)->SetFloatArrayRegion(env, out, 0, RZ_WORDS, data);
     return out;
 }
 
 JNIEXPORT jint JNICALL ZOOM(sampleFrame)(JNIEnv *env, jclass, jfloatArray frame, jint pos, jfloat t) {
-    jfloat curve[Z_PARAMS], row[ROUTE_STRIDE];
+    jfloat curve[Z_PARAMS], row[ROUTE_STRIDE + 1];
     (*env)->GetFloatArrayRegion(env, frame, RZ_CURVE, Z_PARAMS, curve);
     if ((*env)->ExceptionCheck(env)) return -1;
     int next = route_zoom_tick(curve, pos, t, row);
-    if (next >= 0) (*env)->SetFloatArrayRegion(env, frame, ROUTE_HEADER, ROUTE_STRIDE, row);
+    if (next >= 0) {
+        row[ROUTE_STRIDE] = launch_icon_alpha((next - ROUTE_HEADER) / ROUTE_STRIDE, curve[Z_MINI]);
+        (*env)->SetFloatArrayRegion(env, frame, ROUTE_HEADER, ROUTE_STRIDE + 1, row);
+    }
     return next;
 }

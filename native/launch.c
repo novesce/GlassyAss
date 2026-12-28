@@ -59,7 +59,10 @@ bool launch_curve(float out[Z_PARAMS], int width, int height, float density, str
         return false;
     float size = fminf(tile.w, tile.h);
     float side = fminf(width, height);
-    float final_size = fminf(76 * density, side * .25f);
+    // Let the artwork visibly grow with the opening window. Oversized
+    // widgets retain their original width. Small icons get the same ratio
+    // on every density, bounded by the short edge of a split-screen root.
+    float final_size = gnu_max(size, gnu_min(2.45f * size, .68f * side));
     float radius = fminf(32 * density, side * .5f);
     float right = tile.x + tile.w, bottom = tile.y + tile.h;
     out[Z_LEFT] = tile.x;
@@ -71,6 +74,7 @@ bool launch_curve(float out[Z_PARAMS], int width, int height, float density, str
     out[Z_SIZE] = size;
     out[Z_FINAL] = final_size;
     out[Z_RADIUS] = radius;
+    out[Z_MINI] = 0;
     return true;
 }
 
@@ -92,6 +96,20 @@ void launch_sample(const float curve[Z_PARAMS], int i, float out[ZOOM_FIELDS]) {
     out[5] = size + (final_size - size) * fill;
     out[6] = 88 * fill;
     out[7] = 255 * fade * fade * (3 - 2 * fade);
+}
+
+// Crossfade the expanding tile into the launch surface before Android
+// takes over at 120 ms. Smoothstep has zero slope at both endpoints.
+int launch_icon_alpha(int ms, bool mini) {
+    constexpr int start = ZOOM_MS / 5;
+    constexpr int end = ZOOM_MS * 2 / 3;
+    // Mini Apps disable the Android splash. Hold a quiet final frame in
+    // Home until the real task covers it, without running another timer.
+    int hold = mini ? 176 : 0;
+    if (ms <= start) return 255;
+    if (ms >= end) return hold;
+    float t = (end-ms) * (1.f/(end-start));
+    return hold + (int)((255-hold)*t*t*(3-2*t)+.5f);
 }
 
 bool launch_zoom(float *out, int width, int height, float density, struct rect tile) {

@@ -68,14 +68,6 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Welcome_measure(JNIEnv *env, 
     write_plan(env, out, layout, gnu_countof(layout));
 }
 
-JNIEXPORT jint JNICALL HUB(bulkState)(JNIEnv *env, jclass, jfloatArray out, jint visible, jint total) {
-    struct setting_bulk b = setting_bulk(visible, total);
-    jfloat alpha[] = {b.hide_alpha, b.show_alpha};
-    if (out && (*env)->GetArrayLength(env, out) >= 2)
-        (*env)->SetFloatArrayRegion(env, out, 0, 2, alpha);
-    return b.hide | (b.show << 1);
-}
-
 JNIEXPORT void JNICALL HUB(planChoices)(JNIEnv *env, jclass, jintArray out, jboolean style,
         jboolean dark, jboolean first, jint mode, jfloat density, jint light, jint night) {
     jint data[SET_CHOICE_WORDS];
@@ -190,4 +182,33 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Language_index(JNIEnv *env, j
     int index = setting_locale(tag);
     (*env)->ReleaseStringUTFChars(env, input, tag);
     return index;
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Welcome_swipeTarget(JNIEnv *, jclass,
+        jfloat x, jfloat y, jfloat up_x, jfloat up_y, jfloat density, jboolean rtl,
+        jint previous, jint next) {
+    return setting_guide_swipe(x, y, up_x, up_y, density, rtl, previous, next);
+}
+
+JNIEXPORT jfloat JNICALL Java_org_glassyass_launcher_Welcome_measurePreview(JNIEnv *env, jclass,
+        jintArray out, jint width, jint height, jint box_height, jint hero_height,
+        jint surface_width, jint surface_height, jfloat density, jint size, jboolean glass) {
+    jint layout[SET_WELCOME_LAYOUT];
+    float scale = setting_guide_preview(layout, width, height, box_height, hero_height,
+                                       surface_width, surface_height, density, size, glass);
+    write_plan(env, out, layout, gnu_countof(layout));
+    return scale;
+}
+
+JNIEXPORT jfloat JNICALL Java_org_glassyass_launcher_Welcome_planSlide(JNIEnv *env, jclass,
+        jintArray out, jintArray guide, jint offset, jint width, jint surface_width,
+        jint surface_height, jfloat density, jint size, jboolean lite, jboolean labels) {
+    if (!guide || offset < 0 || offset % SET_GUIDE_BOUND ||
+        offset > (*env)->GetArrayLength(env, guide) - SET_GUIDE_BOUND) return 0;
+    jint row[SET_GUIDE_BOUND], slide[GUIDE_SLIDE_WORDS];
+    (*env)->GetIntArrayRegion(env, guide, offset, SET_GUIDE_BOUND, row);
+    float scale = setting_guide_slide(slide, row, width, surface_width, surface_height,
+                                     density, size, lite, labels);
+    write_plan(env, out, slide, GUIDE_SLIDE_WORDS);
+    return scale;
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "feed.h"
+#include "control_layout.h"
 #include "launcher_math.h"
 #include "ported.h"
 #include <string.h>
@@ -90,6 +91,17 @@ struct feed_plan feed_plan(struct feed s, enum feed_event event, unsigned effect
         .fill = m.night ? 0x40868587 : 0x33efefef,
         .shade = (uint32_t)m.alpha << 24 | 0x000c0c0c
     };
+}
+
+struct feed_lens feed_lens(const struct zero_layout *z, int width, int inset, int top, bool rtl, bool night) {
+    if (!z->columns || width <= 0) return (struct feed_lens){};
+    const struct zero_span *span = z->columns == 4 ? &z->four : &z->two;
+    int left = inset + (width - z->four.width) / 2 + z->pad;
+    if (rtl) left += z->four.width - span->width;
+    auto plan = feed_plan((struct feed){.columns=z->columns}, FEED_SHOW, FEED_RENDER,
+                          (struct feed_metrics){.top=z->top, .night=night});
+    return (struct feed_lens){left, top + plan.bar + z->pad, span->inner, z->inner_height,
+                             z->radius, plan.fill};
 }
 
 unsigned feed_commands(unsigned effects, struct feed_plan *p) {

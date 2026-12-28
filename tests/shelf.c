@@ -129,9 +129,23 @@ static void handoffs(void) {
 }
 
 static void bands(void) {
+    int32_t plan[16 * 4];
+    assert(!shelf_windows(plan, 63, 16, 13, 1, 7, 13));
+    assert(!shelf_windows(plan, 64, 16, 13, 1, 7, 14));
     for (int h = 1; h <= 80; ++h)
         for (int extra = 0; extra <= 1; ++extra) {
             int cap = (h + 12) / 13 + extra;
+            assert(shelf_windows(plan, 64, 16, 13, cap, 7, h) == 17 - cap);
+            // Check the adjacent-row fast path even for flings and direction reversals.
+            for (int old = 0; old <= 16 - cap; ++old)
+                for (int y = -10; y <= 220; ++y) {
+                    int *current = plan + 4 * old;
+                    if (y >= current[2] && y <= current[3]) continue;
+                    int next = old + (y > current[3] ? 1 : -1);
+                    int *candidate = plan + 4 * next;
+                    if (y >= candidate[2] && y <= candidate[3])
+                        assert(canvas_first(16, 13, cap, y - 7, y - 7 + h, old) == next);
+                }
             struct shelf_band b = shelf_canvas(16, 13, cap, 0, 7, h, 0);
             for (int step = 0; step <= 440; ++step) {
                 int y = step < 220 ? step : 440 - step;
@@ -139,6 +153,9 @@ static void bands(void) {
                 if (y < b.min_scroll || y > b.max_scroll)
                     b = shelf_canvas(16, 13, cap, y, 7, h, b.rows.first);
                 assert(b.rows.first == first && b.rows.end == first + cap);
+                int32_t *p = plan + first * 4;
+                assert(p[0] == first && p[1] == b.rows.end);
+                assert(p[2] == b.min_scroll && p[3] == b.max_scroll);
             }
         }
     assert(!shelf_canvas(5, 13, 0, 48, 7, 72, 2).rows.end);

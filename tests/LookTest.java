@@ -15,6 +15,17 @@ public final class LookTest {
         assert Look.read(null)==null && Look.read("GA1,x")==null;
         for(int p=0;p<presets.length;p++) roundTrip(Look.preset(p));
         Look original=new Look(), draft=original.copy();
+        int[] modes={GLASS,CLAY,METAL,PEARL,GRADIENT,MATTE}, textures={0,3,9,6,11,1};
+        for(int k=0;k<modes.length;k++) {
+            Look quick=original.finishRecipe(LEFT,k);
+            assert quick.get(LEFT,MODE)==modes[k] && quick.get(LEFT,PATTERN)==textures[k];
+            assert quick.get(LEFT,DEPTH)==(k==2?45:20) && original.linked(LEFT);
+            Look applied=quick.copySurfaces(LEFT,(1<<ALL)|(1<<FOLDERS)|(1<<DOCK));
+            assert !applied.linked(DOCK) && !applied.linked(FOLDERS) && applied.linked(RIGHT);
+            for(int i=0;i<STRIDE;i++) assert applied.get(DOCK,i)==quick.get(LEFT,i)
+                && applied.get(ALL,i)==quick.get(LEFT,i) && applied.get(RIGHT,i)==quick.get(LEFT,i);
+            roundTrip(applied);
+        }
         draft.finish(ALL,GLASS);
         draft.set(ALL,TINT,0xff0aefbb);
         draft.set(ALL,PIGMENT,0xffac5623);

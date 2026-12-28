@@ -291,6 +291,33 @@ static void deferred(void) {
     assert(icon_cache_close(c));
 }
 
+// Long mapped runs alternate with staged replacements and a short tail.
+// Verify every byte after publishing with both shared extents and changed rows.
+static void sparse_refresh(void) {
+    enum { edge = 96, count = 33 };
+    uint8_t tile[edge * edge * 4];
+    struct icon_cache *c = start(edge);
+    for (unsigned i = 0; i < count; ++i) {
+        memset(tile, i, sizeof tile);
+        assert(icon_cache_put(c, (struct icon_key){i, 1}, tile, edge * 4));
+    }
+    assert(icon_cache_close(c));
+    c = start(edge);
+    for (unsigned i = 15; i <= 30; i += 15) {
+        memset(tile, i + 100, sizeof tile);
+        assert(icon_cache_put(c, (struct icon_key){i, 2}, tile, edge * 4));
+    }
+    assert(icon_cache_close(c));
+    c = start(edge);
+    for (unsigned i = 0; i < count; ++i) {
+        bool changed = i == 15 || i == 30;
+        assert(icon_cache_get(c, (struct icon_key){i, 1 + changed}, tile, edge * 4));
+        for (size_t k = 0; k < sizeof tile; ++k)
+            assert(tile[k] == i + 100 * changed);
+    }
+    assert(icon_cache_close(c));
+}
+
 static void bounded(void) {
     struct icon_cache *c = start(1);
     for (unsigned i = 0; i < ICON_CACHE_ENTRIES; i++)
@@ -326,6 +353,7 @@ int main(void) {
     shortcuts();
     staging();
     deferred();
+    sparse_refresh();
     bounded();
     assert(!unlinkat(dir, ICON_CACHE_FILE, 0));
     close(dir);

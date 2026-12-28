@@ -121,7 +121,28 @@ static void bench(int w, int h) {
     free(b);
 }
 
+// All four byte values, using the same binary32 addition order as the
+// reference shader. Within each integer pair sum bucket, the extrema
+// bound every combination by monotonicity (over four billion quadruples).
+static void exact_average(void) {
+    float low[511], high[511] = {};
+    for (int i = 0; i <= 510; ++i) low[i] = 3;
+    for (int i = 0; i <= 255; ++i)
+        for (int j = 0; j <= 255; ++j) {
+            float sum = i * (1.f / 255.f) + j * (1.f / 255.f);
+            if (sum < low[i+j]) low[i+j] = sum;
+            if (sum > high[i+j]) high[i+j] = sum;
+        }
+    for (int i = 0; i <= 510; ++i)
+        for (int j = 0; j <= 510; ++j) {
+            int avg = (i+j+2) >> 2;
+            assert(avg == (int)((low[i]+low[j])*.25f*255.f+.5f));
+            assert(avg == (int)((high[i]+high[j])*.25f*255.f+.5f));
+        }
+}
+
 int main(int argc, char **argv) {
+    exact_average();
     if (argc == 2 && !strcmp(argv[1], "--bench")) {
         bench(96, 48);
         bench(144, 320);

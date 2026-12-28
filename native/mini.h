@@ -7,6 +7,15 @@
 enum { MINI_KEYS = 20, MINI_BOXES = 22, FORECAST_HOURS = 24, FORECAST_DAYS = 10,
        FORECAST_ROWS = 1 + FORECAST_HOURS + FORECAST_DAYS, WEATHER_FIELDS = 5 };
 enum weather_symbol { SUN, MOON, PARTLY, PARTLY_NIGHT, CLOUDS, FOG, RAIN, SNOW, STORM, UNKNOWN };
+// Shared button, glass outline and Games library. Whole dp values 0..72
+// are rounded independently, including the radii used by other mini apps.
+enum { MINI_OUTLINE=73, MINI_EDGE, MINI_BUTTON_SIZE, MINI_BUTTON_PAD, MINI_BUTTON_RADIUS,
+       MINI_BUTTON_FILL, MINI_BUTTON_RIPPLE, MINI_BUTTON_SP, MINI_INK,
+       MINI_GAME_MARGIN, MINI_GAME_TOP, MINI_GAME_SECTION, MINI_GAME_ROW, MINI_GAME_ICON,
+       MINI_GAME_START, MINI_GAME_END, MINI_PLAY_WIDTH, MINI_PLAY_HEIGHT, MINI_PLAY_FILL,
+       MINI_GAME_HINT, MINI_STYLE };
+void mini_style(float density,int out[MINI_STYLE]);
+
 bool keypad_layout(int width, int height, float density, int boxes[MINI_BOXES][4]);
 // Key actions, styles and labels are bound once. Sizes depend on the measured side.
 enum { KEY_ACTION, KEY_HOLD, KEY_FILL, KEY_EDGE, KEY_FIELDS };
@@ -57,6 +66,8 @@ struct weather_summary {
     const char *condition;
     char compact[32], degrees[8];
 };
+const char *weather_current(float celsius, int code, bool day, bool fahrenheit, int64_t fetched,
+                            int64_t now, char degrees[static 8]);
 bool weather_summary(const double *source, bool fahrenheit, struct weather_summary *out);
 bool weather_report(const double *source, bool fahrenheit, int64_t fetched, int64_t now,
                     struct weather_report *report);

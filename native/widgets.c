@@ -25,12 +25,18 @@ struct photo_size widget_photo_size(int width, int height) {
 }
 
 int widget_grip(float x, float y, float width, float height, float reach) {
-    // The center competes with the four dots. Even a tiny 1x1 tile keeps
-    // a move target, and overlapping touch regions choose the nearest dot.
+    // The center wins ties with the eight dots, even on a tiny 1x1 tile.
+    if (!(width > 0 && height > 0 && reach > 0) || !isfinite(x) || !isfinite(y))
+        return WIDGET_MOVE;
     float ax = fabsf(x), ay = fabsf(y);
     float left = ax - width * .5f, top = ay - height * .5f;
     float horizontal = left * left + y * y, vertical = top * top + x * x;
+    float corner = left * left + top * top;
     float limit = fminf(x * x + y * y, reach * reach);
+    if (corner < limit && corner < horizontal && corner < vertical) {
+        if (y < 0) return x < 0 ? WIDGET_TOP_LEFT : WIDGET_TOP_RIGHT;
+        return x < 0 ? WIDGET_BOTTOM_LEFT : WIDGET_BOTTOM_RIGHT;
+    }
     if (fminf(horizontal, vertical) >= limit)
         return WIDGET_MOVE;
     if (horizontal < vertical)
@@ -45,35 +51,35 @@ static int steps(float distance, float pitch, int count) {
 
 struct widget_cells widget_drag(const struct grid *g, struct widget_cells r, int handle,
                                 float dx, float dy) {
-    if (r.col < 0 || r.row < 0 || r.w < 1 || r.h < 1 ||
+    if (!g || r.col < 0 || r.row < 0 || r.w < 1 || r.h < 1 ||
+        r.w > g->cols || r.h > g->rows ||
         r.col > g->cols - r.w || r.row > g->rows - r.h)
         return r;
     int x = steps(dx, g->cell_w, g->cols), y = steps(dy, g->cell_h, g->rows);
-    // Reserve one app cell and one for an enabled neighbor, as grid_widgets
-    // does. Limit only the dragged edge so the opposite edge stays anchored.
-    int budget = g->capacity - 1 - (g->widgets == BOTH_WIDGETS);
-    int right = r.col + r.w, bottom = r.row + r.h;
-    switch (handle) {
-    case WIDGET_LEFT:
-        r.w = ga_max(1, ga_min(r.w - x, ga_min(right, budget / r.h)));
-        r.col = right - r.w;
-        break;
-    case WIDGET_TOP:
-        r.h = ga_max(1, ga_min(r.h - y, ga_min(bottom, budget / r.w)));
-        r.row = bottom - r.h;
-        break;
-    case WIDGET_RIGHT:
-        r.w = ga_max(1, ga_min(r.w + x, ga_min(g->cols - r.col, budget / r.h)));
-        break;
-    case WIDGET_BOTTOM:
-        r.h = ga_max(1, ga_min(r.h + y, ga_min(g->rows - r.row, budget / r.w)));
-        break;
-    case WIDGET_MOVE:
+    if (handle == WIDGET_MOVE) {
         r.col = ga_max(0, ga_min(r.col + x, g->cols - r.w));
         r.row = ga_max(0, ga_min(r.row + y, g->rows - r.h));
-        break;
+        return r;
     }
-    return r;
+    bool left = handle == WIDGET_LEFT || handle == WIDGET_TOP_LEFT || handle == WIDGET_BOTTOM_LEFT;
+    bool right = handle == WIDGET_RIGHT || handle == WIDGET_TOP_RIGHT || handle == WIDGET_BOTTOM_RIGHT;
+    bool top = handle == WIDGET_TOP || handle == WIDGET_TOP_LEFT || handle == WIDGET_TOP_RIGHT;
+    bool bottom = handle == WIDGET_BOTTOM || handle == WIDGET_BOTTOM_LEFT || handle == WIDGET_BOTTOM_RIGHT;
+    int w = r.w, h = r.h;
+    if (left) w = ga_max(1, ga_min(r.w - x, r.col + r.w));
+    if (right) w = ga_max(1, ga_min(r.w + x, g->cols - r.col));
+    if (top) h = ga_max(1, ga_min(r.h - y, r.row + r.h));
+    if (bottom) h = ga_max(1, ga_min(r.h + y, g->rows - r.row));
+
+    // Match grid_widgets' app and neighbor reserves. Apply shrinkage first
+    // so growing one axis never has to shorten the other. Width wins ties.
+    int budget = g->capacity - 1 - (g->widgets == BOTH_WIDGETS);
+    if (r.w > budget / r.h) return r;
+    w = ga_min(w, budget / ga_min(h, r.h));
+    h = ga_min(h, budget / w);
+    if (left) r.col += r.w - w;
+    if (top) r.row += r.h - h;
+    return (struct widget_cells){r.col, r.row, w, h};
 }
 
 void clock_dial(bool icon, float out[DIAL_FLOATS]) {
@@ -203,14 +209,71 @@ static struct widget_cells unpack(uint32_t v) {
 
 static const struct widget_cells stock[2] = {{0, 0, 2, 2}, {2, 0, 2, 2}};
 
+// Three centered lines. Reserve the value before fitting secondary detail.
+// Re-plan only when a tile changes size or the user adjusts its typography.
+void widget_tile(int w,int h,float density,int zoom,int corner,float out[TILE_FLOATS]) {
+    constexpr float radius[] = {.19f, 0, .09f, .27f, .50f};
+    const float width = (float)ga_max(w,1), height = (float)ga_max(h,1);
+    const float edge=fminf(width,height), scale=ga_min(145,ga_max(70,zoom))*.01f;
+    const float d=fminf(10,fmaxf(.5f,density));
+    const bool detail = edge>=88*d && height>=94*d;
+    float minor=fminf(17*d*scale,edge*.118f);
+    float main=fminf(64*d*scale, fminf(width*.42f, height*(detail?.37f:.51f)));
+    const float r=radius[(unsigned)corner<sizeof radius/sizeof *radius?corner:0]*edge;
+    float body=width-(r>edge*.32f?edge*.36f:edge*.17f);
+    const float data[TILE_FLOATS] = {
+        [TILE_X] = width * .5f,
+        [TILE_CENTER] = height * (detail ? .195f : .25f),
+        [TILE_CENTER + 1] = height * (detail ? .51f : .62f),
+        [TILE_CENTER + 2] = height * .82f,
+        [TILE_SIZE] = minor, [TILE_SIZE + 1] = main, [TILE_SIZE + 2] = detail ? minor : 0,
+        [TILE_BODY] = body, [TILE_RADIUS] = r, [TILE_ELLIPSIS] = body + 1,
+        [TILE_BASE_SIZE] = main
+    };
+    memcpy(out,data,sizeof data);
+}
+
+void widget_tile_paint(int kind, int mode, bool dark, int32_t ink, const float layout[TILE_FLOATS],
+                       int32_t paint[TILE_WORDS]) {
+    bool original = mode == LK_ORIGINAL;
+    uint32_t start = kind == WIDGET_BATTERY ? 0xff186744 :
+                     kind == WIDGET_WEATHER ? 0xff2671c2 :
+                     kind == WIDGET_TODAY ? 0xff9a334c : 0xff393254;
+    paint[TILE_START] = original ? start : 0;
+    paint[TILE_END] = original ? 0xff161b2b : 0;
+    paint[TILE_INK] = ink ? ink : (original || dark ? -1 : (int32_t)0xff17171a);
+    paint[TILE_COUNT] = layout[TILE_SIZE + 2] > 0 ? 3 : 2;
+    paint[TILE_BOLD] = TILE_VALUE;
+}
+
+bool widget_tile_fit(float layout[TILE_FLOATS]) {
+    // Always fit from the unscaled size, even after a wider clock or forecast.
+    float width = layout[TILE_MEASURED], body = layout[TILE_BODY];
+    float size = layout[TILE_BASE_SIZE];
+    if (width > body && isfinite(width)) size = size * body / width;
+    if (size != layout[TILE_SIZE + TILE_VALUE]) {
+        layout[TILE_SIZE + TILE_VALUE] = size;
+        return true;
+    }
+    for (int i = 0; i < TILE_LINES; ++i) {
+        const float *metrics = layout + TILE_METRICS + 2 * i;
+        layout[TILE_BASELINE + i] = layout[TILE_CENTER + i] - (metrics[0] + metrics[1]) * .5f;
+    }
+    return false;
+}
+
+static bool hosted(int id) {
+    return id>0 || id==WIDGET_PHOTO || (id<=WIDGET_TODAY && id>=WIDGET_WEATHER);
+}
+
 struct widget_request widget_requests(unsigned mask, uint32_t left, uint32_t right,
                                       int left_id, int right_id) {
     struct widget_request r = {.cells = {unpack(left), unpack(right)}};
     // A bound provider or photo needs a request even on a short grid.
     // An enabled explicit placement must retain priority over that fallback.
     if (((mask & LEFT_WIDGET) && left) || ((mask & RIGHT_WIDGET) && right)) return r;
-    if (!left && (left_id > 0 || left_id == WIDGET_PHOTO)) r.cells[0] = stock[0];
-    if (!right && (right_id > 0 || right_id == WIDGET_PHOTO)) r.cells[1] = stock[1];
+    if (!left && hosted(left_id)) r.cells[0] = stock[0];
+    if (!right && hosted(right_id)) r.cells[1] = stock[1];
     return r;
 }
 
@@ -267,17 +330,26 @@ bool widget_change(struct widget_editor *e, const struct widget_cells fitted[2],
         e->preview.cells[1] = fitted[0];
         return true;
     case WIDGET_RESIZE:
-        if ((unsigned)preset >= WIDGET_PRESETS) return false;
+        if (!g || (unsigned)preset >= WIDGET_PRESETS) return false;
+        // A previous preset may have been shifted inward by the fitter.
+        // Resize from the visible cell, keeping the neighbor's request.
+        next = fitted[slot];
+        if (next.w == presets[preset].cols && next.h == presets[preset].rows) return false;
+        next.w = presets[preset].cols;
+        next.h = presets[preset].rows;
+        if (next.w > g->cols || next.h > g->rows ||
+            next.w * next.h > g->capacity - 1 - (g->widgets == BOTH_WIDGETS)) return false;
+        next.col = ga_min(next.col, g->cols - next.w);
+        next.row = ga_min(next.row, g->rows - next.h);
         if (e->preview.priority != -slot) capture(e, fitted);
-        e->preview.cells[slot].w = presets[preset].cols;
-        e->preview.cells[slot].h = presets[preset].rows;
+        e->preview.cells[slot] = next;
         return true;
     case WIDGET_TRACK:
         dx -= e->down_x;
         dy -= e->down_y;
         [[fallthrough]];
     case WIDGET_DRAG:
-        if (!g) return false;
+        if (!g || !isfinite(dx) || !isfinite(dy)) return false;
         next = widget_drag(g, unpack(e->start), e->handle, dx, dy);
         break;
     case WIDGET_CANCEL:
@@ -355,13 +427,20 @@ int widget_select(struct widget_editor *e, const struct widget_cells fitted[2],
     int slot = e->selected;
     if ((unsigned)slot >= 2) return -1;
     struct widget_frame f = widget_bounds(v, fitted[slot]);
+    struct widget_frame other = widget_bounds(v, fitted[1 - slot]);
+    // An extended grip must not swallow the move target of a tiny neighbor.
+    float reach = ga_dp(22, v.density);
+    bool in_other = contains(other, x, y);
+    if (in_other)
+        reach = fminf(reach, hypotf(x - (other.left + other.right) * .5f,
+                                    y - (other.top + other.bottom) * .5f));
     int handle = widget_grip(x - (f.left + f.right) * .5f, y - (f.top + f.bottom) * .5f,
-                             f.right - f.left, f.bottom - f.top, ga_dp(22, v.density));
+                             f.right - f.left, f.bottom - f.top, reach);
     // A current grip can extend beyond its frame. The first touch in the
     // other tile only selects/moves it, even if it lands near an edge.
     if (handle == WIDGET_MOVE && !contains(f, x, y)) {
+        if (!in_other) return -1;
         slot = 1 - slot;
-        if (!contains(widget_bounds(v, fitted[slot]), x, y)) return -1;
     }
     e->selected = slot;
     e->handle = handle;

@@ -34,16 +34,25 @@ struct control_parts {
 };
 struct control_parts control_parts(const struct control_grid *g);
 
+// Keep half-pixel centers for vector artwork, including odd-sized icons.
+struct control_pose { float x, y, scale; };
+static inline struct control_pose control_pose(int left, int top, int right, int bottom) {
+    int w = right-left, h = bottom-top;
+    return (struct control_pose){(left+right)*.5f, (top+bottom)*.5f, (w<h ? w:h)/24.f};
+}
+
 // Optional tail of the layout buffer. Meter levels are integral and the
 // two exact FrameLayout sizes are known before either SeekBar is drawn.
 struct control_gauge {
-    int left, top, right, bottom, fill[101];
+    int left, top, right, bottom;
+    struct control_pose pose;
+    int width, height, fill[101];
 };
 struct control_details {
     int status_pad, bars_w, bars_h, third, wifi, lock, wifi_w, icon_h, lock_w, pct_pad, cell;
     int artist_h, keys_h, volume_h, art_size;
     float label, timeout, status, connection, artist, track, clock, settings;
-    struct { float left, top, right; } bar[4];
+    struct { float left, top, right, bottom, radius; } bar[4];
     struct control_gauge normal, expanded;
 };
 struct control_details control_details(const struct control_grid *g, const struct control_parts *p);
@@ -199,7 +208,7 @@ struct control_art {
 int control_art(struct control_art *art);
 
 // Fixed part offsets, then the extent and the live slot rectangles.
-enum { CC_EXTENT=329, CC_LAYOUT_WORDS=CC_EXTENT+1+4*(CC_SHORTCUT+12) };
+enum { CC_EXTENT=347, CC_LAYOUT_WORDS=CC_EXTENT+1+4*(CC_SHORTCUT+12) };
 int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet, int count);
 
 // The glyph directory is shared by every panel, preview and picker. Each

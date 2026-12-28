@@ -538,21 +538,20 @@ final class HomeSearch {
                 card.addView(row, -1, height);
                 if (toggle != 0) {
                     row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+                    SpringMotion reveal = new SpringMotion(row, SpringMotion.CRISP, t -> {
+                        int next = Math.round(pitch * t);
+                        if (row.getLayoutParams().height == next) return;
+                        row.getLayoutParams().height = next;
+                        row.requestLayout();
+                    });
                     more.setOnClickListener(v -> {
-                        boolean show = row.getLayoutParams().height == 0;
+                        // Reverse from the current height and velocity on a second tap.
+                        boolean show = !more.isActivated();
+                        more.setActivated(show);
                         more.setText(show ? "See less" : "See more");
                         row.setImportantForAccessibility(show ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                             : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-                        more.setEnabled(false);
-                        ValueAnimator anim = ValueAnimator.ofInt(show ? 0 : pitch, show ? pitch : 0);
-                        anim.setDuration(h.reduced ? 0 : h.getResources().getInteger(android.R.integer.config_shortAnimTime));
-                        anim.addUpdateListener(a -> {
-                            row.getLayoutParams().height = (int) a.getAnimatedValue();
-                            row.requestLayout();
-                            if (a.getAnimatedFraction() == 1)
-                                more.setEnabled(true);
-                        });
-                        anim.start();
+                        reveal.to(show ? 1 : 0);
                     });
                 }
             }

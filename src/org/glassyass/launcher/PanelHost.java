@@ -474,7 +474,7 @@ final class PanelHost extends FrameLayout {
             addView(editBar, params);
             if (!h.reduced) {
                 editBar.setAlpha(0);
-                editBar.animate().alpha(1).setDuration(plan[EditMotion.DURATION]).start();
+                SpringMotion.fade(editBar, 1, plan[EditMotion.DURATION], null);
             }
             postDelayed(exitEdit, plan[EditMotion.IDLE]);
         } else {
@@ -511,6 +511,8 @@ final class PanelHost extends FrameLayout {
         if (action == MotionEvent.ACTION_DOWN) {
             if (editBar != null)
                 removeCallbacks(exitEdit);
+            if (zero != null)
+                zero.stopScroll();
             // Ask children about scrollability only for a fresh dismissal.
             boolean veto = !animating &&
                 ((shelf != null && shelf.isCategoryOpen()) || (zero != null && !zero.canDismissLeft())

@@ -95,7 +95,61 @@ static void resting(void) {
     }
 }
 
+static void mark_boxes(void) {
+    const int widths[] = {20, 22, 24, 32, 52, 72};
+    const int heights[] = {20, 22, 24, 40, 52, 72};
+    int32_t plan[LOCK_LAYOUT_SIZE + 1] = {[LOCK_LAYOUT_SIZE] = -1};
+    float corners[4][8];
+    for (int dpi = 80; dpi <= 960; ++dpi) {
+        float density = dpi / 160.f;
+        lock_panel(plan, corners, density, dpi & 1, 11, 22, 33);
+        lock_summary(plan, 3, true, 33);
+        assert(plan[LOCK_LAYOUT_SIZE] == -1);
+        float radius = roundf(54 * density) * .5f;
+        assert(!memcmp(plan + LOCK_PILL_RADIUS, &radius, sizeof radius));
+        for (int i = 0; i < LOCK_SCALE_COUNT; ++i) {
+            const int32_t *box = plan + LOCK_MARK_BOX + i * LOCK_BOX_WORDS;
+            int w = lroundf(widths[i] * density), h = lroundf(heights[i] * density);
+            assert(box[LOCK_BOX_WIDTH] == w && box[LOCK_BOX_HEIGHT] == h);
+            float cx = w * .5f, cy = h * .5f;
+            assert(!memcmp(box + LOCK_BOX_CX, &cx, sizeof cx));
+            assert(!memcmp(box + LOCK_BOX_CY, &cy, sizeof cy));
+            float unit = w / density / 24;
+            float scale = density * (i >= 4 ? unit : fminf(1, unit));
+            assert(!memcmp(plan + LOCK_SCALE + i, &scale, sizeof scale));
+        }
+    }
+}
+
+// A view can reuse one immutable tint paint if the stream never changes
+// its tint style. White fill and stroke have separate shared paints.
+static void mark_paints(void) {
+    int8_t code[LOCK_DRAW_WORDS];
+    float palette[LOCK_PALETTE];
+    int n = lock_glyphs(code, palette);
+    const int args[] = {4, 3, 6, 6, 1};
+    for (int id = 0; id < LOCK_MARKS; ++id) {
+        int i = (uint8_t)code[id];
+        int tint = code[i] == LOCK_TINT_FILL ? LOCK_TINT_FILL : -1;
+        int original = -1, cached = tint;
+        while (i < n && code[i] != LOCK_END) {
+            int op = code[i++];
+            if (op == LOCK_TINT_FILL || op == LOCK_WHITE_STROKE || op == LOCK_WHITE_FILL) {
+                original = op;
+                cached = op == LOCK_TINT_FILL ? tint : op;
+            } else {
+                assert(op >= LOCK_LINE && op <= LOCK_ROTATE);
+                assert(original == cached);
+                i += args[op];
+            }
+        }
+        assert(i < n && code[i] == LOCK_END);
+    }
+}
+
 int main(void) {
+    mark_boxes();
+    mark_paints();
     layouts();
     glyphs();
     resting();

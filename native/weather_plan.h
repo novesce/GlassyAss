@@ -27,11 +27,18 @@ enum { WEATHER_PX=WEATHER_SIZES, WEATHER_HOUR_FIELDS=4, WEATHER_DAY_FIELDS=6,
        WEATHER_LAYOUT=WEATHER_DAYS_AT+FORECAST_DAYS*WEATHER_DAY_FIELDS };
 bool weather_layout(float density, int out[WEATHER_LAYOUT]);
 
-enum { WEATHER_CITY_FIELDS=3, WEATHER_SCREEN=WEATHER_LAYOUT+(WEATHER_CITIES+1)*WEATHER_CITY_FIELDS };
+// Text slots are pairs (sp with a weight flag, ARGB), followed by the
+// fixed paints. Keep units in sp so Android applies its font scaling curve.
+enum { WEATHER_CITY_FIELDS=3,
+       WEATHER_STYLES=WEATHER_LAYOUT+(WEATHER_CITIES+1)*WEATHER_CITY_FIELDS,
+       WEATHER_TEXT_COUNT=23, WEATHER_BOLD=256,
+       WEATHER_PAINTS=WEATHER_STYLES+2*WEATHER_TEXT_COUNT,
+       WEATHER_SCREEN=WEATHER_PAINTS+11 };
 bool weather_screen(float density,int out[WEATHER_SCREEN]);
 
 // A single clock opens the forecast, reveals all ten temperature bands
 // and drives the scroll-linked collapse. No per-card timers.
 enum { WM_HEADING, WM_SCALE, WM_COMPACT, WM_SKY, WM_HOURS, WM_DAYS, WM_DETAILS,
-       WM_BANDS, WM_FIELDS };
-void weather_motion(float arrival, int scroll, int height, float out[static WM_FIELDS]);
+       WM_BANDS, WM_PIN_Y, WM_HERO_Y, WM_HOURS_Y, WM_DAYS_Y, WM_DETAILS_Y, WM_FIELDS };
+void weather_motion(float arrival, int scroll, int height, float density, bool pin,
+                    float out[static WM_FIELDS]);

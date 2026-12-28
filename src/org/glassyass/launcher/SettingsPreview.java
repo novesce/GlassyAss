@@ -12,6 +12,7 @@ import android.widget.FrameLayout;
 // A two-page miniature. No app contents or wallpaper capture is needed.
 final class SettingsPreview extends FrameLayout {
     private final Home h;
+    private final SettingsHub.Drawing drawing;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private android.graphics.Rect previewBounds;
     private int columns = 4, tileMask;
@@ -37,13 +38,14 @@ final class SettingsPreview extends FrameLayout {
 
         Grid() {
             tiles = new float[GRID_WORDS];
-            previewBounds = new android.graphics.Rect();
+            View page = getChildAt(0);
+            previewBounds = new android.graphics.Rect(0, 0, page.getWidth(), page.getHeight());
             profile = new int[h.surface.screenProfile.length];
             GradientDrawable backdrop = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xff282e4b, 0xff161927});
-            backdrop.setCornerRadius(h.dp(16));
+                new int[]{drawing.px[SettingsHub.GRID_START], drawing.px[SettingsHub.GRID_END]});
+            backdrop.setCornerRadius(drawing.px[SettingsHub.PREVIEW_RADIUS]);
             setBackground(backdrop);
-            paint.setColor(0xf2ffffff);
+            paint.setColor(drawing.px[SettingsHub.GRID_INK]);
             initial = update(OPEN) >>> 16;
         }
         void adjust() { update(ADJUST); }
@@ -109,11 +111,17 @@ final class SettingsPreview extends FrameLayout {
     SettingsPreview(Home home, int color, int background, boolean transitions) {
         super(home);
         h = home;
+        drawing = SettingsHub.drawing(h.density);
         if (transitions) {
             tiles = new float[TILE_WORDS];
             transforms = new float[14];
         } else columns = h.surface.gridColumns;
-        if (background != 0) setBackground(h.rounded(background, 16));
+        if (background != 0) {
+            GradientDrawable panel = new GradientDrawable();
+            panel.setColor(background);
+            panel.setCornerRadius(drawing.px[SettingsHub.PREVIEW_RADIUS]);
+            setBackground(panel);
+        }
         setClipToOutline(true);
         paint.setColor(color);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -121,6 +129,7 @@ final class SettingsPreview extends FrameLayout {
             addView(new View(home) {
                 @Override protected void onSizeChanged(int w, int height, int oldW, int oldH) {
                     if (profile != null) {
+                        previewBounds.set(0, 0, w, height);
                         // Always scale freshly normalized coordinates, never rounded pixels.
                         if (oldW > 0 && oldH > 0)
                             length = grid(profile, h.density, tiles) & 0xffff;
@@ -136,9 +145,8 @@ final class SettingsPreview extends FrameLayout {
                     if (profile != null) {
                         android.graphics.Bitmap wall = h.surface.wallpaper;
                         if (wall != null && !wall.isRecycled()) {
-                            previewBounds.set(0, 0, getWidth(), getHeight());
                             canvas.drawBitmap(wall, null, previewBounds, null);
-                            canvas.drawColor(0x49000000);
+                            canvas.drawColor(drawing.px[SettingsHub.WALL_SHADE]);
                         }
                     } else if (!card && !transitions) {
                         int mask = h.widgets ? h.slots.mask() : -1;
@@ -153,14 +161,8 @@ final class SettingsPreview extends FrameLayout {
                         canvas.translate(0, tiles[length + 1]);
                         canvas.scale(unit, unit);
                         paint.setColor(palette[0]);
-                        canvas.drawRoundRect(1, 0, 23, 5, 2, 2, paint);
-                        if (palette[1] != 0) {
-                            paint.setStyle(Paint.Style.STROKE);
-                            paint.setStrokeWidth(.2f);
-                            paint.setColor(palette[1]);
-                            canvas.drawRoundRect(1, 0, 23, 5, 2, 2, paint);
-                            paint.setStyle(Paint.Style.FILL);
-                        }
+                        drawDock(canvas, paint);
+                        if (dockStroke != null) drawDock(canvas, dockStroke);
                         drawTiles(canvas, dock, dock.length, 4);
                     }
                 }
@@ -168,6 +170,13 @@ final class SettingsPreview extends FrameLayout {
         }
         if (transitions)
             getChildAt(1).setVisibility(INVISIBLE);
+    }
+
+    private Paint dockStroke;
+    private void drawDock(Canvas canvas, Paint brush) {
+        float[] a = drawing.art;
+        int k = SettingsHub.DOCK_ART;
+        canvas.drawRoundRect(a[k], a[k+1], a[k+2], a[k+3], a[k+4], a[k+4], brush);
     }
 
     private void drawTiles(Canvas canvas, float[] rects, int end, int color) {
@@ -188,7 +197,14 @@ final class SettingsPreview extends FrameLayout {
         dock = homeStyle ? new float[4 * 5] : null;
         planCard(homeStyle, first, colors, palette, dock);
         GradientDrawable sky = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
-        sky.setCornerRadius(h.dp(12));
+        sky.setCornerRadius(drawing.px[SettingsHub.CARD_RADIUS]);
+        dockStroke = null;
+        if (style && palette[1] != 0) {
+            dockStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            dockStroke.setStyle(Paint.Style.STROKE);
+            dockStroke.setStrokeWidth(drawing.art[SettingsHub.DOCK_ART + 5]);
+            dockStroke.setColor(palette[1]);
+        }
         setBackground(sky);
     }
 

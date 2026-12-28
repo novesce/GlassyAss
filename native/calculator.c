@@ -8,6 +8,40 @@
 #include <stdlib.h>
 #include <string.h>
 
+void calculator_controls(const int keys[MINI_KEYS][KEY_FIELDS], int out[MINI_KEYS][CALC_FIELDS]) {
+    static constexpr char operators[]="/*-+";
+    for (int i=0;i<MINI_KEYS;++i) {
+        memcpy(out[i],keys[i],sizeof keys[i]);
+        int action=keys[i][KEY_ACTION];
+        const char *op=action ? strchr(operators,action) : nullptr;
+        out[i][CALC_ROLE]=op ? (int)(op-operators)+1 :
+            action==CALC_DELETE ? CALC_DELETE_BUTTON :
+            action==CALC_CLEAR ? CALC_CLEAR_BUTTON : CALC_PLAIN;
+        out[i][CALC_TINT]=op ? (int)0xffc86400 : 0;
+    }
+}
+
+void calculator_style(float density,int out[CALC_STYLE]) {
+    out[CALC_KEY_RADIUS]=(int)roundf(200*density);
+    out[CALC_KEY_STROKE]=1;
+    out[CALC_KEY_RIPPLE]=0x66ffffff;
+    out[CALC_KEY_INK]=0xffffffff;
+    out[CALC_KEY_SELECTED]=0xffffffff;
+    out[CALC_KEY_SP]=36;
+    out[CALC_READOUT_PAD]=(int)roundf(9*density);
+    static constexpr int rows[][5]={{35,(int)0xffc7c7cc,8,38,1},{80,-1,8,86,2}};
+    memcpy(out+CALC_EXPRESSION_ROW,rows,sizeof rows);
+    out[CALC_HISTORY_PAD]=(int)roundf(18*density);
+    out[CALC_EMPTY_PAD]=4*out[CALC_HISTORY_PAD];
+    out[CALC_HISTORY_BG]=0xff101010;
+    out[CALC_HISTORY_INK]=0xffffffff;
+    out[CALC_HISTORY_MIN]=12;
+    out[CALC_HISTORY_MAX]=32;
+    out[CALC_HISTORY_SP]=24;
+    out[CALC_EMPTY_SP]=18;
+    out[CALC_EMPTY_INK]=0xffadadaf;
+}
+
 void calculator_reset(struct calculator *state) {
     memset(state, 0, sizeof *state);
     state->display[0] = '0';

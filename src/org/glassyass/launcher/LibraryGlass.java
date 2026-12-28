@@ -88,6 +88,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private final int[] origin, location;
     private float[] vertices, coords;
     private short[] faces;
+    private static final int FULL_BATCH = -2;
     private int exposedIndices = -1;
     private ByteBuffer masks;
     private IntBuffer boxes;
@@ -117,6 +118,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     }
 
     private boolean canSkip() {
+        if (exposedIndices == FULL_BATCH) return false;
         if (exposedIndices < 0) exposedIndices = exposed(state, masks, faces);
         if (exposedIndices < 0) return false;
         // The native batch reports only cards where a face was removed.
@@ -439,7 +441,9 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
                 if (skip) indices = exposedIndices;
                 else if (state.get(0) != 0) {
                     indices = exposed(state, null, faces);
-                    exposedIndices = -1;
+                    // Unstable icons would repeatedly compact and restore the same faces.
+                    // Retry on the next geometry or coverage batch.
+                    exposedIndices = eligible && (result >>> 32) == 0 && indices > 0 ? FULL_BATCH : -1;
                 }
                 if (indices > 0)
                     canvas.drawVertices(Canvas.VertexMode.TRIANGLES, floats, vertices, 0, coords, 0,

@@ -76,7 +76,7 @@ final class ControlPanel {
         LOCK=89, WIFI_W=90, ICON_H=91, LOCK_W=92, PCT_PAD=93, CELL=94, ARTIST_H=95,
         KEYS_H=96, VOLUME_H=97, ART_SIZE=98, LABEL_TEXT=99, TIME_TEXT=100, STATUS_TEXT=101,
         CONNECTION_TEXT=102, ARTIST_TEXT=103, TRACK_TEXT=104, CLOCK_TEXT=105,
-        SETTINGS_TEXT=106, BARS=107, NORMAL=119, EXPANDED=224, EXTENT=329, SLOTS=EXTENT+1;
+        SETTINGS_TEXT=106, BARS=107, NORMAL=127, EXPANDED=237, EXTENT=347, SLOTS=EXTENT+1;
     private final int[] parts = new int[SLOTS+4*(9+12)];
     private int nextSlot; // The guide skips the status strip.
     private float px(int index) { return Float.intBitsToFloat(parts[index]); }
@@ -432,10 +432,10 @@ final class ControlPanel {
         View bars = new View(h) {
             final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas c) {
-                for (int i=0;i<4;i++) {
+                for (int i=0,j=BARS;i<4;i++,j+=5) {
                     ink.setColor(snapshot.getInt(SIGNAL+4*i));
-                    int j=BARS+3*i;
-                    c.drawRoundRect(px(j),px(j+1),px(j+2),getHeight(),2,2,ink);
+                    float radius=px(j+4);
+                    c.drawRoundRect(px(j),px(j+1),px(j+2),px(j+3),radius,radius,ink);
                 }
             }
         };
@@ -693,8 +693,7 @@ final class ControlPanel {
             this.sound=sound;
             gauge=expanded==null ? NORMAL : EXPANDED;
             mark=new ControlGlyphs(h,sound?"volume":"brightness");
-            int at=gauge;
-            mark.setBounds(parts[at++],parts[at++],parts[at++],parts[at]);
+            mark.place(parts,gauge);
             mark.ink(Presets.values[sound ? Presets.AUDIO_INK : Presets.LIGHT_INK]);
             setMax(100);
             setContentDescription(sound?"Media volume":"Brightness");
@@ -727,8 +726,8 @@ final class ControlPanel {
             else ControlActions.brightness(h,Presets.values[n]);
         }
         @Override protected synchronized void onDraw(Canvas c) {
-            int n=getProgress(), w=getWidth(), ht=getHeight();
-            c.drawRect(0,parts[gauge+4+n],w,ht,fill);
+            int n=getProgress();
+            c.drawRect(0,parts[gauge+9+n],parts[gauge+7],parts[gauge+8],fill);
             mark.setLevel(n);
             mark.draw(c);
         }

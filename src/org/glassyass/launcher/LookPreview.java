@@ -30,32 +30,42 @@ final class LookPreview extends View {
     private int area, key, wash;
     private Coating finish;
     private ColorFilter filter;
-    // Material tiles share a few sizes, including one pixel differences from
-    // weights. Keep four geometries per editor, with no View or Bitmap references.
+    private static final int CHIP_WORDS=7;
+    private static native void planChips(float[] out,int[] sizes,int count,int sw,int sh,float density);
+
+    // Layout records every measured sample before the first chip draws.
+    // Reuse measurements across page rebuilds without retaining any views.
     static final class Chips {
-        // Chip backgrounds draw serially on the UI thread and always leave
-        // the brush in fill mode. The main scene owns its text/filter state.
         private final Paint paint=new Paint(PAINT_FLAGS);
         private final RectF rect=new RectF();
-        private final int[] widths = new int[4], heights = new int[4];
-        private final float[][] values = new float[4][7];
-        private int skyWidth, skyHeight, used, next;
+        private static final int SAMPLES=finishes.length+IMAGE;
+        private final int[] sizes=new int[2*SAMPLES];
+        private final float[] values=new float[CHIP_WORDS*SAMPLES];
+        private int skyWidth, skyHeight, count;
         private float density;
+        private boolean dirty;
 
-        float[] get(int w,int b,int sw,int sh,float d) {
-            if (skyWidth!=sw || skyHeight!=sh || density!=d) {
-                skyWidth=sw; skyHeight=sh; density=d;
-                used=next=0;
-            }
-            for (int i=0; i<used; ++i)
-                if (widths[i]==w && heights[i]==b) return values[i];
-            int slot=next;
-            planScene(null,values[slot],null,null,0,0,w,b,sw,sh,d,false,false);
-            widths[slot]=w; heights[slot]=b;
-            next=(slot+1)&3;
-            if (used<4) ++used;
-            return values[slot];
+        void measure(int sample,int w,int height) {
+            int at=2*sample;
+            if (sizes[at]==w && sizes[at+1]==height) return;
+            sizes[at]=w;
+            sizes[at+1]=height;
+            count=Math.max(count,sample+1);
+            dirty=true;
         }
+        float[] get(int sw,int sh,float d) {
+            if (dirty || skyWidth!=sw || skyHeight!=sh || density!=d) {
+                planChips(values,sizes,count,sw,sh,d);
+                skyWidth=sw; skyHeight=sh; density=d;
+                dirty=false;
+            }
+            return values;
+        }
+    }
+    private int sample;
+    @Override protected void onSizeChanged(int w,int height,int oldW,int oldH) {
+        super.onSizeChanged(w,height,oldW,oldH);
+        if(chips!=null) chips.measure(sample,w,height);
     }
     private final Chips chips;
     LookPreview(Home h,Chips chips) {
@@ -82,6 +92,7 @@ final class LookPreview extends View {
     }
     LookPreview(Home h,Chips chips,Coating.Samples samples,int index) {
         this(h,chips);
+        sample=index;
         finish=new Coating(h,samples,index);
         wash=samples.wash(index);
     }
@@ -125,7 +136,8 @@ final class LookPreview extends View {
         int sw=sky==null?0:sky.getWidth(), sh=sky==null?0:sky.getHeight();
         float d=h.density;
         boolean chip=chips!=null;
-        float[] backing=chip ? chips.get(w,b,sw,sh,d) : coords;
+        int base=sample*CHIP_WORDS;
+        float[] backing=chip ? chips.get(sw,sh,d) : coords;
         if (!chip && (dirty || width!=w || height!=b || skyWidth!=sw || skyHeight!=sh
                 || density!=d || night!=h.night || lite!=h.lite())) {
             width=w; height=b; skyWidth=sw; skyHeight=sh; density=d;
@@ -134,13 +146,13 @@ final class LookPreview extends View {
             dirty=false;
         }
         if (sky!=null) {
-            r.set(0,backing[0],w,b);
+            r.set(0,backing[base],w,b);
             p.setColor(Color.WHITE);
             c.drawBitmap(sky,null,r,p);
         }
         c.drawColor(chip ? (look==null ? wash : look.wash()) : attrs[0]);
-        float m=backing[1], rad=backing[6];
-        r.set(m,m,backing[2],backing[3]);
+        float m=backing[base+1], rad=backing[base+6];
+        r.set(m,m,backing[base+2],backing[base+3]);
         if (!finish.replaces()) {
             p.setColor(0x61485770);
             c.drawRoundRect(r,rad,rad,p);
@@ -150,7 +162,7 @@ final class LookPreview extends View {
             c.drawRoundRect(r,rad,rad,p);
             p.setStyle(Paint.Style.FILL);
         }
-        finish.draw(c,m,m,backing[4],backing[5],rad);
+        finish.draw(c,m,m,backing[base+4],backing[base+5],rad);
         if (chip) return;
         p.setTypeface(h.art.bold);
         for (int i=0,j=3,k=8;i<count;i++,j+=3,k+=5) {

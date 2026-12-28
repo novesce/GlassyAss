@@ -24,7 +24,7 @@ import org.json.*;
 
 // Android owns activity resolution, permissions, bitmap uploads and text shaping.
 // The C core emits one retained command buffer in device pixels.
-public final class Home extends Activity {
+public final class Home extends LauncherActivity {
     static {
         System.loadLibrary("glassyass");
     }
@@ -287,6 +287,12 @@ public final class Home extends Activity {
     @Override public void onWindowFocusChanged(boolean focus) {
         super.onWindowFocusChanged(focus);
         if (focus && slots != null) {
+            if (pendingWidget>=0 && tool==null) {
+                int slot=pendingWidget;
+                pendingWidget=-1;
+                WidgetEditor.open(this,slot);
+                return;
+            }
             MiniTask.ready(this);
             SettingsHub.applyNavigation(this);
             resumeMotion();
@@ -315,6 +321,7 @@ public final class Home extends Activity {
         public void onReceive(Context c, Intent i) {
             if (active) {
                 surface.syncTime();
+                slots.tick();
                 refreshMode();
             }
         }
@@ -518,6 +525,7 @@ public final class Home extends Activity {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (legacy != null) legacy.trim();
+        if (glass != null) glass.paneCache.clear();
         if (surface != null)
             releaseWorkingSet(active && level < ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     }
@@ -751,7 +759,8 @@ public final class Home extends Activity {
             loaded("query", scanning);
             int edge = iconEdge(Runtime.getRuntime().maxMemory(), density, visible.size(), fast(),
                 lite() && powerBudget.tiny);
-            try (IconCache cache = new IconCache(this, edge, usePack, version)) {
+            InstalledIcons pack = new InstalledIcons(pm, prefs.getString(InstalledIcons.KEY,""), visible);
+            try (IconCache cache = new IconCache(this, edge, usePack, version, pack)) {
                 collect(version, usePack, scanning, pm, visible, roles, edge, cache);
             } finally {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
@@ -838,6 +847,8 @@ public final class Home extends Activity {
                 label = "Photos";
             Item entry = new Item(key, label, null, null, roles, row);
             type = Artwork.chosenIcon(settings, entry.key, type, usePack);
+            if (cache.pack.covers(entry.key) && !settings.containsKey("icon." + entry.key))
+                type = "@" + type;
             entry.live = usePack && !type.isEmpty() && type.equals(entry.style);
             entry.installed = times[2 * owner + 1];
             entry.category = info.applicationInfo.category;
@@ -965,7 +976,20 @@ public final class Home extends Activity {
     }
     private Bitmap decode(Pending job, PackageManager pm, int edge, IconCache cache) {
         try {
-            Bitmap b = art.application(pm, job.info, job.style, edge);
+            String style = job.style;
+            if (style.startsWith("@")) {
+                style = style.substring(1);
+                Drawable mapped = cache.pack.drawable(job.item.key);
+                if (mapped != null) {
+                    try {
+                        Bitmap image = art.render("", mapped, edge);
+                        cache.put(job.info, job.style, job.stamp, image);
+                        return image;
+                    } catch (RuntimeException ignored) { /* stale split resource */ }
+                }
+                return art.application(pm, job.info, style, edge);
+            }
+            Bitmap b = art.application(pm, job.info, style, edge);
             if (b != null) {
                 cache.put(job.info, job.style, job.stamp, b);
                 return b;
@@ -1205,9 +1229,18 @@ public final class Home extends Activity {
                 if (!origin.animate) intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
             }
             boolean instant = (intent.getFlags() & Intent.FLAG_ACTIVITY_NO_ANIMATION) != 0;
-            if (intent.getComponent()!=null && getPackageName().equals(intent.getComponent().getPackageName()))
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            owner().startActivity(intent, origin == null || instant ? null : origin.options);
+            boolean internal = intent.getComponent() != null &&
+                getPackageName().equals(intent.getComponent().getPackageName());
+            if (internal) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Activity from = owner();
+            Bundle options = origin == null || instant ? null : origin.options;
+            // Hand the finished zoom directly to our Mini App's first frame.
+            // Without a scene transition Android 12+ can insert a blank splash
+            // even when the app disables window previews. No shared view copy.
+            if (internal && instant && origin != null && origin.animate && zoom != null &&
+                    Build.VERSION.SDK_INT >= 31)
+                options = ActivityOptions.makeSceneTransitionAnimation(from).toBundle();
+            from.startActivity(intent, options);
         } catch (ActivityNotFoundException | SecurityException e) {
             if (zoom != null) zoom.remove();
             leavingPanel = false;
@@ -1426,6 +1459,7 @@ public final class Home extends Activity {
             popup.dismiss();
         panels.reset();
     }
+    int pendingWidget=-1;
     void edit(boolean enabled) {
         panels.edit(enabled);
     }
@@ -2106,6 +2140,11 @@ public final class Home extends Activity {
                 }
                 scan();
             }
+            return;
+        }
+        if (StyleFiles.result(this,code,result,data)) return;
+        if (code == LauncherFonts.PICK) {
+            LauncherFonts.result(this,result,data);
             return;
         }
         if (code == Textures.PICK) {

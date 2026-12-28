@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "widgets.h"
+#include "look.h"
 #include <jni.h>
 #include <stddef.h>
 #include <string.h>
@@ -244,6 +245,36 @@ JNIEXPORT jint JNICALL SLOTS(route)(JNIEnv *, jclass, jint code, jboolean ok, ji
 JNIEXPORT jint JNICALL SLOTS(binding)(JNIEnv *, jclass, jint code, jboolean matches, jint allocated,
                                       jint returned, jboolean configure, jint features, jint sdk) {
     return widget_binding(code, matches, allocated, returned, configure, features, sdk);
+}
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_WidgetTile_plan(JNIEnv *env, jclass,
+        jint width, jint height, jfloat density, jint zoom, jint corner, jint kind, jint slot,
+        jintArray look, jfloatArray out, jintArray paint) {
+    if ((unsigned)slot > 1 || !fits(env, look, LK_COUNT) || !fits(env, out, TILE_FLOATS) ||
+        !fits(env, paint, TILE_WORDS)) return;
+    LookValues v;
+    (*env)->GetIntArrayRegion(env, look, 0, LK_COUNT, v);
+    int area = LK_LEFT + slot;
+    jfloat values[TILE_FLOATS];
+    jint words[TILE_WORDS];
+    widget_tile(width, height, density, zoom, corner, values);
+    widget_tile_paint(kind, look_surface(v, area)[LK_MODE], look_contrast(v, -1-area, 1),
+                      v[LK_WIDGET_INK], values, words);
+    (*env)->SetFloatArrayRegion(env, out, 0, TILE_FLOATS, values);
+    (*env)->SetIntArrayRegion(env, paint, 0, TILE_WORDS, words);
+}
+
+JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_WidgetTile_fitText(JNIEnv *env, jclass,
+        jfloatArray layout) {
+    if (!fits(env, layout, TILE_FLOATS)) return JNI_FALSE;
+    jfloat values[TILE_FLOATS];
+    (*env)->GetFloatArrayRegion(env, layout, 0, TILE_FLOATS, values);
+    bool resized = widget_tile_fit(values);
+    if (resized)
+        (*env)->SetFloatArrayRegion(env, layout, TILE_SIZE + TILE_VALUE, 1, values + TILE_SIZE + TILE_VALUE);
+    else
+        (*env)->SetFloatArrayRegion(env, layout, TILE_BASELINE, TILE_LINES, values + TILE_BASELINE);
+    return resized;
 }
 
 JNIEXPORT jfloat JNICALL SLOTS(appearance)(JNIEnv *env, jclass, jint mode, jint curve, jint inset,

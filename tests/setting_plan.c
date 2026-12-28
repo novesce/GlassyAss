@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "gnu23.h"
 #include "setting_plan.h"
 #include "prefsmodel.h"
 #include <assert.h>
@@ -150,7 +151,102 @@ static void rows(void) {
             }
 }
 
+static void welcome_swipes(void) {
+    struct setting_guide_page pages[SET_GUIDE_PAGES];
+    int32_t guide[SET_GUIDE_PAGES * SET_GUIDE_BOUND];
+    setting_guide(pages, false, 1, 2);
+    setting_guide_bindings(guide, pages);
+    for (int page = 0; page < SET_GUIDE_PAGES; ++page) {
+        const int32_t *row = guide + page * SET_GUIDE_BOUND;
+        for (int rtl = 0; rtl <= 1; ++rtl)
+            for (int sign = -1; sign <= 1; sign += 2)
+                for (int i = 8; i <= 80; ++i) {
+                    float d = i / 16.f, threshold = roundf(42 * d);
+                    float x = 300 + sign * threshold;
+                    int target = row[(sign < 0) != rtl];
+                    // At the ends -1 still cancels the child, unlike a tap or a diagonal.
+                    assert(setting_guide_swipe(300, 10, x, 10, d, rtl, row[0], row[1]) == target);
+                    assert(setting_guide_swipe(300, 10, x - sign * .25f, 10, d, rtl,
+                                               row[0], row[1]) == SET_GUIDE_PASS);
+                    assert(setting_guide_swipe(300, 10, x, 10 - threshold, d, rtl,
+                                               row[0], row[1]) == SET_GUIDE_PASS);
+                    assert(setting_guide_swipe(300, 10, x, 10 + threshold - .25f, d, rtl,
+                                               row[0], row[1]) == target);
+                }
+    }
+}
+
+static void welcome_preview(void) {
+    int32_t actual[SET_WELCOME_LAYOUT], expected[SET_WELCOME_LAYOUT];
+    for (int glass = 0; glass <= 1; ++glass)
+        for (int i = 0; i <= 2048; ++i) {
+            int w = 2048 - i, h = i, box = 610, hero = 285;
+            float density = 1 + (i % 49) / 16.f;
+            setting_guide_layout(expected, w, h - box + hero, density, 103);
+            if (glass) expected[1] = expected[8];
+            float scale = setting_guide_preview(actual, w, h, box, hero, w, h, density, 103, glass);
+            for (int j = 0; j < SET_WELCOME_LAYOUT; ++j) assert(actual[j] == expected[j]);
+            assert(scale == fminf(w ? (float)expected[0] / w : INFINITY,
+                                  h ? (float)expected[1] / h : INFINITY));
+        }
+}
+
+static void welcome_slides(void) {
+    // Values from the original Android layout, before each independent Math.round.
+    static const struct { int field, units; } dimensions[] = {
+        {GUIDE_TOP, 14}, {GUIDE_BOTTOM, 16}, {GUIDE_DOT_SIZE, 7}, {GUIDE_DOT_MARGIN, 4},
+        {GUIDE_DOT_RADIUS, 4}, {GUIDE_RAIL_HEIGHT, 12}, {GUIDE_TITLE_GAP, 14}, {GUIDE_NOTE_GAP, 8},
+        {GUIDE_HERO_GAP, 18}, {GUIDE_HERO_RADIUS, 24}, {GUIDE_PHONE_RADIUS, 15}, {GUIDE_PHONE_STROKE, 3},
+        {GUIDE_CARD_GAP, 14}, {GUIDE_CARD_PADDING, 8}, {GUIDE_CARD_RADIUS, 18}, {GUIDE_HINT_GAP, 12},
+        {GUIDE_STRIP_HEIGHT, 76}, {GUIDE_THUMB_INSET, 4}, {GUIDE_THUMB_RADIUS, 12}, {GUIDE_THUMB_STROKE, 3},
+        {GUIDE_VALUE_HEIGHT, 28}, {GUIDE_SLIDER_HEIGHT, 46}, {GUIDE_FOOTER_GAP, 6},
+        {GUIDE_BUTTON_GAP, 10}, {GUIDE_BUTTON_RADIUS, 24}
+    };
+    struct setting_guide_page pages[SET_GUIDE_PAGES];
+    int32_t guide[SET_GUIDE_PAGES * SET_GUIDE_BOUND], slide[GUIDE_SLIDE_WORDS + 1] = {};
+    for (int flags = 0; flags < 8; ++flags) {
+        bool home = flags & 1, lite = flags & 2, labels = flags & 4;
+        setting_guide(pages, home, GUIDE_WALLPAPER, GUIDE_ICON_SIZE);
+        setting_guide_bindings(guide, pages);
+        const int bodies[] = {GUIDE_ARRANGE, GUIDE_WALLPAPER, GUIDE_ICON_SIZE, GUIDE_CONTROL_CENTER,
+                              GUIDE_GLASS, home ? GUIDE_HOME_TIPS : GUIDE_HOME_SETUP};
+        const int primary[] = {GUIDE_CONTINUE, GUIDE_SET_WALLPAPER, GUIDE_CONTINUE, GUIDE_SETUP_CONTROLS,
+                               GUIDE_CONTINUE, home ? GUIDE_DONE : GUIDE_SET_DEFAULT};
+        const int secondary[] = {GUIDE_SKIP_SETUP, GUIDE_SKIP, GUIDE_SKIP, GUIDE_CONTINUE, GUIDE_SKIP,
+                                 home ? GUIDE_NONE : GUIDE_NOT_NOW};
+        for (int page = 0; page < SET_GUIDE_PAGES; ++page) {
+            const int32_t *row = guide + page * SET_GUIDE_BOUND;
+            for (int i = 8; i <= 80; ++i) {
+                float d = i / 16.f;
+                int32_t initial[SET_WELCOME_LAYOUT];
+                float expected = setting_guide_preview(initial, 978, 0, 0, 0, 1080, 2400, d, 97, false);
+                float scale = setting_guide_slide(slide, row, 978, 1080, 2400, d, 97, lite, labels);
+                assert(scale == expected && slide[GUIDE_SLIDE_WORDS] == 0);
+                for (int j = 0; j < SET_WELCOME_LAYOUT; ++j) assert(slide[j] == initial[j]);
+                // Resizing the preview must keep all presentation and click bindings intact.
+                setting_guide_preview(slide, 711, 950, 730, 420, 720, 1080, d, 97, page == 4);
+                assert(slide[GUIDE_BODY] == bodies[page]);
+                assert(slide[GUIDE_NOTE] == (page == 4 && lite ? 7 : page == 5 && home ? 6 : page));
+                assert(slide[GUIDE_LABEL_VISIBILITY] == (labels ? 0 : 8));
+                assert(slide[GUIDE_TITLE_SP] == 24 && slide[GUIDE_NOTE_SP] == 16 && slide[GUIDE_HINT_SP] == 15);
+                assert(slide[GUIDE_LABEL_SP] == 13 && slide[GUIDE_VALUE_SP] == 16 && slide[GUIDE_BUTTON_SP] == 16);
+                assert(slide[GUIDE_HERO_FILL] == (int32_t)0xffe4e4eb && slide[GUIDE_PHONE_FILL] == (int32_t)0xff1b1b20);
+                assert(slide[GUIDE_RIPPLE] == 0x30000000);
+                for (unsigned j = 0; j < gnu_countof(dimensions); ++j)
+                    assert(slide[dimensions[j].field] == roundf(dimensions[j].units * d));
+                const int32_t *a = slide + GUIDE_FIRST_BUTTON, *b = slide + GUIDE_SECOND_BUTTON;
+                assert(a[0] == primary[page] && b[0] == secondary[page]);
+                assert(a[1] == -1 && a[2] == (int32_t)0xff3080ea);
+                assert(b[1] == (int32_t)0xff141418 && b[2] == (int32_t)0xffe4e4ea);
+            }
+        }
+    }
+}
+
 int main(void) {
+    welcome_slides();
+    welcome_swipes();
+    welcome_preview();
     rows();
     projection();
     navigation();

@@ -24,12 +24,10 @@ JNIEXPORT jint JNICALL API(direction)(JNIEnv *, jclass, jint side, jfloat dx, jf
     return cc_direction(side, dx, dy, slop);
 }
 
-JNIEXPORT jfloatArray JNICALL API(diagrams)(JNIEnv *env, jclass, jfloat density) {
-    struct cc_diagrams plan = cc_diagrams(density);
-    jfloat values[32];
-    static_assert(sizeof values == sizeof plan);
-    memcpy(values,&plan,sizeof plan);
-    jfloatArray out = (*env)->NewFloatArray(env,32);
-    if (out) (*env)->SetFloatArrayRegion(env,out,0,32,values);
+JNIEXPORT jintArray JNICALL API(diagrams)(JNIEnv *env, jclass, jfloat density, jboolean dark) {
+    jint values[CC_DIAGRAM_WORDS];
+    cc_diagram_words(values,density,dark);
+    jintArray out = (*env)->NewIntArray(env,CC_DIAGRAM_WORDS);
+    if (out) (*env)->SetIntArrayRegion(env,out,0,CC_DIAGRAM_WORDS,values);
     return out;
 }
