@@ -525,7 +525,10 @@ public final class Home extends LauncherActivity {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (legacy != null) legacy.trim();
-        if (glass != null) glass.paneCache.clear();
+        if (glass != null) {
+            if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) glass.paneCache.hidden();
+            else glass.paneCache.clear();
+        }
         if (surface != null)
             releaseWorkingSet(active && level < ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN);
     }

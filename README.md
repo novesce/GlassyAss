@@ -765,8 +765,9 @@ third-party code, user data or fonts.
   their own contents.
 - Today prepares the suggestions lens on the optics worker. A per-Home
   cache holds at most four static wallpaper lenses within 768 KiB and
-  clears on memory pressure. Live controls and captured views stay outside
-  this cache. Tiny devices skip the prefetch.
+  clears on memory pressure. While Home is hidden, it keeps only the
+  suggestions lens if it fits in 512 KiB. Live controls and captured views
+  stay outside this cache. Tiny devices skip the prefetch.
 - Aligned 2×2 glass reductions use packed integer averages on ARM64 and
   x86-64. Fractional taps retain their original interpolation. The optional
   desktop check in `tools/bench-filter.sh` compares the CPU results with

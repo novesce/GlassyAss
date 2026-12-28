@@ -58,11 +58,14 @@ final class GlassPane extends GradientDrawable
     static final class Cache {
         private static final int LIMIT = 768 << 10;
         private static final class Entry {
-            final int texture,flags,scrim;
+            final int texture,flags,scrim,size;
             final float depth;
             final int[] plan;
             final Bitmap bitmap;
-            Entry(int texture,int flags,int scrim,float depth,int[] plan,Bitmap bitmap) {
+            final boolean suggestions;
+            Entry(int size,boolean suggestions,int texture,int flags,int scrim,float depth,int[] plan,Bitmap bitmap) {
+                this.size=size;
+                this.suggestions=suggestions;
                 this.texture=texture; this.flags=flags; this.scrim=scrim;
                 this.depth=depth; this.plan=plan; this.bitmap=bitmap;
             }
@@ -75,6 +78,24 @@ final class GlassPane extends GradientDrawable
             java.util.Arrays.fill(entries,null);
             bytes=count=0;
         }
+        // Switching to another task is common for a launcher. Preserve just
+        // the newest Today lens on UI_HIDDEN. Pressure and wallpaper changes
+        // always call clear(), including while the launcher is in the back.
+        synchronized void hidden() {
+            Entry today=null;
+            for (int i=0;i<count;++i) {
+                if (entries[i].suggestions) {
+                    today=entries[i];
+                    break;
+                }
+            }
+            clear();
+            if (today!=null && today.size<=(512<<10)) {
+                entries[0]=today;
+                bytes=today.size;
+                count=1;
+            }
+        }
         synchronized Bitmap find(int texture,int flags,int scrim,float depth,int[] plan) {
             for (int i=0;i<count;++i) {
                 Entry e=entries[i];
@@ -83,15 +104,16 @@ final class GlassPane extends GradientDrawable
             }
             return null;
         }
-        synchronized void keep(int token,int texture,int flags,int scrim,float depth,int[] plan,Bitmap bitmap) {
+        synchronized void keep(int token,boolean suggestions,int texture,int flags,int scrim,
+                               float depth,int[] plan,Bitmap bitmap) {
             int size=bitmap.getAllocationByteCount();
             if (token!=epoch || size>LIMIT) return;
             while (count==entries.length || bytes+size>LIMIT) {
-                bytes-=entries[--count].bitmap.getAllocationByteCount();
+                bytes-=entries[--count].size;
                 entries[count]=null; // Android may still replay a display list with this image.
             }
             System.arraycopy(entries,0,entries,1,count);
-            entries[0]=new Entry(texture,flags,scrim,depth,plan,bitmap);
+            entries[0]=new Entry(size,suggestions,texture,flags,scrim,depth,plan,bitmap);
             ++count;
             bytes+=size;
         }
@@ -489,7 +511,7 @@ final class GlassPane extends GradientDrawable
                         return;
                     if (!h.powerBudget.direct) done.prepareToDraw();
                     if (cache!=null) {
-                        cache.keep(token,texture,flags,panelScrim,depth,style,done);
+                        cache.keep(token,inPanel,texture,flags,panelScrim,depth,style,done);
                         // Once handed to the cache a bitmap can already be
                         // bound to the UI. Never recycle it on a failed post.
                         if (bg==result) bg=null;
