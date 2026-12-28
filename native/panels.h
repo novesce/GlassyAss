@@ -28,7 +28,7 @@ struct panel_sample {
     int64_t ms;
 };
 struct panel_animation {
-    float start, slope, fraction;
+    float start, slope, fraction, offset;
     bool open, running;
     int duration;
 };

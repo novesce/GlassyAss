@@ -26,8 +26,6 @@ public final class Calculator extends Activity {
     private static final int EXPRESSION=0, VALUE=1, CLEAR=2, ALL_CLEAR=3;
     private final boolean[] changed=new boolean[8];
     private boolean motionEnabled;
-    private final android.view.animation.DecelerateInterpolator ease =
-        new android.view.animation.DecelerateInterpolator(1.6f);
     private static final int HISTORY_LIMIT=50;
     private byte[] history;
     private final TextView[] keys = new TextView[20];
@@ -36,7 +34,7 @@ public final class Calculator extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        MiniTask.describe(this);
+        MiniTask.begin(this);
         motionEnabled=Mini.motion(this);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         state=restore(b==null?null:b.getByteArray("state"),face,changed);
@@ -88,19 +86,9 @@ public final class Calculator extends Activity {
         v.animate().cancel();
         v.setTranslationY(Mini.dp(this,offset));
         v.setAlpha(.55f);
-        v.animate().translationY(0).alpha(1).setDuration(duration).setInterpolator(ease).start();
+        v.animate().translationY(0).alpha(1).setDuration(duration).setInterpolator(SpringMotion.TIMING).start();
     }
 
-    private boolean pressMotion(View key,MotionEvent e) {
-        if (!motionEnabled) return false;
-        int action=e.getActionMasked();
-        if (action==MotionEvent.ACTION_DOWN || action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP) {
-            boolean down=action==MotionEvent.ACTION_DOWN;
-            float scale=down ? .91f : 1;
-            key.animate().scaleX(scale).scaleY(scale).setDuration(down ? 75 : 175).setInterpolator(ease).start();
-        }
-        return false;
-    }
     private void update() {
         for (int i=0;i<4;++i) keys[i*4+3].setSelected(changed[4+i]);
         if (changed[EXPRESSION]) expression.setText(face[0]);
@@ -141,7 +129,7 @@ public final class Calculator extends Activity {
             }));
         bar.addView(Mini.button(this,"×","Close history",dialog::dismiss));
         page.addView(bar);
-        ScrollView scroll=new ScrollView(this);
+        ScrollView scroll=new SpringScroll(this);
         LinearLayout list=Mini.column(this);
         if (lines.length==0) {
             TextView empty=Mini.text(this,"No calculations yet",18,0xffadadaf,false);
@@ -166,7 +154,7 @@ public final class Calculator extends Activity {
         dialog.setContentView(root);
         dialog.getWindow().setWindowAnimations(0);
         dialog.show(); dialog.getWindow().setLayout(-1,-1);
-        if (motionEnabled) reveal(page,38,250);
+        SpringMotion.sheet(page);
     }
 
     private final class Keypad extends ViewGroup {
@@ -190,7 +178,7 @@ public final class Calculator extends Activity {
                     bg.setColor(new ColorStateList(selection,new int[]{Color.WHITE,fill}));
                     v.setTextColor(new ColorStateList(selection,new int[]{0xffc86400,Color.WHITE}));
                 }
-                v.setOnTouchListener(Calculator.this::pressMotion);
+                SpringMotion.press(v,.09f);
                 bg.setStroke(1,boxes[at++]);
                 v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66ffffff),bg,null));
                 v.setOnClickListener(b -> key(key));

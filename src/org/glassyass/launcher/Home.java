@@ -281,7 +281,7 @@ public final class Home extends Activity {
         set.addAnimation(new android.view.animation.ScaleAnimation(.92f, 1, .92f, 1,
             slots.getWidth() / 2f, slots.getHeight() / 2f));
         set.setDuration(300);
-        set.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+        set.setInterpolator(SpringMotion.TIMING);
         slots.startAnimation(set);
     }
     @Override public void onWindowFocusChanged(boolean focus) {
@@ -1255,32 +1255,39 @@ public final class Home extends Activity {
             return;
         if (!it.folder() && prefs.getBoolean("suggest", true))
             catalog.opened(it);
-        if (it.folder())
+        if (it.folder()) {
             library(false, it);
-        else if (it.component.getPackageName().equals(getPackageName())) {
+            return;
+        }
+        boolean mini=it.component.getPackageName().equals(getPackageName());
+        Intent intent;
+        if (mini) {
             Class<? extends Activity> task=MiniTask.component(it.component.getClassName());
             if (task == MiniTask.Controls.class && !ControlPosition.enabled(this)) {
                 Toast.makeText(this, "Control Center is off. Enable it in launcher settings.", Toast.LENGTH_SHORT).show();
                 return;
             }
-            if (task!=null) safe(new Intent(this,task),icon);
+            if (task==null) return;
+            intent=new Intent(this,task);
         } else {
             // A launcher entry point must start or resume the app's own task.
             // Some splash activities finish immediately when nested in Home.
-            Intent intent = Intent.makeMainActivity(it.component).addFlags(
+            intent = Intent.makeMainActivity(it.component).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
                     | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-            if (icon != null && icon.animate && !reduced && !guard.requires(it)
-                    && LaunchZoom.start(this, icon.bounds, it.image, () -> {
-                        if (visible(it) && !guard.requires(it)) {
-                            safe(intent, icon);
-                        } else {
-                            leavingPanel = false;
-                            zoom.remove();
-                        }
-                    })) return;
-            safe(intent, icon);
         }
+        // Mini Apps and external apps share the same icon-origin spring.
+        // Only suppress a Mini App's platform zoom if we drew our own.
+        if (icon != null && icon.animate && !reduced && !guard.requires(it)
+                && LaunchZoom.start(this, icon.bounds, it.image, mini, () -> {
+                    if (visible(it) && !guard.requires(it)) {
+                        safe(intent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION), icon);
+                    } else {
+                        leavingPanel = false;
+                        zoom.remove();
+                    }
+                })) return;
+        safe(intent, icon);
     }
     private Runnable controlReturn;
     void disableControls() {
@@ -1501,6 +1508,8 @@ public final class Home extends Activity {
         }
         parent.addView(content, lp);
         parent.setLayoutDirection(language.direction);
+        win.setWindowAnimations(0);
+        SpringMotion.sheet(content);
         dialog.setContentView(parent);
         dialog.setOnDismissListener(d -> {
             if (popup == dialog)
@@ -1797,7 +1806,7 @@ public final class Home extends Activity {
         for (int i = 1; i < rows.length; ++i)
             menuRow(box, it, parent, rows[0], rows[i]);
         LinearLayout outer = column();
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = new SpringScroll(this);
         scroll.addView(box);
         outer.addView(scroll);
         sheet(outer, false, null);
@@ -2011,7 +2020,7 @@ public final class Home extends Activity {
     void appearance() {
         LinearLayout sheet = column(), box = column();
         header(sheet, "Appearance", null, null);
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = new SpringScroll(this);
         scroll.addView(box);
         sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         optionRows(appearancePlan(percent, columns), palette, optionValues);

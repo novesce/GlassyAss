@@ -197,15 +197,15 @@ static void pager(void) {
     assert(control_pager_step(&p, CC_UP, 410, 740, 0, false) == animate);
     assert(p.selected == 1 && p.ms == 125 && !p.tracking);
     assert(control_pager_step(&p, CC_FRAME, .5f, 0, 0, false) == CC_DISPLAY);
-    frame(&p, .992f, 0, 3); // 750 + round(250 * 31/32) pixels
+    frame(&p, .963f, 0, 3); // 750 + 250px critical step at half time
 
     // Interrupt an in-flight animation. Use the current fraction for the
     // next drag, but keep the previous target for cancel and accessibility.
     control_pager_step(&p, CC_DOWN, 300, 500, 0, false);
     assert(control_pager_step(&p, CC_PROBE, 300, 260, 0, false) == grab);
-    frame(&p, 1.222f, 0, 6);
+    frame(&p, 1.193f, 0, 6);
     assert(control_pager_step(&p, CC_CANCEL, 0, 0, 0, false) == animate);
-    assert(p.ms == 122 && p.selected == 1 && !p.tracking);
+    assert(p.ms == 119 && p.selected == 1 && !p.tracking);
     control_pager_step(&p, CC_FRAME, 1, 0, 0, false);
     frame(&p, 1, 0, 2);
     assert(control_pager_step(&p, CC_GO, 0, 0, 1, false) == instant);
@@ -217,8 +217,9 @@ static void pager(void) {
     for (int k = 0; k <= 100; ++k) {
         float t = k / 100.f;
         control_pager_step(&p, CC_FRAME, t, 0, 0, false);
-        float u = t - 1.f;
-        int pixel = 2000 + (int)floor((double)(-2000.f * (1.f + u*u*u*u*u)) + .5);
+        double z = 6.6*t;
+        double rest = (1+z)*exp(-z), end = 7.6*exp(-6.6);
+        int pixel = (int)lround(2000*(rest-end)/(1-end));
         int mask = (pixel < 1000) | ((pixel > 0 && pixel < 2000) << 1) | ((pixel > 1000) << 2);
         frame(&p, pixel / 1000.f, 0, mask);
     }

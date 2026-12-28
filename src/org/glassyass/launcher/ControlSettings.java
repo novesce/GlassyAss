@@ -88,6 +88,7 @@ final class ControlSettings {
         v.setForeground(new RippleDrawable(ColorStateList.valueOf(metrics[RIPPLE]),
             null, h.rounded(Color.WHITE, 12)));
         v.setOnClickListener(view -> action.run());
+        SpringMotion.press(v,.04f);
         v.setFocusable(true);
     }
 
@@ -100,8 +101,7 @@ final class ControlSettings {
         window.setBackgroundDrawable(new ColorDrawable(background));
         window.setStatusBarColor(background);
         window.setNavigationBarColor(background);
-        if (h.reduced)
-            window.setWindowAnimations(0);
+        window.setWindowAnimations(0);
         window.getDecorView().setSystemUiVisibility(dark ? 0 :
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         LinearLayout root = h.column();
@@ -155,6 +155,7 @@ final class ControlSettings {
             if (h.popup == dialog)
                 h.popup = null;
         });
+        SpringMotion.sheet(root);
         dialog.setContentView(root);
         dialog.show();
         window.setLayout(-1, -1);
@@ -163,7 +164,7 @@ final class ControlSettings {
 
     private LinearLayout scroll(String title, Runnable back, View trailing) {
         LinearLayout root = screen(title, back, trailing);
-        ScrollView scroll = new ScrollView(h);
+        ScrollView scroll = new SpringScroll(h);
         scroll.setVerticalScrollBarEnabled(false);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         LinearLayout content = h.column();
@@ -543,6 +544,7 @@ final class ControlSettings {
             }
             if (motion == null) {
                 motion = ValueAnimator.ofFloat(0, 1).setDuration(300);
+                motion.setInterpolator(SpringMotion.TIMING);
                 motion.addUpdateListener(a -> {
                     fraction = a.getAnimatedFraction();
                     invalidate();
@@ -631,6 +633,7 @@ final class ControlSettings {
         String selected = h.prefs.getString("cc_recorder", "");
         int tick = metrics[CHECK_SIZE];
         ListView list = new ListView(h);
+        SpringScroll.tune(list);
         list.setBackground(h.rounded(fill, 24));
         list.setClipToOutline(true);
         boolean rtl = h.getResources().getConfiguration().getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;

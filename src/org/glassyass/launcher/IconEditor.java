@@ -252,7 +252,7 @@ public final class IconEditor extends Activity {
         });
         button(actions, "Save", v -> save());
         body.addView(actions, -1, -2);
-        ScrollView scroller = new ScrollView(this);
+        ScrollView scroller = new SpringScroll(this);
         scroller.addView(body, -1, -2);
         setContentView(scroller);
         getWindow().setLayout(Math.min(dp(372), getResources().getDisplayMetrics().widthPixels),

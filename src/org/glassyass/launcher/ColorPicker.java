@@ -83,7 +83,7 @@ final class ColorPicker {
             0xff5dd8ff,0xff608fff,0xff8474ff,0xffc19aff,0xffff92dc,0xffad6a54};
         palette(box,swatches);
         if (recent.length>0) palette(box,recent);
-        ScrollView scroll=new ScrollView(h);
+        ScrollView scroll=new SpringScroll(h);
         scroll.addView(box);
         dialog=new AlertDialog.Builder(h.owner(),android.R.style.Theme_Material_Dialog_Alert)
             .setTitle(title).setView(scroll).setNegativeButton("Cancel",null)

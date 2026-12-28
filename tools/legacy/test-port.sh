@@ -4,6 +4,7 @@
 set -euo pipefail
 export JAVA_TOOL_OPTIONS=${JAVA_TOOL_OPTIONS:--XX:ActiveProcessorCount=2}
 cd "$(dirname "$0")/../.."
+source tools/gcc/gnu23.sh
 sdk=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.local/share/pear-music/android-player/sdk}}
 jar=${ANDROID_JAR:-"$sdk/platforms/android-36/android.jar"}
 if [[ ! -f "$jar" && -z ${ANDROID_JAR:-} ]]; then jar="$HOME/.cache/pear-launcher/android-36/android.jar"; fi
@@ -20,7 +21,7 @@ mkdir "$work/classes" "$work/jni"
 javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -source 8 -target 8 -Xlint:-options \
     -bootclasspath "$boot" -h "$work/jni" -d "$work/classes" \
     legacy/src/org/glassyass/launcher/legacy/Workspace.java
-"${CC:-gcc}" -std=gnu23 -O2 -Wall -Wextra -Werror -shared -fPIC \
+"${CC:-gcc}" "${gnu23_flags[@]}" -O2 -Wall -Wextra -Werror -shared -fPIC \
     -I "$jdk/include" -I "$jdk/include/linux" -include "$work/jni/org_glassyass_launcher_legacy_Workspace.h" \
     legacy/native/fast.c -o "$work/fast.so"
 javac -J-XX:TieredStopAtLevel=1 -encoding UTF-8 -source 8 -target 8 -Xlint:-options \

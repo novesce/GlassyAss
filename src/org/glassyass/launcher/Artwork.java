@@ -157,7 +157,7 @@ final class Artwork {
             : null;
     }
     void starters(Home h, LinearLayout box) {
-        HorizontalScrollView strip = new HorizontalScrollView(h);
+        HorizontalScrollView strip = new SpringScroll.Row(h);
         strip.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(h);
         strip.addView(row);
@@ -468,7 +468,7 @@ final class Artwork {
         String[] names = Roles.styles;
         GridLayout grid = new GridLayout(h);
         grid.setColumnCount(4);
-        ScrollView scroll = new ScrollView(h);
+        ScrollView scroll = new SpringScroll(h);
         scroll.addView(grid);
         outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         int edge = Math.max(32, Math.min(h.dp(96), (h.surface.getWidth() - h.dp(64)) / 4));

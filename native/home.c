@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "home.h"
+#include "ios_spring.h"
 #include "launch_shell.h"
 #include "ported.h"
 #include "launcher_math.h"
@@ -360,8 +361,7 @@ float library_pull(float ratio) { return limit(2.f * ratio - .99f, 0, 1); }
 // Unit mass, stiffness 200, critical damping, released from rest.
 // Evaluate at the frame time, so missed callbacks cannot stretch the spring.
 float library_return(float seconds) {
-    float t = fmaxf(0, seconds) * sqrtf(200.f);
-    return (1 + t) * expf(-t);
+    return ios_spring_crisp_at((ios_spring){.position=1}, sqrt(200.), seconds).position;
 }
 // Use device pixels throughout. The page being tracked can go beyond
 // the strip, while the visible displacement is capped at 7 percent.
@@ -369,9 +369,7 @@ static int scroll_pixel(int raw, int width, int end) {
     int bound = (int)limit(raw, 0, end);
     if (bound == raw)
         return raw;
-    float x = fabsf((float)(raw - bound) / width) - 1.f;
-    float fraction = copysignf(fminf(1.f, 1.f + x * x * x), raw - bound);
-    return bound + (int)floorf(.5f + fraction * .07f * width);
+    return (int)lround(ios_spring_rubber(raw,0,end,.07*width));
 }
 int page_pixel(int raw, int width, int pages) {
     return scroll_pixel(raw, width, (pages - 1) * width);
@@ -431,7 +429,14 @@ static bool page_contains(const struct grid *g, float x, float y) {
     int w = (int)g->width;
     return (int)x >= -w / 2 && (int)x < 3 * w / 2 && (int)y >= 0 && (int)y < g->height;
 }
+// The nominal Android paging deadline leaves 13.5 time constants for
+// the critical spring. Evaluate by timestamp, including at a retarget.
+static inline ios_spring page_at(const struct home *s, int64_t elapsed) {
+    ios_spring start={s->origin,s->page_velocity,s->goal*s->g.pager.stride};
+    return ios_spring_crisp_at(start,13500./s->duration,elapsed*1e-9);
+}
 static void settle(struct home *s, int target, int duration, int64_t now) {
+    s->page_velocity=s->duration ? page_at(s,now-s->step).velocity : 0;
     s->goal = (int)limit(target, 0, s->pages - 1);
     s->origin = s->raw;
     s->step = now;
@@ -483,9 +488,8 @@ static void hover(struct home *s, int64_t now) {
 }
 // Share exact float math and integer rounding with the draw path.
 static inline int raw_at(const struct home *s, int64_t elapsed, int64_t span) {
-    float t = elapsed >= span ? 1.f : (float)elapsed / (float)span;
-    float progress = s->g.pager.tablet ? ga_cubic(t) : ga_quintic(t);
-    return ga_interpolate(s->origin, s->goal * s->g.pager.stride, progress);
+    if (elapsed>=span) return s->goal*s->g.pager.stride;
+    return (int)lround(page_at(s,elapsed).position);
 }
 
 int home_repeat_us(const struct home *s, int64_t now) {
@@ -495,8 +499,12 @@ int home_repeat_us(const struct home *s, int64_t now) {
             s->raw == s->goal * s->g.pager.stride) return 0;
     int64_t span = (int64_t)s->duration * 1000000, elapsed = now - s->step;
     if (span - elapsed <= 4000000 || raw_at(s, elapsed + 4000000, span) != s->raw) return 0;
-    // Both easing curves are monotone. Round the last known identical
-    // time down to avoid delaying the first vsync with a different pixel.
+    // A reversal can first coast away from its new target. Do not assume
+    // monotonicity across that turning point when suppressing redraws.
+    double distance=s->goal*s->g.pager.stride-s->origin;
+    if (distance*s->page_velocity<0 ||
+        fabs(s->page_velocity)*s->duration>13500.*fabs(distance)) return 0;
+    // Round down to avoid delaying the first vsync with a different pixel.
     int lo = 4000, hi = ga_min(s->duration, 250) * 1000;
     while (hi - lo > 32) {
         int mid = lo + (hi - lo) / 2;
@@ -520,7 +528,6 @@ static void advance(struct home *s, int64_t now) {
     // 8.333 ms, so rounding the endpoints independently introduces judder.
     int64_t elapsed = now - s->step;
     int64_t span = (int64_t)s->duration * 1000000;
-    // i79.o is quintic on phones. i79.p is cubic on tablets, even unfolded.
     s->raw = raw_at(s, elapsed, span);
     position_page(s);
     if (elapsed >= span)
@@ -764,6 +771,12 @@ int input(struct home *s, int action, float x, float y, int64_t t) {
             struct release result = release_page(s->goal, s->pages, s->g.width, s->g.pager, s->raw,
                                                  dx, travel, s->velocity, s->g.scale, slop);
             settle(s, result.target, result.ms, t);
+            if (s->duration) {
+                // Finger travel is opposite content travel. Bound only a new
+                // fling so it cannot carry the page past the selected snap.
+                float cap=fabsf(s->goal*s->g.pager.stride-(float)s->origin)*13500.f/s->duration;
+                s->page_velocity=limit(-(float)s->velocity,-cap,cap);
+            }
         }
         break;
     }

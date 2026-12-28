@@ -38,7 +38,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
     private Runnable pending;
     private int pos = HEADER;
 
-    static boolean start(Home home, Rect source, Bitmap image, Runnable open) {
+    static boolean start(Home home, Rect source, Bitmap image, boolean mini, Runnable open) {
         // Returning false asks Home to launch immediately. Consume a
         // duplicate request without replacing the active overlay.
         if (home.zoom != null) return true;
@@ -51,7 +51,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         root.getLocationOnScreen(screen);
         int mode = home.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         float[] rows = startFrame(root.getWidth(), root.getHeight(), home.density,
-            mode == Configuration.UI_MODE_NIGHT_YES, screen[0], screen[1],
+            mini || mode == Configuration.UI_MODE_NIGHT_YES, screen[0], screen[1],
             source.left, source.top, source.width(), source.height());
         if (rows == null) return false;
         LaunchZoom zoom = new LaunchZoom(home, (ViewGroup)root, image, rows, open);

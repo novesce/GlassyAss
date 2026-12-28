@@ -7,4 +7,11 @@
     <item name="android:statusBarColor">@android:color/transparent</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
   </style>
+  <!-- The launcher already draws its own expanding Mini App icon. -->
+  <style name="MiniApp" parent="@style/Home">
+    <item name="android:windowDisablePreview">true</item>
+    <item name="android:windowSplashScreenBackground">#18181B</item>
+    <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    <item name="android:windowBackground">#18181B</item>
+  </style>
 </resources>

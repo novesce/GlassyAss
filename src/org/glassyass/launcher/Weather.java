@@ -37,6 +37,9 @@ public final class Weather extends Activity {
     private SharedPreferences prefs;
     private FrameLayout root;
     private ImageView sky;
+    private ScrollView forecastScroll;
+    private HorizontalScrollView hourStrip;
+    static native void motionFrame(float arrival,int scroll,int height,float[] out);
     private boolean selecting, fahrenheit;
     private int generation, background=-1;
     // Returning from Cities can reuse the last immutable sky without
@@ -99,7 +102,12 @@ public final class Weather extends Activity {
         if (missing!=0) Mini.paintWeatherBatch(images,missing,sky);
     }
     private void background(int kind) {
-        if (kind<0) { sky.setImageDrawable(null); return; }
+        if (kind<0) {
+            sky.setImageDrawable(null);
+            sky.setScaleX(1);
+            sky.setScaleY(1);
+            return;
+        }
         Bitmap b=kind==background && lastSky!=null ? lastSky.get() : null;
         if (b==null) {
             b=Bitmap.createBitmap(220,460,Bitmap.Config.ARGB_8888);
@@ -117,7 +125,7 @@ public final class Weather extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        MiniTask.describe(this);
+        MiniTask.begin(this);
         Mini.handleBack(this);
         rowSizes(getResources().getDisplayMetrics().density,sizes);
         prefs=getPreferences(MODE_PRIVATE);
@@ -179,15 +187,19 @@ public final class Weather extends Activity {
     }
     private void cities() {
         cancel();
+        boolean entering=!selecting;
         selecting=true;
+        forecastScroll=null;
+        hourStrip=null;
         update=null;
         forecast=null;
         place=null;
-        background(-1);
         root.removeAllViews();
+        background(-1);
         LinearLayout page=Mini.column(this);
         page.setPadding(dp(16),dp(12),dp(16),0);
         root.addView(page,-1,-1);
+        if (entering) SpringMotion.sheet(page);
         LinearLayout bar=row();
         TextView title=text("Weather",34,WHITE,true);
         title.setMaxLines(1);
@@ -213,7 +225,7 @@ public final class Weather extends Activity {
         searchBox.setMargins(0,dp(14),0,dp(12));
         // With a landscape keyboard the search box alone can fill the
         // remaining height. Let it scroll with the results.
-        ScrollView scroll=new ScrollView(this);
+        ScrollView scroll=new SpringScroll(this);
         LinearLayout search=Mini.column(this);
         search.addView(input,searchBox);
         results=Mini.column(this);
@@ -291,6 +303,7 @@ public final class Weather extends Activity {
         }
         line.addView(names,weight());
         line.setOnClickListener(v -> select(city));
+        SpringMotion.press(line,.035f);
         if (recent) {
             if (backdrop!=null) {
                 LinearLayout readings=Mini.column(this);
@@ -328,6 +341,12 @@ public final class Weather extends Activity {
                             cityRow(city,null,0,null,null);
                     }
                     credit(results);
+                    if (Mini.motion(this)) {
+                        results.animate().cancel();
+                        results.setTranslationY(dp(14));
+                        results.animate().translationY(0).setDuration(235)
+                            .setInterpolator(SpringMotion.TIMING).start();
+                    }
                 });
             } catch (IOException | JSONException e) {
                 ui.post(() -> {
@@ -479,10 +498,11 @@ public final class Weather extends Activity {
         msg.setPadding(0,dp(16),0,dp(24)); center.addView(msg);
         if (error) center.addView(button("Try Again","Retry forecast",this::refresh));
         center.addView(button("Cities","Choose city",this::cities));
-        ScrollView scroll=new ScrollView(this);
+        ScrollView scroll=new SpringScroll(this);
         scroll.setFillViewport(true);
         scroll.addView(center);
         root.addView(scroll,-1,-1);
+        SpringMotion.enter(scroll,0,dp(15),.98f,SpringMotion.CRISP);
     }
     private void divider(LinearLayout card) {
         View line=new View(this); line.setBackgroundColor(0x30ffffff);
@@ -510,36 +530,48 @@ public final class Weather extends Activity {
         page.addView(v);
     }
     private void render() {
+        // A background refresh must not replay the entrance or lose the
+        // user's place in either the daily list or the hourly strip.
+        boolean replacing=forecastScroll!=null;
+        int y=replacing ? forecastScroll.getScrollY() : 0;
+        int x=replacing ? hourStrip.getScrollX() : 0;
         root.removeAllViews();
         Forecast f=forecast;
         int[] p=f.plan;
         f.updateUnit();
         background(p[SKY]);
         paint(symbols,p[ICONS],sizes[SYMBOL],sizes[SYMBOL],false);
-        ScrollView scroll=new ScrollView(this);
+        ScrollView scroll=new SpringScroll(this);
+        forecastScroll=scroll;
         scroll.setId(android.R.id.list);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout page=Mini.column(this);
-        page.setPadding(dp(16),dp(32),dp(16),dp(84));
+        scroll.setPadding(0,dp(48),0,dp(70));
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(dp(18));
+        page.setPadding(dp(16),0,dp(16),dp(12));
         scroll.addView(page);
         root.addView(scroll);
+        LinearLayout hero=Mini.column(this);
+        page.addView(hero);
         TextView name=text(place.optString("name"),34,WHITE,false);
         name.setMaxLines(2); name.setEllipsize(TextUtils.TruncateAt.END);
-        page.addView(name);
+        hero.addView(name);
         TextView degrees=f.reading(TEMP,94,WHITE,false);
         degrees.setTypeface(Typeface.create("sans-serif-thin",Typeface.NORMAL));
         degrees.setPadding(dp(20),0,0,0);
-        page.addView(degrees);
-        page.addView(text(f.labels[CONDITION],21,WHITE,true));
+        hero.addView(degrees);
+        hero.addView(text(f.labels[CONDITION],21,WHITE,true));
         TextView range=f.reading(RANGE,18,WHITE,true);
-        range.setPadding(0,dp(3),0,dp(38)); page.addView(range);
+        range.setPadding(0,dp(3),0,dp(22)); hero.addView(range);
         if (!f.fresh()) {
             TextView stale=text("Saved forecast · "+f.time,15,WHITE,true);
             stale.setPadding(0,0,0,dp(15)); page.addView(stale);
         }
         LinearLayout hour=card(page,"HOURLY FORECAST");
         divider(hour);
-        HorizontalScrollView strip=new HorizontalScrollView(this);
+        HorizontalScrollView strip=new SpringScroll.Row(this);
+        hourStrip=strip;
         strip.setHorizontalScrollBarEnabled(false);
         LinearLayout cells=row();
         int at=HOUR_ROWS;
@@ -578,9 +610,25 @@ public final class Weather extends Activity {
         info.addView(details);
         page.addView(text("Local time of forecast · "+f.time,14,SOFT,false));
         credit(page);
+        TextView compact=text(summary(f),16,WHITE,true);
+        compact.setSingleLine();
+        compact.setEllipsize(TextUtils.TruncateAt.END);
+        compact.setPadding(dp(16),dp(9),dp(16),dp(9));
+        compact.setBackground(Mini.glass(this,p[CONTROLS],22));
+        compact.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        FrameLayout.LayoutParams pin=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        pin.setMargins(dp(12),dp(6),dp(12),0);
+        root.addView(compact,pin);
         LinearLayout controls=row();
         controls.setBackground(Mini.glass(this,p[CONTROLS],35));
         controls.setPadding(dp(5),dp(5),dp(5),dp(5));
+        SpringMotion pulse=new SpringMotion(degrees,SpringMotion.BOUNCY,amount -> {
+            float scale=1-amount;
+            degrees.setScaleX(scale);
+            degrees.setScaleY(scale);
+            compact.setScaleX(scale);
+            compact.setScaleY(scale);
+        });
         controls.addView(f.units=button(fahrenheit?"°F":"°C","Change temperature unit",() -> {
             toggleUnit();
             if (!update.isEnabled() || !Mini.weatherUnits(f.values,fahrenheit,f.fetched,
@@ -589,9 +637,8 @@ public final class Weather extends Activity {
             for (int i=0;i<f.readings.length;i++)
                 if (f.readings[i]!=null) f.readings[i].setText(f.labels[i]);
             f.units.setText(fahrenheit?"°F":"°C");
-            scroll.scrollTo(0,0);
-            strip.scrollTo(strip.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL
-                ? cells.getWidth() : 0,0);
+            compact.setText(summary(f));
+            pulse.pulse();
         }));
         update=button("Refresh","Refresh forecast",this::refresh);
         update.setMaxLines(1);
@@ -601,12 +648,88 @@ public final class Weather extends Activity {
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
         lp.bottomMargin=dp(8);
         root.addView(controls,lp);
+        if (replacing) {
+            scroll.post(() -> {
+                if (scroll==forecastScroll) {
+                    scroll.scrollTo(0,y);
+                    strip.scrollTo(x,0);
+                }
+            });
+        } else SpringMotion.sheet(controls);
+
+        // Only the hero and sky change while scrolling. No frame callbacks
+        // are kept alive for an idle forecast.
+        boolean motion=Mini.motion(this);
+        class Presentation implements SpringMotion.Frame {
+            final float[] frame=new float[8]; // WM_* order in weather_plan.h
+            // Reserve space once per layout, even with enlarged system text.
+            void fit() {
+                int bottom=controls.getHeight()+dp(14);
+                int top=compact.getHeight()+dp(12);
+                if (top*3>scroll.getHeight()-bottom) top=0;
+                scroll.setPadding(0,top,0,bottom);
+                collapse(scroll.getScrollY());
+            }
+            float progress=1;
+            void section(View card,float visible,int lift) {
+                card.setAlpha(visible);
+                card.setTranslationY(dp(lift)*(1-visible));
+            }
+            void pin(float amount) {
+                if (scroll.getPaddingTop()==0) amount=0;
+                compact.setAlpha(amount);
+                if (motion) compact.setTranslationY(-dp(9)*(1-amount));
+            }
+            void collapse(int offset) {
+                if (!motion) {
+                    pin(offset>=hero.getBottom() ? 1 : 0);
+                    return;
+                }
+                motionFrame(progress,offset,hero.getBottom(),frame);
+                hero.setAlpha(frame[0]);
+                hero.setScaleX(frame[1]);
+                hero.setScaleY(frame[1]);
+                pin(frame[2]);
+                sky.setScaleX(frame[3]);
+                sky.setScaleY(frame[3]);
+            }
+            public void draw(float value) {
+                progress=value;
+                collapse(scroll.getScrollY());
+                if (!motion) return;
+                hero.setTranslationY(dp(18)*(1-value));
+                section(hour,frame[4],28);
+                section(daily,frame[5],40);
+                section(info,frame[6],52);
+                if (bands.reveal!=frame[7]) {
+                    bands.reveal=frame[7];
+                    for (Range bar:bands.ranges) if (bar!=null) bar.invalidate();
+                }
+            }
+        }
+        Presentation presentation=new Presentation();
+        scroll.setOnScrollChangeListener((v,sx,sy,ox,oy) -> presentation.collapse(sy));
+        View.OnLayoutChangeListener size=(v,l,t,r,b,ol,ot,or,ob) -> presentation.fit();
+        compact.addOnLayoutChangeListener(size);
+        controls.addOnLayoutChangeListener(size);
+        scroll.addOnLayoutChangeListener(size);
+        if (!replacing && motion) {
+            presentation.draw(0);
+            new SpringMotion(page,SpringMotion.SHEET,presentation).to(1);
+        } else presentation.draw(1);
+    }
+
+    private String summary(Forecast f) {
+        return place.optString("name")+"  "+f.labels[TEMP]+"  ·  "+f.labels[CONDITION];
     }
     // Snapshot the native endpoints and the matching gradient on size changes.
     // Rows share immutable paints, including during a partial relayout.
     private final class Bands {
         final int[] plan;
         final float[] bounds=new float[4+2*DAYS];
+        final Range[] ranges=new Range[DAYS];
+        int count;
+        float reveal=1;
         final Paint track=new Paint(Paint.ANTI_ALIAS_FLAG);
         Paint segment;
         int width=-1, height=-1;
@@ -637,6 +760,7 @@ public final class Weather extends Activity {
         Range(Bands bands,int lowIndex,int highIndex) {
             super(Weather.this);
             this.bands=bands;
+            bands.ranges[bands.count++]=this;
             this.lowIndex=lowIndex;
             this.highIndex=highIndex;
             setMinimumHeight(sizes[BAND_H]);
@@ -650,7 +774,7 @@ public final class Weather extends Activity {
         }
         @Override protected void onDraw(Canvas c) {
             c.drawLine(start,y,end,y,bands.track);
-            c.drawLine(left,y,right,y,segment);
+            if (bands.reveal>0) c.drawLine(left,y,left+(right-left)*bands.reveal,y,segment);
         }
     }
 }

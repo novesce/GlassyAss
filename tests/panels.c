@@ -152,7 +152,8 @@ static void interruption(void) {
     float prev = p.progress;
     panel_step(&p, s, touch(PANEL_FRAME, .25f, 0, 0));
     float start = p.progress;
-    assert(start == .15625f);
+    double z = 4.4 * .25 / (1 - .25*.25);
+    assert(fabs(start - (1 - (1+z)*exp(-z))) < 1e-6);
     float speed = (start - prev) * p.span / .32f;
     struct panel_input down = touch(PANEL_DOWN, 200, 150, 10000);
     down.veto = true;
@@ -180,6 +181,9 @@ static void interruption(void) {
     assert(panel_step(&p, s, direct(PANEL_LIBRARY)) == PANEL_SETTLE);
     assert(p.progress == start && p.animation.duration < 320);
     assert(panel_step(&p, s, direct(PANEL_SEARCH)) == PANEL_PASS);
+    assert(p.animation.slope < 0);
+    panel_step(&p, s, touch(PANEL_FRAME, .001f, 0, 0));
+    assert(p.progress < start);
     panel_step(&p, s, touch(PANEL_FRAME, .5f, 0, 0));
     assert(p.progress > start);
     panel_step(&p, s, touch(PANEL_REST, 0, 0, 0));

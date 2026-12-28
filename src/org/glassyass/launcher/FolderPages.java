@@ -17,9 +17,7 @@ import android.util.TypedValue;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.view.*;
-import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
-import android.view.animation.PathInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.*;
 import java.nio.ByteBuffer;
@@ -147,7 +145,7 @@ final class FolderPages extends HorizontalScrollView {
             cell.animatedGap = delay >= 0;
             if (cell.animatedGap) {
                 cell.animate().translationX(dx).translationY(dy)
-                    .setStartDelay(delay).setDuration(230).start();
+                    .setStartDelay(delay).setDuration(230).setInterpolator(SpringMotion.TIMING).start();
             } else {
                 cell.setTranslationX(dx);
                 cell.setTranslationY(dy);
@@ -492,7 +490,7 @@ final class FolderPages extends HorizontalScrollView {
             panel.setAlpha(1);
         }
         float initial = name.getAlpha();
-        if (curve == null) curve = new PathInterpolator(.2f, 0, 0, 1);
+        if (curve == null) curve = SpringMotion.TIMING;
         for (int i = 0; i < count; i++) {
             LinearLayout cell = stack.cell(i);
             View tile = cell.getChildAt(0);
@@ -947,7 +945,7 @@ final class FolderPages extends HorizontalScrollView {
         int start = shown();
         settle = ValueAnimator.ofFloat(0, 1);
         settle.setDuration(ms);
-        settle.setInterpolator(new DecelerateInterpolator(factor));
+        settle.setInterpolator(SpringMotion.TIMING);
         settle.addUpdateListener(v -> display(scrollPixel(start, target, v.getAnimatedFraction())));
         settle.start();
     }

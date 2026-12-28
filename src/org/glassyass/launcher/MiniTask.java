@@ -71,7 +71,14 @@ public abstract class MiniTask extends Activity {
         for (MiniTask t:new ArrayList<>(tasks.keySet()))
             if (t.getClass()==target && !t.isFinishing() && !t.isDestroyed()) describe(t);
     }
-    static void describe(Activity page) {
+    static void begin(Activity page) {
+        // New tasks on Android 12+ may get a system splash even with the
+        // preview disabled. Hand off directly to our first content frame.
+        if (Build.VERSION.SDK_INT>=31)
+            page.getSplashScreen().setOnExitAnimationListener(splash -> splash.remove());
+        describe(page);
+    }
+    private static void describe(Activity page) {
         Home h=live.get();
         if (h==null) return;
         for (Home.Item item:h.apps) {
@@ -89,7 +96,7 @@ public abstract class MiniTask extends Activity {
         tasks.put(this,Boolean.TRUE);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
         if (this instanceof Lock) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        describe(this);
+        begin(this);
     }
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);

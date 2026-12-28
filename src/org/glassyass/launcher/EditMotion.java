@@ -48,7 +48,7 @@ final class EditMotion {
                 button.setScaleY(0);
             }
             button.setEnabled(opening);
-            button.animate().scaleX(target).scaleY(target).setDuration(plan[DURATION])
+            button.animate().scaleX(target).scaleY(target).setDuration(plan[DURATION]).setInterpolator(SpringMotion.TIMING)
                 .withEndAction(i == bar.getChildCount() - 1 ? finished : null).start();
         }
     }

@@ -88,7 +88,7 @@ final class Welcome {
         w.setNavigationBarColor(PAPER);
         w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
             View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        scroll = new ScrollView(dialog.getContext()) {
+        scroll = new SpringScroll(dialog.getContext()) {
             private float x, y;
             private boolean canPage;
             private final android.graphics.Rect hit = new android.graphics.Rect();
@@ -177,7 +177,7 @@ final class Welcome {
         main.addView(note, layout[CONTENT], -2);
         LinearLayout list = h.column();
         list.setBackground(h.rounded(Color.WHITE, 18));
-        ScrollView choices = new ScrollView(dialog.getContext());
+        ScrollView choices = new SpringScroll(dialog.getContext());
         choices.addView(list, -1, -2);
         main.addView(choices, new LinearLayout.LayoutParams(layout[CONTENT], 0, 1));
         Button go = new Button(dialog.getContext());

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "control_layout.h"
+#include "ios_spring.h"
 #include "gnu23.h"
 #include "launcher_math.h"
 #include "ported.h"
@@ -391,7 +392,7 @@ int control_pager_step(struct control_pager *p, enum control_event event, float 
         if (p->over != 0)
             return display(p, (float)p->selected, ga_settlePull(p->over, x));
         return display(p, (float)ga_interpolate(p->from, p->selected * p->width,
-                                                ga_quintic(x)) / p->width, 0);
+                                                ios_spring_progress(x)) / p->width, 0);
     default:
         break;
     }

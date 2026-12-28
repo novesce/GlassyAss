@@ -54,7 +54,8 @@ final class Mini {
     }
     static native int taskTransition(boolean ready,int owner,boolean sameHome,int revision,int priorRevision,
                                      boolean opened,int parked,int controls,boolean[] flags);
-    static boolean motion(Activity page) {
+    static boolean motion(Context page) {
+        if (page instanceof Home && ((Home)page).reduced) return false;
         android.content.SharedPreferences prefs=page.getSharedPreferences("home",Context.MODE_PRIVATE);
         return android.animation.ValueAnimator.areAnimatorsEnabled()
             && !prefs.getBoolean("reduced",false)
@@ -118,6 +119,7 @@ final class Mini {
         v.setPadding(dp(c,12),0,dp(c,12),0);
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ffffff),glass(c,0x55293141,50),null));
         v.setOnClickListener(ignore -> click.run());
+        SpringMotion.press(v,.065f);
         v.setFocusable(true);
         return v;
     }
@@ -149,12 +151,13 @@ final class Mini {
             hint.setPadding(0,dp(h,8),0,margin);
             empty.addView(hint);
             empty.addView(button(h,"Browse Apps","Open App Library",() -> {h.close();h.library(false,null);}));
-            ScrollView scroll=new ScrollView(h);
+            ScrollView scroll=new SpringScroll(h);
             scroll.setFillViewport(true);
             scroll.addView(empty);
             page.addView(scroll,-1,-1);
         } else {
             ListView list=new ListView(h);
+            SpringScroll.tune(list);
             list.setDivider(null);
             list.setAdapter(new BaseAdapter(){
                 public int getCount(){return games.size();}
@@ -215,6 +218,8 @@ final class Mini {
         FrameLayout root = new FrameLayout(h);
         root.addView(page,MATCH_PARENT,MATCH_PARENT);
         insets(w,root,false);
+        w.setWindowAnimations(0);
+        SpringMotion.sheet(page);
         dialog.setContentView(root);
         dialog.setOnDismissListener(d -> { if (h.popup==dialog) h.popup=null; });
         dialog.show();

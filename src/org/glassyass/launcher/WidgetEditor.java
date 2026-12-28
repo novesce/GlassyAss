@@ -114,7 +114,7 @@ final class WidgetEditor extends View {
         FrameLayout.LayoutParams bar = new FrameLayout.LayoutParams(tools[1], -2, gravity);
         bar.setMargins(tools[23], tools[24], tools[25], tools[26]);
         if (rail) {
-            ScrollView scroll = new ScrollView(h);
+            ScrollView scroll = new SpringScroll(h);
             scroll.addView(controls);
             root.addView(scroll, bar);
         } else {

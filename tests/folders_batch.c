@@ -15,9 +15,11 @@ static void zoom(void) {
         assert(route_zoom(all, w, h, density, k & 1, 38, 21, x + 38, y + 21, 73, 61));
         assert(route_zoom_start(frame, w, h, density, k & 1, 38, 21, x + 38, y + 21, 73, 61));
         assert(!memcmp(frame, all, ROUTE_HEADER * sizeof(float)));
-        // Independent reference for the original millisecond loop.
+        // Independent reference for the critical launch response.
         for (int i = 0; i <= 180; ++i) {
-            float t = i * (1.f / 180), u = 1 - t, left = u*u*u*u*(1+4*t), fill = 1 - left;
+            float t = i * (1.f / 180), u = 1 - t;
+            double r = 6.6 * (t * (.5 + t * (2 - 1.5*t)));
+            float fill = (1 - (1+r)*exp(-r))/(1-7.6*exp(-6.6)), left = 1-fill;
             float fade = fminf(1, t * 3), side = fminf(w, h);
             float radius = fminf(32 * density, side * .5f), size = fminf(76 * density, side * .25f);
             float right = x + 73, bottom = y + 61;

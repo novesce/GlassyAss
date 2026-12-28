@@ -131,7 +131,7 @@ final class SettingsHub {
     }
     private final class PageDialog extends Dialog {
         final Page page;
-        final ScrollView scroll = new ScrollView(h);
+        final ScrollView scroll = new SpringScroll(h);
         PageDialog(Page page) {
             super(h.owner(), android.R.style.Theme_Material_NoActionBar);
             this.page = page;
@@ -199,8 +199,7 @@ final class SettingsHub {
         w.setBackgroundDrawable(new ColorDrawable(background));
         w.setStatusBarColor(background);
         w.setNavigationBarColor(background);
-        if (h.reduced)
-            w.setWindowAnimations(0);
+        w.setWindowAnimations(0);
         int flags =
             dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         w.getDecorView().setSystemUiVisibility(flags);
@@ -268,6 +267,8 @@ final class SettingsHub {
         else
             content.addView(scroll, -1, -1);
         content.setLayoutDirection(h.language.direction);
+        int direction=h.language.direction==View.LAYOUT_DIRECTION_RTL ? -1 : 1;
+        SpringMotion.enter(content,root ? 0 : direction*dp(44),root ? dp(18) : 0,1,SpringMotion.CRISP);
         dialog.setContentView(content);
         dialog.show();
         w.setLayout(-1, -1);
@@ -386,7 +387,7 @@ final class SettingsHub {
                                 .setUpdateListener(a -> {
                                     if (pane instanceof GlassPane) ((GlassPane) pane).onScrollChanged();
                                 })
-                                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                                .setInterpolator(SpringMotion.TIMING).start();
                         }
                         if (pane instanceof GlassPane)
                             ((GlassPane) pane).onScrollChanged();
@@ -395,6 +396,8 @@ final class SettingsHub {
                 }
             });
         };
+        SpringMotion.press(main,.05f);
+        SpringMotion.press(tools,.05f);
         main.setOnClickListener(select);
         tools.setOnClickListener(select);
     }
@@ -405,7 +408,7 @@ final class SettingsHub {
         heading.setTextColor(muted);
         heading.setPadding(0, dp(32), 0, dp(8));
         page.addView(heading);
-        HorizontalScrollView strip = new HorizontalScrollView(h);
+        HorizontalScrollView strip = new SpringScroll.Row(h);
         strip.setHorizontalScrollBarEnabled(false);
         LinearLayout columns = new LinearLayout(h);
         strip.addView(columns);
@@ -461,6 +464,7 @@ final class SettingsHub {
         row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), null,
             h.rounded(Color.WHITE, 14)));
         row.setOnClickListener(v -> open.run());
+        SpringMotion.press(row,.04f);
         column.addView(row, -1, dp(72));
         View line = new View(h);
         line.setBackgroundColor(rule);
@@ -1363,7 +1367,7 @@ final class SettingsHub {
         stack.addView(preview, size);
 
         LinearLayout rows = gridTabs();
-        HorizontalScrollView scroll = new HorizontalScrollView(h);
+        HorizontalScrollView scroll = new SpringScroll.Row(h);
         scroll.setFillViewport(true);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.addView(rows, -2, dp(48));

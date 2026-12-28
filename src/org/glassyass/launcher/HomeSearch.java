@@ -360,11 +360,11 @@ final class HomeSearch {
 
     // Both lists use this viewport. Observe dispatch so a drag starting on a
     // clickable row includes the DOWN and the MOVE that ScrollView intercepts.
-    private final class SearchScroll extends ScrollView {
+    private final class SearchScroll extends SpringScroll {
         private final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
 
         SearchScroll() {
-            super(HomeSearch.this.h);
+            super(HomeSearch.this.h,false);
         }
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {

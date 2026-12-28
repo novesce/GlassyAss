@@ -126,7 +126,7 @@ public final class Gallery extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        MiniTask.describe(this);
+        MiniTask.begin(this);
         Mini.handleBack(this);
         if (state != null) {
             first = state.getInt("first");
@@ -195,6 +195,7 @@ public final class Gallery extends Activity {
         lp.bottomMargin = dp(12);
         page.addView(tabs,lp);
         grid = new GridView(this);
+        SpringScroll.tune(grid);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setHorizontalSpacing(dp(1));
         grid.setVerticalSpacing(dp(1));
@@ -259,7 +260,7 @@ public final class Gallery extends Activity {
 
     private void message(String title, String detail, String action, Runnable click) {
         body.removeAllViews();
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = new SpringScroll(this);
         scroll.setFillViewport(true);
         LinearLayout box = Mini.column(this);
         box.setGravity(Gravity.CENTER);
@@ -632,7 +633,7 @@ public final class Gallery extends Activity {
             body.setAlpha(.35f);
             body.setTranslationX(direction*dp(26));
             body.animate().translationX(0).alpha(1).setDuration(235)
-                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+                .setInterpolator(SpringMotion.TIMING).start();
         }
         if (navigation[1]!=0) query="";
         tab(libraryTab,navigation[2]!=0);
@@ -641,6 +642,7 @@ public final class Gallery extends Activity {
             title.setText("Collections");
             subtitle.setText(count+(navigation[4]!=0?" album":" albums"));
             ListView list=new ListView(this);
+            SpringScroll.tune(list);
             list.setDivider(null);
             list.setPadding(dp(16),dp(84),dp(16),dp(82));
             list.setClipToPadding(false);

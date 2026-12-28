@@ -701,8 +701,8 @@ static void page_motion(struct home phone) {
         for (int i = 0; i <= hz[j]; i++) {
             int64_t now = start + (int64_t)i * 1000000000 / hz[j];
             render(&motion, c, now);
-            double remaining = 1. - (double)(now - start) / 750000000;
-            int pixel = (int)lround(1058 * (1. - pow(remaining, 5)));
+            double t = 13.5 * (double)(now - start) / 750000000;
+            int pixel = (int)lround(1058 * (1. - (1.+t)*exp(-t)));
             assert(abs(motion.raw - pixel) <= 1 && motion.raw >= last);
             last = motion.raw;
             ++draws;
@@ -715,6 +715,17 @@ static void page_motion(struct home phone) {
         render(&motion, c, start + 750000000);
         assert(!motion.duration && !animating(&motion));
     }
+    // Reversing a snap keeps the incoming velocity for the next frame.
+    struct home moving=phone;
+    input(&moving,PAGE,1,0,0);
+    render(&moving,c,50000000);
+    int caught=moving.raw;
+    input(&moving,PAGE,-1,0,50000000);
+    assert(moving.goal==0 && moving.raw==caught && moving.page_velocity>0);
+    render(&moving,c,51000000);
+    assert(moving.raw>caught);
+    render(&moving,c,800000000);
+    assert(moving.raw==0 && !moving.duration);
     // 23px margins, a 24px gap. The swipe threshold uses the measured
     // child, whereas fling timing uses the viewport and remaining pixels.
     assert(phone.g.pager.width == 1034 && phone.g.pager.stride == 1058);
@@ -735,7 +746,7 @@ static void page_motion(struct home phone) {
     input(&phone, UP, 382, 800, 30000000);
     assert(phone.duration == 432 && phone.goal == 1);
     render(&phone, c, 246000000);
-    assert(phone.raw == 1041); // quintic midpoint, 518 + round(540 * 31/32)
+    assert(phone.raw == lround(1058 + (-540 * 7.75 + 5000 * .216) * exp(-6.75)));
     // A left cutout shifts the child center 20px to the right. The
     // nearest-page boundary is 529px even with the shorter 1018px stride.
     struct display cutout = {.left = 40, .top = 111, .bottom = 42};
@@ -757,7 +768,7 @@ static void page_motion(struct home phone) {
     assert(g.pager.stride == 1816);
     input(&tablet, PAGE, 1, 0, 0);
     render(&tablet, c, 375000000);
-    assert(tablet.raw == 1589); // cubic midpoint
+    assert(tablet.raw == lround(1816 * (1 - 7.75 * exp(-6.75))));
     tablet.duration = 0;
     tablet.page = .5f;
     for (int effect = 1; effect <= 5; ++effect) {
@@ -784,7 +795,7 @@ static void actions(void) {
     assert(!page_capture(45, 0, 45) && page_capture(46, 0, 45));
     assert(!page_capture(110, 110, 45) && page_capture(200, 200, 45));
     assert(!page_capture(300, 600, 45));
-    assert(page_pixel(-500, 1000, 2) == -61 && page_pixel(2000, 1000, 2) == 1070);
+    assert(page_pixel(-500, 1000, 2) == -56 && page_pixel(2000, 1000, 2) == 1062);
     assert(page_release(1, 3, 1000, 1400, -400, 400, 0, 2, 32, false).target == 1);
     assert(page_release(1, 3, 1000, 1400, -401, 401, 0, 2, 32, false).target == 2);
     assert(page_release(1, 3, 1000, 1032, -32, 32, -4000, 2, 32, false).target == 1);
@@ -840,7 +851,7 @@ static void actions(void) {
     render(&edge, c, 1200000000);
     assert(edge.goal == 1);
     int moving = render(&edge, c, 1575000000);
-    assert(edge.raw == 1025 && edge.page == 1025 / 1058.f);
+    assert(edge.raw == lround(1058 * (1 - 7.75 * exp(-6.75))) && edge.page == edge.raw / 1058.f);
     assert(c[0].kind == PAGE_START && c[0].flags == 3);
     assert(c[moving - 1].kind == ICON && c[moving - 1].flags == 1);
     for (int effect = 1; effect <= 5; effect++) {

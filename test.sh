@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+source tools/gcc/gnu23.sh
 mkdir -p build
 cc=${CC:-gcc}
-flags=(-std=gnu23 -fno-math-errno -ffp-contract=off -D_GNU_SOURCE -I native -Wall -Wextra -Werror -O2 -fvect-cost-model=dynamic)
+flags=("${gnu23_flags[@]}" -fno-math-errno -ffp-contract=off -D_GNU_SOURCE -I native -Wall -Wextra -Werror -O2 -fvect-cost-model=dynamic)
 if [[ ${1:-} == --musl ]]; then
     cc=musl-gcc
     flags+=(-static)
@@ -14,6 +15,9 @@ fi
 if [[ $# -gt 0 && $1 == --sanitize ]]; then
     flags+=(-DCOMPARE_GLASS -fsanitize=address,undefined -fno-omit-frame-pointer -g -O1)
 fi
+CC="$cc" bash tools/gcc/check-gnu23.sh
+"$cc" "${flags[@]}" tests/ios_spring.c -lm -o build/test-springs
+build/test-springs
 "$cc" "${flags[@]}" native/{home,panels,indicator,icon,workspace,art,launcher_glass,mobile,glass/software_glass}.c tests/core.c -pthread -lm -o build/test
 build/test
 "$cc" "${flags[@]}" native/{home,indicator,panels,launch,contact}.c tests/contact.c -lm -o build/test-contact

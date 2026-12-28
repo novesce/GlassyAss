@@ -17,7 +17,7 @@ import android.widget.*;
 import java.nio.ByteBuffer;
 import java.util.*;
 
-final class LibraryShelf extends ScrollView {
+final class LibraryShelf extends SpringScroll {
     // One native profile for the overview, search header and recycled rows.
     private static final int PAD = 0, EDGE = 1, CAPTION = 4, PITCH = 5,
         TOP = 6, FIELD_BOTTOM = 7, SHADE = 8, LIST_TOP = 9, SHELF_TOP = 10, BOTTOM = 11,
@@ -74,7 +74,7 @@ final class LibraryShelf extends ScrollView {
     private final InputMethodManager keyboard;
 
     LibraryShelf(Home home, ArrayList<Item> all) {
-        super(home);
+        super(home,false); // EdgeFrame owns the A–Z pull and glass offset.
         h = home;
         keyboard = h.getSystemService(InputMethodManager.class);
         slop = ViewConfiguration.get(h).getScaledTouchSlop();
@@ -602,6 +602,7 @@ final class LibraryShelf extends ScrollView {
         float initial = cover.getAlpha();
         categoryAnimation = ValueAnimator.ofFloat(initial, open ? 1 : 0);
         categoryAnimation.setDuration(h.reduced ? 0 : 300);
+        categoryAnimation.setInterpolator(SpringMotion.TIMING);
         categoryAnimation.addUpdateListener(a -> {
             if (category != cover)
                 return;
@@ -955,6 +956,7 @@ final class LibraryShelf extends ScrollView {
         int initial = field.getLayoutParams().width;
         searchAnimation = ValueAnimator.ofFloat(0, 1);
         searchAnimation.setDuration(h.reduced ? 0 : 300);
+        searchAnimation.setInterpolator(SpringMotion.TIMING);
         searchAnimation.addUpdateListener(a -> {
             float progress = a.getAnimatedFraction();
             int width = positionHint(list, progress, from, opacity, initial);

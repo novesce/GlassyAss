@@ -71,6 +71,7 @@ struct home {
     int64_t step, on_edge, hover;
     bool reduced, moved, reorder;
     int slop, velocity, raw, origin, duration;
+    float page_velocity; // px/s at the last release or retarget
     bool editing, haptic, dot_animation, indicator_down;
     int dot_delay, touch_slop;
     struct indicator indicator;

@@ -217,7 +217,7 @@ final class GlassOptions {
         preview.setBackground(h.rounded(0xff1c1c1e,22));
         preview.setClipToOutline(true);
         outer.addView(preview, -1, h.dp(90));
-        ScrollView scroll = new ScrollView(h);
+        ScrollView scroll = new SpringScroll(h);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(box);
         outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));

@@ -240,7 +240,7 @@ final class PanelHost extends FrameLayout {
         else if (type == SEARCH)
             search = new HomeSearch(h, panel);
         else {
-            ScrollView scroll = new ScrollView(h);
+            ScrollView scroll = new SpringScroll(h);
             scroll.setFillViewport(true);
             scroll.setVerticalScrollBarEnabled(false);
             LinearLayout content = h.column();

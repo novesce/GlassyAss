@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "panels.h"
+#include "ios_spring.h"
 #include "ported.h"
 #include <math.h>
 
@@ -165,24 +166,38 @@ static enum panel_action drag(struct panel_host *p, struct panel_surface s, stru
     return capture ? PANEL_CAPTURE : PANEL_DRAW;
 }
 
-// Cubic Hermite with a stationary endpoint. The starting slope is in
-// fractions of the remaining distance per animation, velocity in px/ms.
-// Shorten fast releases before limiting slope to the monotone range [0,3].
+// App Library, Search and the widget panel have a fixed Android clock.
+// u(t) = t / (1 - t²) starts at unit speed and lets a critical spring
+// reach rest exactly at the deadline. Carry the derivative across reversals.
+static ios_spring panel_at(const struct panel_animation *a) {
+    const double t = a->offset + (1. - a->offset) * a->fraction;
+    if (t >= 1) return ios_spring_at(a->open);
+    const double scale = 1 / (1 - t*t);
+    ios_spring s = {a->start, a->slope * (a->open - a->start), a->open};
+    s = ios_spring_crisp_at(s, 4.4, t * scale);
+    s.velocity *= (1 - a->offset) * (1 + t*t) * scale * scale;
+    return s;
+}
+
 static enum panel_action settle(struct panel_host *p, bool open, float velocity, bool reduced) {
     float distance = fabsf(open - p->progress);
     float pixels = distance * p->span;
-    float speed = fmaxf(0, open ? velocity : -velocity);
+    float speed = open ? velocity : -velocity;
     struct panel_animation a = {.start = p->progress, .open = open, .running = true};
-    if (!reduced && pixels >= 1) {
+    if (!reduced && p->resumed && open == p->animation.open) {
+        // A tap that paused the clock resumes precisely the remaining arc.
+        a = p->animation;
+        a.duration = (int)roundf(a.duration * (1 - a.fraction));
+        a.offset += (1 - a.offset) * a.fraction;
+        a.fraction = 0;
+        a.running = true;
+    } else if (!reduced && pixels >= 1) {
         float ms = 90 + 230 * distance;
-        // A paused cubic with its remaining time and tangent traces
-        // the same path. Repeated taps must not restart a full settle.
-        bool continuing = p->resumed && open == p->animation.open;
-        if (continuing)
-            ms = p->animation.duration * (1 - p->animation.fraction);
         if (speed > 0)
             ms = fminf(ms, 3 * pixels / speed);
-        a.duration = (int)fmaxf(continuing ? 0 : 80, ms);
+        a.duration = (int)fmaxf(80, ms);
+        // Retain signed momentum for an interrupted snap. Bound a fresh
+        // fling towards the destination to avoid passing the screen edge.
         a.slope = fminf(3, speed * a.duration / pixels);
     }
     p->captured = p->resumed = false;
@@ -192,11 +207,8 @@ static enum panel_action settle(struct panel_host *p, bool open, float velocity,
 
 static float animation_velocity(const struct panel_host *p) {
     const struct panel_animation *a = &p->animation;
-    if (!a->duration)
-        return 0;
-    float t = a->fraction;
-    float derivative = (1 - t) * (a->slope + (6 - 3 * a->slope) * t);
-    return derivative * (a->open - a->start) * p->span / a->duration;
+    if (!a->duration) return 0;
+    return panel_at(a).velocity * p->span / a->duration;
 }
 
 static enum panel_action advance(struct panel_host *p, float fraction) {
@@ -205,9 +217,7 @@ static enum panel_action advance(struct panel_host *p, float fraction) {
     if (!a->running || !a->duration || t <= a->fraction)
         return PANEL_PASS;
     a->fraction = t;
-    float u = 1 - t;
-    float remaining = u * u * (u + (3 - a->slope) * t);
-    p->progress = a->open + (a->start - a->open) * remaining;
+    p->progress = unit(panel_at(a).position);
     return PANEL_DRAW;
 }
 

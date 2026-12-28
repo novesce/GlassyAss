@@ -7,6 +7,19 @@ import java.util.Arrays;
 final class WeatherBridgeTest {
     public static void main(String[] args) {
         System.loadLibrary("glassyass");
+        float[] motion=new float[8];
+        Weather.motionFrame(1,0,500,motion);
+        assert Arrays.equals(motion,new float[]{1,1,0,1,1,1,1,1});
+        Weather.motionFrame(1,501,500,motion);
+        assert motion[0]==0 && motion[2]==1;
+        Weather.motionFrame(.48f,0,0,motion);
+        assert motion[4]>motion[5] && motion[5]>motion[6] && motion[7]==0;
+        double[] spring={.2,5,1};
+        assert SpringMotion.step(spring,0,16666667,0) && spring[0]>.2 && spring[1]>0;
+        double[] list={40,0,0,0};
+        assert SpringMotion.scroll(list,1,500,800,2000,true,0,0);
+        assert SpringMotion.scroll(list,2,0,800,2000,true,16666667,0) && list[0]>40;
+        assert !SpringMotion.step(list,0,16666667,0);
         int[] sizes=new int[16];
         float[] units={33,30,36,14,61,112,64,28,30,47,49,52,20,5,3,.5f};
         for (int dpi=80;dpi<=960;dpi++) {

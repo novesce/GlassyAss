@@ -115,3 +115,21 @@ bool weather_screen(float density,int out[WEATHER_SCREEN]) {
     }
     return true;
 }
+
+static inline float reveal(float t,float begin,float end) {
+    float x=gnu_clamp((t-begin)/(end-begin),0.f,1.f);
+    return x*x*(3-2*x);
+}
+
+void weather_motion(float arrival,int scroll,int height,float out[static WM_FIELDS]) {
+    float y=gnu_clamp((float)scroll/gnu_max(1,height),0.f,1.f);
+    float collapse=reveal(y,.04f,.88f);
+    out[WM_HEADING]=reveal(arrival,0,.68f)*(1-collapse);
+    out[WM_SCALE]=1-.13f*collapse-.08f*(1-arrival);
+    out[WM_COMPACT]=reveal(y,.63f,.98f);
+    out[WM_SKY]=1+.066f*(1-gnu_clamp(arrival,0.f,1.f))+.035f*collapse;
+    out[WM_HOURS]=reveal(arrival,.12f,.92f);
+    out[WM_DAYS]=reveal(arrival,.27f,.97f);
+    out[WM_DETAILS]=reveal(arrival,.43f,1);
+    out[WM_BANDS]=reveal(arrival,.58f,1);
+}

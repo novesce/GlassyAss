@@ -129,7 +129,7 @@ final class Customize {
         });
         flex(history,compare,1.6f);
         if (pinned) shell.addView(history);
-        nav=new HorizontalScrollView(h);
+        nav=new SpringScroll.Row(h);
         nav.setHorizontalScrollBarEnabled(false);
         LinearLayout strip=bar();
         for(int i=0;i<tabs.length;i++) {
@@ -146,7 +146,7 @@ final class Customize {
         jump.setContentDescription("All customization sections");
         sections.addView(jump,dp(42),-2);
         shell.addView(sections);
-        scroll=new ScrollView(h);
+        scroll=new SpringScroll(h);
         LinearLayout content=h.column();
         if (!pinned) { content.addView(preview,-1,layout[2]); content.addView(history); }
         body=h.column();

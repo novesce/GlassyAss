@@ -171,6 +171,7 @@ final class ControlPanel {
             v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
             return in;
         });
+        SpringMotion.enter(root,0,-h.dp(32),.965f,SpringMotion.SHEET);
         dialog.setContentView(root);
         dialog.setOnCancelListener(d -> h.controlBack());
         dialog.setOnDismissListener(d -> {
@@ -210,7 +211,7 @@ final class ControlPanel {
         grid.setClipChildren(false);
         grid.setOnClickListener(v -> dialog.cancel());
         if (landscape) {
-            HorizontalScrollView scroll = new HorizontalScrollView(h);
+            HorizontalScrollView scroll = new SpringScroll.Row(h);
             scroll.setHorizontalScrollBarEnabled(false);
             scroll.addView(grid,parts[EXTENT],-1);
             pager.pages[0].addView(scroll,-1,-1);
@@ -325,10 +326,6 @@ final class ControlPanel {
     private void slot(FrameLayout parent, View v) {
         part(parent,v,nextSlot);
         nextSlot += 4;
-        if (!h.reduced) {
-            v.setScaleX(.8f); v.setScaleY(.8f); v.setAlpha(0);
-            v.animate().scaleX(1).scaleY(1).alpha(1).setDuration(250).start();
-        }
     }
     private void part(FrameLayout parent, View v, int i) {
         put(parent,v,parts[i++],parts[i++],parts[i++],parts[i]);
@@ -342,6 +339,7 @@ final class ControlPanel {
         v.setContentDescription(label);
         background(v,bg);
         v.setOnClickListener(b -> click.run());
+        SpringMotion.press(v,.055f);
         v.setFocusable(true);
     }
     private void background(View v, Drawable bg) {
@@ -534,7 +532,7 @@ final class ControlPanel {
             list.addView(row,lp);
         }
         if (landscape) {
-            ScrollView scroll=new ScrollView(h);
+            ScrollView scroll=new SpringScroll(h);
             scroll.setVerticalScrollBarEnabled(false);
             scroll.addView(list,-1,-2);
             page.addView(scroll,new FrameLayout.LayoutParams(parts[LIST_WIDTH],-1,Gravity.CENTER));
@@ -648,7 +646,7 @@ final class ControlPanel {
         bind(device,"Bluetooth",h.rounded(0x1affffff,100),() -> run("bluetooth"));
         card.addView(device,parts[THIRD],parts[VOLUME_H]);
         if (landscape) {
-            ScrollView scroll=new ScrollView(h);
+            ScrollView scroll=new SpringScroll(h);
             scroll.setVerticalScrollBarEnabled(false);
             scroll.addView(card,-1,-2);
             page.addView(scroll,new FrameLayout.LayoutParams(parts[CARD_WIDTH],-1,Gravity.CENTER));
@@ -839,7 +837,7 @@ final class ControlPanel {
                 case HIDE: pages[i].setVisibility(INVISIBLE); break;
                 case TIMELINE: if (snapshot.getInt(PENDING)!=0) timeline.run(); break;
                 case ANIMATE: animatePage(new LinearInterpolator()); break;
-                case SPRING: animatePage(new PathInterpolator(.16f,.545f,.455f,1)); break;
+                case SPRING: animatePage(SpringMotion.TIMING); break;
                 case CAPTURE: return true;
                 }
             }

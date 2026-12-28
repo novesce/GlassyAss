@@ -11,7 +11,6 @@ import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.*;
-import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.*;
 
 // Stay inside the Home window so the pointer that opened this menu can
@@ -50,7 +49,7 @@ final class ShortcutMenu extends FrameLayout {
             h.look.darkSurface(Look.MENU, SettingsHub.isDark(h)), h.glass.active(), item.folder());
         LinearLayout rows = h.column();
         rows.setPadding(0, box[PADDING], 0, box[PADDING]);
-        card = new ScrollView(h);
+        card = new SpringScroll(h);
         card.addView(rows, -1, -2);
         int radius = box[RADIUS];
         card.setBackground(GlassPane.wallpaper(h, card, box[COLOR], radius, .2f));
@@ -186,7 +185,7 @@ final class ShortcutMenu extends FrameLayout {
         applyFrame(start);
         animator = ValueAnimator.ofFloat(start, target);
         animator.setDuration(duration);
-        animator.setInterpolator(new AccelerateDecelerateInterpolator());
+        animator.setInterpolator(SpringMotion.TIMING);
         animator.addUpdateListener(a -> frame(start, target, a.getAnimatedFraction()));
         animator.addListener(new AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(Animator animation) {

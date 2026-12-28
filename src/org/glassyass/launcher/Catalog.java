@@ -30,7 +30,7 @@ final class Catalog {
     private LinearLayout page(String title, String button, Runnable action) {
         LinearLayout box = h.column(), rows = h.column();
         h.header(box, title, button, action);
-        ScrollView scroll = new ScrollView(h);
+        ScrollView scroll = new SpringScroll(h);
         scroll.addView(rows);
         box.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         h.sheet(box, true, null);
@@ -935,7 +935,7 @@ final class Catalog {
     void recent(LinearLayout box, EditText field) {
         if (!h.prefs.getBoolean("recents", true))
             return;
-        HorizontalScrollView tray = new HorizontalScrollView(h);
+        HorizontalScrollView tray = new SpringScroll.Row(h);
         LinearLayout row = new LinearLayout(h);
         tray.setHorizontalScrollBarEnabled(false);
         tray.addView(row);

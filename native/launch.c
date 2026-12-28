@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gnu23.h"
 #include "launch.h"
+#include "ios_spring.h"
 #include <limits.h>
 #include <math.h>
 
@@ -78,9 +79,10 @@ void launch_sample(const float curve[Z_PARAMS], int i, float out[ZOOM_FIELDS]) {
     float width = curve[Z_WIDTH], height = curve[Z_HEIGHT];
     float final_size = curve[Z_FINAL], radius = curve[Z_RADIUS];
     float t = i * (1.f / ZOOM_MS), u = 1 - t;
-    // Velocity 20t(1-t)^3 starts and ends at rest. Reach 95.5% by
-    // handoff without moving a quarter screen on the first vsync.
-    float left = u * u * u * u * (1 + 4 * t), fill = 1 - left;
+    // Ease the clock at the ends of Android's 180 ms window. The
+    // critically damped surface reaches the target before task handoff.
+    float fill = ios_spring_progress(t * (.5 + t * (2 - 1.5*t)));
+    float left = 1 - fill;
     float fade = fminf(1, t * 3);
     out[0] = curve[Z_LEFT] * left;
     out[1] = curve[Z_TOP] * left;

@@ -3,6 +3,7 @@
 export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-315532800}
 export PATH="$PATH:$HOME/.cache/glassyass/cross/usr/bin:$HOME/.cache/glassyass/armv7/usr/bin"
 gcc_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+source "$gcc_root/tools/gcc/gnu23.sh"
 modern_abis=(arm64-v8a armeabi-v7a x86_64)
 legacy_abis=(armeabi x86 x86_64 arm64-v8a)
 
@@ -67,7 +68,7 @@ android_library() (
   command -v "$cc" >/dev/null || { echo "Missing $cc. See README.md." >&2; exit 1; }
   mkdir -p "$out/lib/$abi" "$out/obj/$abi"
   objdir=$(cd "$out/obj/$abi" && pwd)
-  flags=(-std=gnu23 -O3 -fPIC -fvisibility=hidden -fno-plt -fomit-frame-pointer
+  flags=("${gnu23_flags[@]}" -O3 -fPIC -fvisibility=hidden -fno-plt -fomit-frame-pointer
          -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables
          -fstrict-aliasing -fmerge-all-constants -ffunction-sections -fdata-sections
          -fvect-cost-model=dynamic -fipa-pta -fno-semantic-interposition

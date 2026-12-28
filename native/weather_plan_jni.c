@@ -97,3 +97,11 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Weather_rangeBands(
     weather_bands(rows,width,height,inset,bounds);
     (*env)->SetFloatArrayRegion(env,out,0,BOUNDS,bounds);
 }
+
+JNIEXPORT void JNICALL Java_org_glassyass_launcher_Weather_motionFrame(
+        JNIEnv *env,jclass,jfloat arrival,jint scroll,jint height,jfloatArray values) {
+    if (!values || (*env)->GetArrayLength(env,values)!=WM_FIELDS) return;
+    float out[WM_FIELDS];
+    weather_motion(arrival,scroll,height,out);
+    (*env)->SetFloatArrayRegion(env,values,0,WM_FIELDS,out);
+}

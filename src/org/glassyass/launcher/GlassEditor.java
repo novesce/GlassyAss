@@ -75,7 +75,7 @@ final class GlassEditor {
         if (!dark) w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
                 View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         if (Build.VERSION.SDK_INT >= 30) w.setDecorFitsSystemWindows(false);
-        ScrollView root = new ScrollView(d.getContext());
+        ScrollView root = new SpringScroll(d.getContext());
         root.setLayoutDirection(h.language.direction);
         insets(root);
         int width = Math.max(1, Math.min(h.dp(520), h.surface.getWidth()
@@ -87,6 +87,7 @@ final class GlassEditor {
             if (h.setupDialog == d) h.setupDialog = null;
         });
         d.editor.settings(root, returnTo);
+        SpringMotion.sheet(root);
         d.setContentView(root);
         d.show();
         w.setLayout(-1, -1);
@@ -257,7 +258,7 @@ final class GlassEditor {
         main.addView(top, width, -2);
         dock = new Dock();
         main.addView(dock, width, Math.min(h.dp(122), h.surface.getHeight() / 5));
-        ScrollView scrollBars = new ScrollView(dialog.getContext());
+        ScrollView scrollBars = new SpringScroll(dialog.getContext());
         LinearLayout list = h.column();
         list.setPadding(h.dp(12), h.dp(10), h.dp(12), h.dp(14));
         list.setBackground(h.rounded(panel, 18));

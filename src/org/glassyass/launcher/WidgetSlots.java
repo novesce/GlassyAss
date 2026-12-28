@@ -212,7 +212,7 @@ final class WidgetSlots extends FrameLayout {
     private void sheet(LinearLayout box, boolean tall) {
         if (!tall) {
             // Keep all slot actions reachable in landscape and with large text.
-            ScrollView scroll = new ScrollView(home);
+            ScrollView scroll = new SpringScroll(home);
             scroll.addView(box);
             box = home.column();
             box.addView(scroll);
@@ -323,7 +323,7 @@ final class WidgetSlots extends FrameLayout {
         home.header(outer, index < 0 ? "Add Widget" : slotTitle(index), null, null);
         EditText search = home.field("Search widgets");
         outer.addView(search);
-        ScrollView scroll = new ScrollView(home);
+        ScrollView scroll = new SpringScroll(home);
         scroll.addView(rows);
         outer.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         TextView status = home.title("Loading Android widgets…", 15);

@@ -164,7 +164,9 @@ different on Home. Use Undo and Redo while editing.
   coordinates go to [Open-Meteo](https://open-meteo.com/). It uses no
   GPS permission. The last eight cities and their forecasts stay on the
   device. A saved forecast opens immediately and refreshes after 15 minutes
-  when reopened. Tap **Cities** and the minus beside a city to remove it.
+  when reopened. Scroll down for a compact summary, or swipe the hourly
+  forecast sideways. Changing units keeps both scroll positions.
+  Tap **Cities** and the minus beside a city to remove it.
   Forecasts use [Open-Meteo data](https://open-meteo.com/en/docs) and
   place names from [GeoNames](https://www.geonames.org/) via
   [geocoding](https://open-meteo.com/en/docs/geocoding-api), formatted
@@ -350,6 +352,32 @@ The image stays in memory for the dialog and excludes hosted third-party
 widget contents. Turn off **Blur effects** to leave Home sharp.
 
 ## Startup and rendering
+
+Home pages, App Library, Search, the widget panel and Mini Apps share
+[GNU23 spring math](native/ios_spring.h). Drag a scrolling view to catch
+its momentum. Weather uses a single arrival spring for its forecast cards,
+sky and temperature bars. The launcher keeps its own edge gestures for
+the A–Z list and search. Android controls the system part of task switches.
+
+The standalone header needs `-std=gnu23` and `-lm`. Each spring stores
+position, velocity and target. Use `SPRING_CRISP` for navigation,
+`SPRING_SHEET` for panels or `SPRING_BOUNCY` for button feedback.
+For a custom response, `ios_spring_response(.35, .82)` sets the undamped
+period in seconds and the damping fraction.
+
+The [draggable card example](examples/draggable_card.c) accepts positions in
+pixels and release velocity in pixels per second. Call these handlers from
+the gesture and display callbacks, drawing `c.y.position` after each update.
+
+```c
+card c = {0};                       // persistent state
+card_grab(&c, 20);
+card_move(&c, 160, 600);           // finger y, travel height
+card_release(&c, 1200, 600);       // project a destination from velocity
+bool active = card_frame(&c, dt);  // dt in seconds, redraw while active
+ios_spring_retarget(&c.y, 0);      // reverse mid-flight, preserve velocity
+// Schedule another frame, or grab again at the current visible position.
+```
 
 The package scanner runs alongside window setup. It prepares the alphabetic
 index off the UI thread and publishes the dock and first page before decoding

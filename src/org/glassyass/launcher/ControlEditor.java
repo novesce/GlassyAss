@@ -121,7 +121,7 @@ final class ControlEditor {
             @Override public void onBackPressed() { leave(); }
         };
         indicators = h.column();
-        scroll = new ScrollView(h);
+        scroll = new SpringScroll(h);
         pages = new Pages();
         board = new Board();
     }

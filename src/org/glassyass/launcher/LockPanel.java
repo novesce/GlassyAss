@@ -262,6 +262,13 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         rows = new Rows();
         page = next;
         body.removeAllViews();
+        if (!preserveScroll) {
+            body.animate().cancel();
+            if (!h.reduced) {
+                body.setTranslationX(dp(26)*(h.language.direction==View.LAYOUT_DIRECTION_RTL ? -1 : 1));
+                body.animate().translationX(0).setDuration(300).setInterpolator(SpringMotion.TIMING).start();
+            }
+        }
         count = action = null;
         if (page == Page.SETUP || page == Page.SETTINGS) {
             settings();
@@ -292,6 +299,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             }
         }
         list = new ListView(h);
+        SpringScroll.tune(list);
         list.setDivider(null);
         list.setSelector(new ColorDrawable(0));
         list.setVerticalScrollBarEnabled(false);
@@ -650,7 +658,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
         root.offsetDescendantRectToMyCoords(anchor, at);
         at.offset(-root.getPaddingLeft(), -root.getPaddingTop());
         measureOverlay(at);
-        ScrollView panel = new ScrollView(h);
+        ScrollView panel = new SpringScroll(h);
         GradientDrawable surface = h.rounded(card, 24);
         surface.setStroke(overlay[MENU_STROKE], layout[EDGE]);
         panel.setBackground(surface);
@@ -824,12 +832,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
     }
 
     private void reveal(View panel) {
-        if (h.reduced)
-            return;
-        panel.setAlpha(0);
-        panel.setScaleX(.95f);
-        panel.setScaleY(.95f);
-        panel.animate().alpha(1).scaleX(1).scaleY(1).setDuration(150).start();
+        SpringMotion.enter(panel,0,0,.94f,SpringMotion.SHEET);
     }
 
     private LinearLayout prompt(String title, String explanation) {
@@ -849,7 +852,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
             box.addView(detail, -1, -2);
         }
         gap(box, layout[confirm ? PROMPT_GAP + 1 : PROMPT_GAP]);
-        ScrollView scroll = new ScrollView(h);
+        ScrollView scroll = new SpringScroll(h);
         measureOverlay(null);
         GradientDrawable surface = h.rounded(card, layout[confirm ? PROMPT_RADIUS + 1 : PROMPT_RADIUS]);
         if (confirm) {
@@ -911,7 +914,7 @@ final class LockPanel extends Dialog implements Application.ActivityLifecycleCal
     private void settings() {
         boolean setup = page == Page.SETUP;
         title(setup ? "App Lock" : "Settings");
-        ScrollView scroll = new ScrollView(h);
+        ScrollView scroll = new SpringScroll(h);
         scroll.setPadding(dp(16), dp(24), dp(16), dp(24));
         LinearLayout box = h.column();
         box.setGravity(Gravity.CENTER_HORIZONTAL);

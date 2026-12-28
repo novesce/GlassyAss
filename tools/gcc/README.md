@@ -1,5 +1,12 @@
 # GCC GNU23 Android builds
 
+Run `bash tools/gcc/check-gnu23.sh` to check the host compiler. The native
+test suite runs this in CI. Both APK builds and the host C and JNI tests
+source `tools/gcc/gnu23.sh`, which requires `-std=gnu23` and injects
+`native/gnu23.h` into every C file. The probe compiles GNU statement
+expressions alongside C23 syntax, then verifies that strict C23 and
+GNU17 each fail at the guard.
+
 Run `bash tools/gcc/check.sh` for local compiler and linker probes only.
 It builds tiny shared objects for both ABI sets in release and fallback modes,
 checks rejected imports and versions, compares two x86-64 links and synthetic

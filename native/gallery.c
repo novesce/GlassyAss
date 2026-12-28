@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gallery.h"
+#include "ios_spring.h"
 #include "gnu23.h"
 #include "ported.h"
 #include <math.h>
@@ -316,8 +317,7 @@ static float blend(float a, float b, float t) {
 // then cover it with the image, from a square cell to the full fit rectangle.
 int gallery_motion(float p[static GM_LENGTH], int mode, float progress, int width, int height) {
     const float w = gnu_max(1,width), h = gnu_max(1,height);
-    const float u = 1.f - gnu_clamp(progress,0.f,1.f);
-    const float t = 1.f - u*u*u*(1.f + .6f*(1.f-u));
+    const float t = ios_spring_progress(progress);
     const float stride = w * 1.025f;
     float x = p[GM_DX], y = p[GM_DY], open = 1;
     int axis = 0;
