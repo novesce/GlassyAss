@@ -630,6 +630,7 @@ static void shortcut_menus(void) {
         assert(a[SM_WIDTH] == (modern ? 300 : 276) && a[SM_ROW] == (modern ? 57 : 63));
         assert(a[SM_START] == (modern ? 54 : 18) && a[SM_END] == (modern ? 12 : 54));
         assert(a[SM_MARGIN_X] == (modern ? 12 : 0) && a[SM_MARGIN_Y] == (modern ? 3 : 0));
+        assert(a[SM_ELEVATION] == (modern ? 0 : 14));
     }
     s.width = s.height = 0;
     int32_t a[SM_WORDS];

@@ -960,7 +960,9 @@ void shortcut_menu_plan(struct folder_screen s, bool dark, bool modern, bool fol
     out[SM_PADDING] = ga_dp(4, d);
     out[SM_RADIUS] = ga_dp(modern ? 24 : 14, d);
     out[SM_COLOR] = dark ? 0xf21c1c1e : 0xf2fbf9f9;
-    out[SM_ELEVATION] = ga_dp(9, d);
+    // HWUI can leave a rectangular hole in the elevation shadow. It
+    // shows through a clear lens, which already supplies its own edge.
+    out[SM_ELEVATION] = modern ? 0 : ga_dp(9, d);
     out[SM_START] = ga_dp(modern ? 36 : 12, d);
     out[SM_END] = ga_dp(modern ? 8 : 36, d);
     out[SM_ROW] = ga_dp(modern ? 38 : 42, d);
