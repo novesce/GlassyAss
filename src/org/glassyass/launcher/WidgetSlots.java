@@ -40,21 +40,27 @@ final class WidgetSlots extends FrameLayout {
     private static native int matches(String labels, int[] ends, String query, byte[] visible);
     private static native int filterChanges(String labels, int[] index, int count, String query,
         boolean narrowing, int offset);
-    private static final int LOAD_PHOTO = 1, LOAD_PROVIDER = 2, RETRY = 3, MISSING = 4;
-    // Main-thread scratch for menu rows or the three frame style words.
+    private static final int LOAD_PHOTO = 1, LOAD_PROVIDER = 2, RETRY = 3, MISSING = 4,
+        LOAD_TILE = 5, REFRESH_TILE = 6;
+    // Main-thread scratch for menu rows or the initial provider dimensions.
     private final int[] slotPlan = new int[10];
     private static final int UNHANDLED = 0, CONSUME = 1, ABANDON = 2, FIRST_PHOTO = 4, SECOND_PHOTO = 5;
     private static final int REJECT = 0, PROMPT = 1;
-    private static native int inventory(int[] owned, int left, int right, int pending);
-    private static native int restoreAction(int slot, int id, boolean active, boolean failed, int present);
+    private static native int inventory(int[] owned, int left, int right, int pending, int attached, int failed);
     private static native int menu(int slot, int mask, int id, boolean active, boolean configure, int features, int[] rows);
     private static native boolean pickable(int category, int features);
     private static native int providers(int[] pairs);
     private static native int route(int code, boolean ok, int pending, int slot, int allocated);
     private static native int binding(int code, boolean matches, int allocated, int returned,
         boolean configure, int features, int sdk);
-    private static native float appearance(int mode, int curve, int inset, float density, int[] out);
-    private static native long contentSize(int width, int height, int inset);
+    // widgets.h setup records. One settings snapshot per slot, shared by
+    // the frame and the option sheet until the look or preferences change.
+    private static final int STRIDE = 22, TEXT = 4, CORNERS = 9, PADDING = 15;
+    private static final int FRAME = 1, CLIP = 2, LOCKED = 4, FIT = 8, ZONE = 16, WEATHER = 32,
+        TILE_TEXT = 64, PHOTO_FRAME = 128, ATTACHED = 256;
+    private final int[] settings = new int[2 * STRIDE];
+    private static native void setup(int[] look, float density, int dirty, int[] plans);
+    private static native long contentSize(int width, int height, int mode, int inset, int override);
     private int picking = -1, allocated = -1, pending;
     private ComponentName requested;
     private MotionEvent widgetDown;
@@ -92,56 +98,57 @@ final class WidgetSlots extends FrameLayout {
             b.putString("widgetProvider", requested.flattenToString());
     }
     void start() {
-        int present = 3;
+        int[] owned = null;
         try {
-            int[] owned = host.getAppWidgetIds();
-            present = inventory(owned, slots[0], slots[1], allocated);
-            if (owned != null)
-                for (int id : owned) release(id);
+            owned = host.getAppWidgetIds();
         } catch (RuntimeException ignored) {
             // Still try the saved IDs if the host inventory was unavailable.
         }
-        for (int i = 0; i < children.length; i++) restore(i, present);
+        int attached = 0, failed = 0;
+        for (int i = 0; i < children.length; ++i) if (active(i)) {
+            attached |= 1 << i;
+            if (children[i].sizeFailed) failed |= 1 << i;
+        }
+        int plan = inventory(owned, slots[0], slots[1], allocated, attached, failed);
+        if (owned != null) for (int id : owned) release(id);
+        for (int i = 0; i < children.length; ++i, plan >>>= 8) restore(i, plan & 255);
         try {
             host.startListening();
         } catch (RuntimeException e) {
             message("Widget updates are unavailable");
         }
     }
-    private void restore(int index, int present) {
-        int id = slots[index];
+    private void restore(int index, int actions) {
         try {
-            // In safe mode a temporarily absent provider is still ours.
-            if (id > 0 && present != 3 && home.getPackageManager().isSafeMode()) present = 3;
-            Slot child = children[index];
-            if (WidgetTile.valid(id)) {
-                if (child==null) {
-                    attach(index,tile(index,id));
-                    home.surface.layoutScene(false);
-                } else ((WidgetTile)child.widget).refresh(true);
-                return;
-            }
-            switch (restoreAction(index, id, child != null, child != null && child.sizeFailed, present)) {
+            int action = actions & 15;
+            if (action == MISSING && home.getPackageManager().isSafeMode()) action = actions >>> 4;
+            Slot slot;
+            switch (action) {
             case MISSING:
                 replace(index, null, KEEP);
-                break;
+                return;
             case RETRY:
-                // Retry after a service interruption, never every animation frame.
-                child.state |= RETRY_SIZE;
+                children[index].state |= RETRY_SIZE;
                 home.surface.invalidate();
+                return;
+            case REFRESH_TILE:
+                ((WidgetTile)children[index].widget).refresh(true);
+                return;
+            case LOAD_TILE:
+                slot = tile(index, slots[index]);
                 break;
             case LOAD_PHOTO:
-                attach(index, new Slot(index, new PhotoWidget(home, index, null, () -> choosePhoto(index))));
-                home.surface.layoutScene(false);
+                slot = new Slot(index, new PhotoWidget(home, index, null, () -> choosePhoto(index)));
                 break;
             case LOAD_PROVIDER:
-                AppWidgetProviderInfo info = manager.getAppWidgetInfo(id);
-                if (info != null) {
-                    attach(index, new Slot(index, id, info));
-                    home.surface.layoutScene(false);
-                }
+                AppWidgetProviderInfo info = manager.getAppWidgetInfo(slots[index]);
+                if (info == null) return;
+                slot = new Slot(index, slots[index], info);
                 break;
+            default: return;
             }
+            attach(index, slot);
+            home.surface.layoutScene(false);
         } catch (RuntimeException e) {
             message("Could not load the " + SIDE[index] + " widget");
         }
@@ -326,21 +333,23 @@ final class WidgetSlots extends FrameLayout {
         home.surface.layoutScene(false);
         options(index);
     }
-    private void choice(StyleSheet page,int index,String title,String key,int fallback,
-                        String[] choices,int... values) {
-        int selected=home.prefs.getInt(key+index,fallback);
-        int at=0;
-        for(int i=0;i<values.length;i++) if(values[i]==selected) at=i;
-        int checked=at;
-        page.row(title,choices[at],false,()->new AlertDialog.Builder(home.owner()).setTitle(title)
-            .setSingleChoiceItems(choices,checked,(d,i)->{
+    private static final String[] TEXT_SIZES = {"Small", "Standard", "Large", "Extra large"};
+    private static final String[] SHAPES = {"Match surface", "Square", "Soft", "Rounded", "Capsule"};
+    private static final String[] INSETS = {"Match surface", "None", "4 dp", "8 dp", "12 dp", "16 dp"};
+    private void choice(StyleSheet page, int index, String title, String key, int record, String[] choices) {
+        int at = index * STRIDE + record, checked = settings[at];
+        page.row(title, choices[checked], false, () -> new AlertDialog.Builder(home.owner()).setTitle(title)
+            .setSingleChoiceItems(choices, checked, (d, i) -> {
                 d.dismiss();
-                update(index,home.prefs.edit().putInt(key+index,values[i]));
-            }).setNegativeButton("Cancel",null).show());
+                update(index, home.prefs.edit().putInt(key + index, settings[at + 1 + i]));
+            }).setNegativeButton("Cancel", null).show());
     }
     void options(int index) {
+        // Hidden or unavailable providers need a plan even without a Slot.
+        if (!active(index)) prepare(1 << index);
+        else if (children[index].styled != home.look) style();
+        int flags = settings[index * STRIDE];
         StyleSheet page=new StyleSheet(home,"Widget Options");
-        int id=slots[index];
         page.section(label(index));
         page.row("Name",label(index),false,()->{
             EditText text=home.field("Use original name");
@@ -352,7 +361,7 @@ final class WidgetSlots extends FrameLayout {
                     update(index,home.prefs.edit().putString("widgetLabel"+index,name.isEmpty()?null:name));
                 }).show();
         });
-        if(id==WidgetTile.CLOCK) page.row("Time zone",home.prefs.getString("widgetZone"+index,"Device time"),
+        if ((flags & ZONE) != 0) page.row("Time zone",home.prefs.getString("widgetZone"+index,"Device time"),
             false,()->{
                 java.util.TreeSet<String> zones=new java.util.TreeSet<>(java.time.ZoneId.getAvailableZoneIds());
                 String[] names=new String[zones.size()+1];
@@ -386,23 +395,20 @@ final class WidgetSlots extends FrameLayout {
                 });
                 home.sheet(panel,true,null);
             });
-        if(id==WidgetTile.WEATHER) page.note("Shows the most recently selected city and saved forecast. Tap the widget to refresh in Weather.");
-        if (WidgetTile.valid(id)) choice(page,index,"Text size","widgetZoom",100,
-            new String[]{"Small","Standard","Large","Extra large"},80,100,118,140);
-        if (active(index)) {
+        if ((flags & WEATHER) != 0) page.note("Shows the most recently selected city and saved forecast. Tap the widget to refresh in Weather.");
+        if ((flags & TILE_TEXT) != 0) choice(page, index, "Text size", "widgetZoom", TEXT, TEXT_SIZES);
+        if ((flags & ATTACHED) != 0) {
             page.section("Frame");
-            choice(page,index,"Corners","widgetShape",0,
-                new String[]{"Match surface","Square","Soft","Rounded","Capsule"},0,1,2,3,4);
-            choice(page,index,"Padding","widgetInset",-1,
-                new String[]{"Match surface","None","4 dp","8 dp","12 dp","16 dp"},-1,0,4,8,12,16);
-            if (id==PhotoWidget.ID) {
-                boolean fit=home.prefs.getBoolean("widgetFit"+index,false);
-                page.row("Fit entire photo",fit?"Fit":"Fill",fit,()->update(index,
-                    home.prefs.edit().putBoolean("widgetFit"+index,!fit)));
+            choice(page, index, "Corners", "widgetShape", CORNERS, SHAPES);
+            choice(page, index, "Padding", "widgetInset", PADDING, INSETS);
+            if ((flags & PHOTO_FRAME) != 0) {
+                boolean fit = (flags & FIT) != 0;
+                page.row("Fit entire photo", fit ? "Fit" : "Fill", fit, () -> update(index,
+                    home.prefs.edit().putBoolean("widgetFit"+index, !fit)));
             }
-            boolean locked=home.prefs.getBoolean("widgetLocked"+index,false);
-            page.row("Ignore taps","Keep swipes and long press",locked,()->update(index,
-                home.prefs.edit().putBoolean("widgetLocked"+index,!locked)));
+            boolean locked = (flags & LOCKED) != 0;
+            page.row("Ignore taps", "Keep swipes and long press", locked, () -> update(index,
+                home.prefs.edit().putBoolean("widgetLocked"+index, !locked)));
         }
         page.row("Material and colors",null,false,()->new Customize(home).widget(index));
         page.row("Reset widget options","Keeps your widget and its position",false,()->{
@@ -617,13 +623,10 @@ final class WidgetSlots extends FrameLayout {
             // bindSize leaves the output untouched for an unmeasured grid.
             slotPlan[0] = 0;
             bindSize(home.ptr, index, mask(), slotPlan);
-            if (slotPlan[0] > 0 && slotPlan[1] > 0) {
-                int w=slotPlan[0], height=slotPlan[1], area=Look.LEFT+index;
-                appearance(home.look.get(area, Look.MODE), home.look.get(area,Look.CURVE),
-                    home.look.v[Look.FRAME],home.density,slotPlan);
-                int padding=home.prefs.getInt("widgetInset"+index,-1);
-                long size=contentSize(w,height,padding<0?slotPlan[1]:Math.min(padding,16));
-                sizeOptions(options,(int)(size>>32),(int)size);
+            if (slotPlan[0] > 0) {
+                long size = contentSize(slotPlan[0], slotPlan[1], home.look.get(Look.LEFT+index, Look.MODE),
+                    home.look.v[Look.FRAME], home.prefs.getInt("widgetInset"+index, -1));
+                if (size != 0) sizeOptions(options, (int)(size >> 32), (int)size);
             }
             UserHandle profile = provider.getProfile();
             if (manager.bindAppWidgetIdIfAllowed(allocated, profile, requested, options))
@@ -746,8 +749,29 @@ final class WidgetSlots extends FrameLayout {
     boolean active(int index) {
         return children[index] != null;
     }
+    private void prepare(int dirty) {
+        SharedPreferences prefs = home.prefs;
+        for (int i = 0; i < children.length; ++i) {
+            if ((dirty & (1 << i)) == 0) continue;
+            int at = i * STRIDE;
+            settings[at] = slots[i];
+            settings[at+1] = active(i) ? 1 : 0;
+            settings[at+2] = prefs.getInt("widgetShape"+i, 0);
+            settings[at+3] = prefs.getInt("widgetInset"+i, -1);
+            settings[at+4] = prefs.getInt("widgetZoom"+i, 100);
+            settings[at+5] = prefs.getBoolean("widgetLocked"+i, false) ? 1 : 0;
+            settings[at+6] = prefs.getBoolean("widgetFit"+i, false) ? 1 : 0;
+        }
+        setup(home.look.v, home.density, dirty, settings);
+    }
     void style() {
-        for (int i=0;i<children.length;i++) if (children[i]!=null) children[i].style(i);
+        int dirty = 0;
+        for (int i = 0; i < children.length; ++i)
+            if (active(i) && children[i].styled != home.look) dirty |= 1 << i;
+        if (dirty == 0) return;
+        prepare(dirty);
+        for (int i = 0; i < children.length; ++i)
+            if ((dirty & (1 << i)) != 0) children[i].style(i);
     }
     String label(int index) {
         return home.prefs.getString("widgetLabel"+index, active(index) ? children[index].name : BUILTIN[index]);
@@ -849,29 +873,18 @@ final class WidgetSlots extends FrameLayout {
         private int inset;
         private Look styled;
         void style(int index) {
-            if (styled==home.look) return;
-            styled=home.look;
-            int area = Look.LEFT + index;
-            corners = appearance(styled.get(area, Look.MODE), styled.get(area, Look.CURVE),
-                styled.v[Look.FRAME], home.density, slotPlan);
-            int shape = home.prefs.getInt("widgetShape"+index,0);
-            if (shape!=0) corners=shape==1?0:shape==2?.09f/.19f:shape==3?.27f/.19f:.5f/.19f;
-            widget.setClipToOutline(shape!=1);
-            locked = home.prefs.getBoolean("widgetLocked"+index,false);
-            if (widget instanceof PhotoWidget) {
-                ((PhotoWidget)widget).setScaleType(home.prefs.getBoolean("widgetFit"+index,false)
-                    ? ImageView.ScaleType.FIT_CENTER:ImageView.ScaleType.CENTER_CROP);
-            } else if (widget instanceof WidgetTile) ((WidgetTile)widget).style();
-            inset = slotPlan[1];
-            int p = slotPlan[2];
-            int override = home.prefs.getInt("widgetInset"+index,-1);
-            if (override>=0) {
-                inset=Math.min(override,16);
-                p=home.dp(inset);
-            }
+            styled = home.look;
+            int at = index * STRIDE, flags = settings[at];
+            corners = Float.intBitsToFloat(settings[at+1]);
+            widget.setClipToOutline((flags & CLIP) != 0);
+            locked = (flags & LOCKED) != 0;
+            if (widget instanceof PhotoWidget) ((PhotoWidget)widget).fit((flags & FIT) != 0);
+            else if (widget instanceof WidgetTile) ((WidgetTile)widget).style();
+            inset = settings[at+2];
+            int p = settings[at+3];
             setPadding(p, p, p, p);
-            setBackground(slotPlan[0] != 0
-                ? new Coating(home, styled, area).over(home.rounded(0x44282939, 24), home.dp(24)) : null);
+            setBackground((flags & FRAME) != 0
+                ? new Coating(home, styled, Look.LEFT+index).over(home.rounded(0x44282939, 24), home.dp(24)) : null);
             widget.invalidateOutline();
         }
         void size(int w, int h) {
@@ -914,7 +927,7 @@ final class WidgetSlots extends FrameLayout {
     void place(int index, float x, float y, FloatBuffer plan, int at, int pose) {
         Slot v = children[index];
         if (v == null) return;
-        v.style(index);
+        if (v.styled != home.look) style();
         shown |= 1 << index;
         pendingPlan = plan;
         v.at = at;

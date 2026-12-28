@@ -206,9 +206,146 @@ int catalog_labels(int32_t *rows, size_t words, const struct catalog_text *names
     return match;
 }
 
+// The three synthetic cards have preference IDs -4 through -6, distinct
+// from the headings stored at -1 through -3 in the native group stream.
+static int card_id(const int32_t *labels, int group) {
+    return group < 0 ? group - SEC_EXTRA : labels[group * SEC_LABEL_WORDS + SEC_ID];
+}
+
+static struct catalog_text next_key(struct catalog_text *list) {
+    int n = 0;
+    while (n < list->length && list->data[n] != ',') ++n;
+    struct catalog_text key = {list->data, n};
+    int consumed = n + (n < list->length);
+    list->data += consumed;
+    list->length -= consumed;
+    return key;
+}
+
+// Editor order accepts Integer.parseInt syntax, including leading zeros
+// and a plus. Shelf preferences instead compare literal decimal strings.
+static bool card_number(struct catalog_text key, bool literal, int *id) {
+    if (!key.length) return false;
+    bool negative = key.data[0] == '-';
+    int i = negative || (!literal && key.data[0] == '+');
+    if (i == key.length || (literal && key.data[i] == '0' && (negative || key.length > 1)))
+        return false;
+    unsigned value = 0;
+    for (; i < key.length; ++i) {
+        unsigned d = key.data[i] - '0';
+        if (d > 9 || value > (INT32_MAX - d) / 10) return false;
+        value = value * 10 + d;
+    }
+    // INT_MIN cannot identify a category. Only -1 through -6 are reserved.
+    *id = negative ? -(int)value : (int)value;
+    return true;
+}
+
+static int card_slot(const int32_t *labels, int m, int id) {
+    if (id < 0) {
+        if (id < -6) return -1;
+        if (id <= -4) return m + (-id - 4);
+        return id == SECTION_TOOLS ? 0 : id == SECTION_OTHER ? 1 : 2;
+    }
+    for (int j = 3; j < m; ++j)
+        if (labels[j * SEC_LABEL_WORDS + SEC_ID] == id) return j;
+    return -1;
+}
+
+static void append_card(int32_t *out, int *used, int32_t *seen, int slot, int id) {
+    if (slot < 0 || seen[slot]) return;
+    seen[slot] = 1;
+    out[(*used)++] = id;
+}
+
+// Reuse the pending descriptor area for IDs and membership flags. Expand
+// backwards so each final row can hold both move destinations as well.
+static int editor_cards(int32_t *out, const int32_t *order, int count, const int32_t *labels,
+                        int m, struct catalog_text saved) {
+    static_assert(CARD_WORDS == 3 && CAT_STRIDE == 3);
+    int32_t *seen = out + m + SEC_EXTRA;
+    memset(seen, 0, (m + SEC_EXTRA) * sizeof *seen);
+    int used = 0;
+    while (saved.length) {
+        int id;
+        if (card_number(next_key(&saved), false, &id))
+            append_card(out, &used, seen, card_slot(labels, m, id), id);
+    }
+    for (int i = 0; i < count; ++i) {
+        int group = order[i];
+        append_card(out, &used, seen, group < 0 ? m - group - 1 : group, card_id(labels, group));
+    }
+    append_card(out, &used, seen, m, -4);
+    for (int i = 0; i < m; ++i)
+        append_card(out, &used, seen, i, card_id(labels, i));
+    append_card(out, &used, seen, m + 1, -5);
+    for (int i = used; i-- > 0;) {
+        int at = i * CARD_WORDS;
+        out[at + CARD_ID] = out[i];
+        out[at + CARD_UP] = i ? at - CARD_WORDS : -1;
+        out[at + CARD_DOWN] = i + 1 < used ? at + CARD_WORDS : -1;
+    }
+    return used * CARD_WORDS;
+}
+
+// Match HashMap.put(key, size) even for duplicated and obsolete preference
+// keys. Empty tokens in the middle count. Trailing empty tokens do not.
+// One table for the saved text, no per-key strings or boxed ranks.
+static bool shelf_cards(int32_t *order, int *count, const int32_t *labels, int m,
+                        int32_t *scratch, struct catalog_cards cards) {
+    struct catalog_text saved = cards.saved, omitted = cards.omitted;
+    while (saved.length && saved.data[saved.length - 1] == ',') --saved.length;
+    int32_t *ranks = scratch, *indices = ranks + m + SEC_EXTRA, *sorted = indices + m + SEC_EXTRA;
+    static_assert(CAT_STRIDE == 3);
+    for (int i = 0; i < m + SEC_EXTRA; ++i) ranks[i] = INT32_MAX;
+    if (saved.length) {
+        int tokens = 1;
+        for (int i = 0; i < saved.length; ++i) tokens += saved.data[i] == ',';
+        struct catalog_text *keys = calloc(tokens, sizeof *keys);
+        struct table table = {.keys = keys};
+        if (!keys || !create(&table, tokens)) {
+            free(keys);
+            return false;
+        }
+        int distinct = 0;
+        while (saved.length) {
+            struct catalog_text key = next_key(&saved);
+            int32_t *slot = bucket(&table, key);
+            int id;
+            if (card_number(key, true, &id)) {
+                int ref = card_slot(labels, m, id);
+                if (ref >= 0) ranks[ref] = distinct;
+            }
+            if (!*slot) {
+                keys[distinct++] = key;
+                *slot = distinct;
+            }
+        }
+        free(table.slots);
+        free(keys);
+        for (int i = 0; i < m + SEC_EXTRA; ++i)
+            if (ranks[i] == INT32_MAX) ranks[i] = distinct;
+    }
+    while (omitted.length) {
+        int id;
+        if (card_number(next_key(&omitted), true, &id)) {
+            int ref = card_slot(labels, m, id);
+            if (ref >= 0) ranks[ref] = -1;
+        }
+    }
+    for (int i = 0; i < *count; ++i)
+        indices[i] = ranks[order[i] < 0 ? m - order[i] - 1 : order[i]];
+    int used = sections_visible(indices, *count, sorted);
+    for (int i = 0; i < used; ++i) ranks[i] = order[sorted[i]];
+    memcpy(order, ranks, used * sizeof *order);
+    *count = used;
+    return true;
+}
+
 static int present(int32_t *data, size_t words, const int32_t *apps, int n, int start,
                    const struct catalog_text *names, int m, const struct catalog_text *target,
-                   int mode, bool hidden, int suggestions) {
+                   int mode, bool hidden, int suggestions, const struct catalog_cards *cards) {
+    if (mode == SECTION_LAYOUT && (!cards || !cards->editor)) return -1;
     int plan = start + 3 * n + (SEC_LABEL_WORDS + 1) * m + SEC_COUNTS + SEC_NEWEST + SEC_EXTRA;
     int selected = catalog_labels(data + start, words - start, names, m, target);
     if (selected < -1 || !sections_group(apps, data + start, plan + n - start, n, m,
@@ -220,6 +357,12 @@ static int present(int32_t *data, size_t words, const int32_t *apps, int n, int 
     int headings = port_catalog_headings(members, n);
     int offers = port_catalog_offers(headings, n);
     int32_t *out = data + plan;
+    if (cards && cards->editor) {
+        int size = editor_cards(out, data + order, data[counts], data + start, m, cards->saved);
+        memmove(data, out, size * sizeof *data);
+        return size;
+    }
+    if (cards && !shelf_cards(data + order, data + counts, data + start, m, out, *cards)) return -1;
     out[CAT_GROUPS] = data[counts];
     out[CAT_HEADINGS] = headings;
     out[CAT_HEADINGS_END] = headings + data[port_catalog_heading_count(counts)];
@@ -262,7 +405,7 @@ int catalog_sections(int32_t *data, size_t words, int n, const struct catalog_te
     if (!data || n < 0 || n > INT32_MAX / SEC_APP_WORDS || words > INT32_MAX) return -1;
     int start = port_catalog_app(n);
     if (workspace(start, n, m) != (int)words) return -1;
-    return present(data, words, data, n, start, names, m, target, mode, hidden, suggestions);
+    return present(data, words, data, n, start, names, m, target, mode, hidden, suggestions, nullptr);
 }
 
 // Keep the descriptor table, n members and up to eight recents before
@@ -281,8 +424,20 @@ int catalog_sheet(int32_t *work, size_t words, const int32_t *apps, int n,
     if (!work || words > INT32_MAX || catalog_sheet_size(n, m) != (int)words) return -1;
     int start = n + SHEET_PAD;
     for (int j = m; j-- > 0;) work[start + SEC_LABEL_WORDS * j] = work[j];
-    int plan = present(work, words, apps, n, start, names, m, target, mode, hidden, suggestions);
+    int plan = present(work, words, apps, n, start, names, m, target, mode, hidden, suggestions, nullptr);
     return catalog_compact(work, plan);
+}
+
+int catalog_card_sheet(int32_t *work, size_t words, const int32_t *apps, int n,
+                       const struct catalog_text *names, int m, bool hidden, int suggestions,
+                       struct catalog_cards cards) {
+    if (!work || words > INT32_MAX || catalog_sheet_size(n, m) != (int)words ||
+        !valid(cards.saved) || !valid(cards.omitted)) return -1;
+    int start = n + SHEET_PAD;
+    for (int j = m; j-- > 0;) work[start + SEC_LABEL_WORDS * j] = work[j];
+    int size = present(work, words, apps, n, start, names, m, nullptr,
+        cards.editor ? SECTION_LAYOUT : SECTION_SHELF, hidden, suggestions, &cards);
+    return cards.editor ? size : catalog_compact(work, size);
 }
 
 int catalog_compact(int32_t *data, int plan) {

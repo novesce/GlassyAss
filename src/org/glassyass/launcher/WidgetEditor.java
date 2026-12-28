@@ -28,8 +28,8 @@ final class WidgetEditor extends View {
     private final Surface surface;
     private final Dialog dialog;
     private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG);
-    // Frame, center, stroke, corner radius and the two grip radii.
-    private final float[] bounds = new float[10];
+    // Edges, stroke, corner and grip radii, then eight centers in draw order.
+    private final float[] bounds = new float[24];
     private final int[] location = new int[2];
     private final TextView hint;
     private final int buttonWidth, buttonHeight, buttonWeight, buttonMargin;
@@ -216,30 +216,18 @@ final class WidgetEditor extends View {
     }
     @Override protected void onDraw(Canvas c) {
         edit(0, 0, null, bounds);
-        // Leave a gap between corner and edge dots on compact grids.
-        float side = Math.min(bounds[2] - bounds[0], bounds[3] - bounds[1]);
-        if (side <= 0) return;
-        float scale = Math.min(1f, side / (5 * bounds[8]));
-        float radius = Math.min(bounds[7], 1.5f * bounds[8] * scale);
+        if (bounds[4] < 0) return;
         brush.setStyle(Paint.Style.STROKE);
         brush.setColor(0xff89f5d9);
-        brush.setStrokeWidth(bounds[6]);
-        c.drawRoundRect(bounds[0], bounds[1], bounds[2], bounds[3], radius, radius, brush);
+        brush.setStrokeWidth(bounds[4]);
+        c.drawRoundRect(bounds[0], bounds[1], bounds[2], bounds[3], bounds[5], bounds[5], brush);
         brush.setStyle(Paint.Style.FILL);
-        dot(c, bounds[0], bounds[1], scale);
-        dot(c, bounds[4], bounds[1], scale);
-        dot(c, bounds[2], bounds[1], scale);
-        dot(c, bounds[0], bounds[5], scale);
-        dot(c, bounds[2], bounds[5], scale);
-        dot(c, bounds[0], bounds[3], scale);
-        dot(c, bounds[4], bounds[3], scale);
-        dot(c, bounds[2], bounds[3], scale);
-    }
-    private void dot(Canvas c, float x, float y, float scale) {
-        brush.setColor(0xff162d30);
-        c.drawCircle(x, y, bounds[8] * scale, brush);
-        brush.setColor(0xff89f5d9);
-        c.drawCircle(x, y, bounds[9] * scale, brush);
+        for (int at = 8; at < bounds.length; at += 2) {
+            brush.setColor(0xff162d30);
+            c.drawCircle(bounds[at], bounds[at+1], bounds[6], brush);
+            brush.setColor(0xff89f5d9);
+            c.drawCircle(bounds[at], bounds[at+1], bounds[7], brush);
+        }
     }
     @Override public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();

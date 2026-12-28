@@ -111,6 +111,7 @@ int preview_look(struct preview_scene *p, struct preview_sample sample,
     p->shadow = color(v, defaults, LK_SHADE);
     p->blur = v[LK_SHADOW] > 0 ? v[LK_SHADOW] * d : 0;
     p->bold = v[LK_WEIGHT] == 2;
+    p->filter = 0;
 
     if (area == LK_LEFT || area == LK_RIGHT) {
         float s = b * .33f, x = w * .27f, y = b * .5f;
@@ -166,6 +167,52 @@ int preview_look(struct preview_scene *p, struct preview_sample sample,
         }
     }
     return n;
+}
+
+// Preserve interleaving: each caption is clipped and painted immediately
+// after its icon. The two independent paints let the same label run span
+// all four icons, and the calendar dates share one text measurement.
+void preview_paint(struct preview_scene *p, int count, int icon_mode, int32_t tint) {
+    bool initialized[2] = {}, have_width = false;
+    int32_t ink[2] = {};
+    float width = 0, size = 0;
+    bool captions = false;
+    p->filter = 0;
+    for (int i = 0; i < count; ++i) {
+        int32_t *cmd = p->attrs[i];
+        int verb = cmd[0];
+        if (verb == PV_ICON) {
+            // Collapse equivalent matrices. The tint alpha is ignored by
+            // material_filter, and monochrome does not use the tint at all.
+            if (icon_mode)
+                p->filter = icon_mode == 2 ? (int32_t)(0xff000000u | (uint32_t)tint) : 1;
+            // The Android bitmap may have been recycled since publication.
+            // Both the bitmap and fallback select their own color at draw.
+            initialized[0] = false;
+            continue;
+        }
+        bool text = verb == PV_TEXT || verb == PV_LABEL;
+        captions |= verb == PV_LABEL;
+        if (!initialized[text] || ink[text] != cmd[1]) {
+            cmd[0] |= PV_SET_INK;
+            ink[text] = cmd[1];
+        }
+        if (text && (!initialized[text] || size != p->coords[i][2])) {
+            size = p->coords[i][2];
+            cmd[0] |= PV_SET_SIZE;
+        }
+        if (verb == PV_LINE && (!have_width || width != p->coords[i][4])) {
+            width = p->coords[i][4];
+            have_width = true;
+            cmd[0] |= PV_SET_WIDTH;
+        }
+        initialized[text] = true;
+    }
+    // All other text in the preview is bold and unshadowed.
+    if (!captions) {
+        p->bold = true;
+        p->blur = 0;
+    }
 }
 
 // Fold change detection and dispatch into one pass. Visit backwards so

@@ -116,6 +116,10 @@ struct shelf_band {
     int min_scroll, max_scroll;
 };
 int shelf_windows(int32_t *out, int words, int count, int pitch, int capacity, int padding, int height);
+// For a feasible cache publish the actual row to release on each side
+// followed by the inclusive scroll interval. A null table sizes the plan.
+enum { SHELF_HEAD, SHELF_TAIL, SHELF_MIN, SHELF_MAX, SHELF_WINDOW_WORDS };
+int shelf_transitions(int32_t *out, int words, int count, int pitch, int capacity, int padding, int height);
 struct shelf_band shelf_canvas(int count, int pitch, int limit, int scroll, int padding,
                                int height, int previous);
 // Retire the old layers before allocating replacements. Each difference

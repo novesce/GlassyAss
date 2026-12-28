@@ -3,11 +3,27 @@
 #include <jni.h>
 #include <string.h>
 
-JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlSettings_options(
-        JNIEnv *env, jclass, jintArray out, jfloat density, jint width, jboolean dark, jint ink) {
-    jint words[CONTROL_STYLE_WORDS];
+JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_ControlSettings_options(
+        JNIEnv *env, jclass, jintArray out, jfloat density, jint width, jboolean dark, jint ink,
+        jstring language) {
+    jint words[CONTROL_MENU_WORDS];
+    jchar text[CONTROL_MENU_CHARS], code[3];
+    int length = language ? (*env)->GetStringLength(env, language) : 0;
+    if (length == 2 || length == 3) {
+        (*env)->GetStringRegion(env, language, 0, length, code);
+        if ((*env)->ExceptionCheck(env)) return nullptr;
+    }
     control_style_words(words,density,width,dark,ink);
-    (*env)->SetIntArrayRegion(env, out, 0, CONTROL_STYLE_WORDS, words);
+    int n = control_menu(text, words + CONTROL_STYLE_WORDS, code, length);
+    if (n < 0) return nullptr;
+    (*env)->SetIntArrayRegion(env, out, 0, CONTROL_MENU_WORDS, words);
+    return (*env)->ExceptionCheck(env) ? nullptr : (*env)->NewString(env, text, n);
+}
+
+JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_ControlSettings_languageRows(JNIEnv *env, jclass) {
+    jchar text[CONTROL_LANGUAGE_CHARS];
+    int n = control_languages(text);
+    return n < 0 ? nullptr : (*env)->NewString(env, text, n);
 }
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_ControlSettings_setupStep(

@@ -104,6 +104,26 @@ static void zoom(void) {
     assert(launch_zoom(a, 1560, 720, 1.84f, (struct rect){-15, 5, 97, 97}));
 }
 
+// Compare native layer commands with the original Canvas calls, including
+// transparent intermediate paints and the mini icon held over the final fill.
+static void painting(void) {
+    float curve[Z_PARAMS], row[ZOOM_FIELDS];
+    assert(launch_curve(curve, 1080, 2221, 2.625f, (struct rect){-13, 2067, 151, 147}));
+    for (int mini = 0; mini <= 1; ++mini) for (int night = 0; night <= 1; ++night) {
+        int32_t fill = (int32_t)(night || mini ? 0xff18181bu : 0xfff9f9fbu);
+        for (int ms = 0; ms <= ZOOM_MS; ++ms) {
+            launch_sample(curve, ms, row);
+            int dim = row[6], alpha = row[7];
+            struct launch_layers layers = launch_layers(ms, mini, fill, dim, alpha);
+            int32_t backdrop = ms == ZOOM_MS ? fill : ms ? dim * 0x1000000 : 0;
+            assert(layers.backdrop == backdrop && (int32_t)(float)layers.backdrop == backdrop);
+            uint32_t paint = ms && ms < ZOOM_MS ? (uint32_t)fill - (255u-alpha)*0x1000000u : 0;
+            assert(layers.surface == paint && layers.icon_alpha == launch_icon_alpha(ms, mini));
+            if (ms == ZOOM_MS) assert(layers.icon_alpha == (mini ? 176 : 0));
+        }
+    }
+}
+
 static void zoom_windows(void) {
     float frames[ZOOM_FLOATS];
     // A clipped popup, a tiny multi-window root at high density, a
@@ -161,6 +181,7 @@ static void menu_edges(void) {
 }
 
 int main(void) {
+    painting();
     zoom();
     zoom_windows();
     spotlight();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "surface_plan.h"
 #include "look.h"
+#include "material.h"
 #include "power.h"
 #include <math.h>
 #include <string.h>
@@ -149,6 +150,20 @@ int surface_dial_render(bool icon, const float centers[DIAL_CENTERS], float out[
     return used;
 }
 
+void surface_faces(const float centers[DIAL_CENTERS], float out[FACE_WORDS]) {
+    surface_dial_render(false, centers, out);
+    surface_dial_render(true, centers, out + FACE_ICON);
+    // Keep the two strokes separate and let Canvas rotate the same local
+    // verticals. Pre-rotating the endpoints would change raster rounding.
+    const float hands[] = {
+        .011f, -.066f, .044f, -.244f,
+        .011f, -.066f, .044f, -.344f,
+        .0275f, .011f, .0165f
+    };
+    static_assert(FACE_HANDS + gnu_countof(hands) == FACE_WORDS);
+    memcpy(out + FACE_HANDS, hands, sizeof hands);
+}
+
 // With a separate ARGB plane, emit the full radius and color per cell.
 // Canvas instead uses Look keys and a single radius for the whole month.
 static int month_plan(int offset, int days, float header, int width, int height,
@@ -244,11 +259,20 @@ static void pane_batch(float *p, const struct command *c, int op, int offset) {
     }
     p[port_offset_4(0)] = port_surface_pane_right(x, w);
     p[port_offset_5(0)] = port_surface_pane_bottom(y, h);
+    // Pane commands never carry an app badge, focus, hosted view or
+    // caption. Reuse those bits for the fill index and the clip operation.
+    static_assert((int)BRUSH_FROST <= (int)CANVAS_PAINT_MASK);
     if (port_canvas_solid_mode(mode)) {
+        int fill = port_canvas_frost_mode(mode) ? BRUSH_FROST : BRUSH_FAST;
+        p[0] = op | (fill << CANVAS_PAINT_SHIFT);
+        p[at + 10] = p[at]; // Full-size stroke, no inset.
         color(p + port_offset_6(0), port_surface_pane_solid_rim(port_canvas_frost_mode(mode)));
         return;
     }
-    color(p + port_offset_6(0), port_surface_pane_rim(port_canvas_flat_ink(op)));
+    bool flat = port_canvas_flat_ink(op);
+    int fill = flat ? BRUSH_FLAT : c->kind == DOCK ? BRUSH_DOCK : BRUSH_SEARCH;
+    op |= fill << CANVAS_PAINT_SHIFT;
+    color(p + port_offset_6(0), port_surface_pane_rim(flat));
     float border = p[port_canvas_border(at)];
     p[port_offset_7(0)] = port_surface_pane_inset_x(border);
     p[port_offset_8(0)] = port_surface_pane_inset_y(border);
@@ -260,8 +284,10 @@ static void pane_batch(float *p, const struct command *c, int op, int offset) {
             p[port_offset_2(at)] = top + port_canvas_shift_crop(offset);
             p[port_offset_4(at)] = bottom + port_canvas_shift_crop(offset);
         }
-        p[0] = op | layer;
+        op |= layer;
+        if (mode != 7) op |= CANVAS_MASK_PATH;
     }
+    p[0] = op;
 }
 
 // Preserve the hosted layout until WidgetSlots.finish. Built-in plates reuse
@@ -353,9 +379,10 @@ int surface_batch(struct dial_buffer *f, int result, struct surface_view v, cons
     int wait = port_surface_frame_waiting(count) ? (int)m->flags : 0;
     meta[1] = port_surface_frame_animating(result) || v.editing ? 0 : port_surface_frame_delay(wait);
     meta[2] = port_surface_frame_repeat(result) ? m->kind : 0;
-    meta[3] = port_surface_frame_haptic(count) && m->alpha > 0;
+    int signals = port_surface_frame_haptic(count) && m->alpha > 0 ? CANVAS_HAPTIC : 0;
     meta[4] = port_surface_frame_no_focus(count) ? -1 : m->slot;
     meta[5] = port_surface_frame_invalidate(v.shade, (int)meta[4]);
+    if (meta[5]) signals |= CANVAS_INVALIDATE_SLOTS;
     float left = port_surface_frame_no_left(count) ? 0 : m->w, pan = port_surface_frame_no_pan(count) ? 0 : m->h;
     float extra = port_surface_sky_inset(pan, v.height);
     meta[6] = port_surface_sky_left(left, v.width); meta[7] = port_surface_sky_top(extra);
@@ -380,6 +407,7 @@ int surface_batch(struct dial_buffer *f, int result, struct surface_view v, cons
             q[3] = port_surface_retained_row(start + run);
             if (!p[PAGE_PREPARED])
                 dial_page(p, meta + CANVAS_PAGES, (unsigned)gp_cast(c->slot), gp_cast(angles[4]) / 6);
+            if (p[PAGE_HIT] > 0) signals |= CANVAS_TICK;
             i += run;
         } else if (port_surface_frame_app(kind)) {
             app_batch(p, c, op, meta, m);
@@ -401,7 +429,10 @@ int surface_batch(struct dial_buffer *f, int result, struct surface_view v, cons
                 q[4] = c->w;
             }
         } else if (kind == CLOCK || kind == MONTH) {
-            if (!port_surface_widget_hosted(op)) widget_batch(p, c, kind, op);
+            if (!port_surface_widget_hosted(op)) {
+                widget_batch(p, c, kind, op);
+                if (op & DRAW_SECONDS) signals |= CANVAS_TICK;
+            }
         } else if (kind == DOCK || kind == SEARCH) {
             pane_batch(p, c, op, gp_cast(meta[CANVAS_SPLIT]));
         } else if (kind == DOT) {
@@ -417,6 +448,7 @@ int surface_batch(struct dial_buffer *f, int result, struct surface_view v, cons
         }
     }
     *next = -1;
+    meta[3] = signals;
     return count;
 }
 
@@ -473,6 +505,12 @@ void surface_scene(float density, const int32_t profile[SURFACE_PROFILE], const 
     int shift = s.lite ? wallpaper_shift(width, height, s.tiny) : 0;
     out[7] = width = gp_max(1, width >> shift);
     out[8] = height = gp_max(1, height >> shift);
+    out[SCENE_FROST_W] = gp_max(1, width / 3);
+    out[SCENE_FROST_H] = gp_max(1, height / 3);
+    float radius = port_canvas_badge_radius(profile[15]);
+    out[SCENE_BADGE_RADIUS] = radius;
+    out[SCENE_BADGE_WIDTH] = port_canvas_badge_width(profile[15]);
+    out[SCENE_BADGE_HALF] = port_canvas_badge_right(0, radius);
     bool first = !s.wallpaper_width;
     int flags = port_scene_tablet_motion(profile[8] != 0, profile[9] != 0) ? TABLET_MOTION : 0;
     if (port_scene_layout_unchanged(s.refresh) && (!first || s.baking)) flags |= KEEP_SCENE;
@@ -487,4 +525,55 @@ void surface_cover(int width, int height, int sw, int sh, float out[4]) {
     float x = (width - z * sw) / 2, y = (height - z * sh) / 2;
     out[0] = x; out[1] = y;
     out[2] = port_scene_cover_right(width, x); out[3] = port_scene_cover_bottom(height, y);
+}
+
+void surface_profile(struct surface_screen s, int32_t out[SURFACE_SCREEN]) {
+    float search = s.text_width + gp_round(10 * s.density) + gp_round(2 * s.density);
+    int padding = gp_round(6 * s.density);
+    bool tablet = s.smallest_dp >= 500 || s.width_dp >= 600;
+    int32_t profile[SURFACE_SCREEN] = {
+        s.width, s.height, s.top, s.bottom, s.left, s.right, s.columns,
+        (int32_t)((uint32_t)gp_cast(ceilf(search)) + 2u * (uint32_t)padding),
+        s.smallest_dp >= 720 ? 2 : tablet, s.smallest_dp >= 600 && s.hinge, s.rtl,
+        !s.labels ? -1 : !s.flexible, s.percent, s.slots, [SURFACE_SEARCH_WIDTH] = gp_bits(search),
+        [19] = s.transition, s.paging_slop, s.touch_slop, [28] = s.rows, s.offset
+    };
+    memcpy(out, profile, sizeof profile);
+}
+
+void surface_brushes(const int32_t *v, const int32_t *defaults, const int32_t *base,
+                     const int32_t *ink, struct surface_material t, int32_t out[SURFACE_BRUSHES]) {
+    out[BRUSH_DOCK] = ink[INK_DOCK];
+    out[BRUSH_SEARCH] = ink[INK_PILL];
+    out[BRUSH_FLAT] = base[HOME_FLAT];
+    out[BRUSH_FAST] = t.night ? (int32_t)0xff263958 : base[HOME_FLAT];
+    out[BRUSH_FROST] = base[HOME_FROST];
+    out[BRUSH_FOLDER] = t.style & FOLDER_LENS ? base[t.lens ? HOME_CELL : HOME_FLAT] : 0;
+    // Original uses the per-row color (different on backdrop replay).
+    // Glass draws a translucent base. Other finishes supply their own base.
+    for (int i = 0; i < 2; ++i) {
+        int mode = look_surface(v, LK_LEFT + i)[LK_MODE];
+        out[BRUSH_LEFT + i] = mode == LK_ORIGINAL ? -1 : mode == LK_GLASS ? 0x44282939 : 0;
+    }
+    out[BRUSH_TITLE] = v[LK_WIDGET_INK] ?: ink[INK_CAPTION];
+    out[BRUSH_FACE] = v[LK_FACE] ?: defaults[LK_FACE - LK_INK];
+    out[BRUSH_HOUR] = v[LK_CLOCK] ?: defaults[LK_CLOCK - LK_INK];
+    out[BRUSH_SECOND] = v[LK_HAND] ?: defaults[LK_HAND - LK_INK];
+    out[BRUSH_DIGITAL] = v[LK_CLOCK] ?: -1;
+    out[BRUSH_MARK] = v[LK_MARK] ?: defaults[LK_MARK - LK_INK];
+    out[BRUSH_NUMBER] = v[LK_MARK] ?: (int32_t)0xff000000;
+    uint32_t sky = v[LK_SKY] ?: defaults[LK_SKY - LK_INK];
+    unsigned alpha = (unsigned)v[LK_WASH] * 255u / 100u;
+    out[BRUSH_WASH] = v[LK_WASH] ? (int32_t)((sky & 0xffffff) | (alpha << 24)) : 0;
+    out[BRUSH_BACKGROUND] = t.mode == FAST ? (int32_t)0xff0a142c : (int32_t)0xff1c3460;
+    unsigned controls = t.style | ((unsigned)t.mode << MODE_SHIFT);
+    if (t.reduced) controls |= REDUCE_TINT;
+    if (ink[INK_ACCENT]) controls |= HAS_ACCENT;
+    out[BRUSH_CONTROLS] = controls;
+    out[BRUSH_RESIZE_LEFT] = controls & ~TITLE_LEFT;
+    out[BRUSH_RESIZE_RIGHT] = controls & ~TITLE_RIGHT;
+    // Hosted siblings sample the edit clock independently of Home. Keep
+    // the same millisecond truncation for both without a JNI call per badge.
+    for (int i = 0; i <= BADGE_DURATION; ++i)
+        out[BRUSH_BADGE + i] = dial_badge(BADGE_DELAY + i);
 }

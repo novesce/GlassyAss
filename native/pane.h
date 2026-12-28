@@ -52,3 +52,11 @@ struct aero_palette {
     int32_t sky[AERO_STOPS], pearl[AERO_STOPS], stroke[AERO_STROKE];
 };
 struct aero_palette pane_aero(float density);
+
+// Painter policy returned beside the unchanged five-word style. Surface
+// tints remain live. A zero tint index uses the worker's sampled color.
+enum pane_paint {
+    PANE_AERO_LIGHT=1, PANE_FIRST_FRAME=2, PANE_CACHEABLE=4, PANE_HOME_RIM=8,
+    PANE_TINT_SHIFT=4
+};
+int pane_paint(const struct pane_style *style);

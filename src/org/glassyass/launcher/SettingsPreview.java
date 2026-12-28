@@ -15,13 +15,13 @@ final class SettingsPreview extends FrameLayout {
     private final SettingsHub.Drawing drawing;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private android.graphics.Rect previewBounds;
-    private int columns = 4, tileMask;
     // One page at rest: portrait is at most 6×10, wide layouts 14×4.
     // Allow both widgets, all six dock icons and the search pill as well.
     private static final int GRID_WORDS = (6 * 10 + 2 + 6 + 1) * 5;
     private float[] tiles;
     private int[] profile;
     private int length;
+    // Native editGrid uses this same workspace renderer for every pass.
     private static native int grid(int[] layout, float density, float[] rects);
     private static native void projectGrid(float[] rects, int length, int width, int height);
     private static native int editGrid(int[] profile, float density, float[] rects, int w, int height,
@@ -115,7 +115,7 @@ final class SettingsPreview extends FrameLayout {
         if (transitions) {
             tiles = new float[TILE_WORDS];
             transforms = new float[14];
-        } else columns = h.surface.gridColumns;
+        }
         if (background != 0) {
             GradientDrawable panel = new GradientDrawable();
             panel.setColor(background);
@@ -130,15 +130,16 @@ final class SettingsPreview extends FrameLayout {
                 @Override protected void onSizeChanged(int w, int height, int oldW, int oldH) {
                     if (profile != null) {
                         previewBounds.set(0, 0, w, height);
-                        // Always scale freshly normalized coordinates, never rounded pixels.
+                        // Opening already produced normalized geometry. On
+                        // resize, render and project the saved profile in one
+                        // batch without re-reading preferences or editing tabs.
                         if (oldW > 0 && oldH > 0)
-                            length = grid(profile, h.density, tiles) & 0xffff;
-                        if (w > 0 && height > 0) projectGrid(tiles, length, w, height);
-                    } else if (!card && this == getChildAt(0)) {
-                        // Both match-parent transition pages use identical geometry.
-                        if (tiles == null) tiles = new float[TILE_WORDS];
-                        tileMask = transitions ? 3 : h.widgets ? h.slots.mask() : -1;
-                        length = layoutTiles(tiles, w, height, columns, tileMask);
+                            length = editGrid(profile, h.density, tiles, w, height, null,
+                                Grid.ADJUST, profile[28], 0) & 0xffff;
+                        else if (w > 0 && height > 0) projectGrid(tiles, length, w, height);
+                    } else if (transitions && this == getChildAt(0)) {
+                        // Both transition pages share four columns and both widgets.
+                        length = layoutTiles(tiles, w, height, 4, 3);
                     }
                 }
                 @Override protected void onDraw(Canvas canvas) {
@@ -147,12 +148,6 @@ final class SettingsPreview extends FrameLayout {
                         if (wall != null && !wall.isRecycled()) {
                             canvas.drawBitmap(wall, null, previewBounds, null);
                             canvas.drawColor(drawing.px[SettingsHub.WALL_SHADE]);
-                        }
-                    } else if (!card && !transitions) {
-                        int mask = h.widgets ? h.slots.mask() : -1;
-                        if (tileMask != mask) {
-                            tileMask = mask;
-                            length = layoutTiles(tiles, getWidth(), getHeight(), columns, mask);
                         }
                     }
                     drawTiles(canvas, tiles, length, 2);

@@ -76,6 +76,9 @@ struct library_category library_category(float density, int columns, int root, i
 enum { LIB_CATEGORY_HEADER = 6 };
 void library_category_plan(int32_t *plan, struct library_category c, int count);
 void library_captions(float *widths, int columns, int width, float density);
+// Append the first distinct measured width and the inset for each integral
+// width through saturation. Null output sizes the complete category plan.
+int library_category_bindings(int32_t *plan, struct library_category c, int count, float density);
 int library_category_top(int screen, int inset, int available, int height);
 
 // Only nonempty runs cross to the UI. Each run is (first, end, layer).
@@ -117,6 +120,10 @@ struct library_sample {
     int width, height, bitmap_w, bitmap_h, left, top, x, y, clip_top, clip_bottom;
     float zoom, subpixel, shift;
 };
+// Only for a retained, single mesh batch. Nonnegative results reuse the
+// selected index prefix. FULL means the complete array is already present.
+enum { LIB_FULL = -1, LIB_DIRTY = -2, LIB_SELECT = -3, LIB_RESTORE = -4 };
+int library_selection(int previous, int total, bool eligible);
 int library_capacity(const int32_t *positions, int count, int side, int height);
 int library_storage(struct library_viewport *v, const int32_t *positions, int count,
                     int side, int height, bool legacy, int capacity);

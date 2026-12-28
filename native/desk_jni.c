@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "desk.h"
+#include "routes.h"
 #include <jni.h>
 
 #define API(f) Java_org_glassyass_launcher_HomeOrder_##f
@@ -32,4 +33,27 @@ JNIEXPORT jint JNICALL API(drop)(JNIEnv *env, jclass, jint action, jint count, j
     int kind = desk_drop(action, count, dock, arrange, from, to, from_members, to_members, edit);
     if (kind) (*env)->SetIntArrayRegion(env, result, 0, DESK_WORDS, edit);
     return kind;
+}
+
+// LaunchZoom keeps the existing curve and draw record. Return the row offset
+// and the exact ARGB paint together: a translucent color cannot round-trip
+// through a float. No additional transfer or object per sampled frame.
+JNIEXPORT jlong JNICALL Java_org_glassyass_launcher_LaunchZoom_paintFrame(
+        JNIEnv *env, jclass, jfloatArray frame, jlong previous, jfloat t, jint fill) {
+    if (!frame || (*env)->GetArrayLength(env, frame) != RZ_WORDS || !(t >= 0 && t <= 1)) return -1;
+    static_assert(ROUTE_STRIDE == 11 && ROUTE_HEADER == 5);
+    float curve[Z_PARAMS], row[ROUTE_STRIDE];
+    (*env)->GetFloatArrayRegion(env, frame, RZ_CURVE, Z_PARAMS, curve);
+    if ((*env)->ExceptionCheck(env)) return -1;
+    int pos = route_zoom_tick(curve, (int)((uint64_t)previous >> 32), t, row);
+    if (pos < 0) return -1;
+    int ms = (pos - ROUTE_HEADER) / ROUTE_STRIDE;
+    struct launch_layers layers = launch_layers(ms, curve[Z_MINI], fill, (int)row[5], (int)row[6]);
+    // Black with an eight-bit alpha and both signed opaque fills are exact.
+    row[5] = layers.backdrop;
+    // The surface alpha has already gone into the paint. Reuse its slot for
+    // icon opacity so ordinary launches stop copying icon bounds after fade.
+    row[6] = layers.icon_alpha;
+    (*env)->SetFloatArrayRegion(env, frame, ROUTE_HEADER, layers.icon_alpha ? ROUTE_STRIDE : 7, row);
+    return ((jlong)pos << 32) | layers.surface;
 }

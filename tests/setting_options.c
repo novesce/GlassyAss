@@ -95,7 +95,7 @@ static void drawing(void) {
         1, 0, 23, 5, 2, .2f
     };
     static_assert(gnu_countof(expected) == UI_ART_WORDS && gnu_countof(units) == UI_GRID_START);
-    static_assert(UI_METRICS == 46 && UI_ART_WORDS == 53);
+    static_assert(UI_METRICS == 50 && UI_ART_WORDS == 53);
     int32_t px[UI_METRICS];
     float art[UI_ART_WORDS];
     int32_t sizes[] = {0, 0, 99, 49, 320, 55, 719, 90, 1440, 115};
@@ -106,6 +106,8 @@ static void drawing(void) {
         for (int i = 0; i < UI_GRID_START; ++i)
             assert(px[i] == (int)floor((double)(units[i] * d) + .5));
         assert(px[UI_GEAR_TEETH] == 8);
+        assert(px[UI_SCHEDULE_PAD] == roundf(13*d) && px[UI_TIME_PAD] == roundf(9*d));
+        assert(px[UI_ENTER_X] == roundf(44*d) && px[UI_ENTER_Y] == roundf(18*d));
         assert((uint32_t)px[UI_GRID_START] == 0xff282e4b);
         assert((uint32_t)px[UI_GRID_END] == 0xff161927);
         assert((uint32_t)px[UI_GRID_INK] == 0xf2ffffff && px[UI_WALL_SHADE] == 0x49000000);

@@ -26,17 +26,25 @@ final class PanelHost extends FrameLayout {
     private static final int KIND = 0, PROGRESS = 1, PANEL_X = 2, PANEL_Y = 3,
         HOME_X = 4, SCALE = 5;
     // Byte offsets in route_display after the six Canvas transform values.
-    private static final int DURATION = 24, CLOSING = 28, IMMEDIATE = 29, VERTICAL = 30, TITLE = 31,
-        SCRIM = 32, SAMPLED = 40, TINT_BYTES = 48;
+    private static final int DURATION = 24, CLOSING = 28, IMMEDIATE = 29, TITLE = 31,
+        SCRIM = 32, SAMPLED = 40, TINT_BYTES = 48, UPDATES = 52;
+    private static final int X_CHANGED = 1, Y_CHANGED = 2, SCALE_CHANGED = 4,
+        ALPHA_CHANGED = 8, SCRIM_CHANGED = 16, SAMPLE_CHANGED = 32;
     private static final int REVEAL = 4, COVER = 5, SLIDING = 6;
     private static final String[] TITLES = {"App Library", "Search", "Widgets"};
     private static native int stateBytes();
+    private static native int panelFrame(ByteBuffer state, int event, float fraction, boolean reduced);
     private static native int panelStep(ByteBuffer state, long home, int event, int slop,
         int target, boolean veto, float x, float y, long ms, boolean reduced, boolean editing, int up, int down,
         float widgetDx, float widgetDy);
-    private static native int bottomInset(int kind, int navigation, int ime);
-    private static native int backAction(boolean editing, int kind, boolean text);
-    private static final int BACK_PASS = 0, BACK_EDIT = 1, BACK_CLEAR = 2;
+    private static native int panelLayout(int[] plan, int kind, int navigation, int ime,
+        boolean direct, int fastColor);
+    private static final int BOTTOM = 0, BACK = 1, BACK_TEXT = 2, FOCUS = 3, MODES = 4,
+        BACKGROUND = 0, FALLBACK = 1, SOURCE = 2, COPY = 3, RECLAIM = 4, STRIDE = 5;
+    private static final int WALLPAPER = 1, SOLID = 2, BACK_CLEAR = 2;
+    private final int[] layout = new int[MODES + STRIDE * 5];
+    private int style() { return MODES + STRIDE * h.powerBudget.mode; }
+    private int lastLayer, lastIme, lastNavigation;
     private final ByteBuffer state = ByteBuffer.allocateDirect(stateBytes()).order(java.nio.ByteOrder.nativeOrder());
     private float frame(int index) { return state.getFloat(index * Float.BYTES); }
     private final ControlPosition edge;
@@ -47,9 +55,9 @@ final class PanelHost extends FrameLayout {
 
     // A settled full-opacity software layer over an opaque wallpaper can
     // replace the destination. Keep SRC_OVER for every slide and fallback.
-    private void updateCopy() {
+    private void updateCopy(int style) {
         Bitmap source = h.surface.softened;
-        boolean copy = obscured && shelf != null && !h.lite() && blur
+        boolean copy = obscured && layout[style + COPY] != 0 && shelf != null && blur
             && source != null && !source.hasAlpha() && backdrop.getAlpha() == 1;
         if (copy == copying) return;
         if (copy && copyPaint == null) {
@@ -94,12 +102,13 @@ final class PanelHost extends FrameLayout {
         // position. cancel() also calls onAnimationEnd synchronously.
         animation.setInterpolator(new LinearInterpolator());
         animation.addUpdateListener(a -> {
-            if (!animating || a.getAnimatedFraction() >= 1) return;
+            float fraction = a.getAnimatedFraction();
+            if (!animating || fraction >= 1) return;
             if (h.reduced) {
                 a.end();
                 return;
             }
-            if (step(FRAME, a.getAnimatedFraction(), 0, 0, 0, false) == DRAW)
+            if (fraction > 0 && panelFrame(state, FRAME, fraction, false) == DRAW)
                 display();
         });
         animation.addListener(new AnimatorListenerAdapter() {
@@ -119,7 +128,7 @@ final class PanelHost extends FrameLayout {
         area.set(0, 0, getWidth(), getHeight());
         Bitmap background = h.surface.wallpaper;
         if (background == null)
-            c.drawColor(h.fast() ? Surface.FAST_BG : 0xff1c3460);
+            c.drawColor(layout[style() + BACKGROUND]);
         else
             c.drawBitmap(background, null, area, filter);
     }
@@ -129,12 +138,13 @@ final class PanelHost extends FrameLayout {
         @Override public boolean hasOverlappingRendering() { return false; }
         @Override
         protected void onDraw(Canvas c) {
-            Bitmap soft = h.aero() ? h.surface.wallpaper : h.surface.softened;
+            int mode = style();
+            Bitmap soft = layout[mode + SOURCE] == WALLPAPER ? h.surface.wallpaper : h.surface.softened;
             if (soft != null && blur) {
                 area.set(0, 0, getWidth(), getHeight());
                 c.drawBitmap(soft, null, area, dimmed);
             } else {
-                c.drawColor(h.fast() ? Surface.FAST_BG : 0xbe000000);
+                c.drawColor(layout[mode + FALLBACK]);
             }
         }
     };
@@ -161,7 +171,7 @@ final class PanelHost extends FrameLayout {
 
     void backgroundChanged() {
         if (panel != null) {
-            updateBackdrop(true);
+            updateBackdrop(true, ALPHA_CHANGED | SCRIM_CHANGED | SAMPLE_CHANGED);
             GlassPane.reposition(panel);
         }
         backdrop.invalidate();
@@ -176,7 +186,7 @@ final class PanelHost extends FrameLayout {
             shelf == null ? 0 : shelf.span, shelf == null ? 0 : shelf.rowPitch(), false);
         if (blur && (plan & PowerBudget.BACKDROP) != 0)
             backdrop.setLayerType(LAYER_TYPE_SOFTWARE, null);
-        if (cachedBackdrop()) updateCopy();
+        if (cachedBackdrop()) updateCopy(style());
         if (shelf != null) shelf.cacheRows(plan & 0xffff);
     }
     void trimCanvas(boolean running) {
@@ -204,20 +214,25 @@ final class PanelHost extends FrameLayout {
         }
     }
 
-    private void pad() {
+    private void pad(boolean mounting) {
         if (panel == null)
             return;
         Surface s = h.surface;
         // The grouped library scrolls under the navigation handle. Its
         // content has end padding so the last label still scrolls clear.
-        int bottom = bottomInset(kind, s.bottom, ime);
-        panel.setPadding(s.left, s.top, s.right, bottom);
+        if (mounting || lastNavigation != s.bottom || lastIme != ime) {
+            lastNavigation = s.bottom;
+            lastIme = ime;
+            layout[BOTTOM] = panelLayout(mounting ? layout : null, kind, s.bottom, ime,
+                h.powerBudget.direct, Surface.FAST_BG);
+        }
+        panel.setPadding(s.left, s.top, s.right, layout[BOTTOM]);
     }
     @Override
     public WindowInsets onApplyWindowInsets(WindowInsets in) {
         if (Build.VERSION.SDK_INT >= 30)
             ime = in.getInsets(WindowInsets.Type.ime()).bottom;
-        pad();
+        pad(false);
         return super.onApplyWindowInsets(in);
     }
     private void mount(int type) {
@@ -234,7 +249,7 @@ final class PanelHost extends FrameLayout {
         panel.setClickable(true);
         if (Build.VERSION.SDK_INT >= 28)
             panel.setAccessibilityPaneTitle(TITLES[state.get(TITLE)]);
-        pad();
+        pad(true);
         if (type == LIBRARY)
             shelf = h.populateLibrary(panel);
         else if (type == SEARCH)
@@ -271,31 +286,36 @@ final class PanelHost extends FrameLayout {
         return panelStep(state, h.ptr, event, slop, target, veto, x, y, ms, h.reduced,
             editBar != null, h.look.v[Look.UP], h.look.v[Look.DOWN], 0, 0);
     }
-    private void step(int event) {
-        step(event, 0, 0, 0, 0, false);
-    }
     private void display() {
-        panel.setTranslationX(frame(PANEL_X));
-        h.slots.setTranslationX(frame(HOME_X));
-        if (state.get(VERTICAL) != 0)
-            panel.setTranslationY(frame(PANEL_Y));
-        h.slots.setScaleX(frame(SCALE));
-        h.slots.setScaleY(frame(SCALE));
-        panel.setAlpha(frame(PROGRESS));
-        updateBackdrop(false);
+        int changes = state.getInt(UPDATES);
+        if ((changes & X_CHANGED) != 0) {
+            panel.setTranslationX(frame(PANEL_X));
+            h.slots.setTranslationX(frame(HOME_X));
+        }
+        if ((changes & Y_CHANGED) != 0) panel.setTranslationY(frame(PANEL_Y));
+        if ((changes & SCALE_CHANGED) != 0) {
+            float scale = frame(SCALE);
+            h.slots.setScaleX(scale);
+            h.slots.setScaleY(scale);
+        }
+        if ((changes & ALPHA_CHANGED) != 0) panel.setAlpha(frame(PROGRESS));
+        updateBackdrop(false, changes);
     }
-    private void updateBackdrop(boolean changed) {
-        float value = frame(PROGRESS);
+    private void updateBackdrop(boolean changed, int changes) {
         // A wallpaper can arrive or be trimmed while the panel is stationary.
-        boolean sampled = h.fast() || (blur && (h.aero() ? h.surface.wallpaper : h.surface.softened) != null);
+        int mode = style(), source = layout[mode + SOURCE];
+        boolean sampled = source == SOLID ||
+            (blur && (source == WALLPAPER ? h.surface.wallpaper : h.surface.softened) != null);
         int base = sampled ? SAMPLED : SCRIM;
         if (h.slots.getAlpha() == 0 && state.get(base + REVEAL) != 0)
             h.surface.invalidate();
         // The full-screen scrim follows the playhead. With a wallpaper
         // sample it covers Home by itself, so avoid fading the icons twice.
-        backdrop.setAlpha(value);
+        if ((changes & ALPHA_CHANGED) != 0) backdrop.setAlpha(frame(PROGRESS));
         boolean covered = state.get(base + COVER) != 0;
-        h.slots.setAlpha(state.getFloat(base));
+        if (base != lastLayer || (changes & (sampled ? SAMPLE_CHANGED : SCRIM_CHANGED)) != 0)
+            h.slots.setAlpha(state.getFloat(base));
+        lastLayer = base;
         if (shelf != null) {
             shelf.sliding(state.get(base + SLIDING) != 0, panel.getTranslationX());
             shelf.backdrop(covered, changed);
@@ -304,7 +324,7 @@ final class PanelHost extends FrameLayout {
             obscured = covered;
             invalidate();
         }
-        if (cachedBackdrop()) updateCopy();
+        if (cachedBackdrop()) updateCopy(mode);
     }
     private void stop() {
         if (animating) {
@@ -329,16 +349,17 @@ final class PanelHost extends FrameLayout {
             reset();
             return;
         }
-        step(REST);
+        panelFrame(state, REST, 0, h.reduced);
         display();
-        if (shelf != null && h.powerBudget.direct && !h.fast()) {
+        int delay = layout[style() + RECLAIM];
+        if (shelf != null && delay != 0) {
             removeCallbacks(reclaimLayers);
-            postDelayed(reclaimLayers, 250);
+            postDelayed(reclaimLayers, delay);
         }
         // Recheck layout after settling. Fixed headers use the same layout
         // coordinates throughout the slide and reuse their existing sample.
         GlassPane.reposition(panel);
-        if (search != null && !searchShown) {
+        if (layout[FOCUS] != 0 && search != null && !searchShown) {
             searchShown = true;
             EditText field = search.input;
             field.requestFocus();
@@ -395,19 +416,17 @@ final class PanelHost extends FrameLayout {
         direct(type);
     }
     boolean back() {
-        int action = backAction(editBar != null, panel == null ? 0 : kind,
-            search != null && search.input.length() > 0);
-        if (action == BACK_EDIT) {
+        if (editBar != null) {
             edit(false);
             return true;
         }
-        if (action == BACK_PASS)
+        if (panel == null)
             return false;
         if (zero != null && zero.back())
             return true;
         if (shelf != null && (shelf.closeCategory() || shelf.backToGroups()))
             return true;
-        if (action == BACK_CLEAR) {
+        if (layout[search != null && search.input.length() > 0 ? BACK_TEXT : BACK] == BACK_CLEAR) {
             search.input.setText("");
             search.input.clearFocus();
             hideKeyboard();
@@ -424,7 +443,7 @@ final class PanelHost extends FrameLayout {
         edit(false);
         pointer = -1;
         captured = false;
-        step(RESET);
+        panelFrame(state, RESET, 0, h.reduced);
         if (panel != null) {
             removeCallbacks(reclaimLayers);
             hideKeyboard();

@@ -9,7 +9,12 @@
 enum { DIAL_ANGLES = 5, DIAL_MINUTE = 60 * DIAL_ANGLES, DIAL_DATE = 3 + 31 };
 // The adaptive icon uses one stepped hour, 60 minute sweeps and 60 seconds.
 // The widget receives the minute of the 12-hour cycle as a scalar instead.
-enum { DIAL_ICON = 1 + 60 + 60 };
+enum { DIAL_SWEEP = 1 + 60, DIAL_ICON = DIAL_SWEEP + 60, DIAL_ORIGINS = 4 };
+// Only the stepped hour and minute sweep cross JNI. On date changes append
+// the two text origins, measured at their fitted sizes by Android.
+int dial_live(int hour, int minute, const float *centers, float out[DIAL_SWEEP + DIAL_ORIGINS]);
+enum { BADGE_DELAY = 50, BADGE_DURATION = 150 };
+int dial_badge(int64_t elapsed);
 int dial_icon_minute(int hour, int minute, float out[DIAL_ICON]);
 void dial_tick(int time, int second, float out[DIAL_ANGLES]);
 void dial_minute(int hour, int minute, float out[DIAL_MINUTE]);

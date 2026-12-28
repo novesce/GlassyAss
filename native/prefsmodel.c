@@ -4,6 +4,7 @@
 #include "prefsmodel.h"
 #include <math.h>
 #include <string.h>
+#include <stdio.h>
 
 bool prefs_dark(int mode, bool system_dark, int now, int light, int night) {
     switch (mode) {
@@ -173,6 +174,9 @@ struct prefs_material prefs_material(const struct prefs_glass *g) {
     return result;
 }
 
+// Keep the guide and the two expansion levels of Themes in sync.
+static constexpr int tuning[PREFS_TUNING] = {2,17,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+
 struct prefs_panel prefs_panel(const struct prefs_glass *g, bool lite, bool fine, bool pro) {
     struct prefs_panel p = {
         .reset = !lite, .enabled = !lite && g->enabled,
@@ -182,11 +186,8 @@ struct prefs_panel prefs_panel(const struct prefs_glass *g, bool lite, bool fine
         .first = g->preset, .second = (int)((unsigned)g->preset - PREFS_RECIPES / 2),
     };
     if (p.enabled && !p.launcher && fine) {
-        p.sliders[p.count++] = DIFFUSION;
-        p.sliders[p.count++] = 17; // Accent tint precedes roundness.
-        p.sliders[p.count++] = 3;
-        if (pro)
-            for (int i = 4; i <= 16; ++i) p.sliders[p.count++] = i;
+        p.count = pro ? PREFS_TUNING : PREFS_EXTRA;
+        memcpy(p.sliders, tuning, p.count * sizeof *tuning);
     }
     return p;
 }
@@ -229,4 +230,97 @@ bool prefs_grid_tabs(int32_t *tabs, int shape, int rows, int action) {
 int prefs_grid_result(int shape, int initial) {
     // The workspace has at most 14 columns, leaving the sign bit free.
     return prefs_shrinks(initial, port_style_grid_shape(shape)) ? shape | INT32_MIN : shape;
+}
+
+int prefs_binding(const struct prefs_glass *g, const struct prefs_material *m, bool reset) {
+    // An invalid stored style used to show the launcher caption without a
+    // checked menu item. Do not repair the preference just by opening it.
+    unsigned index = (unsigned)g->values[STYLE] - 2;
+    int selected = g->launcher ? 5 : index < 5 ? (int)index : PREFS_NO_SELECTION;
+    return selected | (g->enabled && !g->launcher ? PREFS_TUNE : 0) |
+           (reset ? PREFS_CLEAR_RIMS : 0) | (g->values[REDUCED] ? PREFS_IS_REDUCED : 0) |
+           (m->blurred[STYLE] && m->blurred[INTENSITY] > 0 ? PREFS_DRAW_LENS : 0);
+}
+
+static const char captions[] =
+    "Style\nIntensity\nDiffusion\nRoundness\nRefraction\nBevel depth\nDispersion\nSpecular\n"
+    "Rim width\nEdge caustic\nFresnel sheen\nOuter rim\nGlass shadow\nSurface fill\nSaturation\n"
+    "Magnify\nLight angle\nAccent tint\nRegular\nClear\nFrosted\nVivid\nCrystal\nLauncher glass\n"
+    "Apple 26\nLiquid\nGlass\nClear Ice\nPrism\nCider\nAuto\nFull\nFrost\nAero\nFast"
+    "\nFine tune\nHide fine tuning\nFull optics\nHide full optics";
+
+const char *prefs_editor(int32_t values[PREFS_OPTICS], int32_t layout[PREFS_EDITOR_WORDS], float d) {
+    memcpy(values, defaults, sizeof defaults);
+    // Day/night ink, accent, card and paper, followed by rounded dimensions.
+    static constexpr uint32_t palette[] = {
+        0xff141418,0xff1764cc,0xffffffff,0xfff2f2f7,
+        0xfff5f5fa,0xff75b8ff,0xff1c1c1e,0xff101014
+    };
+    static constexpr int units[] = {520,40,10,24,12,16,8,48,28,18,122,14,46,38,4,90};
+    static_assert(gnu_countof(palette) + gnu_countof(units) == PREFS_EDITOR_DOCK);
+    memcpy(layout, palette, sizeof palette);
+    for (size_t i=0; i<gnu_countof(units); ++i) layout[gnu_countof(palette)+i] = dp(units[i],d);
+    enum { W=480, H=192, PAD=24, EDGE=80 };
+    for (int i=0; i<PREFS_DOCK; ++i) {
+        int x=PAD+(W-2*PAD)/PREFS_DOCK*i+14;
+        int32_t rect[]={x,(H-EDGE)/2,x+EDGE,(H+EDGE)/2};
+        memcpy(layout+PREFS_EDITOR_DOCK+4*i,rect,sizeof rect);
+    }
+    layout[PREFS_EDITOR_KEYS] = INTENSITY;
+    memcpy(layout+PREFS_EDITOR_KEYS+1,tuning,sizeof tuning);
+    return captions;
+}
+
+enum { RENDER_FULL=1, RENDER_FROST, RENDER_AERO, RENDER_FAST };
+
+void prefs_explanation(char out[PREFS_EXPLANATION], int mode, bool automatic) {
+    static const char *const modes[] = {"Auto","Full","Frost","Aero","Fast"};
+    const char *description = mode == RENDER_FAST ?
+        "Fast uses a small static wallpaper and opaque panels. Switch back to restore your wallpaper." :
+        mode == RENDER_AERO ? "Frutiger Aero uses glossy highlights without blur or refraction." :
+        mode == RENDER_FROST ? "Classic Frost uses a single soft wallpaper for the dock and panels." :
+        "Full uses your saved Liquid Glass and animation settings.";
+    const char *motion = mode == RENDER_FULL ? "" : " Motion is reduced. Choose Full to restore your effects.";
+    if (automatic && (unsigned)mode < gnu_countof(modes))
+        snprintf(out,PREFS_EXPLANATION,"Auto chose %s. %s%s",modes[mode],description,motion);
+    else snprintf(out,PREFS_EXPLANATION,"%s%s",description,motion);
+}
+
+int prefs_rows(int32_t rows[PREFS_ROW_WORDS], const struct prefs_glass *g,
+               int mode, bool fine, bool pro) {
+    struct prefs_panel p = prefs_panel(g,mode != RENDER_FULL,fine,pro);
+    int at = 0;
+    rows[at++] = p.reset;
+    if (!p.reset) return at;
+    rows[at++] = PREFS_GLASS_SWITCH;
+    rows[at++] = p.enabled;
+    if (!p.enabled) return at;
+    rows[at++] = PREFS_MODE_SWITCH;
+    rows[at++] = p.launcher;
+    rows[at++] = PREFS_RIMS_SWITCH;
+    rows[at++] = p.launcher;
+    if (p.launcher) {
+        rows[at++] = PREFS_MODE_NOTE;
+        rows[at++] = 0;
+        return at;
+    }
+    rows[at++] = PREFS_STYLE_GROUP;
+    rows[at++] = p.style;
+    rows[at++] = INTENSITY;
+    rows[at++] = 4; // Refraction is already exposed before expansion.
+    rows[at++] = PREFS_REDUCE_SWITCH;
+    rows[at++] = p.reduced;
+    rows[at++] = PREFS_FINE_ROW;
+    rows[at++] = 35 + fine;
+    if (!p.count) return at;
+    for (int i=0; i<PREFS_EXTRA; ++i) rows[at++] = p.sliders[i];
+    rows[at++] = PREFS_RECIPE_FIRST;
+    rows[at++] = p.first;
+    rows[at++] = PREFS_RECIPE_SECOND;
+    rows[at++] = p.second;
+    rows[at++] = PREFS_PRO_ROW;
+    rows[at++] = 37 + pro;
+    for (int i=PREFS_EXTRA; i<p.count; ++i)
+        if (p.sliders[i] != 4) rows[at++] = p.sliders[i];
+    return at;
 }

@@ -104,7 +104,96 @@ static void gesture(void) {
     }
 }
 
+// Replay a forward and backward scroll against the original stateless
+// Java binding, checking both endpoints of every skipped pixel interval.
+static void mounted_pages(void) {
+    for (int width = 1; width <= 500; width += width < 20 ? 1 : 13) {
+        for (int pages = 1; pages <= 8; ++pages) {
+            struct folder_grid g = {3, 3, 9, pages, width, 372, 2, pages < 3 ? pages : 3};
+            struct folder_strip s = folder_strip_init(g);
+            int32_t old[FP_WORDS], plan[FP_WORDS];
+            int current = -1, start = -1, selected = -1;
+            int end = width * (pages - 1);
+            for (int k = 0; k <= 2 * end; ++k) {
+                int x = k <= end ? k : 2 * end - k;
+                bool reset = k == end / 3;
+                int n = folder_pages(&g, x, reset ? -1 : current, start, selected,
+                                     pages * 9 - 1, 52, 1, old);
+                n = folder_pack_pages(old, n);
+                assert(folder_mount(&s, x, reset, pages * 9 - 1, 52, 1, plan) == n);
+                assert(!memcmp(plan + 2, old + 2, (n - 2) * sizeof *plan));
+                current = old[FP_PAGE];
+                start = old[FP_DOT_START];
+                selected = old[FP_SELECTED];
+                assert(s.page == current && s.first_dot == start && s.selected == selected);
+                assert(plan[FP_LOW] <= x && plan[FP_HIGH] >= x);
+                for (int j = FP_LOW; j <= FP_HIGH; ++j) {
+                    struct folder_view v = folder_view(&g, plan[j]);
+                    assert(v.page == current && (pages == 1 || v.selected == selected));
+                }
+            }
+        }
+    }
+}
+
+static void drag_session(void) {
+    for (int cols = 3; cols <= 4; ++cols) for (int rows = 1; rows <= cols; ++rows) {
+        int size = rows * cols;
+        struct folder_grid g = {cols, rows, size, 5, 407, 317, 4, 3};
+        struct folder_strip s = folder_strip_init(g);
+        for (int mask = 0; mask < 16; ++mask) {
+            int origin = size + 1, gap = origin, count = 5 * size - 2;
+            bool reduced = mask & 8;
+            const int events[] = {FG_BEGIN, FG_MOVE, FG_REFRESH, FG_MOVE, FG_RESTORE, FG_CLEAR};
+            int32_t old[FG_WORDS], plan[FG_WORDS];
+            for (int k = 0; k < 6; ++k) {
+                s.page = k == 2 ? 2 : 1;
+                int rank = k == 0 ? origin : k == 1 ? size * 2 : size - 2;
+                int target = k == 5 ? -1 : k == 4 ? origin : k == 2 ? gap : rank;
+                int n = folder_gap(&g, s.page, origin, gap, target, events[k] == FG_MOVE,
+                                   reduced, mask & 7, old);
+                int words = folder_gap_updates(&s, events[k], rank, count, reduced, mask & 7, plan);
+                assert(words == n / FG_STRIDE * FG_PACKED && s.preview == target);
+                for (int i = 0, j = 0; i < n; i += FG_STRIDE, j += FG_PACKED) {
+                    int index = old[i], cmd = plan[j];
+                    assert((cmd & 15) == index % size && ((cmd >> 4) & 3) == index / size);
+                    assert(old[i+FG_ALPHA] == (!(cmd & 64) || k == 5));
+                    assert(old[i+FG_DELAY] == (cmd >> 7) - 2);
+                    assert(plan[j+1] == old[i+FG_X] && plan[j+2] == old[i+FG_Y]);
+                }
+                gap = target;
+            }
+            assert(!folder_gap_updates(&s, FG_REFRESH, 0, count, reduced, mask, plan));
+        }
+    }
+}
+
+static void settle(void) {
+    struct folder_grid g = {.pages = 5, .width = 407};
+    struct folder_strip s = folder_strip_init(g);
+    s.page = 1;
+    for (int event = FS_PAGE; event <= FS_HINT; ++event)
+        for (int i = -1; i <= 5; ++i)
+            for (int reduced = 0; reduced < 2; ++reduced) {
+                int target = event == FS_PAGE ? i : i * g.width;
+                int end = event == FS_PAGE ? (i < 0 ? 0 : i > 4 ? 4 : i) * g.width : target;
+                struct folder_snap r = folder_seek(&s, event, target, 270, 407, reduced);
+                assert(r.pixel == end && s.scroll_start == 407 && s.scroll_end == end);
+                int ms = event == FS_PAGE || event == FS_EDGE ? 750 : 270;
+                assert(r.duration == (reduced || end == 407 ? 0 : ms));
+                for (int slop = 0; slop < 70; ++slop)
+                    for (int dx = -30; dx <= 30; ++dx) {
+                        s.scroll_end = end;
+                        r = folder_seek(&s, FS_INTERRUPT, 0, slop, end + dx, reduced);
+                        assert((r.duration < 0) == ((dx < 0 ? -dx : dx) >= slop / 3));
+                    }
+            }
+}
+
 int main(void) {
+    mounted_pages();
+    drag_session();
+    settle();
     grid();
     motion();
     gesture();

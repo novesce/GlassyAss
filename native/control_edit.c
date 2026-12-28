@@ -28,6 +28,11 @@ struct control_edit_grid control_edit_grid(int width, int height, int short_side
     }
 }
 
+struct control_edit_grid control_editor_layout(int width, int height, bool tablet, float density) {
+    return control_edit_grid(width, height, port_control_board_short_side(width, height), tablet,
+                             ga_dp(60, density), ga_dp(44, density), ga_dp(16, density));
+}
+
 struct control_board control_board(const struct control_edit_grid *g, int available) {
     struct control_board b = {.padding = (int)(g->small * .22f),
                               .remove = (int)(g->small * .35f),

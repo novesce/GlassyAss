@@ -14,15 +14,33 @@ final class ControlGlyphs extends Drawable {
     @Override public int getIntrinsicWidth() { return size; }
     @Override public int getIntrinsicHeight() { return size; }
 
+    // The editor and panel share the same immutable action catalog.
+    private static native String actions(int[] probes);
+    static final class Actions {
+        static final int RADIOS=6, ROTATION=6, SILENT=7, FIRST=8, KEYS=17;
+        static final int[] probes = new int[RADIOS+5];
+        private static final String[] fields = actions(probes).split("\n");
+        static String id(int i) { return fields[2*i]; }
+        static String label(int i) { return fields[2*i+1]; }
+    }
+
     private static native String directory();
     private static final String names=directory();
-    private static int lookup(String name) {
+    private static int entry(String name) {
         int slot=name.hashCode() & 127;
         for (int i; (i=names.charAt(slot))!=0; slot=(slot+1)&127) {
             int n=names.charAt(i);
-            if (n==name.length() && names.regionMatches(i+2,name,0,n)) return names.charAt(i+1);
+            if (n==name.length() && names.regionMatches(i+2,name,0,n)) return i;
         }
         return 0;
+    }
+    private static int lookup(String name) {
+        int i=entry(name);
+        return i==0 ? 0 : names.charAt(i+1);
+    }
+    static int shortcut(String name) {
+        int i=name==null ? 0 : entry(name);
+        return i==0 ? 0 : names.charAt(i+2+name.length());
     }
     int button() { return (binding>>>11)-1; }
 
@@ -101,9 +119,9 @@ final class ControlGlyphs extends Drawable {
     @Override protected void onBoundsChange(Rect b) {
         centerX=b.exactCenterX();
         centerY=b.exactCenterY();
-        unit=Math.min(b.width(),b.height()) / 24f;
-        if (artwork == null && alt == null) return;
         int side = Math.min(b.width(),b.height());
+        unit=side / 24f;
+        if (artwork == null && alt == null) return;
         int x = b.centerX() - side/2, y = b.centerY() - side/2;
         if (artwork != null) artwork.setBounds(x,y,x+side,y+side);
         if (alt != null) alt.setBounds(x,y,x+side,y+side);
@@ -113,17 +131,25 @@ final class ControlGlyphs extends Drawable {
             artwork.draw(c);
             return;
         }
+        vector(c,centerX,centerY,unit,program,color,filter,extent);
+    }
+
+    // Unthemed previews already carry the pose and ink for every occurrence.
+    // The only variable-length stroke in this catalog is the brightness ray.
+    static void preview(Canvas c, int[] plan, int at) {
+        float[] table=Vectors.table;
+        vector(c,Float.intBitsToFloat(plan[at+6]),Float.intBitsToFloat(plan[at+7]),
+            Float.intBitsToFloat(plan[at+8]),(int)table[Vectors.PREVIEW+plan[at]],
+            plan[at+1],null,table[Vectors.RAYS+70]);
+    }
+
+    private static void vector(Canvas c, float centerX, float centerY, float unit, int program,
+                               int color, ColorFilter filter, float extent) {
         c.save();
         c.translate(centerX,centerY);
         c.scale(unit,unit);
         c.translate(-12,-12);
-        Paint p=Vectors.paint.get();
-        p.setColor(color);
-        if (filter!=null) p.setColorFilter(filter);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(2);
-        Vectors.draw(c,p,program,12,extent);
-        if (filter!=null) p.setColorFilter(null);
+        Vectors.draw(c,program,color,filter,extent);
         c.restore();
     }
 
@@ -144,18 +170,15 @@ final class ControlGlyphs extends Drawable {
     private static native byte[] vectors(float[] table);
     static int markProgram(int ordinal) { return (int)Vectors.table[Vectors.PROGRAMS+31+ordinal]; }
     static void drawMark(Canvas c, int color, int program) {
-        Paint p=Vectors.paint.get();
-        p.setColor(color);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(1.9f);
-        Vectors.draw(c,p,program,15,0);
+        Vectors.draw(c,program,color,null,0);
     }
 
     // One lazy load for the whole process. Paths are built once and are
     // read-only thereafter. Only the replay scratch paint is shared per thread.
     private static final class Vectors {
         static final int PROGRAMS=128, RAYS=PROGRAMS+47, CHARGE=RAYS+101, SOUND=CHARGE+102;
-        static final float[] table=new float[SOUND+102];
+        static final int PREVIEW=SOUND+102;
+        static final float[] table=new float[PREVIEW+14];
         static final byte[] ops=vectors(table);
         static final Path[] paths=paths();
         static final ThreadLocal<Paint> paint=ThreadLocal.withInitial(() -> {
@@ -191,13 +214,18 @@ final class ControlGlyphs extends Drawable {
 
         // Opcodes from control_vector_op. Preserve separate Canvas calls for
         // overlapping strokes, transforms, round caps and filled sectors.
-        static void draw(Canvas c, Paint p, int i, float center, float extent) {
+        static void draw(Canvas c, int i, int color, ColorFilter filter, float extent) {
+            Paint p=paint.get();
+            p.setColor(color);
+            if (filter!=null) p.setColorFilter(filter);
             byte[] a=ops;
             float[] v=table;
             for (;;) {
                 int op=a[i++];
                 switch (op) {
-                case 0: return;
+                case 0:
+                    if (filter!=null) p.setColorFilter(null);
+                    return;
                 case 1: p.setStyle(Paint.Style.FILL); break;
                 case 2: p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(v[a[i++]]); break;
                 case 3: c.drawLine(v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],p); break;
@@ -207,13 +235,22 @@ final class ControlGlyphs extends Drawable {
                 case 7: case 8:
                     c.drawArc(v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]],a[i++]!=0,p); break;
                 case 9: c.drawPath(paths[a[i++]],p); break;
-                case 10: c.rotate(v[a[i++]],center,center); break;
+                case 10: c.rotate(v[a[i++]],v[a[i++]],v[a[i++]]); break;
                 case 11: p.setStrokeCap(Paint.Cap.BUTT); break;
                 case 12: p.setStrokeCap(Paint.Cap.ROUND); break;
                 case 13: c.translate(v[a[i++]],0); break;
-                case 14: c.drawLine(12,4.6f,12,extent,p); break;
-                case 15: c.drawRoundRect(3,8,extent,16,1,1,p); break;
-                case 16: c.scale(-1,1,center,center); break;
+                case 14:
+                    int count=a[i++];
+                    float x=v[a[i++]], top=v[a[i++]], step=v[a[i++]];
+                    int end=a[i++];
+                    float bottom=end<0 ? extent : v[end];
+                    do {
+                        c.drawLine(x,top,x,bottom,p);
+                        c.rotate(step,x,x);
+                    } while (--count>0);
+                    break;
+                case 15: c.drawRoundRect(v[a[i++]],v[a[i++]],extent,v[a[i++]],v[a[i++]],v[a[i++]],p); break;
+                case 16: c.scale(v[a[i++]],v[a[i++]],v[a[i++]],v[a[i++]]); break;
                 case 17: p.setColor(0xffef9830); break;
                 default: throw new AssertionError("Unknown control drawing verb");
                 }

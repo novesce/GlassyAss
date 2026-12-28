@@ -25,6 +25,10 @@ bool material_compile(const int32_t *restrict p,float density,Material *restrict
 // MAT_PHOTO holds a local image id or the generated tile's repeat period.
 // MAT_FLAGS packs the ramp end, optional clay stops and line cache slot.
 enum { MAT_CLAY_STOPS = 256, MAT_LINE_SLOT = 9 };
+// Canvas flags alongside bits 1..6 for the active layers. A single fill
+// or outline has a stable Paint between resizes. Other stacks only need
+// to restore FILL on the next pass if a stroke ended this one.
+enum { MAT_STATIC_PAINT=1, MAT_RESTORE_FILL=128, MAT_FILTER=256 };
 void material_filter(float out[static 20], int mode, uint32_t tint);
 void material_canvas(int32_t plan[static MAT_COUNT]);
 

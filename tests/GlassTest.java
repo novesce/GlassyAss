@@ -21,9 +21,12 @@ final class GlassTest {
             int scrim=(i&32)!=0?0x66000000:0, wallpaper=(i&64)!=0?0x40555555:0x33efefef;
             int color=random.nextInt(), x=random.nextInt(), y=random.nextInt(), size=random.nextInt(4096);
             float radius=random.nextFloat()*500, depth=depths[(i>>7)%depths.length];
-            plan.invoke(null,out,color,wallpaper,radius,depth,rim,source,folder,nav,scrim,cell,x,y,size);
+            int paint=(int)plan.invoke(null,out,color,wallpaper,radius,depth,rim,source,folder,nav,scrim,cell,x,y,size);
             int fill=!rim || source || depth<=.1f || depth>=.3f || (color>>>24)>=190 ? color : wallpaper;
             boolean light=(fill>>>24)>=160 && ((fill>>16)&255)>195 && ((fill>>8)&255)>195;
+            int expected=(light?1:0) | (!source&&!folder&&!cell ? (nav?2:6) : 0)
+                | (rim && (folder||cell) ? 8 : 0) | ((folder?2:cell?3:0)<<4);
+            assert paint==expected;
             assert out[0]==((i&31) | (scrim==0 && !folder?0:32) | (scrim!=0?64:0)
                 | (scrim!=0 && rim?128:0) | (depth==0?256:0) | (light?512:0));
             assert out[1]==fill && out[2]==Float.floatToIntBits(cell?.25f*size:radius);

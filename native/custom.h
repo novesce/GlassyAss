@@ -69,3 +69,23 @@ enum { CUSTOM_PAGE_WORDS = 240 };
 int custom_page(int32_t *out, const int32_t *draft, const struct custom_panel *panel,
                 const struct custom_swatch *rows, int count, int page, int columns,
                 int flags, int slot, bool active, int *first_grid);
+
+// A binding packs the view kind, preference/action key and caption index.
+// Only the visible bindings follow a page update. Android caches the static
+// captions per visited page and owns the actual Views and accessibility.
+enum { CUSTOM_BINDINGS = 32 };
+enum custom_kind {
+    CE_HEADING, CE_NOTE, CE_INK, CE_SLIDER, CE_OPTIONS, CE_LINK,
+    CE_PALETTE, CE_EDGES, CE_TEXTURES, CE_ADD_TEXTURE, CE_RESET
+};
+enum custom_link {
+    CE_OPTICS, CE_WIDGET_OPTIONS, CE_MOVE, CE_ADD, CE_PACKS, CE_FONTS,
+    CE_ICONS, CE_RENAME, CE_GRID, CE_ANIMATIONS, CE_WALLPAPER, CE_STYLE,
+    CE_APPEARANCE, CE_LIBRARY, CE_MINIS, CE_CONTROLS, CE_SEARCH, CE_GENERAL,
+    CE_LINK_COUNT
+};
+int custom_colors(struct custom_swatch *out, const int32_t *draft, const int32_t *defaults,
+                  int page, unsigned area, const int32_t *bindings, int count);
+int custom_titles(int page, const char *titles[static CUSTOM_BINDINGS]);
+int custom_bind(int32_t out[static CUSTOM_BINDINGS], int page, int flags,
+                int slot, bool active, bool lite, int mode);

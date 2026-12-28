@@ -25,20 +25,19 @@ final class Customize {
     private static final int GLOBAL=11, REPLACE=13, PLAN=14, UNDO=15, REDO=16;
     private static final int FOCUS=1, TARGET=2, FLAGS=3, OVERRIDES=4, COUNT_RECENT=5, RECENT=6;
     private static final int DIRTY=1, REFLOW=2, LINKED=4, PALETTE=8,
-        EDGES=32, RADIUS=64, TILE_SIZE=128, HAS_TEXTURE=256, CLOCK_FACE=512,
-        WIDGET_NAMES=2048, LABEL_HINT=4096, ICON_NAMES=16384,
-        CONTROLS=65536, TINTED=131072, RAISED=262144, IMAGE_PATTERN=524288,
+        IMAGE_PATTERN=524288,
         CAN_UNDO=1048576, CAN_REDO=2097152;
     private final int[] session=new int[RECENT+6];
     private int[] slots;
-    private static final int FINISH_MODE=0, PHOTO_ID=2, ACTIONS=3, SLIDERS=4,
+    private static final int PHOTO_ID=2, ACTIONS=3, SLIDERS=4,
         PROMPT_COLORS=1, PROMPT_TEXTURE=2, LINK_ONE=4, LINK_EVERY=8;
-    private static final int S_OPACITY=0, S_SHINE=1, S_ANGLE=2, S_CURVE=3, S_STROKE=4,
-        S_DEPTH=5, S_GRAIN=6, S_WASH=7, S_FRAME=8, S_SIZE=9, S_FONT=10, SLIDER_WORDS=5;
-    private static final int SWATCHES=SLIDERS+(S_FONT+1)*SLIDER_WORDS;
+    private static final int SLIDER_WORDS=5, SWATCHES=SLIDERS+11*SLIDER_WORDS;
+    private static final String[] UNITS={"%","%","°","%"," × 0.1 dp","%"," dp","%"," dp","%","%"};
+    private static final int ROWS=32;
+    private final String[][] titles=new String[tabs.length][];
     private String[] swatchLabels;
     private static native int planControls(int[] out,int[] draft,int area,int flags,int overrides,
-        int page,int slot,boolean active,int[] defaults,String[] labels,int columns);
+        int page,int slot,boolean active,int[] defaults,String[] labels,int columns,boolean lite,String[] titles);
     private static native int[] applyDraft(int[] draft,int[] before,int[] slots,int[] session,
         int page,int area,int slot,int op,int key,int value,boolean continuing,boolean remember,int[] replacement);
     private final TextView[] headings=new TextView[tabs.length];
@@ -246,22 +245,21 @@ final class Customize {
         body.removeAllViews();
         textureTitle=paletteTitle=edgesTitle=null;
         boolean active=page==WIDGETS && h.slots.active(slot);
-        if (has(CONTROLS) || page==MOTION) {
+        if(page==LOOKS) looks();
+        else {
             if (swatchLabels==null) {
-                controls=new int[240];
+                controls=new int[240+1+ROWS];
                 swatchLabels=new String[DIAL];
             }
-            gridAt=planControls(controls,look.v,area,session[FLAGS],session[OVERRIDES],
-                page,slot,active,Look.colors,swatchLabels,columns);
-        }
-        switch(page) {
-        case LOOKS: looks(); break;
-        case MATERIALS: surfaces(); break;
-        case COLORS: colors(); break;
-        case WIDGETS: widgets(active); break;
-        case ICONS: icons(); break;
-        case MOTION: motion(); break;
-        case MORE: more(); break;
+            String[] missing=titles[page]==null ? (titles[page]=new String[ROWS]) : null;
+            int plan=planControls(controls,look.v,area,session[FLAGS],session[OVERRIDES],
+                page,slot,active,Look.colors,swatchLabels,columns,h.lite(),missing);
+            gridAt=plan & 65535;
+            Coating.Samples samples=null;
+            if(page==MATERIALS) samples=surfaces();
+            else if(page==COLORS) colors();
+            else if(page==WIDGETS) widgets();
+            bind(plan>>>16,samples);
         }
         sample(look);
         refreshActions();
@@ -489,7 +487,7 @@ final class Customize {
         for(int i=0;i<2;i++) names[LEFT+i]+=" · "+h.slots.label(i);
         return names;
     }
-    private void surfaces() {
+    private Coating.Samples surfaces() {
         String[] names=targets();
         TextView target=button(names[area]+"    ▾",()->alert()
             .setTitle("Apply finish to").setItems(names,(d,i)->{area=i;render(0);}).show());
@@ -501,7 +499,6 @@ final class Customize {
         else if ((controls[ACTIONS]&LINK_EVERY)!=0)
             body.addView(button("Link all surfaces again ("+session[OVERRIDES]+" custom)",()->edit(LINK_ALL,0,0)),-1,-2);
         else note("Choose a surface above to customize it separately.");
-        int mode=controls[FINISH_MODE];
         LinearLayout shortcuts=bar();
         flex(shortcuts,button("Colors",()->jump(false)),1);
         flex(shortcuts,button("Texture",()->jump(true)),1);
@@ -522,33 +519,7 @@ final class Customize {
         section("Finish");
         Coating.Samples samples=new Coating.Samples(h,look,area,has(PALETTE));
         tiles(finishes,samples,finishes.length,i->edit(FINISH,0,i));
-        if(!has(EDGES)) {
-            note(mode==BARE?"Hides the plate. Icons and controls keep their touch areas."
-                :"Original uses your rendering settings. Choose Tinted glass to layer color or texture over it.");
-            body.addView(button("Add a texture",()->jump(true)),-1,-2);
-            link("Liquid Ass optics & rendering",h.glass::panel);
-            return;
-        }
-        if(has(PALETTE)) {
-            paletteTitle=section(has(TINTED)?"Glass tint":"Palette");
-            ink("Base color",TINT);
-            ink("Second color",END);
-            if(has(TINTED)) note("Tint overlays your current material. Full rendering with Liquid Ass enabled keeps refraction.");
-        }
-        slider(has(TINTED)?"Tint strength":"Opacity",S_OPACITY,"%");
-        if(has(PALETTE)) {
-            textures(samples);
-            section("Lighting");
-            ink("Highlight color",LIGHT);
-            slider(has(RAISED)?"Raised edge":"Shine",S_SHINE,"%");
-            slider("Direction",S_ANGLE,"°");
-        }
-        edgesTitle=section("Edges");
-        if(!has(PALETTE)) paletteTitle=edgesTitle;
-        if(has(RADIUS)) slider("Corner radius",S_CURVE,"%");
-        ink("Rim color",EDGE);
-        slider("Rim width",S_STROKE," × 0.1 dp");
-        link("Liquid Ass optics & rendering",h.glass::panel);
+        return samples;
     }
     private View textureTitle, paletteTitle, edgesTitle;
     private void jumpTo(View title) {
@@ -572,7 +543,6 @@ final class Customize {
         edit(PICTURE,0,id);
     }
     private void textures(Coating.Samples samples) {
-        textureTitle=section("Texture");
         int photo=controls[PHOTO_ID];
         tiles(patterns,samples,IMAGE,i->edit(TEXTURE,0,i));
         section("My textures");
@@ -605,36 +575,14 @@ final class Customize {
         }
         body.addView(button("＋  Import texture",()->h.textures.pick(h,this::photo)),-1,-2);
         note("Add up to eight images. Small private copies stay here. Press and hold one to delete it.");
-        if(has(HAS_TEXTURE)) {
-            ink(has(IMAGE_PATTERN)?"Image tint":"Texture color",PIGMENT);
-            slider("Texture strength",S_DEPTH,"%");
-        }
-        if(has(TILE_SIZE))
-            slider("Tile size",S_GRAIN," dp");
     }
     private void colors() {
         body.addView(button("Material colors & glass tint   ›",()->{
             select(MATERIALS);
             jump(false);
         }),-1,-2);
-        section("Quick palette");
-        ink("Match accents",0);
-        note("Sets highlights, switches, dots, Control Center, calendar and second hand together. Fine-tune them below.");
-        section("Home");
-        ink("Wallpaper wash",SKY);
-        slider("Wash strength",S_WASH,"%");
-        ink("Icon names",INK); ink("Label shadow",SHADE);
-        ink("Search pill",PEBBLE); ink("Page dots",DOT);
-        ink("Folder title",FOLDER); ink("Library labels",LIBRARY); ink("Search results",RESULT);
-        section("Control Center");
-        ink("Active radios",RADIO); ink("Slider fill",METER);
-        section("Settings");
-        ink("Accent",ACCENT); ink("Switches",SWITCH); ink("Background",PANEL);
-        ink("Cards",CARD); ink("Headings & text",TEXT); ink("Secondary text",SUB);
-        note("Auto follows the current theme. Reset any color in its picker.");
-        body.addView(button("Reset these colors",()->edit(RESET_COLORS,0,0)),-1,-2);
     }
-    private void widgets(boolean active) {
+    private void widgets() {
         String[] names={h.slots.label(0),h.slots.label(1)};
         choices(new String[]{"1 · "+names[0],"2 · "+names[1]},i->{slot=i;render(0);});
         section("Widget finish");
@@ -646,75 +594,69 @@ final class Customize {
         flex(direct,button("Material colors",()->{ area=session[TARGET]; select(MATERIALS); jump(false); }),1);
         flex(direct,button("Texture",()->{ area=session[TARGET]; select(MATERIALS); jump(true); }),1);
         body.addView(direct);
-        if (active) {
-            note("Change the frame here. Open Widget options for size, shape and interaction settings.");
-            slider("Frame padding",S_FRAME," dp");
-        } else if(slot==0) {
-            options("Clock",DIAL,"Analog","Minimal","Digital");
-            if (has(CLOCK_FACE)) {
-                ink("Face",FACE); ink("Dial markings",MARK); ink("Hands",CLOCK);
-                options("Second hand",SECONDS,"Off","On");
-                ink("Second hand color",HAND);
-                if (h.lite()) note("Lightweight rendering pauses the second hand.");
-            } else ink("Time",CLOCK);
-        } else {
-            section("Calendar");
-            ink("Month & highlight",MONTH); ink("Today’s number",TODAY);
-            ink("Dates",DAY); ink("Weekends",WEEKEND);
-        }
-        options("Widget names",CAPTIONS,"Hidden","Show");
-        if (has(WIDGET_NAMES)) {
-            if(has(LABEL_HINT)) note("Turn on icon names to make room for widget names.");
-            ink("Widget names",WIDGET_INK);
-        }
-        link("Widget options",()->h.slots.options(slot));
-        section("Placement");
-        link("Move, resize or replace",()->h.slots.change(slot));
-        link("Add a widget",h.slots::addWidget);
     }
-    private void icons() {
-        link("Icon Packs",()->InstalledIcons.open(h));
-        link("Fonts",()->LauncherFonts.open(h));
-        section("Icon size");
-        slider("Size",S_SIZE,"%");
-        options("Icon colors",ICON_MODE,"Original","Mono","Tint");
-        ink("Icon tint",ICON);
-        options("Icon names",LABELS,"Hidden","Show");
-        if (has(ICON_NAMES)) {
-            slider("Text size",S_FONT,"%");
-            options("Weight",WEIGHT,"Default","Regular","Bold");
-            ink("Text color",INK);
-            options("Shadow",SHADOW,"Off","Soft","Strong","Glow");
-            ink("Shadow color",SHADE);
+    // Native row kinds and keys come with the same snapshot as the sliders,
+    // swatches and grid cells. Bind Android widgets in accessibility order.
+    private void bind(int first,Coating.Samples samples) {
+        int end=first+1+controls[first];
+        for(int i=first+1;i<end;i++) {
+            int word=controls[i], key=word&255;
+            String text=titles[page][word>>>16];
+            switch((word>>>8)&255) {
+                case 0: section(text); break;
+                case 1: note(text); break;
+                case 2: ink(text,key); break;
+                case 3: slider(text,key,UNITS[key]); break;
+                case 4: options(text,key,Choices.names[key]); break;
+                case 5: link(text,()->openLink(key)); break;
+                case 6: paletteTitle=section(text); break;
+                case 7:
+                    edgesTitle=section(text);
+                    if(paletteTitle==null) paletteTitle=edgesTitle;
+                    break;
+                case 8: textureTitle=section(text); textures(samples); break;
+                case 9: body.addView(button(text,()->jump(true)),-1,-2); break;
+                case 10: body.addView(button(text,()->edit(RESET_COLORS,0,0)),-1,-2); break;
+                default: throw new AssertionError(word);
+            }
         }
-        section("Apps");
-        link("Change individual icons",()->hub.choose(true));
-        link("Rename apps",()->hub.choose(false));
-        link("Grid & spacing",hub::grid);
     }
-    private void motion() {
-        String[] actions={"Default","Library","Search","Controls","Customize","Settings","Today"};
-        options("Swipe up",UP,actions);
-        options("Swipe down",DOWN,actions);
-        note("On Home, the default downward swipe opens Search. Widgets and the Control Center edge keep their own gestures.");
-        options("Page transition",TRANSITION,"Default","Rotate","Flip","Zoom","Fade");
-        options("Motion",REDUCED,"Normal","Reduced");
-        note("System and lightweight rendering preferences can also reduce motion.");
-        link("App launch animations",hub::animations);
+    // Choices are immutable. Slider and color edits rebind the same arrays.
+    private static final class Choices {
+        static final String[][] names=new String[OFFSET][];
+        static {
+            names[DIAL]=new String[]{"Analog","Minimal","Digital"};
+            names[SECONDS]=new String[]{"Off","On"};
+            names[CAPTIONS]=names[LABELS]=new String[]{"Hidden","Show"};
+            names[ICON_MODE]=new String[]{"Original","Mono","Tint"};
+            names[WEIGHT]=new String[]{"Default","Regular","Bold"};
+            names[SHADOW]=new String[]{"Off","Soft","Strong","Glow"};
+            names[UP]=names[DOWN]=new String[]{"Default","Library","Search","Controls","Customize","Settings","Today"};
+            names[TRANSITION]=new String[]{"Default","Rotate","Flip","Zoom","Fade"};
+            names[REDUCED]=new String[]{"Normal","Reduced"};
+        }
     }
-    private void more() {
-        section("Home");
-        link("Wallpaper & photos",h::appearance);
-        link("Grid, rows & spacing",hub::grid);
-        link("Widgets",h.slots::addWidget);
-        link("Home style",hub::style);
-        link("Liquid Ass optics & rendering",h.glass::panel);
-        link("Light, dark & automatic",hub::appearance);
-        section("Apps & panels");
-        link("App Library",h.catalog::manage);
-        link("Mini Apps",hub::miniApps);
-        link("Control Center",()->ControlSettings.show(h));
-        link("Search",hub::search);
-        link("General settings",hub::general);
+    private void openLink(int link) {
+        switch(link) {
+            case 0: h.glass.panel(); break;
+            case 1: h.slots.options(slot); break;
+            case 2: h.slots.change(slot); break;
+            case 3: h.slots.addWidget(); break;
+            case 4: InstalledIcons.open(h); break;
+            case 5: LauncherFonts.open(h); break;
+            case 6: hub.choose(true); break;
+            case 7: hub.choose(false); break;
+            case 8: hub.grid(); break;
+            case 9: hub.animations(); break;
+            case 10: h.appearance(); break;
+            case 11: hub.style(); break;
+            case 12: hub.appearance(); break;
+            case 13: h.catalog.manage(); break;
+            case 14: hub.miniApps(); break;
+            case 15: ControlSettings.show(h); break;
+            case 16: hub.search(); break;
+            case 17: hub.general(); break;
+            default: throw new AssertionError(link);
+        }
     }
 }

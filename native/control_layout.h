@@ -196,10 +196,15 @@ int64_t control_position(int64_t position, int64_t updated, int64_t now,
 
 // Shared Canvas bytecode. Nonnegative signed bytes index exact binary32
 // operands, so Java can replay them without masking, scaling or rounding.
+// Each program sets its own initial paint. Packed rotations and mirrors
+// include both pivot coordinates. CV_RAY repeats (line, rotate) with operands count,
+// pivot, start, angle, end (-1 selects the current brightness extent).
+// CV_CHARGE supplies left, top, bottom and radii around the live right edge.
 enum {
     CV_VALUES = 128, CV_LIGHT = CV_VALUES + CV_SYMBOLS,
     CV_BATTERY = CV_LIGHT + CV_LEVELS, CV_SOUND = CV_BATTERY + CV_LEVELS,
-    CV_TABLE = CV_SOUND + CV_LEVELS + 2
+    CV_PREVIEW = CV_SOUND + CV_LEVELS + 2, CV_PREVIEW_LEVEL = 70,
+    CV_TABLE = CV_PREVIEW + 14
 };
 struct control_art {
     float table[CV_TABLE];
@@ -212,6 +217,24 @@ enum { CC_EXTENT=347, CC_LAYOUT_WORDS=CC_EXTENT+1+4*(CC_SHORTCUT+12) };
 int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet, int count);
 
 // The glyph directory is shared by every panel, preview and picker. Each
-// occupied bucket points at a length, a binding word and the exact name.
+// occupied bucket points at a length, binding word, exact name and
+// optional editor action. Aliases and fixed controls are never shortcuts.
 enum { CC_BUCKETS=128, CC_DIRECTORY=768 };
 int control_directory(uint16_t out[CC_DIRECTORY]);
+
+// Shared panel and editor definitions. An action has a stable id and spoken
+// label. Probes are in platform read order, then in live button slot order.
+enum { CC_FIXED = 2, CC_DEFAULTS = 9, CC_KEYS = 4,
+       CC_ACTIONS = CC_RADIOS + CC_FIXED + CC_DEFAULTS + CC_KEYS,
+       CC_PROBES = CC_RADIOS + CC_BUTTONS, CC_ACTION_CHARS = 768 };
+int control_actions(uint16_t out[CC_ACTION_CHARS], int32_t probes[CC_PROBES]);
+
+// Music labels are Java strings. The plan selects their sources and emits
+// only changed bindings. The two playback buttons share one key index.
+enum control_media_source {
+    CC_NO_TEXT, CC_IDLE, CC_PLAYING_TEXT, CC_TITLE, CC_ARTIST, CC_LAUNCHER, CC_BLANK
+};
+enum { CC_ARTIST_SHIFT=4, CC_KEY_SHIFT=8, CC_SHOW_TIME=1<<16 };
+int control_media_plan(const struct control_panel *p, bool initial, int changes,
+                       bool title, bool artist, bool title_changed, bool artist_changed,
+                       bool visible);

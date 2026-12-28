@@ -49,6 +49,17 @@ int catalog_sheet(int32_t *work, size_t words, const int32_t *apps, int n,
                   const struct catalog_text *names, int m, const struct catalog_text *target,
                   int mode, bool hidden, int suggestions);
 
+// The shelf uses exact preference keys. The layout editor also lists
+// omitted and empty categories, with a pair of move targets per position.
+struct catalog_cards {
+    struct catalog_text saved, omitted;
+    bool editor;
+};
+enum { CARD_ID, CARD_UP, CARD_DOWN, CARD_WORDS };
+int catalog_card_sheet(int32_t *work, size_t words, const int32_t *apps, int n,
+                       const struct catalog_text *names, int m, bool hidden, int suggestions,
+                       struct catalog_cards cards);
+
 // Compact a successful catalog_sections result in place. Return its word count.
 int catalog_compact(int32_t *data, int plan);
 

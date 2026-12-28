@@ -16,7 +16,7 @@ final class ControlEditorPreview extends View {
     private static native int plan(int[] out, int page, int width, int height, float density);
     private static native int background(int[] out, int[] grid, int height, float density);
     final int[] commands;
-    // Each drawing occurrence owns its bounds. Music has two volume glyphs.
+    // Themed drawables need individual bounds. Plain vectors use the plan directly.
     private final ControlGlyphs[] icons;
     private final Home h;
     static final String[] DESCRIPTIONS = {"Controls", "Music preview", "Network preview"};
@@ -30,8 +30,9 @@ final class ControlEditorPreview extends View {
         // Capacities for controls, music and network. The native packing
         // test covers all three, including both volume occurrences.
         int[] values = Presets.values;
-        icons = new ControlGlyphs[values[Presets.PREVIEW_ICONS+page]];
-        commands = new int[values[Presets.PREVIEW_WORDS+page]+3*icons.length];
+        int count = values[Presets.PREVIEW_ICONS+page];
+        icons = h.themed ? new ControlGlyphs[count] : null;
+        commands = new int[values[Presets.PREVIEW_WORDS+page]+3*count];
         setImportantForAccessibility(values[Presets.PREVIEW_ACCESS+page]);
         int label = values[Presets.PREVIEW_LABEL+page];
         if (label != 0) setContentDescription(DESCRIPTIONS[label]);
@@ -43,6 +44,7 @@ final class ControlEditorPreview extends View {
         if (page != 0) prepare(plan(commands,page,w,ht,h.density));
     }
     void prepare(int end) {
+        if (icons == null) return;
         for (int j=0, i=commands[3]; i<end; j++) {
             int symbol=commands[i++], color=commands[i++];
             ControlGlyphs glyph=icons[j];
@@ -80,7 +82,9 @@ final class ControlEditorPreview extends View {
                 }
                 break;
             case ICON:
-                icons[j++].draw(c);
+                if (icons == null) ControlGlyphs.preview(c,commands,commands[3]+9*j);
+                else icons[j].draw(c);
+                ++j;
                 break;
             case TITLE:
             case TEXT:

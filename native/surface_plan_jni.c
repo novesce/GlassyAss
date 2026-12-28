@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "surface_plan.h"
 #include "look.h"
+#include "material.h"
 #include <jni.h>
 
 #define API(f) Java_org_glassyass_launcher_Surface_##f
@@ -28,13 +29,13 @@ JNIEXPORT jint JNICALL API(replayPlan)(JNIEnv *env, jclass, jobject frame, jint 
 }
 
 // One pair of plans per Surface, after measuring the actual Android face.
-JNIEXPORT jfloatArray JNICALL API(dialPlan)(JNIEnv *env, jclass, jboolean icon, jfloatArray metrics) {
+JNIEXPORT jfloatArray JNICALL API(dialPlan)(JNIEnv *env, jclass, jfloatArray metrics) {
     if (!metrics || (*env)->GetArrayLength(env, metrics) < DIAL_CENTERS) return nullptr;
-    jfloat centers[DIAL_CENTERS], values[DIAL_RENDER_FLOATS];
+    jfloat centers[DIAL_CENTERS], values[FACE_WORDS];
     (*env)->GetFloatArrayRegion(env, metrics, 0, DIAL_CENTERS, centers);
-    int n = surface_dial_render(icon, centers, values);
-    jfloatArray out = (*env)->NewFloatArray(env, n);
-    if (out) (*env)->SetFloatArrayRegion(env, out, 0, n, values);
+    surface_faces(centers, values);
+    jfloatArray out = (*env)->NewFloatArray(env, FACE_WORDS);
+    if (out) (*env)->SetFloatArrayRegion(env, out, 0, FACE_WORDS, values);
     return out;
 }
 
@@ -69,4 +70,37 @@ JNIEXPORT void JNICALL API(photoCover)(JNIEnv *env, jclass, jint width, jint hei
     float rect[4];
     surface_cover(width, height, sw, sh, rect);
     (*env)->SetFloatArrayRegion(env, layout, 0, 4, rect);
+}
+
+JNIEXPORT jintArray JNICALL API(screenPlan)(JNIEnv *env, jclass, jint width, jint height,
+        jint top, jint bottom, jint left, jint right, jint columns, jint smallest, jint dp,
+        jboolean hinge, jboolean rtl, jboolean labels, jboolean flexible, jint percent,
+        jint slots, jint transition, jint paging, jint touch, jint rows, jint offset,
+        jfloat density, jfloat measured) {
+    struct surface_screen screen = {width, height, top, bottom, left, right, columns, smallest, dp,
+        hinge, rtl, labels, flexible, percent, slots, transition, paging, touch, rows, offset, density, measured};
+    jint words[SURFACE_SCREEN];
+    surface_profile(screen, words);
+    jintArray out = (*env)->NewIntArray(env, SURFACE_SCREEN);
+    if (out) (*env)->SetIntArrayRegion(env, out, 0, SURFACE_SCREEN, words);
+    return out;
+}
+
+JNIEXPORT void JNICALL API(brushPlan)(JNIEnv *env, jclass, jintArray result, jintArray look,
+        jintArray defaults, jintArray base, jintArray ink, jint style, jint mode,
+        jboolean night, jboolean lens, jboolean reduced) {
+    enum { SWATCHES = LK_WIDGET_INK - LK_INK + 1 };
+    if (!result || (*env)->GetArrayLength(env, result) != SURFACE_BRUSHES ||
+        !look || (*env)->GetArrayLength(env, look) < LK_COUNT ||
+        !defaults || (*env)->GetArrayLength(env, defaults) < SWATCHES ||
+        !base || (*env)->GetArrayLength(env, base) < HOME_COLORS ||
+        !ink || (*env)->GetArrayLength(env, ink) < INK_COUNT) return;
+    jint v[LK_COUNT], colors[SWATCHES], home[HOME_COLORS], paints[INK_COUNT], out[SURFACE_BRUSHES];
+    (*env)->GetIntArrayRegion(env, look, 0, LK_COUNT, v);
+    (*env)->GetIntArrayRegion(env, defaults, 0, SWATCHES, colors);
+    (*env)->GetIntArrayRegion(env, base, 0, HOME_COLORS, home);
+    (*env)->GetIntArrayRegion(env, ink, 0, INK_COUNT, paints);
+    struct surface_material material = {style, mode, night, lens, reduced};
+    surface_brushes(v, colors, home, paints, material, out);
+    (*env)->SetIntArrayRegion(env, result, 0, SURFACE_BRUSHES, out);
 }

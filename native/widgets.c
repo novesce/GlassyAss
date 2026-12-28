@@ -613,6 +613,23 @@ enum widget_restore widget_restore(int slot, int id, bool attached, bool failed,
     return failed ? WIDGET_RETRY : WIDGET_KEEP;
 }
 
+int widget_restore_plan(int left, int right, unsigned attached, unsigned failed, unsigned present) {
+    int plan = 0;
+    for (int i = 0; i < 2; ++i) {
+        int id = i ? right : left;
+        bool active = attached & (1u << i), retry = failed & (1u << i);
+        int action, safe;
+        if (id <= WIDGET_TODAY && id >= WIDGET_WEATHER)
+            action = safe = active ? WIDGET_REFRESH_TILE : WIDGET_LOAD_TILE;
+        else {
+            action = widget_restore(i, id, active, retry, present);
+            safe = action == WIDGET_MISSING ? (int)widget_restore(i, id, active, retry, BOTH_WIDGETS) : action;
+        }
+        plan |= (action | safe << 4) << (8 * i);
+    }
+    return plan;
+}
+
 // AppWidgetProviderInfo flags. Android supplies zero features before API 28.
 enum { HOME_SCREEN = 1, RECONFIGURABLE = 1, HIDE_FROM_PICKER = 2, CONFIG_OPTIONAL = 4 };
 
@@ -807,4 +824,83 @@ enum widget_photo_action widget_photo_finish(bool restore, bool live, bool curre
     if (!live || !current) return PHOTO_DISCARD;
     if (restore) return decoded ? PHOTO_DISPLAY : PHOTO_PLACEHOLDER;
     return decoded ? PHOTO_COMMIT : PHOTO_LOAD_ERROR;
+}
+
+static struct widget_style frame_style(int mode, int curve, int inset, int override, float density) {
+    struct widget_style s = widget_style(mode, curve, inset, density);
+    if (override >= 0) {
+        // Explicit padding applies even to unframed tiles. Match Home.dp's
+        // Math.round(float), independently of the default material rounding.
+        s.inset = ga_min(override, 16);
+        s.padding = gp_round(s.inset * density);
+    }
+    return s;
+}
+
+struct widget_size widget_bind_content(int width, int height, int mode, int inset, int override) {
+    if (width <= 0 || height <= 0) return (struct widget_size){};
+    struct widget_style s = frame_style(mode, 0, inset, override, 1);
+    return widget_content(width, height, s.inset);
+}
+
+static void choice(int32_t *out, int value, const int32_t *values, int count) {
+    out[0] = 0; // Unknown saved values show the first entry without rewriting preferences.
+    for (int i = 0; i < count; ++i) {
+        out[1+i] = values[i];
+        if (value == values[i]) out[0] = i;
+    }
+}
+
+void widget_setup(const int32_t *look, float density, unsigned dirty, int32_t plans[2 * WS_WORDS]) {
+    static constexpr int32_t zoom[] = {80, 100, 118, 140};
+    static constexpr int32_t corners[] = {0, 1, 2, 3, 4};
+    static constexpr int32_t padding[] = {-1, 0, 4, 8, 12, 16};
+    static_assert(WS_TEXT + 1 + gnu_countof(zoom) == WS_CORNERS);
+    static_assert(WS_CORNERS + 1 + gnu_countof(corners) == WS_PADDING);
+    static_assert(WS_PADDING + 1 + gnu_countof(padding) == WS_WORDS);
+    for (int i = 0; i < 2; ++i) {
+        if (!(dirty & (1u << i))) continue;
+        int32_t *p = plans + i * WS_WORDS;
+        int id = p[WS_ID], shape = p[WS_SHAPE], inset = p[WS_INSET], size = p[WS_ZOOM];
+        const int32_t *area = look_surface(look, LK_LEFT + i);
+        struct widget_style s = frame_style(area[LK_MODE], area[LK_CURVE], look[LK_FRAME], inset, density);
+        if (shape) s.curve = shape == 1 ? 0 : shape == 2 ? .09f/.19f : shape == 3 ? .27f/.19f : .5f/.19f;
+        unsigned flags = (s.frame ? WO_FRAME : 0) | (shape != 1 ? WO_CLIP : 0);
+        if (p[WS_ACTIVE]) {
+            flags |= WO_ATTACHED;
+            if (p[WS_LOCKED]) flags |= WO_LOCKED;
+            if (id == WIDGET_PHOTO) flags |= WO_PHOTO | (p[WS_FIT] ? WO_FIT : 0);
+        }
+        if (id == WIDGET_ZONE) flags |= WO_ZONE;
+        if (id == WIDGET_WEATHER) flags |= WO_WEATHER;
+        if (id <= WIDGET_TODAY && id >= WIDGET_WEATHER) flags |= WO_TEXT;
+        p[WS_FLAGS] = flags;
+        p[WS_CURVE] = gp_bits(s.curve);
+        p[WS_DP] = s.inset;
+        p[WS_PX] = s.padding;
+        choice(p + WS_TEXT, size, zoom, gnu_countof(zoom));
+        choice(p + WS_CORNERS, shape, corners, gnu_countof(corners));
+        choice(p + WS_PADDING, inset, padding, gnu_countof(padding));
+    }
+}
+
+void widget_grips(struct widget_view v, struct widget_cells cells, float out[WIDGET_GRIPS]) {
+    float frame[WIDGET_OUTLINE];
+    widget_outline(v, cells, frame);
+    float side = fminf(frame[2] - frame[0], frame[3] - frame[1]);
+    if (!(side > 0)) {
+        memset(out, 0, WIDGET_GRIPS * sizeof *out);
+        out[4] = -1;
+        return;
+    }
+    float scale = frame[8] > 0 ? fminf(1, side / (5 * frame[8])) : 1;
+    memcpy(out, frame, 4 * sizeof *out);
+    out[4] = frame[6];
+    out[5] = fminf(frame[7], 1.5f * frame[8] * scale);
+    out[6] = frame[8] * scale;
+    out[7] = frame[9] * scale;
+    // Preserve paint order at the corners, including on very small grids.
+    static constexpr uint8_t points[] = {0,1, 4,1, 2,1, 0,5, 2,5, 0,3, 4,3, 2,3};
+    static_assert(8 + gnu_countof(points) == WIDGET_GRIPS);
+    for (unsigned i = 0; i < gnu_countof(points); ++i) out[8+i] = frame[points[i]];
 }

@@ -22,7 +22,8 @@ JNIEXPORT jintArray JNICALL PANEL(layoutPlan)(JNIEnv *env, jclass, jfloat densit
     return plan;
 }
 
-JNIEXPORT jbyteArray JNICALL PANEL(markPlan)(JNIEnv *env, jclass, jfloatArray table, jobjectArray bindings) {
+JNIEXPORT jbyteArray JNICALL PANEL(markPlan)(JNIEnv *env, jclass, jfloatArray table, jobjectArray bindings,
+        jbyteArray indicators) {
     jbyte columns[LOCK_SHARED_BYTES];
     lock_shared(columns);
     for (int i = 0; i < LOCK_SHARED_BYTES / LOCK_ROW_STYLES; ++i) {
@@ -32,9 +33,14 @@ JNIEXPORT jbyteArray JNICALL PANEL(markPlan)(JNIEnv *env, jclass, jfloatArray ta
         if ((*env)->ExceptionCheck(env)) return nullptr;
     }
     jbyte code[LOCK_DRAW_WORDS];
-    float palette[LOCK_PALETTE] = {};
+    float palette[LI_VALUES] = {};
     int n = lock_glyphs(code, palette);
-    (*env)->SetFloatArrayRegion(env, table, 0, LOCK_PALETTE, palette);
+    jbyte controls[LI_BYTES];
+    int used = lock_indicator_art(code, n, palette, controls);
+    if (!used) return nullptr;
+    (*env)->SetByteArrayRegion(env, indicators, 0, used, controls);
+    if ((*env)->ExceptionCheck(env)) return nullptr;
+    (*env)->SetFloatArrayRegion(env, table, 0, LI_VALUES, palette);
     if ((*env)->ExceptionCheck(env)) return nullptr;
     jbyteArray plan = (*env)->NewByteArray(env, n);
     if (plan) (*env)->SetByteArrayRegion(env, plan, 0, n, code);
@@ -42,26 +48,19 @@ JNIEXPORT jbyteArray JNICALL PANEL(markPlan)(JNIEnv *env, jclass, jfloatArray ta
 }
 
 JNIEXPORT void JNICALL PANEL(selectionPlan)(JNIEnv *env, jclass, jintArray plan,
-        jint n, jboolean locked, jboolean picker, jboolean all) {
-    jint values[LOCK_SELECTION_WORDS];
-    lock_selection(values, n, locked, picker, all);
-    (*env)->SetIntArrayRegion(env, plan, 0, LOCK_SELECTION_WORDS, values);
+        jint page, jint n, jint row, jboolean locked) {
+    jint values[LD_WORDS];
+    lock_decision(values, page, n, row, locked, false, false);
+    (*env)->SetIntArrayRegion(env, plan, 0, LD_WORDS, values);
 }
 
 JNIEXPORT void JNICALL PANEL(rowPlan)(JNIEnv *env, jclass, jbyteArray plan,
-        jint count, jint split, jboolean picker, jintArray layout, jint n, jboolean locked, jint line) {
-    if (layout) {
-        jint values[LOCK_LAYOUT_SIZE];
-        lock_summary(values, n, locked, line);
-        (*env)->SetIntArrayRegion(env, layout, LOCK_SUMMARY, LOCK_SCALE - LOCK_SUMMARY,
-                                  values + LOCK_SUMMARY);
-        if ((*env)->ExceptionCheck(env)) return;
-    }
-    if (!plan || count <= 0 || count > (*env)->GetArrayLength(env, plan) ||
-            split < 0 || split > count) return;
-    jbyte *rows = (*env)->GetPrimitiveArrayCritical(env, plan, NULL);
+        jint previous, jint count) {
+    if (!plan || previous < 0 || count <= 0 || count == previous ||
+        gnu_max(previous, count) > (*env)->GetArrayLength(env, plan)) return;
+    jbyte *rows = (*env)->GetPrimitiveArrayCritical(env, plan, nullptr);
     if (rows) {
-        lock_rows(rows, count, split, picker);
+        lock_search_rows(rows, previous, count);
         (*env)->ReleasePrimitiveArrayCritical(env, plan, rows, 0);
     }
 }

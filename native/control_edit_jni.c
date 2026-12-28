@@ -18,8 +18,8 @@ static jint preview(JNIEnv *env, jintArray out, const struct control_edit_grid *
 }
 
 JNIEXPORT jint JNICALL API(geometry)(JNIEnv *env, jclass, jintArray out, jintArray commands,
-        jint width, jint height, jboolean tablet, jint header, jint footer, jint margin) {
-    struct control_edit_grid g = control_edit_grid(width,height,port_control_board_short_side(width,height),tablet,header,footer,margin);
+        jint width, jint height, jboolean tablet, jfloat density) {
+    struct control_edit_grid g = control_editor_layout(width,height,tablet,density);
     struct control_board b = control_board(&g,height);
     jint result[35] = {g.left, g.top, g.small, g.large, g.gap, g.tiles, g.add, g.height,
                        b.padding, b.remove, b.height};

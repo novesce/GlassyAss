@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "routes.h"
+#include "mini.h"
 #include "folder.h"
 #include "gnu23.h"
 #include <jni.h>
@@ -10,12 +11,21 @@
 #define FIND(f) Java_org_glassyass_launcher_HomeSearch_##f
 #define ZOOM(f) Java_org_glassyass_launcher_LaunchZoom_##f
 
-JNIEXPORT jint JNICALL HOST(bottomInset)(JNIEnv *, jclass, jint kind, jint nav, jint ime) {
-    return route_padding(kind, nav, ime);
+JNIEXPORT jint JNICALL HOST(panelLayout)(JNIEnv *env, jclass, jintArray out, jint kind,
+        jint nav, jint ime, jboolean direct, jint fast_color) {
+    // IME updates need only the inset. Bind the presentation table on mount.
+    if (!out) return route_padding(kind, nav, ime);
+    jint layout[RP_WORDS];
+    route_panel_layout(layout, kind, nav, ime, direct, fast_color);
+    (*env)->SetIntArrayRegion(env, out, 0, RP_WORDS, layout);
+    return layout[RP_BOTTOM];
 }
 
-JNIEXPORT jint JNICALL HOST(backAction)(JNIEnv *, jclass, jboolean editing, jint kind, jboolean text) {
-    return route_back(editing, kind, text);
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_MiniTask_taskRoute(
+        JNIEnv *, jclass, jint tool, jboolean resume, jboolean ready, jint owner, jboolean same_home,
+        jint revision, jint prior, jboolean opened, jint parked, jint controls) {
+    int plan = mini_task(ready, owner, same_home, revision, prior, opened, parked, controls);
+    return route_dialog(plan, tool, resume);
 }
 
 JNIEXPORT void JNICALL EDIT(controlPlan)(JNIEnv *env, jclass, jboolean opening, jintArray out) {

@@ -11,25 +11,28 @@ import static org.glassyass.launcher.Look.*;
 final class LookPreview extends View {
     private final Home h;
     private static final int PAINT_FLAGS=Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG;
-    private final Paint p;
+    private final Paint p, letters;
     private final RectF r;
     private final Bitmap[] icons;
     private final String[] labels;
     // native/preview.h. Only the main preview has a foreground scene.
     private static final int CIRCLE=0, MARKS=1, LINE=2, TEXT_RUN=3, BOX=4, BITMAP=5, CAPTION=6;
+    private static final int VERB=7, SET_INK=8, SET_WIDTH=16, SET_SIZE=32, META=4, BASE=8;
     private static final String[] TEXTS={"12","10:10","MON   TUE   WED","16","17","18","Clock",
         "Calendar","Settings","Appearance","Edit","Search"};
     private final int[] attrs;
-    private final float[] coords;
+    private final float[] coords, matrix;
     private int count, width, height, skyWidth, skyHeight;
     private boolean dirty, coatingDirty, night, lite;
     private float density;
     private static native int planScene(int[] attrs,float[] coords,int[] draft,int[] defaults,
-        int area,int key,int width,int height,int skyWidth,int skyHeight,float density,boolean night,boolean lite);
+        int area,int key,int width,int height,int skyWidth,int skyHeight,float density,boolean night,boolean lite,
+        float[] matrix,int previousFilter);
     private Look look;
     private int area, key, wash;
     private Coating finish;
     private ColorFilter filter;
+    private int filterKey;
     private static final int CHIP_WORDS=7;
     private static native void planChips(float[] out,int[] sizes,int count,int sw,int sh,float density);
 
@@ -78,9 +81,12 @@ final class LookPreview extends View {
         setClipToOutline(true);
         icons=chip?null:new Bitmap[4];
         labels=chip?null:new String[4];
-        attrs=chip?null:new int[3+8*3];
-        coords=chip?null:new float[8+8*5];
+        attrs=chip?null:new int[META+8*3];
+        coords=chip?null:new float[BASE+8*5];
+        matrix=chip?null:new float[20];
+        letters=chip?null:new Paint(PAINT_FLAGS);
         if (chip) return;
+        letters.setTextAlign(Paint.Align.CENTER);
         int n=0;
         for (Home.Item it:h.items) {
             if (it.folder() || !h.visible(it) || h.hidden.contains(it.key) || h.guard.requires(it)
@@ -98,17 +104,8 @@ final class LookPreview extends View {
     }
     void update(Look look,int area,int key) {
         this.look=look; this.area=area; this.key=key;
-        dirty=true;
-        coatingDirty=false;
-        finish=new Coating(h,look,area);
-        filter=chips!=null ? null : Coating.filter(look);
+        dirty=coatingDirty=true;
         invalidate();
-    }
-    private void type(Canvas c,String text,float x,float y,float size,int color) {
-        p.setColor(color);
-        p.setTextSize(size);
-        p.setTextAlign(Paint.Align.CENTER);
-        c.drawText(text,x,y-(p.ascent()+p.descent())/2,p);
     }
     // Size, font, wash and frame sliders leave the compiled coating and icon
     // filter intact. A compare gesture can still switch to a different draft.
@@ -138,11 +135,20 @@ final class LookPreview extends View {
         boolean chip=chips!=null;
         int base=sample*CHIP_WORDS;
         float[] backing=chip ? chips.get(sw,sh,d) : coords;
-        if (!chip && (dirty || width!=w || height!=b || skyWidth!=sw || skyHeight!=sh
-                || density!=d || night!=h.night || lite!=h.lite())) {
+        boolean bind=!chip && (dirty || width!=w || height!=b || skyWidth!=sw || skyHeight!=sh
+                || density!=d || night!=h.night || lite!=h.lite()
+                || letters.getTypeface()!=(attrs[2]!=0?h.art.bold:h.art.font));
+        if (bind) {
             width=w; height=b; skyWidth=sw; skyHeight=sh; density=d;
             night=h.night; lite=h.lite();
-            count=planScene(attrs,coords,look.v,Look.colors,area,key,w,b,sw,sh,d,night,lite);
+            count=planScene(attrs,coords,look.v,Look.colors,area,key,w,b,sw,sh,d,night,lite,matrix,filterKey);
+            if (filterKey!=attrs[3]) {
+                filterKey=attrs[3];
+                filter=filterKey==0 ? null : new ColorMatrixColorFilter(matrix);
+            }
+            letters.setTypeface(attrs[2]!=0?h.art.bold:h.art.font);
+            if (coords[7]>0) letters.setShadowLayer(coords[7],0,d,attrs[1]);
+            else letters.clearShadowLayer();
             dirty=false;
         }
         if (sky!=null) {
@@ -152,8 +158,8 @@ final class LookPreview extends View {
         }
         c.drawColor(chip ? (look==null ? wash : look.wash()) : attrs[0]);
         float m=backing[base+1], rad=backing[base+6];
-        r.set(m,m,backing[base+2],backing[base+3]);
         if (!finish.replaces()) {
+            r.set(m,m,backing[base+2],backing[base+3]);
             p.setColor(0x61485770);
             c.drawRoundRect(r,rad,rad,p);
             p.setColor(0x55ffffff);
@@ -164,17 +170,25 @@ final class LookPreview extends View {
         }
         finish.draw(c,m,m,backing[base+4],backing[base+5],rad);
         if (chip) return;
-        p.setTypeface(h.art.bold);
-        for (int i=0,j=3,k=8;i<count;i++,j+=3,k+=5) {
-            int color=attrs[j+1], index=attrs[j+2];
+        if (filter!=null) p.setColorFilter(filter);
+        float offset=0;
+        for (int i=0,j=META,k=BASE;i<count;i++,j+=3,k+=5) {
+            int op=attrs[j], verb=op&VERB, color=attrs[j+1], index=attrs[j+2];
             float x=coords[k], y=coords[k+1], a=coords[k+2], z=coords[k+3], last=coords[k+4];
-            switch (attrs[j]) {
+            boolean text=verb==TEXT_RUN || verb==CAPTION;
+            if ((op&SET_INK)!=0) (text ? letters : p).setColor(color);
+            if ((op&SET_SIZE)!=0) {
+                letters.setTextSize(a);
+                if (bind) offset=(letters.ascent()+letters.descent())/2;
+            }
+            // Replace each center with its Android baseline on first replay only.
+            if (bind && text) coords[k+1]=y=y-offset;
+            if ((op&SET_WIDTH)!=0) p.setStrokeWidth(last);
+            switch (verb) {
             case CIRCLE:
-                p.setColor(color);
                 c.drawCircle(x,y,a,p);
                 break;
             case MARKS:
-                p.setColor(color);
                 c.save();
                 for (int mark=0;mark<index;mark++) {
                     c.drawCircle(x,a,z,p);
@@ -183,36 +197,30 @@ final class LookPreview extends View {
                 c.restore();
                 break;
             case LINE:
-                p.setColor(color);
-                p.setStrokeWidth(last);
                 c.drawLine(x,y,a,z,p);
                 break;
             case TEXT_RUN:
-                type(c,TEXTS[index],x,y,a,color);
+                c.drawText(TEXTS[index],x,y,letters);
                 break;
             case BOX:
-                p.setColor(color);
                 c.drawRoundRect(x,y,a,z,last,last,p);
                 break;
             case BITMAP:
-                p.setColor(Color.WHITE);
-                r.set(x,y,a,z);
-                p.setColorFilter(filter);
                 Bitmap icon=icons[index];
-                if (icon!=null && !icon.isRecycled()) c.drawBitmap(icon,null,r,p);
-                else { p.setColor(color); c.drawRoundRect(r,last,last,p); }
-                p.setColorFilter(null);
+                boolean available=icon!=null && !icon.isRecycled();
+                p.setColor(available ? Color.WHITE : color);
+                r.set(x,y,a,z);
+                if (available) c.drawBitmap(icon,null,r,p);
+                else c.drawRoundRect(r,last,last,p);
                 break;
             case CAPTION:
-                p.setTypeface(attrs[2]!=0?h.art.bold:h.art.font);
-                if (coords[7]>0) p.setShadowLayer(coords[7],0,d,attrs[1]);
                 c.save();
                 c.clipRect(z,0,last,b);
-                type(c,labels[index]==null?"App":labels[index],x,y,a,color);
+                c.drawText(labels[index]==null?"App":labels[index],x,y,letters);
                 c.restore();
-                p.clearShadowLayer();
                 break;
             }
         }
+        if (filter!=null) p.setColorFilter(null);
     }
 }

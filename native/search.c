@@ -274,3 +274,29 @@ int32_t search_window(void *buffer, size_t bytes, const uint16_t *query, int32_t
     struct search_batch b = {n, labels, units, ends, opened, uses};
     return rank_batch(b, query, length, now, order, failure, work, limit, maximum);
 }
+
+void search_cells(int out[SC_BINDINGS],struct search_sizes s,bool labels,
+                  bool suggestions,int corner,bool glass,int tint) {
+    const int cells[SC_COUNT][SC_FIELDS]={
+        [SC_SUGGEST]={
+            [SC_ICON]=s.icon, [SC_TOP]=s.cell_top, [SC_SIZE]=labels?13:0,
+            [SC_LABEL_START]=s.label_inset, [SC_LABEL_END]=s.label_inset,
+            [SC_FLAGS]=SC_VERTICAL
+        },
+        [SC_HISTORY]={
+            [SC_ICON]=s.small_icon, [SC_LEFT]=s.elevation, [SC_TOP]=s.elevation,
+            [SC_RIGHT]=s.inset, [SC_BOTTOM]=s.elevation, [SC_FILL]=0x33efefef,
+            [SC_SIZE]=12, [SC_LABEL_START]=s.elevation, [SC_LIMIT]=s.label_width,
+            [SC_FLAGS]=SC_REMEMBER
+        },
+        [SC_RESULT]={
+            [SC_ICON]=s.icon, [SC_TOP]=s.row, [SC_BOTTOM]=s.row, [SC_SIZE]=16,
+            [SC_LABEL_START]=s.gap, [SC_FLAGS]=SC_REMEMBER|SC_WRAP_ROW|SC_RELATIVE
+        }
+    };
+    memcpy(out,cells,sizeof cells);
+    out[SC_CARD_BOTTOM]=labels?s.gap:0;
+    out[SC_HISTORY_TOP]=suggestions?corner:0;
+    out[SC_CLEAR_INK]=glass?0xff5e5e62:0xffffffff;
+    out[SC_LENS_INK]=glass?-1:tint;
+}

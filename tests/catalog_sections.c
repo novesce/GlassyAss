@@ -86,8 +86,79 @@ static void full_shelf(void) {
     assert(data[PLAN + 1] == data[PLAN + 2] && data[PLAN + 4] == 0);
 }
 
+static int sheet(int32_t *out, int words, int32_t *apps, int n, struct catalog_cards prefs) {
+    memcpy(out, ids, sizeof ids);
+    return catalog_card_sheet(out, words, apps, n, names, M, true, 4, prefs);
+}
+
+static void customization(void) {
+    // Compare member spans and the independent A-Z rail to an unfiltered
+    // shelf. Duplicate titles resolve to the same group only on the shelf.
+    enum { N = 31 };
+    int32_t apps[N * SEC_APP_WORDS] = {};
+    for (int n = 0; n <= N; n++) {
+        if (n) {
+            int32_t *app = apps + (n - 1) * SEC_APP_WORDS;
+            app[SEC_SCAN] = app[SEC_SCOPE] = n - 1;
+            app[SEC_SELECTED] = ids[(n - 1) % (M - 1)];
+            app[SEC_BUCKET] = n / 3;
+            app[SEC_LOW] = n;
+        }
+        int words = catalog_sheet_size(n, M);
+        int32_t *base = malloc(words * sizeof *base), *plan = malloc(words * sizeof *plan);
+        assert(base && plan);
+        memcpy(base, ids, sizeof ids);
+        int full = catalog_sheet(base, words, apps, n, names, M, nullptr, SECTION_SHELF, true, 4);
+        assert(full > 0 && sheet(plan, words, apps, n, (struct catalog_cards){}) == full);
+        assert(!memcmp(base, plan, full * sizeof *base));
+        struct catalog_cards prefs = {.saved = TEXT("100,-5,100,0,+1,999,-4,-6,,,"),
+                                      .omitted = TEXT("-2,000,-6,4294967296")};
+        assert(sheet(plan, words, apps, n, prefs) > 0);
+        int ranks[M + 3], order[M + 3];
+        for (int i = 0; i < base[0]; ++i) {
+            int g = base[5 + 3*i];
+            int id = g < 0 ? g - 3 : ids[g];
+            // Duplicate 100 is updated to the current distinct key count
+            // (2), tying the next new key. Ties keep discovery order.
+            ranks[i] = id == -6 || id == -2 ? -1 : id == -5 ? 1 :
+                       id == 100 || id == 0 ? 2 : id == -4 ? 5 : 7;
+        }
+        assert(plan[0] == sections_visible(ranks, base[0], order));
+        for (int i = 0; i < plan[0]; ++i) {
+            int *a = base + 5 + order[i]*3, *b = plan + 5 + i*3;
+            assert(a[0] == b[0] && a[2] == b[2]);
+            if (a[1]) assert(!memcmp(base + a[1], plan + b[1], a[2] * sizeof *a));
+        }
+        assert(plan[2] - plan[1] == base[2] - base[1]);
+        assert(!memcmp(plan + plan[1], base + base[1], (base[2] - base[1]) * sizeof *base));
+        prefs.editor = true;
+        int size = sheet(plan, words, apps, n, prefs);
+        assert(size == 3 * (M + 3));
+        int expected[M + 3] = {100, -5, 0, 1, -4, -6};
+        int used = 6;
+        for (int i = 0; i < base[0] + M; ++i) {
+            int g = i < base[0] ? base[5 + i*3] : i - base[0];
+            int id = g < 0 ? g - 3 : ids[g], j = 0;
+            while (j < used && expected[j] != id) ++j;
+            if (j == used) expected[used++] = id;
+        }
+        assert(used == M + 3);
+        for (int i = 0; i < size; i += 3) {
+            assert(plan[i] == expected[i/3]);
+            assert(plan[i + 1] == (i ? i - 3 : -1));
+            assert(plan[i + 2] == (i + 3 < size ? i + 3 : -1));
+        }
+        prefs = (struct catalog_cards){.editor = true};
+        assert(sheet(plan, words, apps, n, prefs) == size);
+        assert(plan[0] == -6 && plan[3] == (n ? -4 : -5));
+        free(plan);
+        free(base);
+    }
+}
+
 int main(void) {
     full_shelf();
+    customization();
     for (int n = 0; n <= 80; ++n)
         for (int mode = SECTION_MANAGE; mode <= SECTION_ASSIGN; ++mode)
             for (int hidden = 0; hidden <= 1; ++hidden)

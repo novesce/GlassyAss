@@ -13,7 +13,7 @@ final class GlassPane extends GradientDrawable
     private Coating finish;
     private final View owner, source;
     private final float radius, depth;
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private Paint paint; // Allocated only on first sample publication.
     private final int fill;
     private Rect homeCell;
     private final LauncherRim rim;
@@ -40,8 +40,9 @@ final class GlassPane extends GradientDrawable
     // native/pane.h. Live navigation has one worker at a time. Its packet
     // can be reused once finished() has acknowledged the previous frame.
     private static final int FIXED = 32, PANEL = 64, SHADED = 128, FROST = 256;
-    private final int flags;
-    private static native boolean planStyle(int[] out, int color, int wallpaper, float radius, float depth,
+    private static final int AERO_LIGHT=1, FIRST_FRAME=2, CACHEABLE=4, HOME_RIM=8, TINT_SHIFT=4;
+    private final int flags, painter;
+    private static native int planStyle(int[] out, int color, int wallpaper, float radius, float depth,
         boolean rim, boolean source, boolean folder, boolean nav, int scrim, boolean cell, int x, int y, int size);
     private static final int PAD = 21, DENSITY = 23, BACKING = 24, POST_BLUR = 25,
         ALPHA = 26, TINT = 27, BITMAP_W = 28, BITMAP_H = 29, CAPTURE_FILL = 30,
@@ -56,6 +57,32 @@ final class GlassPane extends GradientDrawable
     // screenshot, a capture of another control, or a live navigation buffer.
     // Each entry carries the complete native sample plan, including the crop.
     static final class Cache {
+        // Only Home's single optics executor uses these. Detach both bitmaps
+        // after the synchronous software draw, including exceptional exits.
+        private Canvas canvas;
+        private Paint paint;
+        private Matrix matrix;
+        private void drawWallpaper(Bitmap target, Bitmap wallpaper, int[] style, int flags, int scrim) {
+            if (canvas == null) {
+                paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+                matrix = new Matrix();
+                canvas = new Canvas();
+            }
+            BitmapShader image = new BitmapShader(wallpaper, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            matrix.setScale(Float.intBitsToFloat(style[SX]), Float.intBitsToFloat(style[SY]));
+            matrix.postTranslate(Float.intBitsToFloat(style[TX]), Float.intBitsToFloat(style[TY]));
+            image.setLocalMatrix(matrix);
+            canvas.setBitmap(target);
+            try {
+                paint.setShader(image);
+                canvas.drawPaint(paint);
+                if ((flags & SHADED) != 0) canvas.drawColor(scrim);
+            } finally {
+                paint.setShader(null);
+                canvas.setBitmap(null);
+            }
+        }
+
         private static final int LIMIT = 768 << 10;
         private static final class Entry {
             final int texture,flags,scrim,size;
@@ -133,7 +160,7 @@ final class GlassPane extends GradientDrawable
     private void cancelSample() {
         request++;
         sampledX = Integer.MIN_VALUE;
-        paint.setShader(null);
+        if (paint != null) paint.setShader(null);
     }
 
     static GradientDrawable abovePanel(Home h, View view, int color, float r, float depth, int scrim) {
@@ -182,7 +209,7 @@ final class GlassPane extends GradientDrawable
         this.depth = depth;
         boolean launcher = h.glass.launcher(), folder = area == Look.FOLDERS;
         int[] style = h.glass.paneStyle;
-        boolean light = planStyle(style,color,LauncherRim.wallpaper(h),r,depth,launcher,source!=null,folder,nav,scrim,area<0,x,y,size);
+        painter = planStyle(style,color,LauncherRim.wallpaper(h),r,depth,launcher,source!=null,folder,nav,scrim,area<0,x,y,size);
         flags = style[0];
         fill = style[1];
         radius = Float.intBitsToFloat(style[2]);
@@ -190,7 +217,7 @@ final class GlassPane extends GradientDrawable
         rim = launcher ? new LauncherRim(folder) : null;
         face = launcher ? new RectF() : null;
         setColor(fill);
-        if (h.aero()) LiteFinish.coat(this, light, h.density);
+        if (h.aero()) LiteFinish.coat(this, (painter & AERO_LIGHT) != 0, h.density);
         setCornerRadius(radius);
         boolean listen = !h.lite() && v != h.surface;
         boolean attached = listen && v.isAttachedToWindow();
@@ -327,12 +354,12 @@ final class GlassPane extends GradientDrawable
         }
         // The first frame can arrive before the next Choreographer callback.
         // A cache lookup only binds a shader. All sampling stays on the worker.
-        if (queued && source==null && !blurContainer && homeCell==null && sw==0 &&
+        if (queued && (painter & FIRST_FRAME)!=0 && sw==0 &&
                 h.surface.wallpaper!=null && owner.isShown()) {
             owner.removeCallbacks(this);
             run();
         }
-        if (paint.getShader() != null && revision == h.surface.generation) {
+        if (paint != null && paint.getShader() != null && revision == h.surface.generation) {
             Rect b = getBounds();
             c.drawRoundRect(b.left, b.top, b.right, b.bottom, round, round, paint);
         } else if (revision != h.surface.generation)
@@ -341,7 +368,7 @@ final class GlassPane extends GradientDrawable
             super.draw(c);
         else {
             face.set(getBounds());
-            rim.draw(c, face, round, h.density, blurContainer || homeCell != null
+            rim.draw(c, face, round, h.density, (painter & HOME_RIM) != 0
                 ? h.surface.homeColors[Surface.RIM_TINT] : fill);
         }
     }
@@ -426,7 +453,7 @@ final class GlassPane extends GradientDrawable
         textureId = texture;
         originWidth = fullW;
         originHeight = fullH;
-        Cache cache=source==null && !navigation && !blurContainer && homeCell==null && !h.powerBudget.tiny
+        Cache cache=(painter & CACHEABLE)!=0 && !h.powerBudget.tiny
             ? h.glass.paneCache : null;
         int token=cache==null ? 0 : cache.epoch;
         if (cache!=null) {
@@ -481,18 +508,7 @@ final class GlassPane extends GradientDrawable
                         if (wallpaper == null)
                             return;
                         bg = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-                        Canvas c = new Canvas(bg);
-                        Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
-                        BitmapShader image =
-                            new BitmapShader(wallpaper, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-                        Matrix matrix = new Matrix();
-                        matrix.setScale(Float.intBitsToFloat(style[SX]), Float.intBitsToFloat(style[SY]));
-                        matrix.postTranslate(Float.intBitsToFloat(style[TX]), Float.intBitsToFloat(style[TY]));
-                        image.setLocalMatrix(matrix);
-                        p.setShader(image);
-                        c.drawPaint(p);
-                        if ((flags & SHADED) != 0)
-                            c.drawColor(panelScrim);
+                        h.glass.paneCache.drawWallpaper(bg, wallpaper, style, flags, panelScrim);
                     }
                     if (serial != request || gen != screen.generation) return;
                     boolean frost = (flags & FROST) != 0;
@@ -566,14 +582,13 @@ final class GlassPane extends GradientDrawable
         shaderMatrix.setTranslate(-pad, -pad);
         shaderMatrix.postScale(Float.intBitsToFloat(style[OUTPUT_X]), Float.intBitsToFloat(style[OUTPUT_Y]));
         shader.setLocalMatrix(shaderMatrix);
+        if (paint == null) paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         paint.setShader(shader);
         // The opened folder already contains the refracted scene. A second
         // unfiltered copy below it would put a sharp ghost over the lens.
         paint.setAlpha(style[ALPHA]);
-        if (blurContainer || homeCell != null)
-            setColor(h.surface.homeColors[blurContainer ? Surface.FOLDER_TINT : Surface.CELL_TINT]);
-        else
-            setColor(style[TINT]);
+        int tint = painter >>> TINT_SHIFT;
+        setColor(tint == 0 ? style[TINT] : h.surface.homeColors[tint]);
         if (homeCell != null) {
             h.surface.releasePages();
             h.surface.invalidate();

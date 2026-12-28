@@ -83,12 +83,12 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private static native long paintFrame(ByteBuffer frame, ByteBuffer mesh, IntBuffer positions,
         float[] vertices, float[] coords, short[] faces, int width, int height,
         int bitmapWidth, int bitmapHeight, int left, int top, int x, int y, int clipTop, int clipBottom,
-        float zoom, float subpixel, float shift, ByteBuffer coverage);
+        float zoom, float subpixel, float shift, ByteBuffer coverage, int previous);
     private final ByteBuffer state, frame;
     private final int[] origin, location;
     private float[] vertices, coords;
     private short[] faces;
-    private static final int FULL_BATCH = -2;
+    private static final int DIRTY = -2;
     private int exposedIndices = -1;
     private ByteBuffer masks;
     private IntBuffer boxes;
@@ -100,7 +100,8 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
 
     void prepareCoverage() {
         covered = false;
-        exposedIndices = -1;
+        invalidateInterval();
+        if (exposedIndices >= 0) exposedIndices = DIRTY;
         if (faces == null || !home.powerBudget.direct || home.surface.iconFilter != null) return;
         int slots = frame.getInt(SLOTS);
         if (slots == 0) return;
@@ -117,10 +118,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         covered = coverage(state, icons, boxes, masks);
     }
 
-    private boolean canSkip() {
-        if (exposedIndices == FULL_BATCH) return false;
-        if (exposedIndices < 0) exposedIndices = exposed(state, masks, faces);
-        if (exposedIndices < 0) return false;
+    private boolean stableIcons() {
         // The native batch reports only cards where a face was removed.
         // A recycled or animated tile restores the full mesh immediately.
         for (int i = 0; i < 16; ++i) {
@@ -133,7 +131,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
 
     // Native capacity tracks vertex lines and bands, or legacy rectangles.
     private int capacity, plannedHeight, batchLeft;
-    private boolean batchFlat;
+    private boolean batchFlat, batchCovered;
     private float sx, sy, tx, previousY = Float.NaN;
     private int shelfX, shelfY, clipTop, clipBottom;
     private float subpixelX, shiftY, scale = 1;
@@ -396,13 +394,13 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             scale == 1 && subpixelX == 0 && shelf.steady() && home.surface.iconFilter == null;
         long result;
         float ty;
-        if (top >= minTop && top <= maxTop && left == batchLeft && flat == batchFlat) {
+        if (top >= minTop && top <= maxTop && left == batchLeft && flat == batchFlat && eligible == batchCovered) {
             result = retained;
             ty = -(float)top - shelfY;
         } else {
             result = paintFrame(frame, state, positions, vertices, flat ? null : coords, faces,
                 width, height, source.getWidth(), source.getHeight(), left, top, shelfX, shelfY,
-                clipTop, clipBottom, scale, subpixelX, shiftY, eligible ? masks : null);
+                clipTop, clipBottom, scale, subpixelX, shiftY, eligible ? masks : null, exposedIndices);
             if (result == 0) {
                 invalidateInterval();
                 return;
@@ -417,6 +415,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             maxTop = frame.getInt(36);
             batchLeft = left;
             batchFlat = flat;
+            batchCovered = eligible;
             retained = result;
             exposedIndices = frame.getInt(EXPOSED);
         }
@@ -427,7 +426,16 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             previousY = ty;
         }
         // Only the index order can change here. No vertex edits or Bitmap locks.
-        boolean skip = eligible && (result >>> 32) == 0 && canSkip();
+        // The native plan selects coverage only for a single, complete batch.
+        // If a tile started animating, keep full indices until the next plan.
+        if (exposedIndices >= 0 && !stableIcons()) {
+            if (exposed(state, null, faces) < 0) {
+                invalidateInterval();
+                exposedIndices = DIRTY;
+                return;
+            }
+            exposedIndices = -1;
+        }
         for (;;) {
             int floats = (int) result & 0xffff, indices = (int) (result >>> 16) & 0xffff;
             if (flat) {
@@ -436,15 +444,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
                     canvas.drawRoundRect(x, y, x + side, y + side, radius, radius, image);
                 }
             } else if (indices > 0) {
-                // A retained frame can lose coverage without a geometry change.
-                // The first verification slot is nonzero only for a reduced mesh.
-                if (skip) indices = exposedIndices;
-                else if (state.get(0) != 0) {
-                    indices = exposed(state, null, faces);
-                    // Unstable icons would repeatedly compact and restore the same faces.
-                    // Retry on the next geometry or coverage batch.
-                    exposedIndices = eligible && (result >>> 32) == 0 && indices > 0 ? FULL_BATCH : -1;
-                }
+                if (exposedIndices >= 0) indices = exposedIndices;
                 if (indices > 0)
                     canvas.drawVertices(Canvas.VertexMode.TRIANGLES, floats, vertices, 0, coords, 0,
                         null, 0, faces, 0, indices, image);

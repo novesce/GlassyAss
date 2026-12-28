@@ -25,8 +25,14 @@ final class ZeroPage {
         int pitch, int row, int icon, int inset, int smallestDp, int widthDp, int columns,
         boolean landscape, float density);
 
-    private final int icon, pad, buttonW, buttonH, height, innerHeight, edge, margin;
-    private final float buttonText, clockText, radius;
+    // Immutable feed_style from the initial SHOW. Float metrics retain their raw bits.
+    private static final int ICON=0, PAD=1, BUTTON_W=2, BUTTON_H=3, TAIL=4, HEIGHT=5, INNER_H=6,
+        EDGE=7, MARGIN=8, BUTTON_TEXT=9, CLOCK_TEXT=10, RADIUS=11, BOTTOM=12, FROST_RADIUS=13,
+        SHEET_RADIUS=14, INSET=15, TOP=16, HANDLE_W=17, HANDLE_H=18, HANDLE_GAP=19, CANCEL_W=20,
+        CANCEL_H=21, ADD_H=22, SCROLL_MS=23, FROST=24, SHEET=25, HANDLE=26, REMOVE_INK=27,
+        REMOVE_FILL=28, CHOICES=29;
+    private final int[] ui=new int[CHOICES+3];
+    private static final String[] WIDGET_NAMES={"App suggestions · 4 × 2","App suggestions · 2 × 2","Digital clock"};
     // Byte offsets in native/feed_jni.c. Reuse the measured header for the live page.
     private static final int TWO_SPAN = 64, FOUR_SPAN = 148;
     private final ByteBuffer layout = ByteBuffer.allocateDirect(58 * 4).order(ByteOrder.nativeOrder());
@@ -34,16 +40,16 @@ final class ZeroPage {
     private final View panel;
     // feed.h events and view effects. Model words are columns, clock,
     // mode (view/edit/picker) and the suggestion width.
-    private static final int SHOW = 0, BEGIN = 1, PICK = 2, BACK = 3, RESET = 4,
-        TWO = 5, FOUR = 6, CLOCK = 7;
-    private static native boolean step(ByteBuffer layout, int event, boolean reduced, boolean night, boolean clock);
+    private static final int SHOW = 0, BEGIN = 1, PICK = 2, BACK = 3, RESET = 4;
+    private static native boolean step(ByteBuffer layout, int event, boolean reduced, boolean night, boolean clock,
+        float density, int[] style);
     private static native int tiles(ByteBuffer layout, int ranked, boolean foundClock, int available, int flags);
     private static final int WIDTH = 12, FLAGS = 16, DURATION = 20, BAR = 24, CLOCK_MAX = 28,
-        FILL = 32, SHADE = 36;
+        FILL = 32, SHADE = 36, CHILDREN = 60;
     // Unused tail of the two-column span (see feed_render_plan).
     private static final int COMMANDS = 116, INNER = 124, CLOCK_INNER = 128, PITCH = 132,
         TILE_HEIGHT = 136, POSITIONS = 140, END = 141, APPS_EVENT = 142, CLOCK_EVENT = 143,
-        WRAP = 144, EMPTY = 145, CLOCK_ACTION = 146, SEARCH = 147;
+        CLOCK_ACTION = 146, SEARCH = 147;
     private static final int CONTROLS = 1, DISMISSIBLE = 2, APPS = 4, TIME = 16, OFFER_CLOCK = 32;
     private boolean has(int flag) {
         return (layout.getInt(FLAGS) & flag) != 0;
@@ -86,21 +92,7 @@ final class ZeroPage {
         viewport = box.getParent() instanceof ScrollView ? (ScrollView) box.getParent() : null;
         panel = viewport != null && viewport.getParent() instanceof View ? (View) viewport.getParent() : box;
         measure(h,layout);
-        icon = layout.getInt();
-        pad = layout.getInt();
-        buttonW = layout.getInt();
-        buttonH = layout.getInt();
-        int tail = layout.getInt(24);
-        layout.position(36);
-        height = layout.getInt();
-        innerHeight = layout.getInt();
-        edge = layout.getInt();
-        margin = layout.getInt();
-        buttonText = layout.getFloat();
-        clockText = layout.getFloat();
-        radius = layout.getFloat();
         stack = h.column();
-        stack.setPadding(0, 0, 0, h.dp(60));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(layout.getInt(FOUR_SPAN), -2);
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         box.addView(stack, lp);
@@ -109,7 +101,7 @@ final class ZeroPage {
             // Only the tail of the top gradient lies inside the inset viewport.
             GradientDrawable shade = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM, new int[] {layout.getInt(SHADE), 0});
-            shade.setSize(-1, tail);
+            shade.setSize(-1, ui[TAIL]);
             viewport.setForegroundGravity(Gravity.TOP | Gravity.FILL_HORIZONTAL);
             viewport.setForeground(shade);
         }
@@ -161,7 +153,7 @@ final class ZeroPage {
             return;
         }
         scrollToTop = ValueAnimator.ofInt(viewport.getScrollY(), 0);
-        scrollToTop.setDuration(250);
+        scrollToTop.setDuration(ui[SCROLL_MS]);
         scrollToTop.setInterpolator(SpringMotion.TIMING);
         scrollToTop.addUpdateListener(a -> viewport.scrollTo(0, (int) a.getAnimatedValue()));
         scrollToTop.start();
@@ -170,7 +162,8 @@ final class ZeroPage {
     private boolean dispatch(int event) {
         boolean clock = event == SHOW && h.prefs.getBoolean("zero.clock", false);
         boolean reduced = !Mini.motion(h);
-        if (!step(layout, event, reduced, h.night, clock)) return false;
+        if (!step(layout, event, reduced, h.night, clock, h.density, ui)) return false;
+        if (event==SHOW) stack.setPadding(0, 0, 0, ui[BOTTOM]);
         stopScroll();
         int flags = layout.getInt(FLAGS);
         for (int at = COMMANDS; ; ++at) {
@@ -202,8 +195,8 @@ final class ZeroPage {
         b.setMinHeight(0);
         b.setPadding(0, 0, 0, 0);
         b.setSingleLine();
-        b.setTextSize(TypedValue.COMPLEX_UNIT_PX, buttonText);
-        b.setBackground(GlassPane.frost(h, b, 0x42ffffff, h.dp(20)));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_PX, Float.intBitsToFloat(ui[BUTTON_TEXT]));
+        b.setBackground(GlassPane.frost(h, b, ui[FROST], ui[FROST_RADIUS]));
         return b;
     }
 
@@ -218,35 +211,35 @@ final class ZeroPage {
     private void picker() {
         stack.removeAllViews();
         LinearLayout sheet = h.column();
-        sheet.setBackground(GlassPane.wallpaper(h, sheet, 0xda252529, h.dp(22), .1f));
-        int inset = h.dp(14);
-        sheet.setPadding(inset, h.dp(12), inset, inset);
+        sheet.setBackground(GlassPane.wallpaper(h, sheet, ui[SHEET], ui[SHEET_RADIUS], .1f));
+        int inset = ui[INSET];
+        sheet.setPadding(inset, ui[TOP], inset, inset);
         sheet.setMinimumHeight(viewport == null ? 0 : viewport.getHeight());
         stack.addView(sheet, -1, -2);
         SpringMotion.sheet(sheet);
         View handle = new View(h);
-        handle.setBackground(h.rounded(0x77ffffff, 2));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(h.dp(36), h.dp(4));
+        handle.setBackground(h.rounded(ui[HANDLE], 2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ui[HANDLE_W], ui[HANDLE_H]);
         lp.gravity = Gravity.CENTER_HORIZONTAL;
-        lp.bottomMargin = h.dp(29);
+        lp.bottomMargin = ui[HANDLE_GAP];
         sheet.addView(handle, lp);
         LinearLayout header = new LinearLayout(h);
         filter = h.field("Search widgets");
         filter.setInputType(
             android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         header.addView(filter, new LinearLayout.LayoutParams(0, -2, 1));
-        header.addView(control("Cancel", this::back), h.dp(72), h.dp(48));
+        header.addView(control("Cancel", this::back), ui[CANCEL_W], ui[CANCEL_H]);
         sheet.addView(header, -1, -2);
         LinearLayout choices = h.column();
         sheet.addView(choices, -1, -2);
-        h.row(choices, "App suggestions · 4 × 2", () -> dispatch(FOUR));
-        h.row(choices, "App suggestions · 2 × 2", () -> dispatch(TWO));
-        if (has(OFFER_CLOCK))
-            h.row(choices, "Digital clock", () -> dispatch(CLOCK));
+        for (int i=0,n=has(OFFER_CLOCK)?3:2;i<n;i++) {
+            int event=ui[CHOICES+i];
+            h.row(choices,WIDGET_NAMES[i],() -> dispatch(event));
+        }
         TextView empty = h.title("No matching widgets", 16);
         empty.setGravity(Gravity.CENTER);
         empty.setVisibility(View.GONE);
-        sheet.addView(empty, -1, h.dp(60));
+        sheet.addView(empty, -1, ui[BOTTOM]);
         new WidgetSlots.PickerFilter(choices.getChildCount(),
             i -> ((TextView) choices.getChildAt(i)).getText().toString()).watch(filter, choices, empty, null);
         if (viewport != null)
@@ -258,14 +251,14 @@ final class ZeroPage {
         LinearLayout bar = new LinearLayout(h);
         this.bar = bar;
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(pad, 0, pad, 0);
+        bar.setPadding(ui[PAD], 0, ui[PAD], 0);
         stack.addView(bar, -1, layout.getInt(BAR));
         if (editing()) {
             TextView add = control("+", () -> dispatch(PICK));
             add.setContentDescription("Add widget");
-            bar.addView(add, buttonW, buttonH);
+            bar.addView(add, ui[BUTTON_W], ui[BUTTON_H]);
             bar.addView(new View(h), new LinearLayout.LayoutParams(0, 1, 1));
-            bar.addView(control("Done", this::back), buttonW, buttonH);
+            bar.addView(control("Done", this::back), ui[BUTTON_W], ui[BUTTON_H]);
             if (fade) {
                 bar.setAlpha(0);
                 SpringMotion.fade(bar, 1, layout.getInt(DURATION), null);
@@ -289,62 +282,68 @@ final class ZeroPage {
             }
         }
         int target = tiles(layout, ranked.size(), foundClock, available, effects);
-        if (has(APPS))
-            line.addView(widget(suggestions(ranked), false), layout.getInt(WIDTH), height);
-        if (has(TIME)) {
-            if (layout.get(WRAP) != 0) {
-                line = new LinearLayout(h);
-                stack.addView(line, -1, -2);
+        for (int at=CHILDREN;;at++) {
+            switch (layout.get(at)) {
+                case 0: return;
+                case 1: line.addView(widget(suggestions(ranked),false),layout.getInt(WIDTH),ui[HEIGHT]); break;
+                case 2: line.addView(widget(clock(target),true),layout.getInt(TWO_SPAN),ui[HEIGHT]); break;
+                case 3:
+                    line=new LinearLayout(h);
+                    stack.addView(line,-1,-2);
+                    break;
+                case 4: stack.addView(control("Add widget",() -> edit(stack)),-1,ui[ADD_H]); break;
             }
-            TextClock time = new TextClock(h);
-            time.setFormat12Hour("h:mm");
-            time.setFormat24Hour("HH:mm");
-            time.setTextColor(Home.INK);
-            time.setTypeface(h.art.bold);
-            time.setTextSize(TypedValue.COMPLEX_UNIT_PX, clockText);
-            time.setMaxLines(1);
-            if (layout.getInt(CLOCK_MAX) > 0)
-                time.setAutoSizeTextTypeUniformWithConfiguration(1, layout.getInt(CLOCK_MAX), 1,
-                    TypedValue.COMPLEX_UNIT_PX);
-            time.setGravity(Gravity.CENTER);
-            if (layout.get(CLOCK_ACTION) == 0) {
-                time.setOnClickListener(v -> {
-                    if (editing()) return;
-                    h.close();
-                    h.safe(new android.content.Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS));
-                });
-            } else if (layout.get(CLOCK_ACTION) == 1) {
-                time.setOnClickListener(v -> search());
-            } else {
-                Home.Item app = h.apps.get(target);
-                time.setOnClickListener(v -> launch(app, v));
-            }
-            line.addView(widget(time, true), layout.getInt(TWO_SPAN), height);
         }
-        if (layout.get(EMPTY) != 0)
-            stack.addView(control("Add widget", () -> edit(stack)), -1, h.dp(44));
+    }
+
+    private TextClock clock(int target) {
+        TextClock time = new TextClock(h);
+        time.setFormat12Hour("h:mm");
+        time.setFormat24Hour("HH:mm");
+        time.setTextColor(Home.INK);
+        time.setTypeface(h.art.bold);
+        time.setTextSize(TypedValue.COMPLEX_UNIT_PX, Float.intBitsToFloat(ui[CLOCK_TEXT]));
+        time.setMaxLines(1);
+        if (layout.getInt(CLOCK_MAX) > 0)
+            time.setAutoSizeTextTypeUniformWithConfiguration(1, layout.getInt(CLOCK_MAX), 1,
+                TypedValue.COMPLEX_UNIT_PX);
+        time.setGravity(Gravity.CENTER);
+        if (layout.get(CLOCK_ACTION) == 0) {
+            time.setOnClickListener(v -> {
+                if (editing()) return;
+                h.close();
+                h.safe(new android.content.Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS));
+            });
+        } else if (layout.get(CLOCK_ACTION) == 1) {
+            time.setOnClickListener(v -> search());
+        } else {
+            Home.Item app = h.apps.get(target);
+            time.setOnClickListener(v -> launch(app, v));
+        }
+        return time;
     }
 
     private FrameLayout widget(View content, boolean isClock) {
         FrameLayout frame = new FrameLayout(h);
-        int fill = layout.getInt(FILL);
+        int fill = layout.getInt(FILL), pad=ui[PAD];
+        float radius=Float.intBitsToFloat(ui[RADIUS]);
         GradientDrawable glass =
             isClock ? h.rounded(fill, 0) : GlassPane.suggestions(h, content, fill, radius);
         glass.setCornerRadius(radius);
         content.setBackground(glass);
         content.setOnLongClickListener(this::edit);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(layout.getInt(isClock ? CLOCK_INNER : INNER), innerHeight);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(layout.getInt(isClock ? CLOCK_INNER : INNER), ui[INNER_H]);
         lp.setMargins(pad, pad, pad, pad);
         frame.addView(content, lp);
         if (editing()) {
             int event = layout.get(isClock ? CLOCK_EVENT : APPS_EVENT);
             TextView remove = control("−", () -> dispatch(event));
-            remove.setTextColor(0xff242426);
-            remove.setBackground(h.rounded(0xffeeeeee, 20));
+            remove.setTextColor(ui[REMOVE_INK]);
+            remove.setBackground(h.rounded(ui[REMOVE_FILL], 20));
             remove.setContentDescription(isClock ? "Remove clock" : "Remove app suggestions");
             FrameLayout.LayoutParams corner =
-                new FrameLayout.LayoutParams(edge, edge, Gravity.START | Gravity.TOP);
-            corner.topMargin = margin;
+                new FrameLayout.LayoutParams(ui[EDGE], ui[EDGE], Gravity.START | Gravity.TOP);
+            corner.topMargin = ui[MARGIN];
             corner.setMarginStart(corner.topMargin);
             frame.addView(remove, corner);
         }
@@ -361,7 +360,7 @@ final class ZeroPage {
             FrameLayout slot = new FrameLayout(h);
             Home.Tile tile = h.new Tile();
             tile.item = item;
-            slot.addView(tile, new FrameLayout.LayoutParams(icon, icon, Gravity.CENTER));
+            slot.addView(tile, new FrameLayout.LayoutParams(ui[ICON], ui[ICON], Gravity.CENTER));
             slot.setContentDescription(item.name);
             slot.setOnClickListener(v -> launch(item, tile));
             slot.setOnLongClickListener(this::edit);

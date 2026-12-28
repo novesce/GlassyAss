@@ -242,11 +242,11 @@ JNIEXPORT jintArray JNICALL API(controlsPlan)(JNIEnv *env, jclass, jfloat densit
     return out;
 }
 
-JNIEXPORT void JNICALL API(optionRows)(JNIEnv *env, jclass, jintArray appearance,
+JNIEXPORT void JNICALL API(optionRows)(JNIEnv *env, jclass, jint percent, jint columns,
                                       jint palette, jintArray out) {
+    if (!out || (*env)->GetArrayLength(env, out) < HOME_OPTIONS) return;
     jint data[LA_COUNT], rows[HOME_OPTIONS];
-    (*env)->GetIntArrayRegion(env, appearance, 0, LA_COUNT, data);
-    if ((*env)->ExceptionCheck(env)) return;
+    launch_appearance(percent, columns, data);
     home_options(data, palette, rows);
     (*env)->SetIntArrayRegion(env, out, 0, HOME_OPTIONS, rows);
 }

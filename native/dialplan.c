@@ -32,16 +32,35 @@ void dial_minute(int hour, int minute, float out[DIAL_MINUTE]) {
         hands(hour, minute, s, out + port_surface_clock_tick(s));
 }
 
-int dial_icon_minute(int hour, int minute, float out[DIAL_ICON]) {
-    float angles[DIAL_MINUTE];
-    dial_minute(hour, minute, angles);
-    out[0] = angles[port_scene_icon_hour(0)];
+// Produce only the lanes used by the caller. Inlining hands lets GCC
+// discard the sweeping hour and stepped minute without a 300-float scratch.
+static inline int icon_angles(int hour, int minute, float *out, float *seconds) {
     for (int s = 0; s < 60; ++s) {
-        int tick = port_scene_tick_offset(s);
-        out[1 + s] = angles[port_scene_icon_minute(tick)];
-        out[61 + s] = angles[port_scene_icon_second(tick)];
+        float angles[DIAL_ANGLES];
+        hands(hour, minute, s, angles);
+        if (!s) out[0] = angles[port_scene_icon_hour(0)];
+        out[1 + s] = angles[port_scene_icon_minute(0)];
+        if (seconds) seconds[s] = angles[port_scene_icon_second(0)];
     }
     return hour * 60 + minute;
+}
+
+int dial_icon_minute(int hour, int minute, float out[DIAL_ICON]) {
+    return icon_angles(hour, minute, out, out + DIAL_SWEEP);
+}
+
+int dial_live(int hour, int minute, const float *centers, float out[DIAL_SWEEP + DIAL_ORIGINS]) {
+    if (centers) {
+        static constexpr float anchors[DIAL_ORIGINS] = {128, 58, 130, 151};
+        for (int i = 0; i < DIAL_ORIGINS; ++i) out[DIAL_SWEEP + i] = anchors[i] - centers[i];
+    }
+    return icon_angles(hour, minute, out, nullptr);
+}
+
+int dial_badge(int64_t elapsed) {
+    float alpha = elapsed < 0 || elapsed >= BADGE_DELAY + BADGE_DURATION ? 1.f :
+                  elapsed <= BADGE_DELAY ? 0.f : (elapsed - BADGE_DELAY) / (float)BADGE_DURATION;
+    return port_canvas_badge_fill(alpha) | (port_canvas_badge_line(alpha) << 8);
 }
 
 static float fit(float measured, float size, float limit) {
@@ -287,11 +306,7 @@ bool dial_frame(const struct dial_view *v, const struct command *scene, int coun
     const struct command *page = nullptr;
     int run_end = 0;
     float offset = 0;
-    int badge = 0;
-    if (v->controls & EDIT_BADGES) {
-        float alpha = v->elapsed < 0 ? 1 : gp_fmax(0, gp_fmin(1, (v->elapsed - 50) / 150.f));
-        badge = port_canvas_badge_fill(alpha) | (port_canvas_badge_line(alpha) << 8);
-    }
+    int badge = v->controls & EDIT_BADGES ? dial_badge(v->elapsed) : 0;
     for (int i = 0; i < count; ++i) {
         const struct command *c = scene + i;
         struct dial_row *p = rows + i;

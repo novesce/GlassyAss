@@ -25,6 +25,16 @@ void launch_sample(const float curve[Z_PARAMS], int ms, float out[ZOOM_FIELDS]);
 int launch_icon_alpha(int ms, bool mini);
 bool launch_zoom(float *out, int width, int height, float density, struct rect tile);
 
+// Layer colors for the existing route_zoom_tick rectangle batch. The
+// backdrop is either a black wash or the opaque final window. Surface is
+// the rounded window color including its alpha, zero at either endpoint.
+struct launch_layers {
+    int32_t backdrop;
+    uint32_t surface;
+    int icon_alpha;
+};
+struct launch_layers launch_layers(int ms, bool mini, int32_t fill, int dim, int alpha);
+
 struct spotlight { float scale, dim; };
 struct spotlight locate_pose(int elapsed, bool reduced);
 

@@ -32,7 +32,30 @@ final class LookEditorTest {
         assert page.saved[7].encode().equals(codes[7]);
     }
 
+    static void bindings() throws Exception {
+        Method plan=Customize.class.getDeclaredMethod("planControls",int[].class,int[].class,
+            int.class,int.class,int.class,int.class,int.class,boolean.class,int[].class,
+            String[].class,int.class,boolean.class,String[].class);
+        plan.setAccessible(true);
+        int[] draft=new Look().v;
+        String[] first={null,"Original uses","Quick palette","Clock","Icon Packs","Swipe up","Home"};
+        String[] last={null,"Liquid Ass optics","Reset these colors","Add a widget","Grid & spacing",
+            "App launch animations","General settings"};
+        for(int page=1;page<=6;++page) {
+            int[] out=new int[273], cached=new int[out.length];
+            String[] titles=new String[32], labels=new String[DIAL];
+            int a=(int)plan.invoke(null,out,draft,0,0,0,page,0,false,colors,labels,3,false,titles);
+            int b=(int)plan.invoke(null,cached,draft,0,0,0,page,0,false,colors,labels,3,false,null);
+            assert a==b && Arrays.equals(out,cached);
+            int at=a>>>16, n=out[at];
+            assert n>0 && n<=titles.length;
+            assert titles[out[at+1]>>>16].startsWith(first[page]);
+            assert titles[out[at+n]>>>16].startsWith(last[page]);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        bindings();
         galleryChecks();
         Method edit=Customize.class.getDeclaredMethod("applyDraft",int[].class,int[].class,int[].class,
             int[].class,int.class,int.class,int.class,int.class,int.class,int.class,

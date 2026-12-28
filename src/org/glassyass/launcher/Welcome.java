@@ -21,27 +21,23 @@ final class Welcome {
     private static final String[] TITLES = {
         "Welcome to GlassyAss", "Choose a wallpaper", "Icon size", "Control Center", "Liquid Glass", "Your Home screen"
     };
-    private static final String[] NOTES = {
-        "Choose how icons move when you rearrange your Home screen.",
-        "Pick a background for GlassyAss. Your system wallpaper stays the same.",
-        "Adjust your icons and see how the labels fit.",
-        "Get to brightness, volume and music with a swipe.",
-        "Preview the dock and choose your glass style.",
-        "Choose GlassyAss as your Home app to return here from other apps.",
-        "GlassyAss is already your Home app.",
-        "These settings apply in Full rendering mode."
-    };
-    private static final String[] BUTTONS = {
-        null, "Continue", "Set Wallpaper", "Skip setup", "Skip", "Set up Control Center",
-        "Set as default", "Done", "Not now"
-    };
-    private static final int BLUE = 0xff3080ea, PAPER = 0xfff2f2f7, INK = 0xff141418, MUTED = 0xff67676d;
+    // preview_welcome.h. These immutable bindings survive every remeasure.
+    private static final int BLUE = 0, PAPER = 1, INK = 2, MUTED = 3, LANGUAGE_TITLE = 4,
+        LANGUAGE_NOTE = 5, LANGUAGE_ROW = 6, LANGUAGE_BUTTON = 7, TITLE_TOP = 8, TITLE_BOTTOM = 9,
+        NOTE_BOTTOM = 10, LIST_RADIUS = 11, GO_RADIUS = 12, GO_TOP = 13, GO_BOTTOM = 14,
+        ROW_HEIGHT = 15, ROW_START = 16, ROW_END = 17, LIST_X = 18, LIST_Y = 19, SCROLL_LIFT = 20,
+        BAKE_WIDTH = 21, BAKE_HEIGHT = 22, NOTES = 23, BUTTONS = 24, PAPERS = 25, LANGUAGES = 26,
+        LANGUAGE_ACTION = 27, BODY_BASE = 28, HANDLERS = 4, BODY_WORDS = HANDLERS + 9;
+    private static final int PHONE = 0, WALLPAPERS = 1, SIZE = 2, CONTROLS = 3, GLASS = 4;
+    private static final int ARRANGE = 1, EDGE_HINT = 2, TIPS = 3;
+    private static final int ADVANCE = 1, SAVE_ARRANGE = 2, SAVE_WALLPAPER = 3, SAVE_SIZE = 4,
+        SAVE_GLASS = 5, CLOSE = 6, SETUP = 7, DEFAULT = 8;
+    private final int[] plan = new int[BODY_BASE + 7 * BODY_WORDS];
+    private final String[] copy;
+    private int body;
+    private static native String initialize(int[] guide, int[] plan, boolean home, boolean onlyLanguage, float density);
     private static final int PREVIOUS = 0, NEXT = 1, NUMBER = 4, RAIL = 5;
     private static final int PAGE = RAIL + TITLES.length, WORDS = PAGE + 4;
-    private static final int ARRANGE = 0, WALLPAPER = 1, ICON_SIZE = 2, GLASS = 3,
-        CONTROL_CENTER = 4, HOME_TIPS = 6;
-    private static final int CONTINUE = 1, SET_WALLPAPER = 2, SKIP_SETUP = 3, SKIP = 4,
-        SETUP_CONTROLS = 5, SET_DEFAULT = 6, DONE = 7, NOT_NOW = 8;
     // setting_guide_slot. Remeasurement rewrites only the first nine words.
     private static final int CONTENT = 0, HERO = 1, PHONE_W = 2, PHONE_H = 3, POSITION = 4,
         RANGE = 5, BUTTON = 6, INSET = 7, BODY = 9, NOTE = 10, LABEL_VISIBILITY = 11,
@@ -60,6 +56,7 @@ final class Welcome {
         int heroHeight, int surfaceWidth, int surfaceHeight, float density, int size, boolean glass);
     private static native float planSlide(int[] out, int[] guide, int offset, int width,
         int surfaceWidth, int surfaceHeight, float density, int size, boolean lite, boolean labels);
+    // The shared guide-only JNI entry point also supports older row widths.
     private static native void planGuide(int[] out, boolean isHome, int wallpaper, int iconSize);
     private static native void measure(int[] out, int width, int height, float density, int size);
     private final int[] guide = new int[WORDS * TITLES.length], layout = new int[SECOND_BUTTON + 3];
@@ -93,7 +90,7 @@ final class Welcome {
     private Welcome(Home home, boolean onlyLanguage, int start) {
         this.onlyLanguage = onlyLanguage;
         h = home;
-        planGuide(guide, new SettingsHub(h).isDefaultHome(), WALLPAPER, ICON_SIZE);
+        copy = initialize(guide, plan, new SettingsHub(h).isDefaultHome(), onlyLanguage, h.density).split("\n", -1);
         dialog = new Dialog(h.owner(), android.R.style.Theme_Material_Light_NoActionBar) {
             @Override public void onBackPressed() {
                 if (glass != null && glass.back()) return;
@@ -107,9 +104,9 @@ final class Welcome {
         h.popup = h.setupDialog = dialog;
         Window w = dialog.getWindow();
         w.setWindowAnimations(0);
-        w.setBackgroundDrawable(new ColorDrawable(PAPER));
-        w.setStatusBarColor(PAPER);
-        w.setNavigationBarColor(PAPER);
+        w.setBackgroundDrawable(new ColorDrawable(plan[PAPER]));
+        w.setStatusBarColor(plan[PAPER]);
+        w.setNavigationBarColor(plan[PAPER]);
         w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR |
             View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         scroll = new SpringScroll(dialog.getContext()) {
@@ -191,62 +188,54 @@ final class Welcome {
         main.setLayoutDirection(h.language.direction);
         GlassEditor.insets(main);
         measure(layout, h.surface.getWidth() - h.surface.left - h.surface.right, 0, h.density, h.percent);
-        TextView title = text("Choose language", 24, INK);
+        String submit = copy[plan[LANGUAGE_ACTION]];
+        TextView title = text(copy[0], plan[LANGUAGE_TITLE], plan[INK]);
         title.setTypeface(h.art.bold);
-        title.setPadding(0, h.dp(18), 0, h.dp(6));
+        title.setPadding(0, plan[TITLE_TOP], 0, plan[TITLE_BOTTOM]);
         main.addView(title, layout[CONTENT], -2);
-        TextView note = text("You can change this later in Settings.", 16, MUTED);
-        note.setPadding(0, 0, 0, h.dp(16));
+        TextView note = text(copy[1], plan[LANGUAGE_NOTE], plan[MUTED]);
+        note.setPadding(0, 0, 0, plan[NOTE_BOTTOM]);
         main.addView(note, layout[CONTENT], -2);
         LinearLayout list = h.column();
-        list.setBackground(h.rounded(Color.WHITE, 18));
+        list.setBackground(rounded(Color.WHITE, plan[LIST_RADIUS]));
         ScrollView choices = new SpringScroll(dialog.getContext());
         choices.addView(list, -1, -2);
         main.addView(choices, new LinearLayout.LayoutParams(layout[CONTENT], 0, 1));
-        Button go = new Button(dialog.getContext());
-        go.setAllCaps(false);
-        go.setTextColor(Color.WHITE);
-        go.setTypeface(h.art.bold);
-        go.setTextSize(16);
-        go.setBackground(h.rounded(BLUE, 24));
+        Button go = button(submit, plan[LANGUAGE_BUTTON], Color.WHITE);
+        go.setBackground(rounded(plan[BLUE], plan[GO_RADIUS]));
         LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(layout[CONTENT], -2);
-        slot.setMargins(0, h.dp(12), 0, h.dp(14));
-        go.setMinHeight(layout[BUTTON]);
+        slot.setMargins(0, plan[GO_TOP], 0, plan[GO_BOTTOM]);
         main.addView(go, slot);
         Language[] staged = {h.language};
-        for (int i = 0;; ++i) {
-            String tag = Language.tag(i);
-            if (tag == null) break;
-            final int id = i;
-            java.util.Locale l = java.util.Locale.forLanguageTag(tag);
+        View.OnClickListener selectLanguage = v -> {
+            ((RadioButton)list.getChildAt(staged[0].selected)).setChecked(false);
+            ((RadioButton)v).setChecked(true);
+            Language language = staged[0] = new Language(h, list.indexOfChild(v));
+            title.setText(language.text(copy[0]));
+            note.setText(language.text(copy[1]));
+            go.setText(language.text(submit));
+            main.setLayoutDirection(language.direction);
+            title.setTextDirection(textDirection(language));
+            note.setTextDirection(textDirection(language));
+        };
+        ColorStateList tint = ColorStateList.valueOf(plan[BLUE]);
+        for (int i = plan[LANGUAGES]; i + 1 < copy.length; i += 2) {
+            java.util.Locale l = java.util.Locale.forLanguageTag(copy[i]);
             RadioButton row = new RadioButton(dialog.getContext());
-            String name = l.getDisplayLanguage(l);
-            if (tag.equals("id-ID")) name = "Bahasa Indonesia";
-            if (tag.equals("fil-PH")) name = "Filipino / Tagalog";
+            String name = copy[i+1].isEmpty() ? l.getDisplayLanguage(l) : copy[i+1];
             row.setText(name.substring(0,1).toUpperCase(l) + name.substring(1));
             row.setTextLocale(l);
-            row.setTextSize(17);
-            row.setTextColor(INK);
-            row.setMinHeight(h.dp(51));
-            row.setPaddingRelative(h.dp(8), 0, h.dp(12), 0);
-            row.setButtonTintList(ColorStateList.valueOf(BLUE));
+            row.setTextSize(plan[LANGUAGE_ROW]);
+            row.setTextColor(plan[INK]);
+            row.setMinHeight(plan[ROW_HEIGHT]);
+            row.setPaddingRelative(plan[ROW_START], 0, plan[ROW_END], 0);
+            row.setButtonTintList(tint);
             row.setBackgroundResource(android.R.drawable.list_selector_background);
-            row.setChecked(i == h.language.selected);
-            row.setOnClickListener(v -> {
-                ((RadioButton)list.getChildAt(staged[0].selected)).setChecked(false);
-                row.setChecked(true);
-                staged[0] = new Language(h, id);
-                title.setText(staged[0].text("Choose language"));
-                note.setText(staged[0].text("You can change this later in Settings."));
-                go.setText(staged[0].text(onlyLanguage ? "Save" : "Continue"));
-                main.setLayoutDirection(staged[0].direction);
-                title.setTextDirection(textDirection(staged[0]));
-                note.setTextDirection(textDirection(staged[0]));
-            });
+            row.setChecked(list.getChildCount() == h.language.selected);
+            row.setOnClickListener(selectLanguage);
             list.addView(row, -1, -2);
         }
-        list.setPadding(h.dp(12), h.dp(4), h.dp(12), h.dp(4));
-        go.setText(h.tr(onlyLanguage ? "Save" : "Continue"));
+        list.setPadding(plan[LIST_X], plan[LIST_Y], plan[LIST_X], plan[LIST_Y]);
         go.setOnClickListener(v -> {
             staged[0].save(h);
             if (onlyLanguage) {
@@ -260,7 +249,7 @@ final class Welcome {
             }
         });
         dialog.setContentView(main);
-        choices.post(() -> choices.scrollTo(0, list.getChildAt(h.language.selected).getTop() - h.dp(48)));
+        choices.post(() -> choices.scrollTo(0, list.getChildAt(h.language.selected).getTop() - plan[SCROLL_LIFT]));
     }
 
     // A Latin brand at the start of a sentence must not reverse the
@@ -286,46 +275,23 @@ final class Welcome {
         shape.setCornerRadius(radiusPx);
         return shape;
     }
-    private void button(int slot) {
-        int action = layout[slot];
-        if (action == 0) return;
+    private Button button(String name, int size, int ink) {
         Button b = new Button(dialog.getContext());
         b.setAllCaps(false);
-        b.setText(h.tr(BUTTONS[action]));
-        b.setTextSize(layout[BUTTON_SP]);
+        b.setText(h.tr(name));
+        b.setTextSize(size);
         b.setTypeface(h.art.bold);
-        b.setTextColor(layout[slot + 1]);
+        b.setTextColor(ink);
         b.setMinHeight(layout[BUTTON]);
+        return b;
+    }
+    private void button(int slot) {
+        int label = layout[slot];
+        if (label == 0) return;
+        Button b = button(copy[plan[BUTTONS] + label], layout[BUTTON_SP], layout[slot + 1]);
         b.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(layout[RIPPLE]),
             rounded(layout[slot + 2], layout[BUTTON_RADIUS]), null));
-        b.setOnClickListener(v -> {
-            switch (action) {
-                case CONTINUE:
-                case SET_WALLPAPER:
-                    advance();
-                    break;
-                case SKIP:
-                    select(state(NEXT));
-                    break;
-                case SKIP_SETUP:
-                case DONE:
-                case NOT_NOW:
-                    dialog.dismiss();
-                    break;
-                case SET_DEFAULT:
-                    dialog.dismiss();
-                    h.chooseDefault();
-                    break;
-                case SETUP_CONTROLS:
-                    dialog.dismiss();
-                    int next = state(NEXT);
-                    ControlSettings.setup(h, () -> {
-                        h.close();
-                        new Welcome(h, false, next);
-                    });
-                    break;
-            }
-        });
+        b.setOnClickListener(v -> perform(plan[body + HANDLERS + label]));
         add(b, -2, layout[BUTTON_GAP]);
     }
     private LinearLayout card() {
@@ -336,7 +302,7 @@ final class Welcome {
         return card;
     }
     private void toggle(LinearLayout card, String title, String key, boolean initial) {
-        option = GlassEditor.toggle(h, dialog, INK, card, title, h.prefs.getBoolean(key, initial));
+        option = GlassEditor.toggle(h, dialog, plan[INK], card, title, h.prefs.getBoolean(key, initial));
     }
 
     // No new decodes, snapshots, or writes to the live arrangement.
@@ -347,7 +313,7 @@ final class Welcome {
         int end;
         Sample() { super(h); }
         void refresh() {
-            boolean gaps = layout[BODY] == ARRANGE && !option.isChecked();
+            boolean gaps = plan[body+1] == ARRANGE && !option.isChecked();
             end = SettingsPreview.layoutTiles(cells, getWidth(), getHeight(), 4, gaps ? -2 : -1);
             invalidate();
         }
@@ -419,13 +385,12 @@ final class Welcome {
         LinearLayout strip = new LinearLayout(h);
         strip.setGravity(Gravity.CENTER);
         add(strip, layout[STRIP_HEIGHT], layout[CARD_GAP]);
-        String[] names = {"Tide", "Dusk", "Jade", "Iris", "Night"};
         for (int i = 0; i < papers.length; i++) {
             final int id = i;
             ImageView thumb = new ImageView(h);
             thumb.setClipToOutline(true);
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            thumb.setContentDescription(names[i]);
+            thumb.setContentDescription(copy[plan[PAPERS] + i]);
             int p = layout[THUMB_INSET];
             thumb.setPadding(p,p,p,p);
             thumb.setCropToPadding(true);
@@ -440,7 +405,7 @@ final class Welcome {
             if (papers[id] != null) thumb.setImageBitmap(papers[id]);
             else h.icons.execute(() -> {
                 if (Thread.currentThread().isInterrupted()) return;
-                Bitmap preview = Bitmap.createBitmap(144, 288, Bitmap.Config.ARGB_8888);
+                Bitmap preview = Bitmap.createBitmap(plan[BAKE_WIDTH], plan[BAKE_HEIGHT], Bitmap.Config.ARGB_8888);
                 Home.bake(preview, null, 1, null, id, null);
                 h.ui.post(() -> {
                     if (!dialog.isShowing()) return;
@@ -459,11 +424,14 @@ final class Welcome {
             View v = strip.getChildAt(i);
             v.setSelected(palette == i);
             GradientDrawable rim = rounded(layout[HERO_FILL], layout[THUMB_RADIUS]);
-            if (v.isSelected()) rim.setStroke(layout[THUMB_STROKE], BLUE);
+            if (v.isSelected()) rim.setStroke(layout[THUMB_STROKE], plan[BLUE]);
             v.setBackground(rim);
         }
     }
-    private void size() {
+    private static native void planSizes(int[] out, int edge, int pitch, float density, boolean compact,
+        int font, boolean labels);
+
+    private void size(String toggleLabel) {
         LinearLayout preview = h.column();
         preview.setGravity(Gravity.CENTER);
         illustration().addView(preview, -1, -1);
@@ -473,32 +441,34 @@ final class Welcome {
             if (app.style.equals("message_icon")) break;
         }
         preview.addView(tile);
-        TextView name = text("", layout[LABEL_SP], INK);
+        TextView name = text("", layout[LABEL_SP], plan[INK]);
         if (tile.item != null) name.setText(tile.item.name);
         name.setVisibility(layout[LABEL_VISIBILITY]);
         preview.addView(name);
         LinearLayout controls = card();
-        toggle(controls, "Flexible Text Size", "flexible", true);
-        TextView value = text("", layout[VALUE_SP], INK);
+        toggle(controls, toggleLabel, "flexible", true);
+        TextView value = text("", layout[VALUE_SP], plan[INK]);
         controls.addView(value, -1, layout[VALUE_HEIGHT]);
         SeekBar slider = sizeSlider = new SeekBar(dialog.getContext());
         slider.setMax(layout[RANGE]);
         slider.setProgress(layout[POSITION]);
-        slider.setContentDescription(h.tr("Icon size"));
-        slider.setProgressTintList(ColorStateList.valueOf(BLUE));
-        slider.setThumbTintList(ColorStateList.valueOf(BLUE));
+        slider.setContentDescription(h.tr(TITLES[state(PAGE)]));
+        ColorStateList tint = ColorStateList.valueOf(plan[BLUE]);
+        slider.setProgressTintList(tint);
+        slider.setThumbTintList(tint);
         controls.addView(slider, -1, layout[SLIDER_HEIGHT]);
-        int[] metrics = new int[9], sizes = new int[4];
+        int[] metrics = new int[9], sizes = new int[2 + 4 * (layout[RANGE] + 1)];
         SettingsHub.measureLayout(h, metrics);
         Runnable update = () -> {
-            SettingsPreview.sizeChange(sizes, metrics[SettingsHub.SHORT_EDGE], metrics[SettingsHub.PITCH],
-                h.density, metrics[SettingsHub.COMPACT] != 0, slider.getProgress(),
-                h.look.v[Look.FONT], !option.isChecked(), !h.labels, h.percent, h.look.v[Look.FONT],
-                false, false, true, false);
-            tile.getLayoutParams().width = tile.getLayoutParams().height = sizes[0];
+            int font = h.look.v[Look.FONT];
+            if (sizes[0] != font || sizes[1] != (h.labels ? 1 : -1))
+                planSizes(sizes, metrics[SettingsHub.SHORT_EDGE], metrics[SettingsHub.PITCH], h.density,
+                    metrics[SettingsHub.COMPACT] != 0, font, h.labels);
+            int at = 2 + 4 * slider.getProgress();
+            percent = sizes[at];
+            tile.getLayoutParams().width = tile.getLayoutParams().height = sizes[at+1];
             tile.requestLayout();
-            name.setTextSize(TypedValue.COMPLEX_UNIT_PX, Float.intBitsToFloat(sizes[1]));
-            percent = sizes[2];
+            name.setTextSize(TypedValue.COMPLEX_UNIT_PX, Float.intBitsToFloat(sizes[at + (option.isChecked() ? 2 : 3)]));
             value.setText(percent + "%");
         };
         option.setOnCheckedChangeListener((v, checked) -> update.run());
@@ -519,24 +489,41 @@ final class Welcome {
         glass.bind(glassControls, false);
     }
 
-    private void advance() {
+    private void perform(int action) {
+        int next = state(NEXT);
         boolean changed = false;
-        if (layout[BODY] == WALLPAPER && h.palette != palette) {
-            h.palette = palette;
-            h.prefs.edit().putInt("palette", palette).apply();
-            changed = true;
-        } else if (layout[BODY] == ICON_SIZE) {
+        switch (action) {
+        case CLOSE: dialog.dismiss(); return;
+        case DEFAULT:
+            dialog.dismiss();
+            h.chooseDefault();
+            return;
+        case SETUP:
+            dialog.dismiss();
+            ControlSettings.setup(h, () -> {
+                h.close();
+                new Welcome(h, false, next);
+            });
+            return;
+        case SAVE_WALLPAPER:
+            if (h.palette != palette) {
+                h.palette = palette;
+                h.prefs.edit().putInt("palette", palette).apply();
+                changed = true;
+            }
+            break;
+        case SAVE_SIZE:
             boolean flexible = option.isChecked();
             changed = h.percent != percent || flexible != h.prefs.getBoolean("flexible", true);
             h.percent = percent;
             h.prefs.edit().putInt("size", percent).putBoolean("flexible", flexible).apply();
-        } else if (layout[BODY] == GLASS) {
-            glass.apply();
-        } else if (layout[BODY] == ARRANGE) {
-            h.prefs.edit().putBoolean("arrange", option.isChecked()).apply();
+            break;
+        case SAVE_GLASS: glass.apply(); break;
+        case SAVE_ARRANGE: h.prefs.edit().putBoolean("arrange", option.isChecked()).apply(); break;
+        case ADVANCE: break;
         }
         if (changed && h.ptr != 0) h.surface.layoutScene(true);
-        if (state(NEXT) >= 0) select(state(NEXT));
+        if (next >= 0) select(next);
         else dialog.dismiss();
     }
 
@@ -568,37 +555,42 @@ final class Welcome {
         }
         add(rail, layout[RAIL_HEIGHT], 0);
         int page = state(PAGE);
-        TextView title = text(TITLES[page], layout[TITLE_SP], INK);
+        TextView title = text(TITLES[page], layout[TITLE_SP], plan[INK]);
         title.setTypeface(h.art.bold);
         title.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         title.setContentDescription(title.getText() + ", " + state(NUMBER) + " / " + TITLES.length);
         add(title, -2, layout[TITLE_GAP]);
-        add(text(NOTES[layout[NOTE]], layout[NOTE_SP], MUTED), -2, layout[NOTE_GAP]);
-        if (layout[BODY] == ARRANGE) {
-            phone().setImageBitmap(h.surface.wallpaper);
-            LinearLayout form = card();
-            toggle(form, "Auto Arrange Home Screen", "arrange", false);
-            option.setOnCheckedChangeListener((v, checked) -> icons.refresh());
-        } else if (layout[BODY] == WALLPAPER) wallpaper();
-        else if (layout[BODY] == ICON_SIZE) size();
-        else if (layout[BODY] == GLASS) glassStep();
-        else if (layout[BODY] == CONTROL_CENTER) {
+        add(text(copy[plan[NOTES] + layout[NOTE]], layout[NOTE_SP], plan[MUTED]), -2, layout[NOTE_GAP]);
+        body = BODY_BASE + layout[BODY] * BODY_WORDS;
+        String hint = copy[plan[body+2]];
+        switch (plan[body]) {
+        case PHONE: phone().setImageBitmap(h.surface.wallpaper); break;
+        case WALLPAPERS: wallpaper(); break;
+        case SIZE: size(hint); break;
+        case GLASS: glassStep(); break;
+        case CONTROLS:
             controls = new ControlPanel(h).preview();
             illustration().addView(controls, new FrameLayout.LayoutParams(
                 h.surface.getWidth(), h.surface.getHeight(), Gravity.CENTER));
             scaleControls(controlScale);
-            card().addView(text(ControlPosition.enabled(h) && h.language.selected == 0 ? ControlPosition.hint(h)
-                : "Set up the edge gesture and choose which controls to enable.", layout[HINT_SP], INK));
-        } else {
-            phone().setImageBitmap(h.surface.wallpaper);
+            break;
+        }
+        switch (plan[body+1]) {
+        case ARRANGE:
+            toggle(card(), hint, "arrange", false);
+            option.setOnCheckedChangeListener((v, checked) -> icons.refresh());
+            break;
+        case EDGE_HINT:
+            card().addView(text(ControlPosition.enabled(h) && h.language.selected == 0
+                ? ControlPosition.hint(h) : hint, layout[HINT_SP], plan[INK]));
+            break;
+        case TIPS:
             LinearLayout form = card();
-            boolean home = layout[BODY] == HOME_TIPS;
-            form.addView(text(home ? "Swipe left past your last page for App Library."
-                : "1. Open the Home app chooser.", layout[HINT_SP], INK), -1, -2);
+            form.addView(text(hint, layout[HINT_SP], plan[INK]), -1, -2);
             form.addView(new Space(h), 0, layout[HINT_GAP]);
-            form.addView(text(home ? "Swipe down on Home to search."
-                : "2. Choose GlassyAss and confirm.", layout[HINT_SP], INK), -1, -2);
+            form.addView(text(copy[plan[body+3]], layout[HINT_SP], plan[INK]), -1, -2);
+            break;
         }
         box.addView(new Space(h), 0, layout[FOOTER_GAP]);
         button(FIRST_BUTTON);

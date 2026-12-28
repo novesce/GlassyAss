@@ -8,6 +8,8 @@
 
 struct shared_panel {
     struct route_display display;
+    int32_t updates;
+    bool delivered;
     int side;
     struct panel_host host;
 };
@@ -16,6 +18,7 @@ static_assert(offsetof(struct route_display, closing) == 28);
 static_assert(sizeof(struct route_backdrop) == 8);
 static_assert(offsetof(struct route_display, layer) == 32);
 static_assert(offsetof(struct route_display, tint) == 48);
+static_assert(offsetof(struct shared_panel, updates) == 52);
 
 #define HOST(f) Java_org_glassyass_launcher_PanelHost_##f
 #define SWIPE(f) Java_org_glassyass_launcher_Swipe_##f
@@ -29,6 +32,39 @@ static void *state(JNIEnv *env, jobject buffer, jlong bytes) {
 
 JNIEXPORT jint JNICALL HOST(stateBytes)(JNIEnv *, jclass) {
     return sizeof(struct shared_panel);
+}
+
+static int dispatch(struct shared_panel *shared, struct panel_surface s, struct panel_input in) {
+    struct panel_host *p = &shared->host;
+    enum panel_event event = in.event;
+    // RESET draws the outgoing view once at zero before Java removes it.
+    int kind = p->kind;
+    float span = p->span;
+    enum panel_action action = panel_step(p, s, in);
+    if (port_panel_draw(action)) {
+        int displayed = event == PANEL_RESET ? kind : p->kind;
+        struct panel_frame f = panel_transform(displayed, event == PANEL_RESET ? span : p->span,
+                                               p->progress, in.reduced);
+        struct route_display next = route_display(p, displayed, f);
+        // A settle can change the retained frame without displaying it.
+        // Never compare the next frame against an undelivered value.
+        bool incremental = shared->delivered && event != PANEL_RESET && action != PANEL_CAPTURE;
+        shared->updates = route_updates(incremental ? &shared->display : nullptr, &next);
+        shared->display = next;
+        shared->delivered = action != PANEL_SETTLE && event != PANEL_RESET;
+    }
+    return event == PANEL_MOVE ? route_move_action(action) : (int)action;
+}
+
+// Animation ticks, rest and reset never consult Home, touch slop, widget
+// coordinates or shortcut preferences. Keep them off the gesture bridge.
+JNIEXPORT jint JNICALL HOST(panelFrame)(JNIEnv *env, jclass, jobject buffer,
+        jint event, jfloat fraction, jboolean reduced) {
+    struct shared_panel *shared = state(env, buffer, sizeof *shared);
+    if (!shared || event < PANEL_FRAME || event > PANEL_RESET) return PANEL_PASS;
+    shared->side = 0;
+    return dispatch(shared, (struct panel_surface){.edges = -1},
+                    (struct panel_input){.event = event, .x = fraction, .reduced = reduced});
 }
 
 JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass, jobject buffer, jlong ptr,
@@ -77,17 +113,7 @@ JNIEXPORT jint JNICALL HOST(panelStep)(JNIEnv *env, jclass, jobject buffer, jlon
         shared->side = 0;
     struct panel_input in = {.event = event, .x = x, .y = y, .ms = ms, .slop = slop,
                              .target = target, .veto = veto, .reduced = reduced};
-    // RESET draws the outgoing view once at zero before Java removes it.
-    int kind = p->kind;
-    float span = p->span;
-    enum panel_action action = panel_step(p, s, in);
-    if (port_panel_draw(action)) {
-        int displayed = event == PANEL_RESET ? kind : p->kind;
-        struct panel_frame f = panel_transform(displayed, event == PANEL_RESET ? span : p->span,
-                                               p->progress, reduced);
-        shared->display = route_display(p, displayed, f);
-    }
-    return event == PANEL_MOVE ? route_move_action(action) : (int)action;
+    return dispatch(shared, s, in);
 }
 
 JNIEXPORT jint JNICALL SWIPE(stateBytes)(JNIEnv *, jclass) {

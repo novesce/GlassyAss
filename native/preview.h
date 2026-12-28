@@ -19,7 +19,7 @@ enum preview_text {
 };
 enum { PV_MAX = 8, PV_ATTRS = 3, PV_COORDS = 5, PV_CHIP = 7 };
 struct preview_scene {
-    int32_t wash, shadow, bold;
+    int32_t wash, shadow, bold, filter;
     int32_t attrs[PV_MAX][PV_ATTRS];
     float sky_top, margin, right, bottom, inner_w, inner_h, radius, blur;
     float coords[PV_MAX][PV_COORDS];
@@ -35,6 +35,14 @@ void preview_chip(float *out, int width, int height, int sky_width, int sky_heig
 bool preview_settings(int area, int key);
 int preview_look(struct preview_scene *out, struct preview_sample sample,
                  const int32_t *look, const int32_t *defaults, struct preview_theme theme);
+
+// Lower a foreground scene in place. Shapes and text have independent
+// Paint state. Each list starts from unknown colors and stroke width.
+enum {
+    PV_VERB = 7, PV_SET_INK = 8, PV_SET_WIDTH = 16, PV_SET_SIZE = 32,
+    PV_META = 4, PV_BASE = 8, PV_MATRIX = 20
+};
+void preview_paint(struct preview_scene *scene, int count, int icon_mode, int32_t tint);
 
 // Two sets of seven View properties. The first callback must also restore
 // inactive properties (including explicit top-left pivots) after a replay.

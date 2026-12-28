@@ -30,10 +30,8 @@ public final class Weather extends LauncherActivity {
     private static final String CITIES="https://geocoding-api.open-meteo.com/v1/search?count=10&name=";
     // Weather presentation in native/weather_plan.c. Role indices point
     // directly into the display record. No JNI per label or day.
-    private static final int TITLE=0, NOTICE=1, CITY=2, RESULT=3, AREA=4,
-        SAVED=5, CITY_TEMP=6, HOUR=7, ADD=8, LOADING=9, STATUS=10,
-        SECTION=11, CREDIT=12, LOCATION=13, DEGREES=14, SKY_LABEL=15,
-        DAILY=16, CHANCE=17, LOW=18, DETAIL=19, STAMP=20, PIN=21, INPUT=22;
+    private static final int TITLE=0, NOTICE=1, LOADING=9, STATUS=10,
+        CREDIT=12, CHANCE=17, PIN=21, INPUT=22;
     private final ExecutorService worker=Executors.newFixedThreadPool(2);
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Bitmap[] symbols=new Bitmap[10], skies=new Bitmap[10];
@@ -60,24 +58,20 @@ public final class Weather extends LauncherActivity {
     private TextView update;
     private static final int HOURS=24, DAYS=10, STRIDE=5;
     private static final int INPUTS=6+5*HOURS+4*DAYS, TIMES=HOURS+DAYS;
-    private static final int CONDITION=0, RANGE=2, DETAILS=3, TEMP=4+HOURS+DAYS,
-        RAIN=TEMP+1+HOURS+2*DAYS;
+    private static final int CONDITION=0, TEMP=4+HOURS+DAYS, RAIN=TEMP+1+HOURS+2*DAYS;
     private static final int ICONS=(1+HOURS+DAYS)*STRIDE, SKY=ICONS+1, CARD=SKY+1, CONTROLS=CARD+1;
-    // Density-dependent dimensions in weather_plan.h order.
-    private static final int SYMBOL=0, HOUR_ICON_W=1, HOUR_ICON_H=2, SPACER=3, HOUR_W=4, HOUR_H=5,
-        DAY_NAME_W=6, DAY_ICON_W=7, DAY_ICON_H=8, LOW_W=9, HIGH_W=10, DAY_H=11,
-        BAND_H=12, STROKE=13, INSET=14, DIVIDER=15;
-    // Whole dp through 124, then bindings for each row. Icons index the plan,
-    // endpoints index Bands.bounds, and all other fields index forecast labels.
-    private static final int PX=DIVIDER+1, HOUR_FIELDS=4, DAY_FIELDS=6,
-        HOUR_ROWS=PX+125, DAY_ROWS=HOUR_ROWS+HOURS*HOUR_FIELDS;
-    static final int LAYOUT_SIZE=DAY_ROWS+DAYS*DAY_FIELDS;
+    private static final int SYMBOL=0, BAND_H=12, STROKE=13, INSET=14, PX=16;
+    static final int LAYOUT_SIZE=PX+125+HOURS*4+DAYS*6;
     // Per city count, the value and time offsets also give the total
     // storage for that many cities. The last slot reserves the sky mask.
     private static final int CITIES_MAX=8, CITY_FIELDS=3;
     static final int TYPE=LAYOUT_SIZE+(CITIES_MAX+1)*CITY_FIELDS, PAINT=TYPE+2*(INPUT+1),
         SCREEN=PAINT+11;
-    private final int[] sizes=new int[SCREEN];
+    private static final int FORECAST=SCREEN, RESULT_ROW=SCREEN+1, SAVED_ROW=SCREEN+2, SKY_ROW=SCREEN+3;
+    private static final int COLUMN=-1, CENTER=-2, LINE=-3, SCROLL=-4, CARD_GROUP=-5, DIVIDER=-6,
+        ICON=-7, RANGE=-8, DEFAULT=-3;
+    private int[] sizes;
+    static native int[] viewPlan(float density);
 
     static native void rowSizes(float density,int[] sizes);
     static native String[] citySummaries(String[] times,double[] values,boolean unit,int[] skies);
@@ -141,7 +135,7 @@ public final class Weather extends LauncherActivity {
         super.onCreate(state);
         MiniTask.begin(this);
         Mini.handleBack(this);
-        rowSizes(getResources().getDisplayMetrics().density,sizes);
+        sizes=viewPlan(getResources().getDisplayMetrics().density);
         prefs=getPreferences(MODE_PRIVATE);
         fahrenheit=prefs.getBoolean("fahrenheit",false);
         try {
@@ -290,7 +284,7 @@ public final class Weather extends LauncherActivity {
     }
     private void cityRow(JSONObject city,String[] cards,int at,String time,Bitmap backdrop) {
         boolean recent=cards!=null;
-        LinearLayout line=row(), names=Mini.column(this);
+        LinearLayout line=row();
         line.setPadding(dp(16),dp(14),dp(10),dp(14));
         if (backdrop==null) line.setBackground(Mini.glass(this,sizes[PAINT+2],22));
         else {
@@ -303,35 +297,16 @@ public final class Weather extends LauncherActivity {
             line.setClipToOutline(true);
             line.setMinimumHeight(dp(124));
         }
-        TextView name=text(city.optString("name"),recent?CITY:RESULT);
-        name.setGravity(Gravity.START);
-        name.setMaxLines(2);
-        names.addView(name);
-        TextView area=text(backdrop==null?region(city):time.substring(time.indexOf(' ')+1),AREA);
-        area.setGravity(Gravity.START);
-        names.addView(area);
-        if (backdrop!=null) {
-            TextView condition=text(cards[at++],SAVED);
-            condition.setPadding(0,dp(14),0,0);
-            condition.setGravity(Gravity.START);
-            names.addView(condition);
-        }
-        line.addView(names,weight());
+        String name=city.optString("name");
+        String area=backdrop==null?region(city):time.substring(time.indexOf(' ')+1);
+        bind(line,backdrop!=null?SKY_ROW:recent?SAVED_ROW:RESULT_ROW,
+            new String[]{name,area,"＋"},cards,at,null,null);
         line.setOnClickListener(v -> select(city));
         SpringMotion.press(line,.035f);
-        if (recent) {
-            if (backdrop!=null) {
-                LinearLayout readings=Mini.column(this);
-                TextView temp=text(cards[at++],CITY_TEMP);
-                readings.addView(temp);
-                readings.addView(text(cards[at],HOUR));
-                line.addView(readings,dp(98),-2);
-            }
-            line.addView(button("−","Remove "+city.optString("name"),() -> {
-                saveCities(city,true);
-                listCities();
-            }));
-        } else line.addView(text("＋",ADD),dp(42),-2);
+        if (recent) line.addView(button("−","Remove "+name,() -> {
+            saveCities(city,true);
+            listCities();
+        }));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.bottomMargin=dp(10);
         results.addView(line,lp);
@@ -538,9 +513,6 @@ public final class Weather extends LauncherActivity {
         }
         TextView units;
         final TextView[] readings=new TextView[RAIN];
-        TextView reading(int at,int role) {
-            return readings[at]=text(labels[at],role);
-        }
         void updateUnit() {
             if (unit==fahrenheit) return;
             unit=fahrenheit;
@@ -564,22 +536,66 @@ public final class Weather extends LauncherActivity {
         root.addView(scroll,-1,-1);
         SpringMotion.enter(scroll,0,dp(15),.98f,SpringMotion.CRISP);
     }
-    private void divider(LinearLayout card) {
-        View line=new View(this); line.setBackgroundColor(sizes[PAINT+3]);
-        card.addView(line,-1,sizes[DIVIDER]);
+    private void padding(View v,int at) {
+        v.setPadding(sizes[at],sizes[at+1],sizes[at+2],sizes[at+3]);
     }
-    private LinearLayout card(LinearLayout page,String label) {
-        LinearLayout card=Mini.column(this);
-        card.setBackground(Mini.glass(this,forecast.plan[CARD],19));
-        card.setPadding(dp(14),dp(12),dp(14),dp(6));
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
-        lp.bottomMargin=dp(12);
-        page.addView(card,lp);
-        TextView title=text(label,SECTION);
-        title.setGravity(Gravity.START);
-        title.setPadding(0,0,0,dp(10));
-        card.addView(title);
-        return card;
+    // One native layout per density. The forecast and all three city templates
+    // share the same Android binder. Only containers need temporary references.
+    private ViewGroup[] bind(LinearLayout page,int template,String[] captions,String[] labels,
+                             int base,Forecast f,Bands bands) {
+        ViewGroup[] groups=new ViewGroup[8];
+        groups[0]=page;
+        for (int i=sizes[template];i<sizes[template+1];i+=6) {
+            ViewGroup parent=groups[sizes[i]];
+            int role=sizes[i+1], key=sizes[i+2], w=sizes[i+3], h=sizes[i+4], flags=sizes[i+5];
+            View v;
+            switch (role) {
+                case CARD_GROUP:
+                    v=groups[key]=Mini.column(this);
+                    v.setBackground(Mini.glass(this,f.plan[CARD],sizes[flags+5]));
+                    padding(v,flags);
+                    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(w,h);
+                    lp.bottomMargin=sizes[flags+4];
+                    parent.addView(v,lp);
+                    continue;
+                case COLUMN: case CENTER:
+                    LinearLayout column=Mini.column(this);
+                    if (role==CENTER) column.setGravity(Gravity.CENTER);
+                    v=groups[key]=column;
+                    break;
+                case LINE: v=groups[key]=row(); break;
+                case SCROLL:
+                    v=groups[key]=new SpringScroll.Row(this);
+                    v.setHorizontalScrollBarEnabled(false);
+                    break;
+                case DIVIDER:
+                    v=new View(this);
+                    v.setBackgroundColor(sizes[PAINT+3]);
+                    break;
+                case ICON: v=icon(f.plan[key]); break;
+                case RANGE: v=new Range(bands,key,flags); break;
+                default:
+                    String label=key<0?captions[~key]:labels[base+key];
+                    if (label==null) {
+                        if (role!=CHANCE) continue;
+                        v=new Space(this);
+                        break;
+                    }
+                    if (role==CHANCE) w=DEFAULT;
+                    TextView t=text(label,role);
+                    if ((flags&1)!=0) t.setGravity(Gravity.START);
+                    if ((flags&2)!=0) f.readings[key]=t;
+                    if ((flags&4)!=0) t.setMaxLines(2);
+                    if ((flags&8)!=0) t.setEllipsize(TextUtils.TruncateAt.END);
+                    int pad=flags>>>4;
+                    if (pad!=0) padding(t,pad);
+                    v=t;
+            }
+            if (w==DEFAULT) parent.addView(v);
+            else if (w==0) parent.addView(v,weight());
+            else parent.addView(v,w,h);
+        }
+        return groups;
     }
     private void credit(LinearLayout page) {
         TextView v=text("Weather by Open-Meteo  ·  Locations by GeoNames",CREDIT);
@@ -612,62 +628,13 @@ public final class Weather extends LauncherActivity {
         page.setPadding(dp(16),0,dp(16),dp(12));
         scroll.addView(page);
         root.addView(scroll);
-        LinearLayout hero=Mini.column(this);
-        page.addView(hero);
-        TextView name=text(place.optString("name"),LOCATION);
-        name.setMaxLines(2); name.setEllipsize(TextUtils.TruncateAt.END);
-        hero.addView(name);
-        TextView degrees=f.reading(TEMP,DEGREES);
-        degrees.setPadding(dp(20),0,0,0);
-        hero.addView(degrees);
-        hero.addView(text(f.labels[CONDITION],SKY_LABEL));
-        TextView range=f.reading(RANGE,DAILY);
-        range.setPadding(0,dp(3),0,dp(22)); hero.addView(range);
-        if (!f.fresh()) {
-            TextView stale=text("Saved forecast · "+f.time,SAVED);
-            stale.setPadding(0,0,0,dp(15)); page.addView(stale);
-        }
-        LinearLayout hour=card(page,"HOURLY FORECAST");
-        divider(hour);
-        HorizontalScrollView strip=new SpringScroll.Row(this);
-        hourStrip=strip;
-        strip.setHorizontalScrollBarEnabled(false);
-        LinearLayout cells=row();
-        int at=HOUR_ROWS;
-        while (at<DAY_ROWS) {
-            LinearLayout cell=Mini.column(this);
-            cell.setGravity(Gravity.CENTER);
-            cell.addView(text(f.labels[sizes[at++]],HOUR));
-            cell.addView(icon(p[sizes[at++]]),sizes[HOUR_ICON_W],sizes[HOUR_ICON_H]);
-            String rain=f.labels[sizes[at++]];
-            if (rain!=null) cell.addView(text(rain,CHANCE));
-            else cell.addView(new Space(this),1,sizes[SPACER]);
-            cell.addView(f.reading(sizes[at++],RESULT));
-            cells.addView(cell,sizes[HOUR_W],sizes[HOUR_H]);
-        }
-        strip.addView(cells);
-        hour.addView(strip);
-        LinearLayout daily=card(page,"10-DAY FORECAST");
         Bands bands=new Bands(p);
-        while (at<LAYOUT_SIZE) {
-            divider(daily);
-            LinearLayout line=row();
-            TextView dow=text(f.labels[sizes[at++]],DAILY);
-            dow.setGravity(Gravity.START);
-            line.addView(dow,sizes[DAY_NAME_W],-2);
-            line.addView(icon(p[sizes[at++]]),sizes[DAY_ICON_W],sizes[DAY_ICON_H]);
-            line.addView(f.reading(sizes[at++],LOW),sizes[LOW_W],-2);
-            int high=sizes[at++];
-            line.addView(new Range(bands,sizes[at++],sizes[at++]),weight());
-            line.addView(f.reading(high,DAILY),sizes[HIGH_W],-2);
-            daily.addView(line,-1,sizes[DAY_H]);
-        }
-        LinearLayout info=card(page,"CURRENT CONDITIONS");
-        divider(info);
-        TextView details=f.reading(DETAILS,DETAIL);
-        details.setPadding(0,dp(10),0,dp(10));
-        info.addView(details);
-        page.addView(text("Local time of forecast · "+f.time,STAMP));
+        String[] captions={place.optString("name"),f.fresh()?null:"Saved forecast · "+f.time,
+            "HOURLY FORECAST","10-DAY FORECAST","CURRENT CONDITIONS","Local time of forecast · "+f.time};
+        ViewGroup[] groups=bind(page,FORECAST,captions,f.labels,0,f,bands);
+        View hero=groups[1], hour=groups[2], daily=groups[3], info=groups[4];
+        HorizontalScrollView strip=hourStrip=(HorizontalScrollView)groups[5];
+        TextView degrees=f.readings[TEMP];
         credit(page);
         TextView compact=text(summary(f),PIN);
         compact.setSingleLine();

@@ -5,7 +5,9 @@
 #include <stdint.h>
 struct area {
     uint8_t *base;
-    size_t len, used;
+    // len bounds the accessible prefix. mapped also includes any tail
+    // returned to Linux between jobs, which still owns virtual addresses.
+    size_t len, used, mapped;
 };
 struct area area_new(size_t bytes, bool prefault);
 void area_free(struct area *a);

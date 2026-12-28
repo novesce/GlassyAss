@@ -59,25 +59,45 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Customize_planGrid(JNIEnv *en
 // applyDraft transaction and never needs to transfer these descriptors again.
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Customize_planControls(JNIEnv *env, jclass,
         jintArray out, jintArray draft, jint area, jint flags, jint overrides, jint page,
-        jint slot, jboolean active, jintArray defaults, jobjectArray labels, jint columns) {
+        jint slot, jboolean active, jintArray defaults, jobjectArray labels, jint columns, jboolean lite, jobjectArray titles) {
     enum { COLORS = LK_DIAL - LK_INK };
-    if (!out || (*env)->GetArrayLength(env, out) < CUSTOM_PAGE_WORDS ||
+    if (!out || (*env)->GetArrayLength(env, out) < CUSTOM_PAGE_WORDS+1+CUSTOM_BINDINGS ||
         !draft || (*env)->GetArrayLength(env, draft) != LK_COUNT || (unsigned)area >= LK_AREAS ||
         !defaults || (*env)->GetArrayLength(env, defaults) < COLORS ||
         !labels || (*env)->GetArrayLength(env, labels) < LK_DIAL) return 0;
+    // Immutable copy crosses once on first opening each tab. All row
+    // decisions on subsequent edits travel with the existing control plan.
+    if (titles) {
+        const char *text[CUSTOM_BINDINGS];
+        int total=custom_titles(page,text);
+        if ((*env)->GetArrayLength(env,titles)<total) return 0;
+        for (int i=0;i<total;++i) {
+            jstring name=(*env)->NewStringUTF(env,text[i]);
+            if (!name) return 0;
+            (*env)->SetObjectArrayElement(env,titles,i,name);
+            (*env)->DeleteLocalRef(env,name);
+            if ((*env)->ExceptionCheck(env)) return 0;
+        }
+    }
     LookValues live;
-    jint colors[COLORS], data[CUSTOM_PAGE_WORDS];
-    (*env)->GetIntArrayRegion(env, draft, 0, page == LK_MOTION ? LK_OFFSET : LK_COUNT, live);
+    jint colors[COLORS], bindings[CUSTOM_BINDINGS], data[CUSTOM_PAGE_WORDS+1+CUSTOM_BINDINGS];
+    if (page!=LK_MORE)
+        (*env)->GetIntArrayRegion(env, draft, 0, page == LK_MOTION ? LK_OFFSET : LK_COUNT, live);
     struct custom_panel p = {};
     struct custom_swatch rows[CUSTOM_SWATCHES];
-    int count = 0, first;
-    if (page != LK_MOTION) {
-        (*env)->GetIntArrayRegion(env, defaults, 0, COLORS, colors);
-        p = custom_panel(live, area, flags, overrides);
-        count = custom_swatches(rows, live, colors, page, area, flags, slot, active);
+    int count=0, first=0, words=0;
+    if (page!=LK_MOTION && page!=LK_MORE) p=custom_panel(live,area,flags,overrides);
+    int n=custom_bind(bindings,page,flags,slot,active,lite,p.mode);
+    if (page!=LK_MOTION && page!=LK_MORE) {
+        (*env)->GetIntArrayRegion(env,defaults,0,COLORS,colors);
+        count=custom_colors(rows,live,colors,page,area,bindings,n);
     }
-    int words = custom_page(data, live, &p, rows, count, page, columns, flags, slot, active, &first);
-    if (!words) return 0;
+    if (page!=LK_MORE) {
+        words=custom_page(data,live,&p,rows,count,page,columns,flags,slot,active,&first);
+        if (!words) return 0;
+    }
+    data[words]=n;
+    __builtin_memcpy(data+words+1,bindings,(size_t)n*sizeof *bindings);
     for (int i = 0; i < count; ++i) {
         struct custom_swatch s = rows[i];
         jstring label = s.automatic ? NULL : PICKER(code)(env, NULL, s.value);
@@ -86,6 +106,6 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Customize_planControls(JNIEnv
         if (label) (*env)->DeleteLocalRef(env, label);
         if ((*env)->ExceptionCheck(env)) return 0;
     }
-    (*env)->SetIntArrayRegion(env, out, 0, words, data);
-    return first;
+    (*env)->SetIntArrayRegion(env,out,0,words+1+n,data);
+    return first | (words<<16);
 }

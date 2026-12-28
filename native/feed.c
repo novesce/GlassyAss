@@ -152,3 +152,44 @@ void feed_render_plan(struct feed_render_plan *p, const void *layout, int span,
     p->clock_action = port_feed_clock_alarms(target) ? FC_ALARMS : port_feed_clock_search(target) ? FC_SEARCH : FC_APP;
     p->search = port_feed_search_suggestion(tiles.count);
 }
+
+bool feed_style(const struct zero_layout *z,float density,int out[FS_FIELDS]) {
+    if (!z || !out || !(density>0 && density<=64)) return false;
+    static_assert(sizeof(float)==sizeof(int));
+    out[FS_ICON]=z->icon;
+    out[FS_PAD]=z->pad;
+    out[FS_BUTTON_W]=z->button_w;
+    out[FS_BUTTON_H]=z->button_h;
+    out[FS_TAIL]=z->tail;
+    out[FS_HEIGHT]=z->height;
+    out[FS_INNER_H]=z->inner_height;
+    out[FS_REMOVE]=z->remove;
+    out[FS_MARGIN]=z->margin;
+    memcpy(out+FS_TEXT,&z->text,sizeof(float));
+    memcpy(out+FS_CLOCK,&z->clock,sizeof(float));
+    memcpy(out+FS_RADIUS,&z->radius,sizeof(float));
+    static constexpr int dp[]={60,20,22,14,12,36,4,29,72,48,44};
+    static_assert(gnu_countof(dp)==FS_SCROLL_MS-FS_BOTTOM);
+    for (int i=FS_BOTTOM;i<FS_SCROLL_MS;i++) out[i]=ga_dp(dp[i-FS_BOTTOM],density);
+    out[FS_SCROLL_MS]=250;
+    out[FS_FROST]=0x42ffffff;
+    out[FS_SHEET]=0xda252529;
+    out[FS_HANDLE]=0x77ffffff;
+    out[FS_REMOVE_INK]=0xff242426;
+    out[FS_REMOVE_FILL]=0xffeeeeee;
+    out[FS_PICK_WIDE]=FEED_FOUR;
+    out[FS_PICK_SMALL]=FEED_TWO;
+    out[FS_PICK_CLOCK]=FEED_CLOCK;
+    return true;
+}
+
+void feed_children(int flags,int effects,uint8_t out[FEED_CHILDREN]) {
+    int n=0;
+    if (flags&FEED_APPS) out[n++]=FC_APPS;
+    if (flags&FEED_TIME) {
+        if (port_feed_render_new_line(effects)) out[n++]=FC_NEXT_LINE;
+        out[n++]=FC_CLOCK;
+    }
+    if (port_feed_render_add(effects) && n<FEED_CHILDREN-1) out[n++]=FC_ADD;
+    out[n]=FC_END;
+}

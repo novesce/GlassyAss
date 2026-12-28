@@ -141,7 +141,66 @@ static void swatches(void) {
     assert(!custom_swatches(s, v, defaults, LK_ICONS, 0, 0, 0, false));
 }
 
+// Compare the editor plan with the original view hierarchy rules. In
+// particular an enabled color alone must not reveal a hidden group.
+static void bindings(void) {
+    const char *titles[CUSTOM_BINDINGS];
+    int32_t b[CUSTOM_BINDINGS];
+    assert(!custom_titles(-1, titles) && !custom_titles(LK_MORE+1, titles));
+    for (int page=LK_MATERIALS; page<=LK_MORE; ++page) {
+        int captions=custom_titles(page,titles);
+        assert(captions>0 && captions<=CUSTOM_BINDINGS);
+        for (int bits=0; bits<4096; ++bits) {
+            int state=page==LK_MATERIALS ? ((bits&63)<<3) | ((bits&448)<<11) : (bits&127)<<9;
+            int slot=(bits>>9)&1;
+            bool active=bits&1024, lite=bits&2048;
+            int n=custom_bind(b,page,state,slot,active,lite,bits&1 ? LK_BARE : LK_ORIGINAL);
+            assert(n>0 && n<=captions);
+            int last=-1, inks=0, grids=0, sliders=0, textures=0;
+            for (int i=0;i<n;++i) {
+                int id=b[i]>>16, kind=(b[i]>>8)&255, key=b[i]&255;
+                assert(id>last && id<captions && titles[id] && *titles[id]);
+                last=id;
+                assert(kind<=CE_RESET);
+                if (kind==CE_INK) {
+                    ++inks;
+                    assert(page==LK_MATERIALS ? key<LK_STRIDE :
+                           key==0 || (key>=LK_INK && key<LK_DIAL));
+                }
+                if (kind==CE_LINK) assert(key<CE_LINK_COUNT);
+                if (kind==CE_SLIDER) { assert(key<CUSTOM_SLIDERS); ++sliders; }
+                if (kind==CE_OPTIONS) ++grids;
+                if (kind==CE_TEXTURES) ++textures;
+            }
+            switch(page) {
+            case LK_MATERIALS: {
+                bool edges=state&LK_EDGES, palette=edges && (state&LK_PALETTE);
+                assert(textures==palette);
+                assert(inks==edges + (palette ? 2+!!(state&LK_SECOND)+!!(state&LK_HAS_TEXTURE) : 0));
+                assert(sliders==(edges ? 2+!!(state&LK_RADIUS) : 0) +
+                       (palette ? 2+!!(state&LK_HAS_TEXTURE)+!!(state&LK_TILE_SIZE) : 0));
+                break;
+            }
+            case LK_WIDGETS:
+                assert(grids==1+(!slot && !active ? 1+!!(state&LK_CLOCK_FACE) : 0));
+                assert(sliders==active);
+                assert(inks==!!(state&LK_WIDGET_NAMES)+(active ? 0 : slot ? 4 :
+                       state&LK_CLOCK_FACE ? 3+!!(state&LK_SECOND_HAND) : 1));
+                break;
+            case LK_ICONS:
+                assert(grids==(state&LK_ICON_NAMES ? 4 : 2));
+                assert(inks==!!(state&LK_ICON_TINT)+(state&LK_ICON_NAMES ? 1+!!(state&LK_SHADOW_COLOR) : 0));
+                break;
+            case LK_COLORS: assert(inks==CUSTOM_SWATCHES && sliders==1); break;
+            case LK_MOTION: assert(grids==4 && n==7); break;
+            case LK_MORE: assert(n==13 && (b[n-1]&255)==CE_GENERAL); break;
+            }
+        }
+    }
+}
+
 int main(void) {
+    bindings();
     swatches();
     controls();
     hex();

@@ -13,16 +13,17 @@ import android.widget.*;
 import java.util.*;
 import org.json.*;
 import org.glassyass.launcher.ControlPanel.Presets;
+import org.glassyass.launcher.ControlGlyphs.Actions;
 
 final class ControlEditor {
     private static final String PREF = "arr_control";
-    private static final String[] DEFAULT = {"flash", "alarm", "calculator", "camera", "record",
-        "appearance", "battery", "voice", "settings"};
-    private static final String[] LABELS = {"Flash", "Alarm", "Calculator", "Camera", "Screen Record",
-        "Appearance", "Battery", "Voice Memo", "Settings"};
+    private static final String[] DEFAULT = new String[Actions.KEYS-Actions.FIRST];
+    static {
+        for (int i = 0; i < DEFAULT.length; i++) DEFAULT[i] = Actions.id(Actions.FIRST+i);
+    }
     private static final int LIMIT = 12, INITIAL = -1, SET = 0, REMOVE = 1, SWAP = 2;
     private static native int geometry(int[] out, int[] commands, int width, int height, boolean tablet,
-        int header, int footer, int margin);
+        float density);
     private static native int change(int[] order, int count, int action, int index, int value);
 
     private static native int editStep(int[] order, int count, int action, int index, int value,
@@ -48,8 +49,8 @@ final class ControlEditor {
             && h.visible(app);
     }
     static String label(Home h, String id) {
-        for (int i = 0; i < DEFAULT.length; i++)
-            if (DEFAULT[i].equals(id)) return LABELS[i];
+        int action = ControlGlyphs.shortcut(id);
+        if (action != 0) return Actions.label(action);
         Home.Item app = find(h, id);
         return app == null ? "Unavailable app" : app.name;
     }
@@ -63,10 +64,9 @@ final class ControlEditor {
             if (json == null) return DEFAULT.clone();
             JSONArray saved = new JSONArray(json);
             ArrayList<String> result = new ArrayList<>(LIMIT);
-            List<String> builtins = Arrays.asList(DEFAULT);
             for (int i = 0; i < saved.length() && result.size() < LIMIT; i++) {
                 String id = saved.optString(i);
-                if (!result.contains(id) && (builtins.contains(id) || find(h, id) != null))
+                if (!result.contains(id) && (ControlGlyphs.shortcut(id) != 0 || find(h, id) != null))
                     result.add(id);
             }
             return result.toArray(new String[0]);
@@ -109,7 +109,7 @@ final class ControlEditor {
         this.back = back;
         h = home;
         Collections.addAll(catalog, DEFAULT);
-        Collections.addAll(names, LABELS);
+        for (int i = Actions.FIRST; i < Actions.KEYS; i++) names.add(Actions.label(i));
         for (Home.Item app : h.apps) {
             if (!eligible(h, app)) continue;
             catalog.add("app:" + app.key);
@@ -353,7 +353,8 @@ final class ControlEditor {
     }
 
     private final class Board extends FrameLayout {
-        private int lastWidth = -1, lastHeight, lastHeader, lastFooter, lastMargin;
+        private int lastWidth = -1, lastHeight;
+        private float lastDensity;
         private boolean lastTablet;
         final ControlEditorPreview preview = new ControlEditorPreview(h, 0, null);
         final TextView add = text("＋  Add Control", 15);
@@ -379,18 +380,14 @@ final class ControlEditor {
         @Override protected void onMeasure(int w, int height) {
             int width = MeasureSpec.getSize(w), available = pages.getHeight();
             if (available <= 0) available = Math.max(h.surface.getHeight(), MeasureSpec.getSize(height));
-            int header = h.dp(60), footer = h.dp(44), margin = h.dp(16);
             boolean tablet = getResources().getConfiguration().smallestScreenWidthDp >= 600;
-            if (width != lastWidth || available != lastHeight || tablet != lastTablet ||
-                    header != lastHeader || footer != lastFooter || margin != lastMargin) {
-                preview.prepare(geometry(grid, preview.commands, width, available, tablet, header, footer, margin));
+            if (width != lastWidth || available != lastHeight || tablet != lastTablet || lastDensity != h.density) {
+                preview.prepare(geometry(grid, preview.commands, width, available, tablet, h.density));
                 preview.invalidate();
                 lastWidth = width;
                 lastHeight = available;
                 lastTablet = tablet;
-                lastHeader = header;
-                lastFooter = footer;
-                lastMargin = margin;
+                lastDensity = h.density;
                 int at = POSITIONS;
                 for (FrameLayout slot : slots) {
                     LayoutParams lp = (LayoutParams)slot.getLayoutParams();

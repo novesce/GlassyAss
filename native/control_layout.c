@@ -161,6 +161,8 @@ int control_refresh(struct control_sample *s, int active, int battery, int timeo
     return dirty;
 }
 
+static constexpr int button_flags[CC_BUTTONS] = {CC_LOCKED,CC_MUTED,CC_FLASH,CC_APPEARANCE,CC_SAVER};
+
 void control_present(struct control_panel *p, int changed) {
     enum { VISIBLE = 0, INVISIBLE = 4, GONE = 8 };
     enum { OFF, ON, SETTINGS };
@@ -168,11 +170,10 @@ void control_present(struct control_panel *p, int changed) {
     int active = s->active, battery = s->battery;
     // New ImageViews start unselected and white. On focus-only updates
     // none of these bits is dirty, even when playback changes.
-    static constexpr int flags[CC_BUTTONS]={CC_LOCKED,CC_MUTED,CC_FLASH,CC_APPEARANCE,CC_SAVER};
     static constexpr uint32_t inks[CC_BUTTONS]={0xffec6b69,0xff685cdc,0xff1878fe,0xff1878fe,0xff1878fe};
     int buttons=p->initial ? active : changed;
     for (int i=0; i<CC_BUTTONS; ++i)
-        p->button_ink[i]=!(buttons & flags[i]) ? 0 : active & flags[i] ? inks[i] : 0xffffffff;
+        p->button_ink[i]=!(buttons & button_flags[i]) ? 0 : active & button_flags[i] ? inks[i] : 0xffffffff;
     if (p->initial) {
         changed = -1;
         p->initial = 0;
@@ -638,6 +639,37 @@ int64_t control_position(int64_t position, int64_t updated, int64_t now,
     return position < 0 ? 0 : position;
 }
 
+static int operand(struct control_art *art, int *used, float value) {
+    int k = 0;
+    while (k < *used && art->table[k] != value) ++k;
+    if (k == CV_VALUES) return -1;
+    if (k == *used) art->table[(*used)++] = value;
+    return k;
+}
+
+// Recognize only a vertical stroke on the rotation axis followed by a
+// rotation. The painter still issues each pair in its original order.
+// Keep the actual end coordinate for a fixed tooth, or use the live level.
+static int spokes(struct control_art *art, int *used, int at, const float *src,
+                  int available, float pivot) {
+    bool ray = *src == CV_RAY;
+    int stride = ray ? 3 : 7;
+    if (available < stride || src[stride-2] != CV_ROTATE ||
+        (!ray && (src[1] != pivot || src[3] != pivot))) return 0;
+    int count = 1;
+    while (count < INT8_MAX && (count+1)*stride <= available &&
+           !memcmp(src, src+count*stride, stride * sizeof *src)) ++count;
+    if (!ray && count == 1) return 0;
+    int center = operand(art, used, pivot);
+    int top = operand(art, used, ray ? 4.6f : src[2]);
+    int angle = operand(art, used, src[stride-1]);
+    int bottom = ray ? -1 : operand(art, used, src[4]);
+    if (center < 0 || top < 0 || angle < 0 || (!ray && bottom < 0)) return -1;
+    int8_t run[] = {CV_RAY, count, center, top, angle, bottom};
+    memcpy(art->code + at, run, sizeof run);
+    return stride * count;
+}
+
 // Intern once at load time. The packed stream contains ready-to-call Canvas
 // arguments, including both corner radii and the arc's useCenter flag.
 int control_art(struct control_art *art) {
@@ -647,12 +679,44 @@ int control_art(struct control_art *art) {
     int i = CV_PATHS, used = 0, at = 0;
     int paths = (int)a[i++], symbol = 0;
     art->code[at++] = paths;
+    bool painted = false;
     while (i < end) {
-        if (at > CV_CAPACITY-8) return 0;
+        // Two bytes for a possible initial stroke plus the largest verb.
+        if (at > CV_CAPACITY-10) return 0;
         if (!paths && symbol < CV_SYMBOLS && i == (int)a[symbol]) {
             art->table[CV_VALUES + symbol++] = at;
+            painted = false;
         }
         int op = (int)a[i++];
+        bool mark = symbol > CV_MARKS && symbol <= CV_VOLUME;
+        float pivot = mark ? 15 : 12;
+        if (!paths) {
+            // Defer the old unconditional stroke until a primitive needs
+            // it. A fill or explicit width before that point supersedes it.
+            if (op == CV_FILL || op == CV_STROKE) painted = true;
+            if (!painted && ((op >= CV_LINE && op <= CV_PATH) || op == CV_RAY || op == CV_CHARGE)) {
+                int width = operand(art, &used, mark ? 1.9f : 2.f);
+                if (width < 0) return 0;
+                art->code[at++] = CV_STROKE;
+                art->code[at++] = width;
+                painted = true;
+            }
+            if (op == CV_RAY || op == CV_LINE) {
+                int n = spokes(art, &used, at, a+i-1, end-i+1, pivot);
+                if (n < 0 || (!n && op == CV_RAY)) return 0;
+                if (n) {
+                    i += n-1;
+                    at += 6;
+                    continue;
+                }
+            }
+            // A trailing paint change cannot affect any draw in this or
+            // the following self-contained program (zero brightness or negative volume).
+            if (op == CV_STROKE && i+1 < end && a[i+1] == CV_END) {
+                ++i;
+                continue;
+            }
+        }
         art->code[at++] = op;
         if (!op) {
             if (paths) --paths;
@@ -661,6 +725,9 @@ int control_art(struct control_art *art) {
         // Operands are contiguous in the source program. Consume each
         // value once, independently of the packed destination offsets.
         int count;
+        static constexpr float battery[] = {3,8,16,1};
+        static constexpr float mirror[] = {-1,1};
+        const float *args = a+i;
         if (paths) {
             switch (op) {
             case CP_MOVE: case CP_LINE: count = 2; break;
@@ -677,6 +744,8 @@ int control_art(struct control_art *art) {
                 if (i >= end) return 0;
                 art->code[at++] = (int)a[i++];
                 continue;
+            case CV_MIRROR: args = mirror; count = gnu_countof(mirror); break;
+            case CV_CHARGE: args = battery; count = gnu_countof(battery); break;
             case CV_ROTATE: case CV_STROKE: case CV_TRANSLATE: count = 1; break;
             case CV_CIRCLE: count = 3; break;
             case CV_LINE: case CV_OVAL: count = 4; break;
@@ -685,17 +754,23 @@ int control_art(struct control_art *art) {
             default: continue;
             }
         }
-        if (count > end - i) return 0;
+        if (args == a+i) {
+            if (count > end - i) return 0;
+            i += count;
+        }
         for (int j = 0; j < count; ++j) {
-            float v = a[i++];
-            int k = 0;
-            while (k < used && art->table[k] != v) ++k;
-            if (k == CV_VALUES) return 0;
-            if (k == used) art->table[used++] = v;
+            int k = operand(art, &used, args[j]);
+            if (k < 0) return 0;
+            art->code[at++] = k;
+        }
+        if (!paths && (op == CV_ROTATE || op == CV_MIRROR)) {
+            int k = operand(art, &used, pivot);
+            if (k < 0) return 0;
+            art->code[at++] = k;
             art->code[at++] = k;
         }
         // Rounded rectangles store one radius, Canvas consumes rx and ry.
-        if (count == 5) {
+        if (count == 5 || (!paths && op == CV_CHARGE)) {
             art->code[at] = art->code[at - 1];
             ++at;
         }
@@ -716,6 +791,13 @@ int control_art(struct control_art *art) {
         if (id == CV_SYMBOLS) return 0;
         art->table[CV_SOUND+n+1] = art->table[CV_VALUES+id];
     }
+    // Symbol order from control_edit.c. The editor always uses level 70,
+    // including both volume occurrences. Store offsets, not drawable IDs.
+    static constexpr int preview[] = {3,5,4,6,8,7,15,11,13,12,9,10,16,CV_VOLUME};
+    static_assert(CV_PREVIEW + gnu_countof(preview) == CV_TABLE);
+    for (size_t j = 0; j < gnu_countof(preview); ++j)
+        art->table[CV_PREVIEW+j] = art->table[preview[j] == CV_VOLUME
+            ? CV_SOUND+1+CV_PREVIEW_LEVEL : CV_VALUES+preview[j]];
     return at;
 }
 
@@ -757,35 +839,91 @@ int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet
     return CC_EXTENT + port_control_slot_offset(total);
 }
 
+// The same definitions drive glyph lookup, the two radio copies, live
+// subscriptions, editor defaults and media keys. Slots are one-based here
+// because zero in a directory binding means no state subscription.
+struct glyph_name { char name[16]; uint8_t vector, local, button; };
+struct action { struct glyph_name glyph; const char *label; };
+static const struct action actions[] = {
+    {{"airplane",3,3,0}, "Airplane Mode"}, {{"wifi",5,6,0}, "Wi-Fi"},
+    {{"data",4,5,0}, "Cellular Data"}, {{"bluetooth",6,7,0}, "Bluetooth"},
+    {{"hotspot",8,9,0}, "Personal Hotspot"}, {{"sync",7,8,0}, "Sync"},
+    {{"rotation",9,10,1}, "Portrait Orientation Lock"}, {{"silent",10,11,2}, "Silent Mode"},
+    {{"flash",17,18,3}, "Flash"}, {{"alarm",18,19,0}, "Alarm"},
+    {{"calculator",19,20,0}, "Calculator"}, {{"camera",20,21,0}, "Camera"},
+    {{"record",21,22,0}, "Screen Record"}, {{"appearance",25,25,4}, "Appearance"},
+    {{"battery",23,23,5}, "Battery"}, {{"voice",24,24,0}, "Voice Memo"},
+    {{"settings",28,26,0}, "Settings"},
+    {{"previous",11,12,0}, "Previous"}, {{"play",13,14,0}, "Play"},
+    {{"next",12,13,0}, "Next"}, {{"pause",14,15,0}, "Pause"}
+};
+static_assert(gnu_countof(actions) == CC_ACTIONS);
+
+int control_actions(uint16_t out[CC_ACTION_CHARS], int32_t probes[CC_PROBES]) {
+    int at = 0;
+    for (int i = 0; i < CC_ACTIONS; ++i) {
+        const struct glyph_name *g = &actions[i].glyph;
+        if (i < CC_RADIOS) probes[i] = (1 << (8+i)) | i;
+        if (g->button) {
+            int slot = g->button-1;
+            probes[CC_RADIOS+slot] = (button_flags[slot] << 8) | i;
+        }
+        const char *fields[] = {g->name, actions[i].label};
+        for (size_t j = 0; j < gnu_countof(fields); ++j) {
+            const char *s = fields[j];
+            if (at) {
+                if (at == CC_ACTION_CHARS) return 0;
+                out[at++] = '\n';
+            }
+            while (*s) {
+                if (at == CC_ACTION_CHARS) return 0;
+                out[at++] = *s++;
+            }
+        }
+    }
+    return at;
+}
+
+// Android supplies changes in metadata references. A playback transition
+// affects the track fallback only when there is no title. Losing a title
+// also restores the launcher label when the session provides no artist.
+int control_media_plan(const struct control_panel *p, bool initial, int changes,
+                       bool title, bool artist, bool title_changed, bool artist_changed,
+                       bool visible) {
+    int plan = visible && p->pending ? CC_SHOW_TIME : 0;
+    if (initial || title_changed || (!title && (changes & CC_PLAYING)))
+        plan |= title ? CC_TITLE : p->sample.playing ? CC_PLAYING_TEXT : CC_IDLE;
+    if (initial || artist_changed || (!artist && title_changed))
+        plan |= (artist ? CC_ARTIST : title ? CC_BLANK : CC_LAUNCHER) << CC_ARTIST_SHIFT;
+    if (p->play >= 0) {
+        int play = CC_ACTIONS - CC_KEYS + 1, pause = CC_ACTIONS - 1;
+        plan |= (p->play ? pause : play) << CC_KEY_SHIFT;
+    }
+    return plan;
+}
+
 // A binding packs the vector, optional Android artwork and optional live
 // button slot. Aliases can share a vector without inheriting the private
 // resource or system-state subscription of its canonical name.
 int control_directory(uint16_t out[CC_DIRECTORY]) {
-    static const struct { char name[16]; uint8_t vector, local, button; } names[] = {
-        {"plus",1,1,0}, {"favorites",2,2,0}, {"airplane",3,3,0},
-        {"page_network",4,4,0}, {"network",4,0,0}, {"data",4,5,0},
-        {"wifi",5,6,0}, {"bluetooth",6,7,0}, {"sync",7,8,0}, {"hotspot",8,9,0},
-        {"rotation",9,10,1}, {"rotate",9,0,0}, {"silent",10,11,2},
-        {"dnd",10,0,0}, {"focus",10,0,0}, {"previous",11,12,0}, {"next",12,13,0},
-        {"play",13,14,0}, {"pause",14,15,0}, {"page_music",15,16,0}, {"music",15,17,0},
-        {"brightness",16,0,0}, {"sound",41,0,0}, {"volume",41,0,0},
-        {"flash",17,18,3}, {"torch",17,0,0}, {"flashlight",17,0,0},
-        {"alarm",18,19,0}, {"clock",18,0,0}, {"timer",18,0,0},
-        {"calculator",19,20,0}, {"calc",19,0,0}, {"camera",20,21,0},
-        {"record",21,22,0}, {"screen_record",21,0,0}, {"screenrecord",21,0,0},
-        {"screenshot",22,0,0}, {"battery",23,23,5}, {"saver",23,0,0},
-        {"voice",24,24,0}, {"microphone",24,0,0}, {"recorder",24,0,0},
-        {"appearance",25,25,4}, {"dark",25,0,0}, {"dark_mode",25,0,0},
+    static const struct glyph_name names[] = {
+        {"plus",1,1,0}, {"favorites",2,2,0}, {"page_network",4,4,0}, {"network",4,0,0},
+        {"rotate",9,0,0}, {"dnd",10,0,0}, {"focus",10,0,0},
+        {"page_music",15,16,0}, {"music",15,17,0}, {"brightness",16,0,0},
+        {"sound",41,0,0}, {"volume",41,0,0}, {"torch",17,0,0}, {"flashlight",17,0,0},
+        {"clock",18,0,0}, {"timer",18,0,0}, {"calc",19,0,0}, {"screen_record",21,0,0},
+        {"screenrecord",21,0,0}, {"screenshot",22,0,0}, {"saver",23,0,0},
+        {"microphone",24,0,0}, {"recorder",24,0,0}, {"dark",25,0,0}, {"dark_mode",25,0,0},
         {"night",26,0,0}, {"night_shift",26,0,0}, {"nightlight",26,0,0},
-        {"note",27,0,0}, {"notes",27,0,0}, {"settings",28,26,0}, {"location",29,0,0}
+        {"note",27,0,0}, {"notes",27,0,0}, {"location",29,0,0}
     };
-    static_assert(gnu_countof(names) < CC_BUCKETS);
+    static_assert(gnu_countof(names) + CC_ACTIONS < CC_BUCKETS);
     memset(out,0,CC_BUCKETS*sizeof *out);
     int at=CC_BUCKETS;
-    for (size_t i=0; i<gnu_countof(names); ++i) {
-        auto entry=&names[i];
+    for (size_t i=0; i<CC_ACTIONS+gnu_countof(names); ++i) {
+        const struct glyph_name *entry = i < CC_ACTIONS ? &actions[i].glyph : &names[i-CC_ACTIONS];
         int length=(int)strlen(entry->name);
-        if (at+2+length>CC_DIRECTORY) return 0;
+        if (at+3+length>CC_DIRECTORY) return 0;
         uint32_t hash=0;
         for (int j=0; j<length; ++j) hash=31*hash+entry->name[j];
         int bucket=hash%CC_BUCKETS;
@@ -794,6 +932,7 @@ int control_directory(uint16_t out[CC_DIRECTORY]) {
         out[at++]=length;
         out[at++]=entry->vector | entry->local<<6 | entry->button<<11;
         for (int j=0; j<length; ++j) out[at++]=entry->name[j];
+        out[at++] = i >= CC_RADIOS+CC_FIXED && i < CC_ACTIONS-CC_KEYS ? i : 0;
     }
     return at;
 }

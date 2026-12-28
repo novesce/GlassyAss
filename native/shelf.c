@@ -155,20 +155,34 @@ static struct shelf_band window(int count, int pitch, int capacity, int padding,
     return b;
 }
 
-// Same four-word prefix as library_layers. A short cache needs the full
-// viewport comparison on each miss, so leave it on the general path.
-int shelf_windows(int32_t *out, int words, int count, int pitch, int capacity, int padding, int height) {
-    if (!out || capacity <= 0 || capacity >= count || height <= 0 ||
-        (int64_t)pitch * capacity < height || words / 4 <= count - capacity) return 0;
+// A short cache needs the full viewport comparison on each miss. Otherwise
+// the two ends of a window identify *both* exchanges: moving forward drops
+// the old head and takes the new tail. Moving back does the reverse.
+static int windows(int32_t *out, int words, int count, int pitch, int capacity,
+                   int padding, int height, bool transitions) {
+    if (capacity <= 0 || capacity >= count || height <= 0 || (int64_t)pitch * capacity < height)
+        return 0;
+    int n = count - capacity + 1;
+    if (n > INT32_MAX / SHELF_WINDOW_WORDS) return 0;
+    if (!out) return transitions ? n : 0;
+    if (words < n * SHELF_WINDOW_WORDS) return 0;
     int margin = canvas_margin(pitch, capacity, height);
-    for (int i = 0; i <= count - capacity; ++i) {
+    for (int i = 0; i < n; ++i, out += SHELF_WINDOW_WORDS) {
         struct shelf_band b = window(count, pitch, capacity, padding, height, i, margin);
-        *out++ = b.rows.first;
-        *out++ = b.rows.end;
-        *out++ = b.min_scroll;
-        *out++ = b.max_scroll;
+        out[SHELF_HEAD] = b.rows.first;
+        out[SHELF_TAIL] = b.rows.end - transitions;
+        out[SHELF_MIN] = b.min_scroll;
+        out[SHELF_MAX] = b.max_scroll;
     }
-    return count - capacity + 1;
+    return n;
+}
+
+int shelf_windows(int32_t *out, int words, int count, int pitch, int capacity, int padding, int height) {
+    return windows(out, words, count, pitch, capacity, padding, height, false);
+}
+
+int shelf_transitions(int32_t *out, int words, int count, int pitch, int capacity, int padding, int height) {
+    return windows(out, words, count, pitch, capacity, padding, height, true) * SHELF_WINDOW_WORDS;
 }
 
 struct shelf_band shelf_canvas(int count, int pitch, int limit, int scroll, int padding,

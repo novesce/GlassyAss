@@ -79,22 +79,15 @@ JNIEXPORT jintArray JNICALL SHELF(categoryLayout)(JNIEnv *env, jclass, jfloat de
     if (count < 0 || count > INT32_MAX - LIB_CATEGORY_HEADER - 1) return nullptr;
     struct library_category c = library_category(density, columns, root, cell_width,
                                                   cell_height, icon, count);
-    jintArray out = (*env)->NewIntArray(env, LIB_CATEGORY_HEADER + c.rows);
+    int words = library_category_bindings(nullptr, c, count, density);
+    if (words <= 0) return nullptr;
+    jintArray out = (*env)->NewIntArray(env, words);
     if (!out) return nullptr;
     jint *plan = (*env)->GetPrimitiveArrayCritical(env, out, nullptr);
     if (!plan) return nullptr;
-    library_category_plan(plan, c, count);
+    library_category_bindings(plan, c, count, density);
     (*env)->ReleasePrimitiveArrayCritical(env, out, plan, 0);
     return out;
-}
-
-JNIEXPORT void JNICALL SHELF(captionInsets)(JNIEnv *env, jclass, jfloatArray row,
-        jint width, jfloat density) {
-    int count = (*env)->GetArrayLength(env, row);
-    jfloat *widths = (*env)->GetPrimitiveArrayCritical(env, row, nullptr);
-    if (!widths) return;
-    library_captions(widths, count, width, density);
-    (*env)->ReleasePrimitiveArrayCritical(env, row, widths, 0);
 }
 
 JNIEXPORT jint JNICALL SHELF(categoryTop)(JNIEnv *, jclass, jint screen, jint inset,
@@ -102,14 +95,28 @@ JNIEXPORT jint JNICALL SHELF(categoryTop)(JNIEnv *, jclass, jint screen, jint in
     return library_category_top(screen, inset, available, height);
 }
 
-JNIEXPORT jint JNICALL SHELF(layerChanges)(JNIEnv *env, jclass, jintArray out, jint count,
-        jint pitch, jint limit, jint scroll, jint padding, jint height, jint first, jint end) {
+// One crossing on a budget or viewport change, including the initial
+// layer runs. A long jump can reuse the table without pinning or copying it.
+JNIEXPORT jintArray JNICALL SHELF(layerChanges)(JNIEnv *env, jclass, jintArray out, jintArray cached,
+        jint count, jint pitch, jint limit, jint scroll, jint padding, jint height, jint first, jint budget) {
+    int end;
+    if (__builtin_add_overflow(first, budget, &end)) end = count;
     struct shelf_update u = shelf_update(count, pitch, limit, scroll, padding, height,
                                          (struct shelf_rows){first, end});
     jint plan[LIB_BAND_WORDS];
-    int budget = library_layers(plan, &u);
+    int capacity = library_layers(plan, &u);
     (*env)->SetIntArrayRegion(env, out, LIB_BAND, plan[4], plan);
-    return budget;
+    if ((*env)->ExceptionCheck(env)) return nullptr;
+    int words = shelf_transitions(nullptr, 0, count, pitch, capacity, padding, height);
+    if (!words) return out;
+    if (cached && (*env)->GetArrayLength(env, cached) == words) return cached;
+    jintArray table = (*env)->NewIntArray(env, words);
+    if (!table) return nullptr;
+    jint *data = (*env)->GetPrimitiveArrayCritical(env, table, nullptr);
+    if (!data) return nullptr;
+    shelf_transitions(data, words, count, pitch, capacity, padding, height);
+    (*env)->ReleasePrimitiveArrayCritical(env, table, data, 0);
+    return table;
 }
 
 JNIEXPORT jint JNICALL SHELF(searchPlan)(JNIEnv *env, jclass, jfloatArray out, jboolean listing,
@@ -180,11 +187,13 @@ JNIEXPORT jint JNICALL GLASS(layoutBatch)(JNIEnv *env, jclass, jobject buffer,
 jlong cards_publish(JNIEnv *, jobject, jobject, jint, jint, jint, jint, jint, jfloatArray,
                     jfloatArray, jshortArray, jobject, int32_t *);
 
-JNIEXPORT jlong JNICALL GLASS(paintFrame)(JNIEnv *env, jclass, jobject buffer,
+JNIEXPORT jint JNICALL GLASS(exposed)(JNIEnv *, jclass, jobject, jobject, jshortArray);
+
+JNIEXPORT jlong JNICALL GLASS(paintFrame)(JNIEnv *env, jclass type, jobject buffer,
         jobject mesh, jobject positions, jfloatArray vertices, jfloatArray coords, jshortArray faces,
         jint width, jint height, jint bitmap_w, jint bitmap_h, jint left, jint top,
         jint x, jint y, jint clip_top, jint clip_bottom, jfloat zoom, jfloat subpixel,
-        jfloat shift, jobject masks) {
+        jfloat shift, jobject masks, jint previous) {
     static_assert(offsetof(struct library_viewport, exposed) == 60);
     struct library_viewport *v = viewport(env, buffer);
     if (!v) return 0;
@@ -197,7 +206,20 @@ JNIEXPORT jlong JNICALL GLASS(paintFrame)(JNIEnv *env, jclass, jobject buffer,
     struct library_sample s = {width, height, bitmap_w, bitmap_h, left, top, x, y,
         clip_top, clip_bottom, zoom, subpixel, shift};
     uint64_t hit = library_frame(v, s, !coords);
-    if (hit) return hit;
+    if (hit) {
+        if (!coords) return hit;
+        int choice = library_selection(previous, (hit >> 16) & 0xffff, masks != nullptr);
+        if (choice == LIB_SELECT || choice == LIB_RESTORE) {
+            int used = GLASS(exposed)(env, type, mesh, masks, faces);
+            if (used < 0) {
+                v->retained = 0;
+                return 0;
+            }
+            choice = masks ? used : LIB_FULL;
+        }
+        v->exposed = choice;
+        return hit;
+    }
     jlong result = cards_publish(env, mesh, positions, 0, v->dx, v->dy,
                                  v->width, v->height, vertices, coords, faces, masks, &v->exposed);
     if (result && !(result >> 32)) {

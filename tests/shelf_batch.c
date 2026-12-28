@@ -5,6 +5,8 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <math.h>
+#include <string.h>
 
 static void cards(void) {
     int32_t groups[12 * LIB_GROUP_WORDS] = {}, metrics[LIB_METRICS], icons[12 * 52];
@@ -52,6 +54,37 @@ static void categories(void) {
     assert(w[0] == 10 && w[1] == -1 && w[2] == 5 && w[3] == 2);
 }
 
+// Replay Java's lookup against the old per-row conversion, including
+// integer boundaries, clipped categories and the empty label on a blank.
+static void caption_table(void) {
+    int32_t plan[512], old[300];
+    for (int dpi = 120; dpi <= 640; dpi += 5) {
+        float d = dpi / 160.f;
+        for (int columns = 1; columns <= 12; columns++) {
+            int count = (dpi + columns) % 257;
+            int width = (dpi * 13 + columns) % 550;
+            struct library_category c = library_category(d, columns, width, 301, 155, 127, count);
+            int words = library_category_bindings(nullptr, c, count, d);
+            int at = 5 + c.rows + 2;
+            assert(words > at && words < 512);
+            plan[words] = -99;
+            assert(words == library_category_bindings(plan, c, count, d));
+            assert(plan[words] == -99);
+            library_category_plan(old, c, count);
+            assert(!memcmp(plan, old, (at - 1) * sizeof *plan));
+            int cell = c.width / columns;
+            for (int i = 0; i <= 4 * cell + 24; i++) {
+                float measured = i * .25f, expected = measured;
+                library_captions(&expected, 1, cell, d);
+                int index = (int)ceilf(measured) - plan[at - 1];
+                if (index < 0) index = 0;
+                if (index >= words - at) index = words - at - 1;
+                assert(plan[at + index] == (int)expected);
+            }
+        }
+    }
+}
+
 static void layers(void) {
     for (int mask = 0; mask < 16; ++mask) {
         struct shelf_update u = {.band = {{4, 9}, -10, 80}};
@@ -72,6 +105,7 @@ static void layers(void) {
 int main(void) {
     cards();
     categories();
+    caption_table();
     layers();
     for (int i = 0; i <= 1001; ++i) {
         float t = i / 1000.f, out[5];

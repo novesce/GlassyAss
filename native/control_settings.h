@@ -55,4 +55,16 @@ void control_style_words(int32_t out[CONTROL_STYLE_WORDS], float density, int wi
 
 enum { CONTROL_SLIDE_WORDS = 7 }; // dirty word and six in-place words
 void control_switch_rows(int32_t *rows, int count, float density, bool dark);
+// The first seven labels are common to multiple screens. Each subsequent
+// label has one heading or icon/action word in the style buffer's suffix.
+enum control_mark {
+    CONTROL_GROUP=-1, CONTROL_BACK_MARK, CONTROL_NEXT, CONTROL_CHECK, CONTROL_BACKGROUND, CONTROL_POSITION,
+    CONTROL_EDITOR, CONTROL_RECORD, CONTROL_LANGUAGE, CONTROL_START, CONTROL_VIBRATE
+};
+enum { CONTROL_MENU_ROWS=9, CONTROL_MENU_WORDS=CONTROL_STYLE_WORDS+CONTROL_MENU_ROWS,
+       CONTROL_MENU_CHARS=768, CONTROL_LANGUAGE_CHARS=384 };
+// Android supplies Locale.getLanguage(), never the raw preference tag.
+int control_menu(uint16_t text[CONTROL_MENU_CHARS], int32_t rows[CONTROL_MENU_ROWS],
+                 const uint16_t *language, int length);
+int control_languages(uint16_t text[CONTROL_LANGUAGE_CHARS]);
 #endif

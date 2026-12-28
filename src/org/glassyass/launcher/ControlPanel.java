@@ -19,17 +19,17 @@ import android.widget.*;
 import java.util.ArrayList;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import org.glassyass.launcher.ControlGlyphs.Actions;
 
 final class ControlPanel {
     private static final int MUSIC = AudioManager.STREAM_MUSIC;
-    private static final String[] RADIOS = {"airplane","wifi","data","bluetooth","hotspot","sync"};
-    private static final String[] LABELS = {"Airplane Mode","Wi-Fi","Cellular Data","Bluetooth","Personal Hotspot","Sync"};
     private static native void layout(int[] parts, int width, int height, boolean tablet, int count);
     private static native int sample(ByteBuffer state, int active, int battery, int timeoutMs,
         int volume, int maximum, boolean playing, long position, long duration);
     private static native int samplePlayback(ByteBuffer state, int active, int battery, int timeoutMs,
         int volume, int maximum, boolean playing, long position, long duration,
-        long updated, long now, float speed);
+        long updated, long now, float speed, boolean initial, boolean title, boolean artist,
+        boolean titleChanged, boolean artistChanged, boolean visible);
     private static native int timeout(int seconds);
     private static native int level(int start, float dy, int height);
     private static native int meterStep(ByteBuffer state, int action, float y, int progress,
@@ -42,29 +42,32 @@ final class ControlPanel {
     private final Home h;
     private final AudioManager audio;
     private final ControlMusic.Player music;
-    private final ArrayList<Runnable> musicRefresh = new ArrayList<>();
+    // Source indices and update bits from control_media_plan.
+    private static final int TITLE=3, ARTIST=4, LAUNCHER=5, SHOW_TIME=1<<16;
+    private final String[] captions = {null, "Not Playing", "Playing", null, null, null, ""};
+    private TextView compactTitle, track, artist;
+    private final ImageView[] playButtons = new ImageView[2];
     private final TileArt art;
     private Runnable refreshStatus, refreshTimeout;
     private final ImageView[] buttons = new ImageView[5];
     private final ArrayList<Meter> meters = new ArrayList<>();
     // Byte offsets in control_panel. The first 40 bytes are the control_sample.
-    private static final int LOCKED=64, MUTED=128, FLASH=32768, APPEARANCE=65536, SAVER=131072;
-    private static final int RECEPTION=40, INITIAL=44, PENDING=48, PROGRESS=52, CLOCK=56,
-        ELAPSED=60, REMAINING=64, PLAY=68, CARRIER=72, WIFI_STATE=76, LOCK_STATE=80,
+    private static final int RECEPTION=40, PENDING=48, PROGRESS=52, CLOCK=56,
+        ELAPSED=60, REMAINING=64, CARRIER=72, WIFI_STATE=76, LOCK_STATE=80,
         MUTE_STATE=84, SIGNAL=88, BATTERY_INK=104, BATTERY_LEVEL=108, DELAY=112,
         MINUTES=116, RADIO_COUNT=120, RADIO_UPDATES=124, BUTTON_INK=172;
     private final ByteBuffer snapshot = ByteBuffer.allocateDirect(192).order(ByteOrder.nativeOrder());
     private interface RadioUpdate { void apply(int state); }
     private static final String[] RADIO_STATES = {"Off", "On", "Settings"};
-    private final RadioUpdate[] compact = new RadioUpdate[RADIOS.length];
-    private final RadioUpdate[] details = new RadioUpdate[RADIOS.length];
+    private final RadioUpdate[] compact = new RadioUpdate[Actions.RADIOS];
+    private final RadioUpdate[] details = new RadioUpdate[Actions.RADIOS];
     private Runnable timeline;
     private Dialog dialog;
     private FrameLayout root;
     private Pager pager;
     private View expanded;
     private int width, height, gap, small, battery;
-    private boolean landscape, playing;
+    private boolean landscape;
     // Word offsets into control_parts. Slot rectangles follow control_details in control_slot order.
     private static final int TIME_VALUE=0, TIME_LABEL=4, TRACK=8, KEYS=12, SETTINGS=16,
         WIDE=20, GAP=21, BUTTON_PAD=22, APP_PAD=23, METER_W=24, METER_H=25,
@@ -193,7 +196,6 @@ final class ControlPanel {
         if (art!=null) art.shapes.clear();
         meters.clear();
         java.util.Arrays.fill(buttons,null);
-        musicRefresh.clear();
         expanded = null;
         musicVolume = null;
         timeline = null;
@@ -222,8 +224,8 @@ final class ControlPanel {
         slot(pager.pages[0],add);
         slot(grid,network());
         slot(grid,player());
-        slot(grid,button("rotation","Portrait Orientation Lock"));
-        slot(grid,button("silent","Silent Mode"));
+        slot(grid,button(Actions.ROTATION));
+        slot(grid,button(Actions.SILENT));
         slot(grid,timeoutTile());
         slot(grid,new Meter(false));
         slot(grid,new Meter(true));
@@ -242,12 +244,11 @@ final class ControlPanel {
     private void update() { update(false); }
     private void update(boolean initial) {
         int flags = 0;
-        for (int i=0;i<RADIOS.length;i++) if (ControlActions.active(h,RADIOS[i])) flags |= 1<<i;
-        if (ControlActions.active(h,"rotation")) flags |= LOCKED;
-        if (ControlActions.active(h,"silent")) flags |= MUTED;
-        if (buttons[2]!=null && ControlActions.active(h,"flash")) flags |= FLASH;
-        if (buttons[3]!=null && ControlActions.active(h,"appearance")) flags |= APPEARANCE;
-        if (buttons[4]!=null && ControlActions.active(h,"battery")) flags |= SAVER;
+        for (int i=0; i<Actions.probes.length; i++) {
+            if (i>=Actions.RADIOS && buttons[i-Actions.RADIOS]==null) continue;
+            int probe=Actions.probes[i];
+            if (ControlActions.active(h,Actions.id(probe & 255))) flags |= probe >>> 8;
+        }
         music.checkAccess();
         BatteryManager manager = h.getSystemService(BatteryManager.class);
         battery = manager == null ? -1 : manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
@@ -292,16 +293,26 @@ final class ControlPanel {
     }
     private void updateMusic(int flags,int delay,int volume,int maximum,boolean initial) {
         PlaybackState state = music.state();
-        playing = state != null ? music.playing() : audio != null && audio.isMusicActive();
+        boolean playing = state != null ? music.playing() : audio != null && audio.isMusicActive();
         long position = state == null ? -1 : state.getPosition();
         long updated = position >= 0 && state.getState() == PlaybackState.STATE_PLAYING
             ? state.getLastPositionUpdateTime() : 0;
-        snapshot.putInt(INITIAL,initial ? 1 : 0);
-        samplePlayback(snapshot,flags,battery,delay,volume,maximum,playing,position,music.duration,
-            updated,updated > 0 ? SystemClock.elapsedRealtime() : 0,updated > 0 ? state.getPlaybackSpeed() : 0);
-        for (int i=0;i<musicRefresh.size();i++) musicRefresh.get(i).run();
-        if (timeline != null && snapshot.getInt(PENDING)!=0 && pager.pages[1].getVisibility()==View.VISIBLE)
-            timeline.run();
+        int plan=samplePlayback(snapshot,flags,battery,delay,volume,maximum,playing,position,music.duration,
+            updated,updated > 0 ? SystemClock.elapsedRealtime() : 0,updated > 0 ? state.getPlaybackSpeed() : 0,
+            initial,music.title!=null,music.artist!=null,music.title!=captions[TITLE],
+            music.artist!=captions[ARTIST],timeline!=null && pager.pages[1].getVisibility()==View.VISIBLE);
+        captions[TITLE]=music.title;
+        captions[ARTIST]=music.artist;
+        int name=plan & 15, byline=(plan >>> 4) & 15, key=(plan >>> 8) & 255;
+        if (name!=0) showText(compactTitle,captions[name]);
+        if (key!=0) for (ImageView button : playButtons) {
+            if (button==null) continue;
+            glyph(button).symbol(Actions.id(key));
+            button.setContentDescription(Actions.label(key));
+        }
+        if (artist!=null && byline!=0) showText(artist,captions[byline]);
+        if (track!=null && name!=0) showText(track,captions[name]);
+        if ((plan & SHOW_TIME)!=0) timeline.run();
     }
     private void run(String id) {
         run(id, null);
@@ -365,6 +376,9 @@ final class ControlPanel {
         return v;
     }
     private static void pad(View v,int n) { v.setPadding(n,n,n,n); }
+    private ImageView button(int action) {
+        return button(Actions.id(action), Actions.label(action));
+    }
     private ImageView button(String id, String name) {
         ImageView v = icon(id,small);
         pad(v,parts[BUTTON_PAD]);
@@ -476,7 +490,7 @@ final class ControlPanel {
         if (visibility>=0) view.setVisibility(visibility);
     }
     private ImageView radio(int i, int side, int padding, int on, TextView detail) {
-        ImageView v=icon(RADIOS[i],side);
+        ImageView v=icon(Actions.id(i),side);
         pad(v,padding);
         GradientDrawable bg=h.rounded(0x30ffffff,100);
         v.setBackground(bg);
@@ -487,7 +501,7 @@ final class ControlPanel {
             bg.setColor(enabled ? h.look.color(Look.RADIO,on) : 0x30ffffff);
             String state = RADIO_STATES[index];
             if(detail!=null) detail.setText(state);
-            else v.setContentDescription(LABELS[i]+", "+state);
+            else v.setContentDescription(Actions.label(i)+", "+state);
         };
         return v;
     }
@@ -499,7 +513,7 @@ final class ControlPanel {
             int padding=parts[at++], interactive=parts[at++];
             ImageView v=radio(i,d,padding,parts[at++],null);
             if(interactive!=0) {
-                v.setOnClickListener(t -> run(RADIOS[i]));
+                v.setOnClickListener(t -> run(Actions.id(i)));
                 v.setOnLongClickListener(t -> { pager.go(2); return true; });
             } else v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             put(box,v,x,y,d,d);
@@ -512,7 +526,7 @@ final class ControlPanel {
     private void connections(FrameLayout page) {
         LinearLayout list=h.column();
         int d=parts[RADIO_SIDE], m=parts[ROW_PAD];
-        for(int i=0;i<6;i++){
+        for(int i=0;i<Actions.RADIOS;i++){
             int k=i;
             LinearLayout row=new LinearLayout(h);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -520,13 +534,13 @@ final class ControlPanel {
             LinearLayout lines=h.column();
             TextView state=text("",CONNECTION_TEXT);
             state.setTextColor(0xb3ffffff);
-            lines.addView(text(LABELS[i],CONNECTION_TEXT),-2,-2);
+            lines.addView(text(Actions.label(i),CONNECTION_TEXT),-2,-2);
             lines.addView(state,-2,-2);
             lines.setPadding(parts[LINE_PAD],0,0,0);
             row.addView(radio(i,d,m,parts[DETAIL_COLOR+i],state),d,d);
             row.addView(lines,-2,-2);
             row.setBackground(glass(100));
-            row.setOnClickListener(v -> run(RADIOS[k]));
+            row.setOnClickListener(v -> run(Actions.id(k)));
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
             if(i>0) lp.topMargin=parts[ROW_GAP];
             list.addView(row,lp);
@@ -538,27 +552,19 @@ final class ControlPanel {
             page.addView(scroll,new FrameLayout.LayoutParams(parts[LIST_WIDTH],-1,Gravity.CENTER));
         } else page.addView(list,new FrameLayout.LayoutParams(parts[LIST_WIDTH],-2,Gravity.CENTER));
     }
-    private static final String[] MEDIA_KEYS={"previous","play","next"};
     private static final int[] KEY_CODES={KeyEvent.KEYCODE_MEDIA_PREVIOUS,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_NEXT};
     private LinearLayout keys(boolean large) {
         LinearLayout keys=new LinearLayout(h);
         keys.setGravity(Gravity.CENTER);
         for(int i=0;i<3;i++){
             int code=KEY_CODES[i];
-            ImageView v=icon(MEDIA_KEYS[i],parts[large?KEY_LARGE:KEY_SMALL]);
-            bind(v,i==0?"Previous":i==1?"Play":"Next",h.rounded(0,100),() -> key(code));
+            ImageView v=icon(Actions.id(Actions.KEYS+i),parts[large?KEY_LARGE:KEY_SMALL]);
+            bind(v,Actions.label(Actions.KEYS+i),h.rounded(0,100),() -> key(code));
             if(!large) v.setOnLongClickListener(t -> { pager.go(1); return true; });
-            if(i==1) musicRefresh.add(() -> {
-                int play=snapshot.getInt(PLAY);
-                if (play<0) return;
-                glyph(v).symbol(play!=0?"pause":"play"); v.setContentDescription(play!=0?"Pause":"Play");
-            });
+            if(i==1) playButtons[large ? 1 : 0]=v;
             keys.addView(v,new LinearLayout.LayoutParams(0,-1,1));
         }
         return keys;
-    }
-    private String trackName() {
-        return music.title != null ? music.title : playing ? "Playing" : "Not Playing";
     }
     private static void showText(TextView view, String value) {
         if (!value.contentEquals(view.getText())) view.setText(value);
@@ -566,10 +572,9 @@ final class ControlPanel {
     private View player() {
         FrameLayout box=new FrameLayout(h);
         box.setBackground(glass(28));
-        TextView label=text("Not Playing",LABEL_TEXT);
-        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        musicRefresh.add(() -> showText(label,trackName()));
-        part(box,label,TRACK);
+        compactTitle=text(captions[1],LABEL_TEXT);
+        compactTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        part(box,compactTitle,TRACK);
         part(box,keys(false),KEYS);
         box.setContentDescription("Now Playing");
         box.setOnClickListener(v -> pager.go(1));
@@ -586,12 +591,12 @@ final class ControlPanel {
         art.setBackground(h.rounded(0x66000000,28));
         glyph(art).ink(0x80ffffff);
         card.addView(art,d,d);
-        String launcher=h.getApplicationInfo().loadLabel(h.getPackageManager()).toString();
-        TextView app=text(launcher,ARTIST_TEXT);
-        app.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        app.setTextColor(0xb3ffffff);
-        card.addView(app,-2,parts[ARTIST_H]);
-        TextView track=text("",TRACK_TEXT);
+        captions[LAUNCHER]=h.getApplicationInfo().loadLabel(h.getPackageManager()).toString();
+        artist=text(captions[LAUNCHER],ARTIST_TEXT);
+        artist.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        artist.setTextColor(0xb3ffffff);
+        card.addView(artist,-2,parts[ARTIST_H]);
+        track=text("",TRACK_TEXT);
         track.setEllipsize(android.text.TextUtils.TruncateAt.END);
         card.addView(track,-2,parts[LOCK_W]);
         View progress=new View(h);
@@ -607,10 +612,6 @@ final class ControlPanel {
         times.addView(new Space(h),new LinearLayout.LayoutParams(0,1,1));
         times.addView(remaining,-2,-2);
         card.addView(times,-1,gap);
-        musicRefresh.add(() -> {
-            showText(app,music.artist != null ? music.artist : music.title == null ? launcher : "");
-            showText(track,trackName());
-        });
         timeline=() -> {
             snapshot.putInt(PENDING,0);
             int level=snapshot.getInt(PROGRESS), clock=snapshot.getInt(CLOCK);

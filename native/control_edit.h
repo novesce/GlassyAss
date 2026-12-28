@@ -10,6 +10,7 @@ struct control_edit_grid {
 };
 struct control_edit_grid control_edit_grid(int width, int height, int short_side, bool tablet,
                                  int header, int footer, int margin);
+struct control_edit_grid control_editor_layout(int width, int height, bool tablet, float density);
 int control_change(int32_t order[CONTROL_SLOTS], int count, enum control_change change,
                    int position, int value);
 

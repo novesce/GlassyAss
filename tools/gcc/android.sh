@@ -4,7 +4,7 @@ export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-315532800}
 export PATH="$PATH:$HOME/.cache/glassyass/cross/usr/bin:$HOME/.cache/glassyass/armv7/usr/bin"
 gcc_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 source "$gcc_root/tools/gcc/gnu23.sh"
-modern_abis=(arm64-v8a armeabi-v7a x86_64)
+modern_abis=(arm64-v8a armeabi-v7a x86_64 x86)
 legacy_abis=(armeabi x86 x86_64 arm64-v8a)
 
 # Keep a separate counter namespace per artifact and ABI. Never let the
@@ -58,7 +58,14 @@ android_library() (
     armeabi)
       prefix=${GLASSYASS_ARMV7_PREFIX:-arm-none-eabi-}
       cpu=(-march=armv5te -marm -mabi=aapcs-linux -mfloat-abi=soft -fno-short-enums) ;;
-    x86) cpu=(-m32 -march=i686 -mstackrealign) ;;
+    x86)
+      target=i686-linux-android
+      cpu=(-m32 -march=i686 -mstackrealign)
+      # Avoid x87 excess precision and match Bionic's 64-bit long double.
+      # The freestanding Legacy engine still needs only i686 integer ops.
+      if [[ $variant == modern ]]; then
+        cpu+=(-msse2 -mfpmath=sse -mlong-double-64 -mstack-protector-guard=global)
+      fi ;;
     x86_64)
       target=x86_64-linux-android
       cpu=(-m64 -march=x86-64 -mtune=generic -mstack-protector-guard=global) ;;
@@ -88,6 +95,16 @@ android_library() (
     lib="$sysroot/usr/lib/$target/$api"
     crt="$lib"
     link+=(--hash-style=both)
+    if [[ $abi == x86 ]]; then
+      # GCC -m32 emits calls for 64-bit division. Use only the Android
+      # arithmetic objects, never libgcc or libc from the Linux host.
+      runtime=("$sysroot"/../lib/clang/*/lib/linux/libclang_rt.builtins-i686-android.a)
+      [[ ${#runtime[@]} == 1 && -s ${runtime[0]} ]] || {
+        echo "Missing or ambiguous Android i686 builtins in $sysroot" >&2
+        exit 1
+      }
+      set -- "$@" "$gcc_root/tools/gcc/x86-stack.c"
+    fi
     if [[ $abi == armeabi-v7a ]]; then
       link+=(--fix-cortex-a8)
       runtime=("${GLASSYASS_ARMV7_LIBGCC:-$("$cc" "${cpu[@]}" -print-libgcc-file-name)}")

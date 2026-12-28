@@ -247,7 +247,25 @@ static void large_library(void) {
     }
 }
 
+static void cells(void) {
+    for (int bits=0;bits<8;++bits) for (int pitch=32;pitch<=224;pitch+=3) {
+        bool labels=bits&1,suggest=bits&2,glass=bits&4;
+        struct search_sizes size={96,(pitch-96)/2,pitch+1,13,7,33,21,20,23};
+        int ui[SC_BINDINGS];
+        search_cells(ui,size,labels,suggest,39,glass,0x66101010);
+        int expected[]={
+            96,0,(pitch-96)/2,0,0,0,labels?13:0,21,21,0,1,
+            33,7,7,13,7,0x33efefef,12,7,0,pitch+1,2,
+            96,0,23,0,23,0,16,20,0,0,2|4|8,
+            labels?20:0,suggest?39:0,glass?(int)0xff5e5e62:-1,glass?-1:0x66101010
+        };
+        static_assert(sizeof expected==sizeof ui);
+        assert(!memcmp(ui,expected,sizeof ui));
+    }
+}
+
 int main(void) {
+    cells();
     bad_buffers();
     suggestions();
     matching();

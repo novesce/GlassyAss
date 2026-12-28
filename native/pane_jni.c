@@ -4,7 +4,7 @@
 #include <jni.h>
 #include <string.h>
 
-JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_GlassPane_planStyle(
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_GlassPane_planStyle(
         JNIEnv *env, jclass, jintArray out, jint color, jint wallpaper, jfloat radius, jfloat depth,
         jboolean rim, jboolean source, jboolean folder, jboolean nav, jint scrim,
         jboolean cell, jint x, jint y, jint size) {
@@ -12,7 +12,7 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_GlassPane_planStyle(
     struct pane_style s = pane_style(color,wallpaper,radius,depth,rim,source,folder,nav,scrim,cell,x,y,size);
     jint words[] = {s.flags,(jint)s.fill,gp_bits(s.radius),s.right,s.bottom};
     (*env)->SetIntArrayRegion(env,out,0,5,words);
-    return s.light;
+    return pane_paint(&s);
 }
 
 // Copy only the selected optics record. No pointer into the preference

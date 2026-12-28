@@ -102,6 +102,10 @@ bool material_compile(const int32_t *restrict p,float density,Material *restrict
 // The order is fixed. Decode once per coating instead of dispatching each
 // nibble on every replay. Only probe a tile when it can affect the result.
 void material_canvas(int32_t p[static MAT_COUNT]) {
+    // Android setAlpha replaces (rather than multiplies) the ARGB alpha.
+    // Keep shader stop colors untouched, including transparent endpoints.
+    p[MAT_TINT] = (p[MAT_TINT] & 0xffffff) | ((uint32_t)p[MAT_ALPHA] << 24);
+    p[MAT_EDGE] = (p[MAT_EDGE] & 0xffffff) | ((uint32_t)p[MAT_BORDER_ALPHA] << 24);
     int count = p[MAT_FILL_COUNT];
     p[MAT_FLAGS] = port_coats_has_fill(count) ? port_coats_fill_end(count) | (port_coats_clay_ramp(p[MAT_MODE]) ? MAT_CLAY_STOPS : 0) : 0;
     int type = p[MAT_PATTERN];
@@ -114,6 +118,11 @@ void material_canvas(int32_t p[static MAT_COUNT]) {
             pattern |= port_coats_pattern_layer(op);
             mask |= 1u << op;
         }
+        if (mask == (1u << COAT_FILL) || mask == (1u << COAT_RIM))
+            mask |= MAT_STATIC_PAINT;
+        else if (mask & ((1u << COAT_BEVEL) | (1u << COAT_RIM)))
+            mask |= MAT_RESTORE_FILL;
+        if ((mask & (1u << COAT_PATTERN)) && p[MAT_PIGMENT]) mask |= MAT_FILTER;
         p[slot] = mask;
     }
     if (!pattern) p[MAT_PATTERN] = 0;

@@ -79,8 +79,7 @@ void setting_swatches(int32_t *colors, int count);
 // follow the horizontal scale, even on tall or landscape previews.
 void setting_project(float *rects, int words, int width, int height);
 
-// SettingsHub.Entry is a live binding only. The order, groups, row styles and
-// optional actions are planned together before constructing Android views.
+// Main menu order, groups, row styles and optional actions are planned together before constructing Android views.
 enum setting_entry {
     SET_PROMPT, SET_CUSTOMIZE, SET_GUIDE, SET_DEFAULT, SET_LABELS, SET_OPTIONS, SET_CHANGE,
     SET_HOME_STYLE, SET_SCREEN_GRID, SET_EFFECTS, SET_HIDDEN, SET_SHORTCUTS,
@@ -144,3 +143,33 @@ enum setting_guide_slot {
 };
 float setting_guide_slide(int32_t *out, const int32_t *row, int width, int surface_width,
                           int surface_height, float density, int size, bool lite, bool labels);
+
+// SettingsHub consumes a title, the start of the body, two optional picker
+// cards and a stream of [kind, copy offset, argument, value]. On Root the
+// Functions strip is a prefix, bound while constructing the navigation bar.
+enum {
+    SET_CARD_BASE = 2, SET_BODY = SET_CARD_BASE + 10, SET_ROW_WORDS = 4,
+    SET_CONTENT_WORDS = SET_BODY + 40 * SET_ROW_WORDS
+};
+// Toggle arguments distinguish a saved preference with a fallback from
+// a live Home snapshot, and identify the platform callback when needed.
+enum setting_toggle { ST_PREF, ST_LIVE, ST_NAV, ST_ROTATE, ST_UPDATE, ST_WIDGETS };
+enum setting_control {
+    SC_SECTION, SC_NOTE, SC_LINK, SC_TOGGLE, SC_PROMPT, SC_SIZES, SC_STYLE, SC_APPEARANCE,
+    SC_SLOT, SC_MODE, SC_LIGHT, SC_DARK, SC_CLEAR, SC_STATUS, SC_MINIS, SC_APPS, SC_GRID, SC_EFFECTS,
+    SC_MOTION_GROUP
+};
+// Page destinations use setting_page. Only these additional actions leave
+// the page via platform code and none of them can be restored as pages.
+enum setting_action {
+    SA_CUSTOMIZE = SET_TEXT_SIZE + 1, SA_GUIDE, SA_LANGUAGE, SA_DEFAULT, SA_HIDDEN,
+    SA_LIBRARY, SA_CONTROLS, SA_LOCK, SA_GLASS, SA_RENDERING, SA_RELOAD, SA_RESTORE,
+    SA_WALLPAPER, SA_CALCULATOR, SA_PACKS, SA_FONTS, SA_MATERIALS, SA_CHECK, SA_INSTALL
+};
+struct setting_state {
+    bool home, themed, seen, lite, widgets, moving, official, history, has_results, dark, glass;
+    int ready, mode, light, night;
+    float density;
+};
+extern const char setting_copy[];
+int setting_contents(int32_t *out, int page, struct setting_state state);

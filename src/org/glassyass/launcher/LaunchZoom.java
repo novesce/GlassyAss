@@ -11,16 +11,18 @@ import android.view.ViewTreeObserver;
 // A launcher-owned surface, drawn only in the window the icon came from.
 // Android can ignore cross-task scale requests. Never draw over the target
 // app or use a screenshot of it to simulate a running window.
-final class LaunchZoom extends View implements View.OnAttachStateChangeListener {
+final class LaunchZoom extends View implements View.OnAttachStateChangeListener,
+        ValueAnimator.AnimatorUpdateListener, Runnable {
     // Keep the compact launch.h binding for existing JNI clients.
     private static native float[] plan(int width, int height, float density,
         int x, int y, int tileWidth, int tileHeight);
     private static native float[] startFrame(int width, int height, float density, boolean night, boolean mini,
         int screenX, int screenY, int x, int y, int tileWidth, int tileHeight);
     private static native int sampleFrame(float[] frame, int pos, float fraction);
+    private static native long paintFrame(float[] frame, long previous, float fraction, int fill);
     // routes.h supplies the clock settings and one reusable Canvas record.
     private static final int DURATION = 0, HANDOFF = 1, DEADLINE = 2, CLEANUP = 3, FILL = 4,
-        HEADER = 5, FILLED = -2;
+        HEADER = 5, BACKDROP = 10, ICON_ALPHA = 11, INITIAL_ALPHA = 16;
     private final Home home;
     private final ViewGroup host;
     private final ViewTreeObserver observer;
@@ -28,15 +30,13 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF icon = new RectF();
     private final float[] frame;
-    private final int fill;
     private final ValueAnimator clock = ValueAnimator.ofFloat(0, 1);
-    private final Runnable deadline = this::finishLate;
-    private final Runnable cleanup = this::expire;
     private final ViewTreeObserver.OnWindowFocusChangeListener focusListener = focused -> {
         if (!focused && waiting()) remove();
     };
     private Runnable pending;
-    private int pos = HEADER;
+    // High word is the last route offset, low word is the rounded surface ARGB.
+    private long layers = (long) HEADER << 32;
 
     static boolean start(Home home, Rect source, Bitmap image, boolean mini, Runnable open) {
         // Returning false asks Home to launch immediately. Consume a
@@ -62,7 +62,7 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         zoom.observer.addOnWindowFocusChangeListener(zoom.focusListener);
         // Home blocks touch while this overlay owns the launch. Don't let
         // a stalled frame clock or a slow animator scale block dispatch.
-        home.ui.postDelayed(zoom.deadline, (int) rows[DEADLINE]);
+        home.ui.postDelayed(zoom, (int) rows[DEADLINE]);
         zoom.clock.start();
         return true;
     }
@@ -74,31 +74,43 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         observer = root.getViewTreeObserver();
         image = bitmap;
         frame = rows;
+        // startFrame still supplies the original icon-only route record.
+        frame[ICON_ALPHA] = frame[INITIAL_ALPHA];
         pending = open;
-        fill = (int) frame[FILL];
-        int duration = (int) frame[DURATION];
-        clock.setDuration(duration);
+        clock.setDuration((int) frame[DURATION]);
         clock.setInterpolator(null); // The GNU23 curve already includes easing.
-        clock.addUpdateListener(a -> {
-            if (home.zoom != this) return;
-            float t = a.getAnimatedFraction();
-            int next = sampleFrame(frame, pos, t);
-            if (next >= 0) {
-                pos = next;
-                invalidate();
-            }
-            if (pending != null && t >= frame[HANDOFF]) handoff();
-        });
+        clock.addUpdateListener(this);
+    }
+
+    @Override public void onAnimationUpdate(ValueAnimator animator) {
+        if (home.zoom != this) return;
+        float t = animator.getAnimatedFraction();
+        updateFrame(t);
+        if (pending != null && t >= frame[HANDOFF]) handoff();
+    }
+
+    private void updateFrame(float fraction) {
+        long next = paintFrame(frame, layers, fraction, (int) frame[FILL]);
+        if (next < 0) return;
+        layers = next;
+        invalidate();
     }
 
     boolean waiting() { return pending != null; }
 
-    private void finishLate() {
-        if (home.zoom != this || pending == null) return;
+    // Only one timeout is armed. Handoff replaces the launch deadline with
+    // cleanup after clearing pending, on the same UI thread.
+    @Override public void run() {
+        if (home.zoom != this) return;
+        if (pending == null) {
+            // A declined launch can leave Home focused without a pause/resume.
+            if (host.hasWindowFocus()) home.leavingPanel = false;
+            remove();
+            return;
+        }
         // Don't replay stale frames over a task that's already opening.
         clock.cancel();
-        sampleFrame(frame, pos, 1);
-        invalidate();
+        updateFrame(1);
         handoff();
     }
 
@@ -112,16 +124,9 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         // synchronously remove this overlay from inside the callback.
         Runnable send = pending;
         pending = null;
-        home.ui.removeCallbacks(deadline);
-        home.ui.postDelayed(cleanup, (int) frame[CLEANUP]);
+        home.ui.removeCallbacks(this);
+        home.ui.postDelayed(this, (int) frame[CLEANUP]);
         send.run();
-    }
-
-    private void expire() {
-        if (home.zoom != this) return;
-        // A declined launch may leave Home focused without a pause/resume.
-        if (host.hasWindowFocus()) home.leavingPanel = false;
-        remove();
     }
 
     @Override public void onViewAttachedToWindow(View view) {}
@@ -134,23 +139,19 @@ final class LaunchZoom extends View implements View.OnAttachStateChangeListener 
         pending = null;
         host.removeOnAttachStateChangeListener(this);
         if (observer.isAlive()) observer.removeOnWindowFocusChangeListener(focusListener);
-        home.ui.removeCallbacks(deadline);
-        home.ui.removeCallbacks(cleanup);
+        home.ui.removeCallbacks(this);
         clock.cancel();
         host.getOverlay().remove(this);
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        int alpha = (int)frame[11];
-        if (alpha == FILLED) {
-            canvas.drawColor(fill);
-        } else if (alpha >= 0) {
-            canvas.drawColor((int)frame[10] << 24);
-            paint.setColor(fill);
-            paint.setAlpha(alpha);
+        int backdrop = (int) frame[BACKDROP], surface = (int) layers;
+        if (backdrop != 0) canvas.drawColor(backdrop);
+        if (surface != 0) {
+            paint.setColor(surface);
             canvas.drawRoundRect(frame[5], frame[6], frame[7], frame[8], frame[9], frame[9], paint);
         }
-        int opacity = (int)frame[16]; // RZ_ALPHA
+        int opacity = (int) frame[ICON_ALPHA];
         if (opacity == 0 || image.isRecycled()) return;
         paint.setAlpha(opacity);
         icon.set(frame[12], frame[13], frame[14], frame[15]);

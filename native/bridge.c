@@ -93,7 +93,7 @@ JNIEXPORT jlong JNICALL API(create)(JNIEnv *env, jclass cl) {
 JNIEXPORT void JNICALL API(destroy)(JNIEnv *env, jclass cl, jlong ptr) {
     if (ptr) {
         free((void *)STATE->folders);
-        struct area memory = {(uint8_t *)STATE, sizeof *STATE, 0};
+        struct area memory = {.base = (uint8_t *)STATE, .mapped = sizeof *STATE};
         area_free(&memory);
     }
 }

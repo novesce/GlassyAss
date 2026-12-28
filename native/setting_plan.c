@@ -388,3 +388,269 @@ float setting_guide_slide(int32_t *out, const int32_t *row, int width, int surfa
     }
     return scale;
 }
+
+// Immutable translation keys, icon IDs / preference keys and optional
+// subtitles. One lazy string transfer for the whole hub, including both
+// columns. Android still localizes the original English at bind time.
+#define SETTING_COPY(X) \
+    X(NONE, "", "", "") \
+    X(ROOT, "Settings", "", "") \
+    X(PROMPT, "Go To Launcher", "icon_logo_rounded", "") \
+    X(CUSTOMIZE, "Customize", "ic_appearance", "") \
+    X(GUIDE, "Welcome Guide", "icon_logo_rounded", "") \
+    X(LANGUAGE, "Language", "language", "") \
+    X(DEFAULT, "Select Default Launcher", "ic_set_default", "") \
+    X(LABELS, "Flexible Text Size", "label_size", "") \
+    X(OPTIONS, "General", "ic_settings_icon", "") \
+    X(CHANGE, "Change App Icon", "ic_change_app_icon_settings", "Use an image or an icon style") \
+    X(HOME_STYLE, "Homescreen Style", "ic_homescreen_style", "") \
+    X(SCREEN_GRID, "Screen Grid", "ic_green_grid", "") \
+    X(EFFECTS, "Page Transition", "ic_page_transition", "") \
+    X(HIDDEN, "Hidden Apps", "ic_hidden_apps_settings", "") \
+    X(SHORTCUTS, "Mini Apps", "ic_app_hub", "") \
+    X(LIBRARY, "App Library", "ic_app_library_settings", "") \
+    X(RENAME, "Change App Name", "ic_change_app_name_settings", "") \
+    X(COLORS, "Appearance", "ic_appearance", "") \
+    X(FIND, "Search", "search", "") \
+    X(CONTROLS, "Control Center", "ic_control_center", "Control everything easily in one place") \
+    X(LOCK, "App Lock", "ic_app_lock", "Use your device lock to protect apps") \
+    X(GLASS, "Liquid Glass", "ic_appearance", "") \
+    X(RENDERING, "Rendering", "ic_green_grid", "") \
+    X(RELEASES, "Launcher updates", "ic_force_reload_settings", "") \
+    X(READY, "Launcher updates · Ready", "ic_force_reload_settings", "") \
+    X(MOTION, "App Animations", "ic_app_animation_settings", "") \
+    X(RELOAD, "Force Reload", "ic_force_reload_settings", "") \
+    X(RESTORE, "Restore Home Layout", "ic_homescreen_style", "") \
+    X(FUNCTIONS, "App Functions Settings", "", "") \
+    X(LAUNCHER, "Launcher", "", "") \
+    X(THEME, "Theme", "ic_theme_pack", "Style your screen") \
+    X(WALLPAPER, "Wallpaper", "ic_appearance", "Make screens uniquely yours") \
+    X(CALCULATOR, "Calculator", "calculator_icon", "Easy to use for daily math tasks") \
+    X(MINI_NOTE, "Choose which built-in shortcuts appear on Home, in App Library and in search. Your installed apps stay separate.", "", "") \
+    X(MINI_GROUP, "Shortcuts", "", "") \
+    X(MINI_HELP, "To return here even with Settings Launcher hidden, hold a blank area on Home and choose Edit → Mini Apps.", "", "") \
+    X(LOCAL, "Local build. Update with an APK signed by the same key to keep your layout. GitHub releases use a separate key.", "", "") \
+    X(GITHUB, "GitHub releases", "", "") \
+    X(UPDATE_AUTO, "Automatic updates", "autoUpdates", "") \
+    X(UPDATE_NOTE, "Checks hourly when idle on an unmetered network with enough battery. Android may ask you to approve installation.", "", "") \
+    X(CHECK, "Check now", "", "") \
+    X(INSTALL, "Install update", "", "") \
+    X(APPS, "Apps", "", "") \
+    X(GENERAL, "Options", "", "") \
+    X(NAV, "Hide Navigation", "full_screen_option", "") \
+    X(ROTATE, "Allow landscape", "allowLandscape", "") \
+    X(ARRANGE, "Auto Arrange Home Screen", "arrange", "") \
+    X(BLUR, "Blur effect", "blur", "") \
+    X(BRAND, "GlassyAss", "", "") \
+    X(ADD, "Add new apps to Home", "add", "") \
+    X(SIZE_GROUP, "Change App Size", "", "") \
+    X(SIZE_HELP, "Flexible text fits the space below each Home icon. Text size also adjusts labels in folders and App Library.", "", "") \
+    X(STYLE_NOTE, "These choices apply in Full mode. Choose Rendering in Settings to change modes.", "", "") \
+    X(STYLE, "Apply the modern OS 26 interface", "Experience the OS 18 visual style", "") \
+    X(HOME, "Home Screen", "", "") \
+    X(WIDGETS, "Home widgets", "widgets", "") \
+    X(PACKS, "Icon Packs", "", "") \
+    X(FONTS, "Fonts", "", "") \
+    X(ICONS, "Original icon pack", "icons", "") \
+    X(MOVING, "Moving wallpaper", "movingWallpaper", "") \
+    X(SEARCH, "Search Settings", "", "") \
+    X(SUGGEST, "App Suggestions", "suggest", "") \
+    X(HISTORY, "Search history", "recents", "") \
+    X(CLEAR, "Clear recent results", "", "") \
+    X(PRIVACY, "Only apps opened from search are remembered here. Search text stays private.", "", "") \
+    X(AUTO, "Auto", "", "") \
+    X(AUTO_NOTE, "Your interface will automatically change according to the time of day.", "", "") \
+    X(LIGHT, "Light Mode From", "", "") \
+    X(DARK, "Dark Mode From", "", "") \
+    X(TIME_NOTE, "Schedule automatic interface changes.", "", "") \
+    X(SYSTEM, "System", "", "") \
+    X(SYSTEM_NOTE, "Your interface will be adjusted according to system settings.", "", "") \
+    X(MATERIALS, "Surface finishes & colors", "", "") \
+    X(RESUME, "Resume Animation", "unlock_animation", "") \
+    X(REMOTE, "Open/Close Apps Animation", "remote_animation", "") \
+    X(MOTION_GROUP, "Motion", "", "") \
+    X(LITE, "Frost, Aero and Fast reduce motion. Your settings apply again in Full mode.", "", "") \
+    X(REDUCED, "Reduce motion", "reduced", "")
+
+#define COPY_ID(id, title, key, detail) COPY_##id,
+enum setting_copy_id { SETTING_COPY(COPY_ID) };
+#undef COPY_ID
+#define COPY_TEXT(id, title, key, detail) title "\n" key "\n" detail "\n"
+const char setting_copy[] = SETTING_COPY(COPY_TEXT);
+#undef COPY_TEXT
+#undef SETTING_COPY
+
+static const uint8_t page_titles[] = {
+    [SET_ROOT] = COPY_ROOT, [SET_MINI] = COPY_SHORTCUTS, [SET_UPDATES] = COPY_RELEASES,
+    [SET_ICON] = COPY_CHANGE, [SET_NAME] = COPY_RENAME, [SET_GENERAL] = COPY_OPTIONS,
+    [SET_STYLE] = COPY_HOME_STYLE, [SET_SEARCH] = COPY_SEARCH, [SET_APPEARANCE] = COPY_COLORS,
+    [SET_GRID] = COPY_SCREEN_GRID, [SET_ANIMATIONS] = COPY_MOTION, [SET_TRANSITION] = COPY_EFFECTS,
+    [SET_ANIMATION_TRANSITION] = COPY_EFFECTS, [SET_TEXT_SIZE] = COPY_LABELS
+};
+
+struct menu_link { uint8_t copy, destination; };
+static const struct menu_link links[] = {
+    [SET_PROMPT] = {COPY_PROMPT, SET_ROOT}, [SET_CUSTOMIZE] = {COPY_CUSTOMIZE, SA_CUSTOMIZE},
+    [SET_GUIDE] = {COPY_GUIDE, SA_GUIDE}, [SET_DEFAULT] = {COPY_DEFAULT, SA_DEFAULT},
+    [SET_LABELS] = {COPY_LABELS, SET_TEXT_SIZE}, [SET_OPTIONS] = {COPY_OPTIONS, SET_GENERAL},
+    [SET_CHANGE] = {COPY_CHANGE, SET_ICON}, [SET_HOME_STYLE] = {COPY_HOME_STYLE, SET_STYLE},
+    [SET_SCREEN_GRID] = {COPY_SCREEN_GRID, SET_GRID}, [SET_EFFECTS] = {COPY_EFFECTS, SET_TRANSITION},
+    [SET_HIDDEN] = {COPY_HIDDEN, SA_HIDDEN}, [SET_SHORTCUTS] = {COPY_SHORTCUTS, SET_MINI},
+    [SET_LIBRARY] = {COPY_LIBRARY, SA_LIBRARY}, [SET_RENAME] = {COPY_RENAME, SET_NAME},
+    [SET_COLORS] = {COPY_COLORS, SET_APPEARANCE}, [SET_FIND] = {COPY_FIND, SET_SEARCH},
+    [SET_CONTROLS] = {COPY_CONTROLS, SA_CONTROLS}, [SET_LOCK] = {COPY_LOCK, SA_LOCK},
+    [SET_GLASS] = {COPY_GLASS, SA_GLASS}, [SET_RELEASES] = {COPY_RELEASES, SET_UPDATES},
+    [SET_MOTION] = {COPY_MOTION, SET_ANIMATIONS}, [SET_RELOAD] = {COPY_RELOAD, SA_RELOAD},
+    [SET_RESTORE] = {COPY_RESTORE, SA_RESTORE}
+};
+static_assert(gnu_countof(links) == SET_ENTRIES);
+
+struct content { int32_t *out; int used; };
+static void control(struct content *p, int kind, int copy, int argument, int value) {
+    if (p->used > SET_CONTENT_WORDS - SET_ROW_WORDS) return;
+    int32_t *row = p->out + p->used;
+    row[0] = kind;
+    row[1] = 3 * copy;
+    row[2] = argument;
+    row[3] = value;
+    p->used += SET_ROW_WORDS;
+}
+
+static void section(struct content *p, int label) { control(p, SC_SECTION, label, 0, 0); }
+static void note(struct content *p, int label) { control(p, SC_NOTE, label, 0, 0); }
+static void link_row(struct content *p, int label, int dest) { control(p, SC_LINK, label, dest, 0); }
+static void toggle(struct content *p, int label, bool fallback) {
+    control(p, SC_TOGGLE, label, ST_PREF, fallback);
+}
+static void size_controls(struct content *p) {
+    section(p, COPY_SIZE_GROUP);
+    control(p, SC_SIZES, COPY_NONE, 0, 0);
+    note(p, COPY_SIZE_HELP);
+}
+
+static void root_contents(struct content *p, struct setting_state s) {
+    struct setting_menu m = setting_menu(s.themed, s.density);
+    control(p, 0, COPY_CONTROLS, SA_CONTROLS, 0);
+    control(p, 0, COPY_THEME, SA_RENDERING, 0);
+    control(p, 0, COPY_WALLPAPER, SA_WALLPAPER, 0);
+    control(p, m.calculator_second, COPY_CALCULATOR, SA_CALCULATOR, 0);
+    if (m.change_icon) control(p, 0, COPY_CHANGE, SET_ICON, 0);
+    control(p, 1, COPY_LOCK, SA_LOCK, 0);
+    p->out[1] = p->used;
+
+    static constexpr uint8_t groups[] = {COPY_NONE, COPY_OPTIONS, COPY_FUNCTIONS, COPY_LAUNCHER};
+    struct setting_row rows[SET_ENTRIES];
+    int count = setting_rows(rows, s.home, s.themed, s.seen, s.ready);
+    for (int i = 0; i < count; ++i) {
+        struct setting_row r = rows[i];
+        struct menu_link entry = links[r.action];
+        if (r.group) section(p, groups[r.group]);
+        control(p, r.action == SET_PROMPT ? SC_PROMPT : SC_LINK,
+                r.flags & SET_READY ? COPY_READY : entry.copy, entry.destination, r.flags);
+        if (r.action == SET_GUIDE) link_row(p, COPY_LANGUAGE, SA_LANGUAGE);
+        if (r.action == SET_GLASS) link_row(p, COPY_RENDERING, SA_RENDERING);
+    }
+}
+
+int setting_contents(int32_t *out, int page, struct setting_state s) {
+    if ((unsigned)page >= gnu_countof(page_titles)) return 0;
+    struct content body = {out, SET_BODY}, *p = &body;
+    out[0] = 3 * page_titles[page];
+    out[1] = SET_BODY;
+    int32_t choices[SET_CHOICE_WORDS] = {};
+    if (page == SET_STYLE || page == SET_APPEARANCE)
+        setting_choices(choices, page == SET_STYLE, s.dark, s.glass, s.mode, s.density, s.light, s.night);
+    __builtin_memcpy(out + SET_CARD_BASE, choices, (SET_BODY - SET_CARD_BASE) * sizeof *out);
+    switch (page) {
+    case SET_ROOT: root_contents(p, s); break;
+    case SET_MINI:
+        note(p, COPY_MINI_NOTE);
+        section(p, COPY_MINI_GROUP);
+        control(p, SC_MINIS, COPY_NONE, 0, 0);
+        note(p, COPY_MINI_HELP);
+        break;
+    case SET_UPDATES:
+        if (!s.official) {
+            note(p, COPY_LOCAL);
+            break;
+        }
+        section(p, COPY_GITHUB);
+        control(p, SC_TOGGLE, COPY_UPDATE_AUTO, ST_UPDATE, true);
+        note(p, COPY_UPDATE_NOTE);
+        section(p, COPY_NONE);
+        link_row(p, COPY_CHECK, SA_CHECK);
+        link_row(p, COPY_INSTALL, SA_INSTALL);
+        control(p, SC_STATUS, COPY_NONE, 0, 0);
+        break;
+    case SET_ICON: case SET_NAME:
+        section(p, COPY_APPS);
+        control(p, SC_APPS, COPY_NONE, page == SET_ICON, 0);
+        break;
+    case SET_GENERAL:
+        section(p, COPY_GENERAL);
+        control(p, SC_TOGGLE, COPY_NAV, ST_NAV, false);
+        control(p, SC_TOGGLE, COPY_ROTATE, ST_ROTATE, false);
+        toggle(p, COPY_ARRANGE, false);
+        if (s.lite) link_row(p, COPY_RENDERING, SA_RENDERING);
+        else toggle(p, COPY_BLUR, true);
+        size_controls(p);
+        section(p, COPY_BRAND);
+        toggle(p, COPY_ADD, true);
+        break;
+    case SET_TEXT_SIZE: size_controls(p); break;
+    case SET_STYLE:
+        if (s.lite) note(p, COPY_STYLE_NOTE);
+        control(p, SC_STYLE, COPY_STYLE, 0, 0);
+        section(p, COPY_HOME);
+        control(p, SC_TOGGLE, COPY_WIDGETS, ST_WIDGETS, s.widgets);
+        if (s.widgets)
+            for (int i = 0; i < 2; ++i) control(p, SC_SLOT, COPY_NONE, i, 0);
+        link_row(p, COPY_PACKS, SA_PACKS);
+        link_row(p, COPY_FONTS, SA_FONTS);
+        toggle(p, COPY_ICONS, true);
+        link_row(p, COPY_WALLPAPER, SA_WALLPAPER);
+        control(p, SC_TOGGLE, COPY_MOVING, ST_LIVE, s.moving);
+        link_row(p, COPY_GLASS, SA_GLASS);
+        link_row(p, COPY_LABELS, SET_TEXT_SIZE);
+        break;
+    case SET_SEARCH:
+        section(p, COPY_OPTIONS);
+        toggle(p, COPY_SUGGEST, true);
+        control(p, SC_TOGGLE, COPY_HISTORY, ST_LIVE, s.history);
+        if (s.history && s.has_results) control(p, SC_CLEAR, COPY_CLEAR, 0, 0);
+        note(p, COPY_PRIVACY);
+        break;
+    case SET_APPEARANCE:
+        control(p, SC_APPEARANCE, COPY_NONE, 0, 0);
+        control(p, SC_MODE, COPY_AUTO, choices[10], choices[11]);
+        note(p, COPY_AUTO_NOTE);
+        if (choices[11]) {
+            control(p, SC_LIGHT, COPY_LIGHT, choices[14], choices[15]);
+            control(p, SC_DARK, COPY_DARK, choices[16], choices[17]);
+            note(p, COPY_TIME_NOTE);
+        }
+        control(p, SC_MODE, COPY_SYSTEM, choices[12], choices[13]);
+        note(p, COPY_SYSTEM_NOTE);
+        section(p, COPY_HOME);
+        link_row(p, COPY_GLASS, SA_GLASS);
+        link_row(p, COPY_LABELS, SET_TEXT_SIZE);
+        link_row(p, COPY_MATERIALS, SA_MATERIALS);
+        link_row(p, COPY_WALLPAPER, SA_WALLPAPER);
+        control(p, SC_TOGGLE, COPY_MOVING, ST_LIVE, s.moving);
+        break;
+    case SET_GRID: control(p, SC_GRID, COPY_NONE, 0, 0); break;
+    case SET_ANIMATIONS:
+        control(p, SC_MOTION_GROUP, COPY_NONE, 0, 0);
+        toggle(p, COPY_RESUME, false);
+        toggle(p, COPY_REMOTE, true);
+        section(p, COPY_MOTION_GROUP);
+        if (s.lite) note(p, COPY_LITE);
+        else toggle(p, COPY_REDUCED, false);
+        link_row(p, COPY_EFFECTS, SET_ANIMATION_TRANSITION);
+        break;
+    case SET_TRANSITION: case SET_ANIMATION_TRANSITION:
+        control(p, SC_EFFECTS, COPY_NONE, 0, 0);
+        break;
+    }
+    return p->used;
+}

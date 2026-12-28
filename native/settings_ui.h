@@ -66,7 +66,8 @@ enum {
     UI_BADGE_X, UI_BADGE_Y, UI_MINI_HEIGHT, UI_MINI_ICON, UI_ACTION_MARGIN,
     UI_SLIDER_TOP, UI_CAPTION_TOP, UI_SAMPLE_EXTRA, UI_PICKER_BOTTOM, UI_PICKER_MARK,
     UI_POSITION_HEIGHT, UI_TAB_PAD, UI_TAB_MIN, UI_CARD_RADIUS, UI_PREVIEW_RADIUS,
-    UI_GRID_START, UI_GRID_END, UI_GRID_INK, UI_WALL_SHADE, UI_GEAR_TEETH, UI_METRICS
+    UI_GRID_START, UI_GRID_END, UI_GRID_INK, UI_WALL_SHADE, UI_GEAR_TEETH,
+    UI_SCHEDULE_PAD, UI_TIME_PAD, UI_ENTER_X, UI_ENTER_Y, UI_METRICS
 };
 enum {
     UI_BACK = 0, UI_GEAR = UI_BACK + 7, UI_LAYERS = UI_GEAR + 8,
@@ -100,6 +101,10 @@ static inline void settings_drawing(int32_t *px, float *art, float density) {
     // Keep successive rotations for the teeth. Changing to a transformed
     // path would change the rasterizer's round-rect coverage at small sizes.
     px[UI_GEAR_TEETH] = 8;
+    px[UI_SCHEDULE_PAD] = port_dp(13, density);
+    px[UI_TIME_PAD] = port_dp(9, density);
+    px[UI_ENTER_X] = port_dp(44, density);
+    px[UI_ENTER_Y] = port_dp(18, density);
     float back[] = {2.5f, 3, -7, -4, 0, 3, 7};
     float gear[] = {4, 5.4f, -1.6f, -9.5f, 1.6f, -6, 1, 360.f / px[UI_GEAR_TEETH]};
     __builtin_memcpy(art + UI_BACK, back, sizeof back);

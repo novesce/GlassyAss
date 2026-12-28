@@ -1828,20 +1828,41 @@ public final class Home extends LauncherActivity {
         TAKE_OUT = 4, RENAME = 5, CATEGORY = 6, REMOVE = 7, ADD = 8, ICON = 9,
         HIDE_MINI = 10, HIDE_APP = 11, LOCK = 12, SHORTCUTS = 13, INFO = 14,
         UNPIN = 15, PIN = 16, EDIT = 17, CUSTOMIZE = 18, SETTINGS = 19;
-    private static native int[] itemMenu(int owner, int dock, boolean topLevel, boolean inFolder,
-        boolean folder, boolean hidden, boolean themed, boolean mini, boolean external);
+    private int[] menuRows;
+    private String[] menuLabels;
+    private static native int itemMenu(int owner, int dock, boolean topLevel, boolean inFolder,
+        boolean folder, boolean hidden, boolean themed, boolean mini, boolean external,
+        int[] rows, String[] labels);
 
     void menu(Item it) {
         int owner = homeSlot(it);
         Item parent = owner < 0 ? null : items.get(owner);
-        int[] rows = itemMenu(owner, surface.dockCount, parent == it, parent != null && parent.folder(),
+        if (menuRows == null) menuRows = new int[21];
+        String[] labels = menuLabels == null ? new String[21] : null;
+        int plan = itemMenu(owner, surface.dockCount, parent == it, parent != null && parent.folder(),
             it.folder(), hidden.contains(it.key), themed, it.mini,
-            !it.folder() && !it.mini && !it.component.getPackageName().equals(getPackageName()));
-        if (rows.length == 0) return;
+            !it.folder() && !it.mini && !it.component.getPackageName().equals(getPackageName()), menuRows, labels);
+        if (labels != null) menuLabels = labels;
+        int count = plan & 255, translate = plan >>> 8;
+        if (count == 0) return;
         LinearLayout box = column();
         header(box, it.name, null, null);
-        for (int i = 1; i < rows.length; ++i)
-            menuRow(box, it, parent, rows[0], rows[i]);
+        int pos = menuRows[0];
+        for (int i = 1; i < count; ++i) {
+            int action = menuRows[i];
+            if (action == SHORTCUTS) {
+                addShortcuts(box, it);
+                continue;
+            }
+            String text = menuLabels[action];
+            if ((translate & (1 << action)) != 0) text = tr(text);
+            if (action == FOLDER_NAME) renameRow(box, it, pos, text);
+            else {
+                if (action == TAKE_OUT) text += parent.name;
+                if (action == LOCK && guard.requires(it)) text = menuLabels[20];
+                row(box, text, () -> menuAction(it, parent, pos, action));
+            }
+        }
         LinearLayout outer = column();
         ScrollView scroll = new SpringScroll(this);
         scroll.addView(box);
@@ -1850,124 +1871,84 @@ public final class Home extends LauncherActivity {
         outer.setBackground(GlassPane.wallpaper(this, outer, 0xc3202028, controls[30], .2f));
     }
 
-    private void menuRow(LinearLayout box, Item it, Item folder, int pos, int action) {
+    private void renameRow(LinearLayout box, Item it, int pos, String text) {
+        EditText rename = field("Folder name");
+        rename.setFilters(new InputFilter[] {new InputFilter.LengthFilter(30)});
+        rename.setText(it.name);
+        rename.selectAll();
+        box.addView(rename);
+        row(box, text, () -> {
+            String name = rename.getText().toString().trim();
+            if (!name.isEmpty()) items.set(pos, new Item(null, name, null, it.members));
+            save();
+            close();
+        });
+    }
+
+    // Capture the action and position, never the reusable menu buffer.
+    private void menuAction(Item it, Item folder, int pos, int action) {
         switch (action) {
-        case FOLDER_NAME:
-            EditText rename = field("Folder name");
-            rename.setFilters(new InputFilter[] {new InputFilter.LengthFilter(30)});
-            rename.setText(it.name);
-            rename.selectAll();
-            box.addView(rename);
-            row(box, tr("Rename"), () -> {
-                String name = rename.getText().toString().trim();
-                if (!name.isEmpty()) // itemMenu only emits this row for a placed folder.
-                    items.set(pos, new Item(null, name, null, it.members));
-                save();
-                close();
-            });
-            break;
-        case FOLDER_EDIT:
-            row(box, "Edit folder contents", () -> catalog.editFolder(it));
-            break;
-        case FOLDER_REMOVE:
-            row(box, "Remove folder from Home", () -> catalog.removeFolder(it));
-            break;
+        case FOLDER_EDIT: catalog.editFolder(it); break;
+        case FOLDER_REMOVE: catalog.removeFolder(it); break;
         case UNGROUP:
-            row(box, "Ungroup apps", () -> {
-                if (homeSlot(it) != pos) return;
-                // Keep the other pins in place when expanding a dock folder.
-                save(false, pinnedCount, pos, it.members);
-                close();
-            });
+            if (homeSlot(it) != pos) return;
+            // Keep the other pins in place when expanding a dock folder.
+            save(false, pinnedCount, pos, it.members);
+            close();
             break;
-        case TAKE_OUT:
-            row(box, "Move out of " + folder.name, () -> FolderPages.takeOut(this, folder, it));
-            break;
-        case RENAME:
-            row(box, "Change app name", () -> catalog.renameApp(it));
-            break;
-        case CATEGORY:
-            row(box, "Choose library category", () -> catalog.assign(it));
-            break;
+        case TAKE_OUT: FolderPages.takeOut(this, folder, it); break;
+        case RENAME: catalog.renameApp(it); break;
+        case CATEGORY: catalog.assign(it); break;
         case REMOVE:
         case ADD:
-            boolean remove = action == REMOVE;
-            row(box, tr(remove ? "Remove from Home Screen" : "Add to Home Screen"), () -> {
-                if (remove)
-                    hidden.add(it.key);
-                else
-                    hidden.remove(it.key);
-                close();
-                arrange();
-            });
+            if (action == REMOVE) hidden.add(it.key);
+            else hidden.remove(it.key);
+            close();
+            arrange();
             break;
-        case ICON:
-            row(box, tr("Change icon"), () -> art.choose(this, it));
-            break;
+        case ICON: art.choose(this, it); break;
         case HIDE_MINI:
-            row(box, "Hide mini app", () -> {
-                close();
-                miniVisible(it, false);
-            });
+            close();
+            miniVisible(it, false);
             break;
-        case HIDE_APP:
-            row(box, "Hide app", () -> catalog.hide(it));
-            break;
-        case LOCK:
-            row(box, guard.requires(it) ? "Remove app lock" : "Require device unlock",
-                () -> guard.change(it));
-            break;
-        case SHORTCUTS:
-            addShortcuts(box, it);
-            break;
+        case HIDE_APP: catalog.hide(it); break;
+        case LOCK: guard.change(it); break;
         case INFO:
-            row(box, tr("App info"), () -> {
-                close();
-                safe(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", it.component.getPackageName(), null)));
-            });
+            close();
+            safe(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", it.component.getPackageName(), null)));
             break;
         case UNPIN:
-            row(box, "Move out of dock", () -> {
-                close();
-                if (homeSlot(it) == pos) {
-                    homeOrder.move(this, HomeOrder.UNPIN, pos, 0, false);
-                    surface.locate(homeSlot(it));
-                }
-            });
+            close();
+            if (homeSlot(it) == pos) {
+                homeOrder.move(this, HomeOrder.UNPIN, pos, 0, false);
+                surface.locate(homeSlot(it));
+            }
             break;
         case PIN:
-            row(box, "Move to dock", () -> {
-                if (surface.dockCount < dockCapacity()) {
+            if (surface.dockCount < dockCapacity()) {
+                close();
+                if (homeSlot(it) == pos)
+                    homeOrder.move(this, HomeOrder.PIN, pos, surface.dockCount, false);
+                return;
+            }
+            LinearLayout dock = column();
+            header(dock, "Replace in dock", null, null);
+            for (int i = 0; i < surface.dockCount; i++) {
+                int target = i;
+                row(dock, items.get(i).name, () -> {
+                    homeOrder.move(this, -8, pos, target, false);
                     close();
-                    if (homeSlot(it) == pos)
-                        homeOrder.move(this, HomeOrder.PIN, pos, surface.dockCount, false);
-                    return;
-                }
-                LinearLayout dock = column();
-                header(dock, "Replace in dock", null, null);
-                for (int i = 0; i < surface.dockCount; i++) {
-                    int target = i;
-                    row(dock, items.get(i).name, () -> {
-                        homeOrder.move(this, -8, pos, target, false);
-                        close();
-                    });
-                }
-                sheet(dock, false, null);
-            });
+                });
+            }
+            sheet(dock, false, null);
             break;
         case EDIT:
-            row(box, tr("Edit Home Screen"), () -> {
-                close();
-                edit(true);
-            });
+            close();
+            edit(true);
             break;
-        case CUSTOMIZE:
-            row(box, "Customize", () -> new Customize(this).show());
-            break;
-        case SETTINGS:
-            row(box, "Home settings", this::settings);
-            break;
+        case CUSTOMIZE: new Customize(this).show(); break;
+        case SETTINGS: settings(); break;
         }
     }
     void group(LinearLayout box, String label, String[] options, int selected,
@@ -2050,9 +2031,8 @@ public final class Home extends LauncherActivity {
             safe(new Intent(this,MiniTask.Settings.class));
         }
     }
-    private static native void optionRows(int[] appearance, int palette, int[] rows);
+    private static native void optionRows(int percent, int columns, int palette, int[] rows);
     private final int[] optionValues = new int[14];
-    private static native int[] appearancePlan(int percent, int columns);
 
     void appearance() {
         LinearLayout sheet = column(), box = column();
@@ -2060,7 +2040,7 @@ public final class Home extends LauncherActivity {
         ScrollView scroll = new SpringScroll(this);
         scroll.addView(box);
         sheet.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        optionRows(appearancePlan(percent, columns), palette, optionValues);
+        optionRows(percent, columns, palette, optionValues);
         group(box, "Wallpaper", new String[] {"Tide", "Dusk", "Jade", "Iris", "Night"}, 0, optionValues, i -> {
             palette = i;
             applyOptions();

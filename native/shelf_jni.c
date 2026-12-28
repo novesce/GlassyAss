@@ -6,16 +6,6 @@
 
 #define API(f) Java_org_glassyass_launcher_LibraryShelf_##f
 
-JNIEXPORT jint JNICALL API(rowWindows)(JNIEnv *env, jclass, jintArray out, jint count,
-        jint pitch, jint capacity, jint padding, jint height) {
-    jsize words = (*env)->GetArrayLength(env, out);
-    jint *data = (*env)->GetPrimitiveArrayCritical(env, out, nullptr);
-    if (!data) return 0;
-    int n = shelf_windows(data, words, count, pitch, capacity, padding, height);
-    (*env)->ReleasePrimitiveArrayCritical(env, out, data, 0);
-    return n;
-}
-
 // One direct buffer per EdgeFrame, owned by the view and confined to the UI thread.
 struct edge_state {
     struct shelf_edge edge;

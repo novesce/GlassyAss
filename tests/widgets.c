@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static void widget_edits(void) {
     // Previously the whole center of a narrow tile belonged to its left grip.
@@ -443,7 +444,85 @@ static void tile_rendering(void) {
     assert(paint[TILE_COUNT] == 2 && a[TILE_RADIUS] == 0 && !a[TILE_MEASURED]);
 }
 
+static void setup_plans(void) {
+    const int ids[] = {-1,-2,-10,-11,-12,-13,98,0};
+    const int zoom[] = {80,100,118,140}, pad[] = {-1,0,4,8,12,16};
+    int32_t plans[2 * WS_WORDS] = {};
+    LookValues look = {[LK_FRAME]=7};
+    for (int n=0; n<8192; ++n) {
+        int i = n & 1, id = ids[(n>>1)&7], shape = (n>>4)%7;
+        int mode = n%13, inset = (n>>7)%21 - 2;
+        bool active = n&64, fit = n&32, locked = n&128;
+        float d = .875f + (n%24)*.125f;
+        int a = LK_OFFSET + (LK_LEFT+i)*LK_STRIDE;
+        look[LK_OFFSET] = mode;
+        look[LK_CURVE+LK_OFFSET] = 63;
+        look[a] = n&16 ? -1 : mode;
+        look[a+LK_CURVE] = 82;
+        int32_t *p = plans+i*WS_WORDS, other[WS_WORDS];
+        memcpy(other,plans+(1-i)*WS_WORDS,sizeof other);
+        int size = n%5 == 4 ? 77 : zoom[n%4];
+        int inputs[] = {id,active,shape,inset,size,locked,fit};
+        memcpy(p,inputs,sizeof inputs);
+        widget_setup(look,d,1u<<i,plans);
+        assert(!memcmp(other,plans+(1-i)*WS_WORDS,sizeof other));
+        bool frame = mode!=LK_ORIGINAL && mode!=LK_BARE;
+        int flags = frame | (shape!=1 ? 2 : 0) | (active && locked ? 4 : 0) |
+            (active && id==-2 && fit ? 8 : 0) | (id==-11 ? 16 : 0) | (id==-13 ? 32 : 0) |
+            (id<=-10 && id>=-13 ? 64 : 0) | (active && id==-2 ? 128 : 0) | (active ? 256 : 0);
+        float curve = mode==LK_ORIGINAL ? 1 : (n&16 ? 63 : 82)*.01f;
+        if (shape) curve = shape==1 ? 0 : shape==2 ? .09f/.19f : shape==3 ? .27f/.19f : .5f/.19f;
+        int dp = inset<0 ? (frame ? 7 : 0) : inset>16 ? 16 : inset;
+        assert(p[0]==flags && !memcmp(&curve,p+1,sizeof curve));
+        assert(p[2]==dp && p[3]==(int)floor(dp*d+.5));
+        assert(p[4]==(size==77 ? 0 : n%4) && !memcmp(p+5,zoom,sizeof zoom));
+        assert(p[9]==(shape>4 ? 0 : shape));
+        for(int k=0;k<5;k++) assert(p[10+k]==k);
+        int selected=0;
+        for(int k=0;k<6;k++) if (pad[k]==inset) selected=k;
+        assert(p[15]==selected && !memcmp(p+16,pad,sizeof pad));
+        struct widget_size s = widget_bind_content(85,13,mode,7,inset);
+        assert(s.width==85-2*dp && s.height==(dp>=6 ? 1 : 13-2*dp));
+    }
+    assert(!widget_bind_content(0,1,0,0,0).width);
+    for (unsigned n=0; n<4096; ++n) {
+        int left=ids[n&7], right=ids[(n>>3)&7];
+        int plan=widget_restore_plan(left,right,(n>>6)&3,(n>>8)&3,(n>>10)&3);
+        for (int i=0;i<2;++i) for(int safe=0;safe<2;++safe) {
+            int id=i ? right : left;
+            bool attached=n&(64<<i), failed=n&(256<<i);
+            int expected=id<=-10 && id>=-13 ? (attached ? 6 : 5) :
+                (int)widget_restore(i,id,attached,failed,safe ? 3 : (n>>10)&3);
+            assert(((plan>>(8*i+4*safe))&15)==expected);
+        }
+    }
+}
+
+static void grips(void) {
+    for (int n=0; n<1024; ++n) {
+        struct widget_view v={-15,73,1+n%131,1+n%113,n%64,1+(n%12)*.25f};
+        struct widget_cells cells={2,1,n%5,1+n%4};
+        float b[WIDGET_OUTLINE], p[WIDGET_GRIPS];
+        widget_outline(v,cells,b);
+        widget_grips(v,cells,p);
+        float side=fminf(b[2]-b[0],b[3]-b[1]);
+        if (side<=0) { assert(p[4]<0); continue; }
+        float scale=fminf(1,side/(5*b[8]));
+        assert(!memcmp(p,b,4*sizeof(float)) && p[4]==b[6]);
+        assert(p[5]==fminf(b[7],1.5f*b[8]*scale) && p[6]==b[8]*scale && p[7]==b[9]*scale);
+        int at=8;
+        for (int y=0;y<3;++y) for (int x=0;x<3;++x) {
+            if (x==1 && y==1) continue;
+            assert(p[at++]==b[x==1 ? 4 : x]);
+            assert(p[at++]==b[y==1 ? 5 : y+1]);
+        }
+        assert(at==WIDGET_GRIPS);
+    }
+}
+
 int main(void) {
+    setup_plans();
+    grips();
     tile_rendering();
     for (int id=WIDGET_WEATHER;id<=WIDGET_TODAY;id++) {
         auto initial=widget_requests(3,0,0,id,id);

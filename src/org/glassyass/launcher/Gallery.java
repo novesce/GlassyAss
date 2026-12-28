@@ -72,6 +72,8 @@ public final class Gallery extends LauncherActivity {
     private static native int releasePhoto(float[] state,float x,float y,float threshold,
         int width,int height,int index,int count,int axis,boolean dragging,boolean widget);
     private static native void fitNeighbor(float[] data,int bw,int bh,int width,int height);
+    static native int beginPhoto(float[] data,int mode,int direction);
+    static native int dragPhoto(float[] data,float dx,float dy,int w,int h,int index,int count,int axis);
     static native int photoFrame(float[] data,int mode,float progress,int width,int height);
     private int photoCount, widgetSlot = -1;
 
@@ -170,7 +172,7 @@ public final class Gallery extends LauncherActivity {
         subtitle.setSingleLine(true);
         titles.addView(subtitle, -1, -2);
         bar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
-        access = button("•••", GLASS, this::options);
+        access = button("•••", GLASS, () -> menu(OPTIONS));
         access.setContentDescription("Library options");
         access.setPadding(0,0,0,0);
         bar.addView(access,dp(46),dp(46));
@@ -221,22 +223,46 @@ public final class Gallery extends LauncherActivity {
         grid.setNumColumns(Mini.columns(width,getResources().getDisplayMetrics().density,zoom));
     }
 
-    private void options() {
-        PopupMenu menu = new PopupMenu(this, access);
-        if (grid.getParent()!=null) {
-            for (int step : new int[]{1,-1})
-                menu.getMenu().add(step>0 ? "Zoom In" : "Zoom Out")
-                    .setEnabled(Math.abs(zoom+step)<=1).setOnMenuItemClickListener(it -> {
-                        int start = grid.getFirstVisiblePosition();
-                        zoom += step;
-                        columns(grid.getWidth());
-                        grid.setSelection(start);
-                        return true;
-                    });
+    private static final int ACCESS=0, LOAD=1, PHOTOS_PAGE=2, OPTIONS=3, MANAGE=4;
+    private static final int REFRESH=1, REQUEST=2, SETTINGS=3, FIND=4, OPT_VIEW=5,
+        OPT_REQUEST=6, ZOOM_IN=7, ZOOM_OUT=8, ACCESS_MENU=9;
+    static native String[] panel(int stage,int count,int groups,boolean opted,boolean granted,
+                                  boolean partial,boolean retry,int[] values);
+
+    private void menu(int stage) {
+        int[] actions=new int[4];
+        String[] items=panel(stage,zoom,grid.getParent()!=null?1:0,false,false,false,false,actions);
+        PopupMenu menu=new PopupMenu(this,access);
+        for (int i=0;i<items.length;i++) if (items[i]!=null) {
+            int action=actions[i];
+            menu.getMenu().add(items[i]).setEnabled(action>0).setOnMenuItemClickListener(it -> {
+                act(action);
+                return true;
+            });
         }
-        menu.getMenu().add("Refresh").setOnMenuItemClickListener(it -> {refresh(); return true;});
-        menu.getMenu().add("Manage Photo Access").setOnMenuItemClickListener(it -> {manageAccess(); return true;});
         menu.show();
+    }
+
+    private void act(int action) {
+        // Persist only explicit opt-in. Android grants are checked on each resume.
+        if (action==OPT_VIEW || action==OPT_REQUEST)
+            getPreferences(MODE_PRIVATE).edit().putBoolean("optIn",true).apply();
+        switch (action) {
+            case OPT_VIEW: case REFRESH: refresh(); break;
+            case OPT_REQUEST: case REQUEST: requestAccess(); break;
+            case SETTINGS: settings(); break;
+            case FIND: search(); break;
+            case ACCESS_MENU:
+                if (layout[SELECTABLE]!=0 && !granted(PHOTOS) && granted(READ_MEDIA_VISUAL_USER_SELECTED))
+                    menu(MANAGE);
+                else settings();
+                break;
+            case ZOOM_IN: case ZOOM_OUT:
+                int start=grid.getFirstVisiblePosition();
+                zoom+=action==ZOOM_IN?1:-1;
+                columns(grid.getWidth());
+                grid.setSelection(start);
+        }
     }
 
     private void search() {
@@ -266,7 +292,18 @@ public final class Gallery extends LauncherActivity {
         browse(BACK);
     }
 
-    private void message(String title, String detail, String action, Runnable click) {
+    private boolean blocked(int stage,int count,int groups) {
+        boolean opted=stage==ACCESS && getPreferences(MODE_PRIVATE).getBoolean("optIn",false);
+        boolean full=stage==ACCESS && granted(PHOTOS);
+        if (stage==ACCESS) selectedOnly=!full && layout[SELECTABLE]!=0 && granted(READ_MEDIA_VISUAL_USER_SELECTED);
+        boolean retry=opted && !full && !selectedOnly && shouldShowRequestPermissionRationale(PHOTOS);
+        int[] state=new int[4];
+        String[] labels=panel(stage,count,groups,opted,full,selectedOnly,retry,state);
+        if (stage==ACCESS) access.setVisibility(state[2]!=0?VISIBLE:GONE);
+        if (labels[0]!=null) subtitle.setText(labels[0]);
+        if (state[1]!=0) reopen=-1;
+        int action=state[0];
+        if (action==0) return false;
         body.removeAllViews();
         ScrollView scroll = new SpringScroll(this);
         scroll.setFillViewport(true);
@@ -274,15 +311,16 @@ public final class Gallery extends LauncherActivity {
         box.setGravity(Gravity.CENTER);
         // Leave the first and last lines reachable under the floating bars.
         box.setPadding(dp(24), dp(84), dp(24), tabs.getVisibility()==VISIBLE ? dp(82) : dp(44));
-        box.addView(Mini.label(Gallery.this,title, 26, layout[INK], true));
-        TextView note = Mini.label(this,detail, 17, layout[MUTED], false);
+        box.addView(Mini.label(Gallery.this,labels[1], 26, layout[INK], true));
+        TextView note = Mini.label(this,labels[2], 17, layout[MUTED], false);
         note.setMaxWidth(layout[NOTE_WIDTH]);
         note.setLineSpacing(dp(3), 1);
         note.setPadding(0, dp(10), 0, dp(24));
         box.addView(note, -2, -2);
-        box.addView(button(action, ACTION, click), -2, -2);
+        box.addView(button(labels[3], ACTION, () -> act(action)), -2, -2);
         scroll.addView(box);
         body.addView(scroll);
+        return true;
     }
 
     private void settings() {
@@ -296,23 +334,6 @@ public final class Gallery extends LauncherActivity {
 
     private boolean granted(String permission) {
         return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
-    }
-
-    private void manageAccess() {
-        if (layout[SELECTABLE]==0 || granted(PHOTOS) || !granted(READ_MEDIA_VISUAL_USER_SELECTED)) {
-            settings();
-            return;
-        }
-        PopupMenu menu = new PopupMenu(this, access);
-        menu.getMenu().add("Change selected photos").setOnMenuItemClickListener(item -> {
-            requestAccess();
-            return true;
-        });
-        menu.getMenu().add("App settings").setOnMenuItemClickListener(item -> {
-            settings();
-            return true;
-        });
-        menu.show();
     }
 
     private void requestAccess() {
@@ -416,31 +437,7 @@ public final class Gallery extends LauncherActivity {
             open(0,false);
             return;
         }
-        boolean optedIn = getPreferences(MODE_PRIVATE).getBoolean("optIn", false);
-        boolean full = granted(PHOTOS);
-        boolean partial = !full && layout[SELECTABLE]!=0 && granted(READ_MEDIA_VISUAL_USER_SELECTED);
-        access.setVisibility(optedIn && (full || partial) ? VISIBLE : GONE);
-        subtitle.setText("On this device");
-        if (!optedIn) {
-            message("Your photos stay here",
-                "View photos on this device without uploading them or changing the originals.",
-                full || partial ? "View photos" : "Allow photo access", () -> {
-                    // Remember the user's opt-in, never the Android grant or a photo list.
-                    getPreferences(MODE_PRIVATE).edit().putBoolean("optIn", true).apply();
-                    if (full || partial) refresh();
-                    else requestAccess();
-                });
-            return;
-        }
-        if (!full && !partial) {
-            reopen = -1;
-            boolean retry = shouldShowRequestPermissionRationale(PHOTOS);
-            message("Photo access is off",
-                retry ? "Allow GlassyAss to read photos so you can browse them here."
-                      : "Open Permissions in the GlassyAss app settings to allow photo access.",
-                retry ? "Allow photo access" : "Open settings", retry ? this::requestAccess : this::settings);
-            return;
-        }
+        if (blocked(ACCESS,0,0)) return;
         ProgressBar spinner = new ProgressBar(this);
         spinner.setIndeterminateTintList(ColorStateList.valueOf(layout[MUTED]));
         body.addView(spinner, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
@@ -450,7 +447,7 @@ public final class Gallery extends LauncherActivity {
             if (signal.isCanceled()) return;
             int[] grouped=found==null?null:Mini.albums(found.buckets,false,0);
             main.post(() -> {
-                if (!signal.isCanceled() && !isFinishing()) show(found, partial, grouped);
+                if (!signal.isCanceled() && !isFinishing()) show(found, grouped);
             });
         });
     }
@@ -587,25 +584,11 @@ public final class Gallery extends LauncherActivity {
         }
     }
 
-    private void show(Library found, boolean partial, int[] grouped) {
+    private void show(Library found, int[] grouped) {
         body.removeAllViews();
-        if (found == null || grouped==null || (found.ids.length>0 && grouped.length==0)) {
-            message("Can’t load photos", "Check photo access and try again.", "Try again", this::refresh);
-            return;
-        }
-        int count = found.ids.length;
-        subtitle.setText(countText(count) + (partial ? " · Selected only" : ""));
-        if (count == 0) {
-            reopen = -1;
-            if (partial) message("No photos selected", "Choose which photos Gallery can show.",
-                "Select photos", this::requestAccess);
-            else message("No photos yet", "Photos you take or save on this device will appear here.",
-                "Refresh", this::refresh);
-            return;
-        }
+        if (blocked(LOAD,found==null?-1:found.ids.length,grouped==null?-1:grouped.length)) return;
         library = found;
         groups = grouped;
-        selectedOnly = partial;
         tabs.setVisibility(VISIBLE);
         browse(mode);
     }
@@ -702,7 +685,7 @@ public final class Gallery extends LauncherActivity {
             matches=block.append(needle,source.ids.length,matches,cursor);
             if (matches==null) {
                 main.post(() -> {
-                    if (request==searchId) message("Can’t load photos","Try again.","Search",this::search);
+                    if (request==searchId) blocked(PHOTOS_PAGE,-1,0);
                 });
                 return;
             }
@@ -721,11 +704,7 @@ public final class Gallery extends LauncherActivity {
         Library found=library;
         int[] indices=subset;
         int count=photoCount;
-        subtitle.setText(countText(count)+(selectedOnly?" · Selected only":""));
-        if (count==0) {
-            message("No Results","Try another filename or album.","Search",this::search);
-            return;
-        }
+        if (blocked(PHOTOS_PAGE,count,0)) return;
         columns(body.getWidth());
         grid.setPadding(0,dp(82),0,dp(82));
         grid.setAdapter(new BaseAdapter() {
@@ -912,8 +891,8 @@ public final class Gallery extends LauncherActivity {
         // gallery.h packs the image, anchor, gesture start and output geometry
         // into a single per-view buffer. No bitmap copies or per-frame objects.
         static final int OPEN=0, CLOSE=1, RETURN=2, SLIDE=3, ZOOM=4, DRAG=5, REST=-1;
-        static final int TILE_RECT=4, START=8, X=12, Y=13, OPEN_AMOUNT=14, CHROME=16,
-            CLIP=18, DRAW_RECT=22, DIM_ALPHA=26, FADE=27, SIDE=28, HORIZONTAL=1, DISMISS=-3, SNAP_BACK=-4;
+        static final int TILE_RECT=4, X=12, Y=13, OPEN_AMOUNT=14, CHROME=16,
+            CLIP=18, DRAW_RECT=22, DIM_ALPHA=26, FADE=27, SIDE=28, HORIZONTAL=1, VERTICAL=2, NO_SIDE=-2, DISMISS=-3, SNAP_BACK=-4;
         final float[] motion=new float[36];
         final RectF moving=new RectF(), neighborBounds=new RectF();
         final int[] location=new int[2];
@@ -962,27 +941,25 @@ public final class Gallery extends LauncherActivity {
         }
 
         private void animateTo(int mode,int direction) {
-            float x=motion[X], y=motion[Y], openness=motion[OPEN_AMOUNT];
+            int duration=beginPhoto(motion,mode,direction);
             Bitmap other=neighbor;
             stopMotion();
             if (mode==CLOSE || mode==OPEN) anchor();
             if (mode==SLIDE || mode==RETURN) neighbor=other;
-            motion[START]=x;
-            motion[START+1]=y;
-            motion[START+2]=mode==OPEN ? 0 : openness;
-            motion[START+3]=direction;
             transition=mode;
-            timeline.setDuration(mode==OPEN ? 335 : mode==CLOSE ? 280 : mode==ZOOM ? 250 : 235);
+            timeline.setDuration(duration);
             timeline.start();
         }
 
-        private void frame(float progress) {
+        private void frame(float progress,MotionEvent drag) {
             fraction=progress;
             resolveBounds();
-            int movement=photoFrame(motion,transition,progress,getWidth(),getHeight());
-            if (transition==DRAG) {
-                axis=movement;
-                int adjacent=axis==HORIZONTAL ? index+(motion[X]<0 ? 1 : -1) : -1;
+            if (drag==null) photoFrame(motion,transition,progress,getWidth(),getHeight());
+            else {
+                int target=dragPhoto(motion,drag.getX()-viewport[3],drag.getY()-viewport[4],
+                    getWidth(),getHeight(),index,photoCount,axis);
+                axis=target==NO_SIDE ? VERTICAL : HORIZONTAL;
+                int adjacent=target==NO_SIDE ? -1 : target;
                 if (neighborItem!=adjacent) {
                     neighborItem=adjacent;
                     bindNeighbor(thumbnail(adjacent));
@@ -1018,11 +995,7 @@ public final class Gallery extends LauncherActivity {
         private void drag(MotionEvent e) {
             if (transition!=REST && transition!=DRAG || viewport[5]==0 || viewport[0]!=1) return;
             transition=DRAG;
-            motion[START]=e.getX()-viewport[3];
-            motion[START+1]=e.getY()-viewport[4];
-            motion[START+2]=(index>0 ? 1 : 0) | (index+1<photoCount ? 2 : 0);
-            motion[START+3]=axis;
-            frame(0);
+            frame(0,e);
         }
 
         private void resolveBounds() {
@@ -1043,7 +1016,7 @@ public final class Gallery extends LauncherActivity {
             w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             w.setWindowAnimations(0);
             timeline.setInterpolator(null); // Native frame math includes the timing curve.
-            timeline.addUpdateListener(a -> frame(a.getAnimatedFraction()));
+            timeline.addUpdateListener(a -> frame(a.getAnimatedFraction(),null));
             timeline.addListener(new android.animation.AnimatorListenerAdapter() {
                 @Override public void onAnimationEnd(android.animation.Animator a) {
                     if (transition==REST) return;

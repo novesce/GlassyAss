@@ -42,6 +42,15 @@ static void redraw(void) {
 }
 
 static void geometry(void) {
+    for (int dpi=80; dpi<=960; ++dpi) {
+        float density=dpi/160.f;
+        int width=dpi%2 ? 1280 : 720, height=2000-width;
+        struct control_edit_grid old=control_edit_grid(width,height,width<height ? width : height,
+            dpi%3, floor((double)(60*density)+.5), floor((double)(44*density)+.5),
+            floor((double)(16*density)+.5));
+        struct control_edit_grid plan=control_editor_layout(width,height,dpi%3,density);
+        assert(!memcmp(&old,&plan,sizeof old));
+    }
     struct control_edit_grid g = control_edit_grid(400, 900, 400, false, 60, 44, 16);
     assert(g.small == 72 && g.large == 160 && g.gap == 16);
     assert(g.left == 32 && g.top == 148 && g.tiles == 500 && g.add == 764 && g.height == 808);

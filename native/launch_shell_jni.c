@@ -4,19 +4,27 @@
 
 #define API(f) Java_org_glassyass_launcher_Home_##f
 
-static jintArray words(JNIEnv *env, const jint *data, int count) {
-    jintArray out = (*env)->NewIntArray(env, count);
-    if (out && count) (*env)->SetIntArrayRegion(env, out, 0, count, data);
-    return out;
-}
-
-JNIEXPORT jintArray JNICALL API(itemMenu)(JNIEnv *env, jclass, jint owner, jint dock,
+JNIEXPORT jint JNICALL API(itemMenu)(JNIEnv *env, jclass, jint owner, jint dock,
         jboolean top_level, jboolean in_folder, jboolean folder, jboolean hidden,
-        jboolean themed, jboolean mini, jboolean external) {
+        jboolean themed, jboolean mini, jboolean external, jintArray rows, jobjectArray labels) {
+    if (!rows || (*env)->GetArrayLength(env, rows) < LAUNCH_MENU_WORDS) return 0;
+    if (labels) {
+        if ((*env)->GetArrayLength(env, labels) < LAUNCH_LABELS) return 0;
+        for (unsigned i = 0; i < LAUNCH_LABELS; ++i) {
+            const char *caption = launch_caption(i);
+            if (!caption) continue; // Android supplies live shortcut names.
+            jstring name = (*env)->NewStringUTF(env, caption);
+            if (!name) return 0;
+            (*env)->SetObjectArrayElement(env, labels, i, name);
+            (*env)->DeleteLocalRef(env, name);
+            if ((*env)->ExceptionCheck(env)) return 0;
+        }
+    }
     jint data[LAUNCH_MENU_WORDS];
     int n = launch_menu((struct launch_item){owner, dock, top_level, in_folder, folder,
         hidden, themed, mini, external}, data);
-    return words(env, data, n);
+    if (n) (*env)->SetIntArrayRegion(env, rows, 0, n, data);
+    return n | (launch_translations() << 8);
 }
 
 JNIEXPORT jfloat JNICALL API(sheetPlan)(JNIEnv *env, jclass, jintArray out, jfloat density,
@@ -32,10 +40,4 @@ JNIEXPORT void JNICALL API(sheetInsets)(JNIEnv *env, jclass, jintArray out, jint
     struct launch_padding p = launch_padding(gap, top, bottom, bar_top, bar_bottom, ime);
     jint data[] = {p.top, p.bottom};
     (*env)->SetIntArrayRegion(env, out, LS_TOP, 2, data);
-}
-
-JNIEXPORT jintArray JNICALL API(appearancePlan)(JNIEnv *env, jclass, jint percent, jint columns) {
-    jint data[LA_COUNT];
-    launch_appearance(percent, columns, data);
-    return words(env, data, LA_COUNT);
 }

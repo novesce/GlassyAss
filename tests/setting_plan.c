@@ -243,7 +243,43 @@ static void welcome_slides(void) {
     }
 }
 
+static void contents(void) {
+    int32_t data[SET_CONTENT_WORDS + 1];
+    struct setting_state s = {.density = 2.25f, .light = 427, .night = 1199};
+    assert(!setting_contents(data, -1, s) && !setting_contents(data, SET_TEXT_SIZE + 1, s));
+    for (int bits = 0; bits < 256; ++bits) {
+        s.home = bits & 1;
+        s.lite = bits & 2;
+        s.widgets = bits & 4;
+        s.official = bits & 8;
+        s.history = bits & 16;
+        s.has_results = bits & 32;
+        s.seen = bits & 64;
+        s.ready = bits & 128;
+        s.mode = bits % 5 - 1;
+        for (int page = SET_ROOT; page <= SET_TEXT_SIZE; ++page) {
+            for (int i = 0; i <= SET_CONTENT_WORDS; ++i) data[i] = -77;
+            int end = setting_contents(data, page, s);
+            assert(end > data[1] && end <= SET_CONTENT_WORDS && data[end] == -77);
+            assert(data[1] == SET_BODY + (page == SET_ROOT ? 6 * SET_ROW_WORDS : 0));
+            if (page == SET_ROOT) assert(end == data[1] + (28 - s.home) * SET_ROW_WORDS);
+            if (page == SET_GENERAL) {
+                assert(data[SET_BODY + SET_ROW_WORDS + 2] == ST_NAV);
+                assert(data[SET_BODY + 2 * SET_ROW_WORDS + 2] == ST_ROTATE);
+            }
+            if (page == SET_UPDATES && s.official) assert(data[SET_BODY + SET_ROW_WORDS + 2] == ST_UPDATE);
+            for (int i = data[1]; i < end; i += SET_ROW_WORDS) {
+                assert(data[i] >= SC_SECTION && data[i] <= SC_MOTION_GROUP);
+                assert(data[i+1] >= 0 && data[i+1] % 3 == 0);
+                if (data[i] == SC_LINK) assert(data[i+2] > 0 && data[i+2] <= SA_INSTALL);
+                if (data[i] == SC_TOGGLE) assert(data[i+2] >= ST_PREF && data[i+2] <= ST_WIDGETS);
+            }
+        }
+    }
+}
+
 int main(void) {
+    contents();
     welcome_slides();
     welcome_swipes();
     welcome_preview();

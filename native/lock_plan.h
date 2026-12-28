@@ -66,3 +66,43 @@ struct lock_group lock_group_rows(int8_t *state, int32_t *order, int count, bool
 
 // Freeze the exact adapter order before opening a bulk confirmation.
 bool lock_targets(int32_t *out, int n, const int32_t *order, const int8_t *state, int shown, bool all);
+
+// One ordered view plan per navigation. All text stays in Android, including
+// dynamic app names. Sizes here index the dialog's rounded dp table.
+enum lock_page { LP_SETUP, LP_PICK, LP_HOME, LP_SELECT, LP_SEARCH, LP_SETTINGS };
+enum lock_block {
+    LB_END, LB_TITLE, LB_SUMMARY, LB_FILTERS, LB_CATEGORY, LB_COUNT, LB_SEARCH,
+    LB_CARD, LB_PICKER, LB_CENTER, LB_GAP, LB_BUTTON, LB_LIST, LB_FOOTER
+};
+enum lock_text {
+    LT_APP_LOCK, LT_SETTINGS, LT_FIRST, LT_CHOOSE, LT_PICK, LT_SCOPE, LT_EMPTY,
+    LT_SETUP, LT_METHOD, LT_SETUP_HELP, LT_METHOD_HELP, LT_SECURITY, LT_DONE,
+    LT_NOT_NOW, LT_CANCEL, LT_NO_MATCH, LT_SPELLING
+};
+enum lock_color { LC_INK, LC_MUTED, LC_SECONDARY };
+enum {
+    LS_DISMISS_BACK, LS_DRAFT, LS_SELECT, LS_NAV, LS_SCROLL, LS_SHIFT, LS_DURATION,
+    LS_MORE, LS_MORE_ALPHA, LS_BLOCKS, LS_WORDS = LS_BLOCKS + 40
+};
+struct lock_screen {
+    enum lock_page page;
+    int shown, first;
+    bool locked, category, preserve, rtl, reduced;
+};
+int lock_screen_plan(int32_t out[LS_WORDS], struct lock_screen screen);
+
+// The selection presenter and overlay share a 15-word scratch array.
+// Capture the commit policy before measuring the prompt reuses that array.
+enum { LD_ROW = LOCK_SELECTION_WORDS, LD_COUNT, LD_COMMIT, LD_ALL_TITLE, LD_WORDS };
+enum { LD_HOME, LD_KEEP, LD_REFRESH, LD_PICKED, LD_FEEDBACK };
+void lock_decision(int32_t out[LD_WORDS], enum lock_page page, int n, int row,
+                   bool locked, bool all, bool category);
+void lock_search_rows(int8_t *state, int previous, int count);
+
+// Companion stream for the two check states and the switch. The original
+// mark bytecode and its first 32 float operands stay byte-for-byte intact.
+// Thumb commands take their horizontal bounds from the live spring sample.
+enum { LI_OFF, LI_ON, LI_SWITCH, LI_PROGRAMS, LI_SHADOW = LOCK_END + 1, LI_KNOB,
+       LI_VALUES = LOCK_PALETTE + 8, LI_BYTES = 48 };
+int lock_indicator_art(const int8_t *marks, int words, float values[LI_VALUES],
+                       int8_t out[LI_BYTES]);

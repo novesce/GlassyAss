@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "routes.h"
+#include "mini.h"
 #include "widgets.h"
 #include <assert.h>
 #include <limits.h>
@@ -103,7 +104,88 @@ static void zoom(void) {
     }
 }
 
+static void dialogs(void) {
+    // Decode the packed JNI result using the same bit positions and
+    // destinations that the Android callbacks consume.
+    for (int plan = 0; plan < 256; ++plan)
+        for (int tool = 0; tool < 6; ++tool)
+            for (int resume = 0; resume <= 1; ++resume) {
+                int result = route_dialog(plan, tool, resume);
+                assert(!!(result & 2) == !!(plan & MINI_PARK));
+                assert(!!(result & 4) == !!(plan & MINI_RELEASE));
+                assert(!!(result & 8) == !!(plan & MINI_ATTACH));
+                assert(!!(result & 16) == !!(plan & MINI_RESTORE));
+                assert(!!(result & 32) == !!(plan & (MINI_OPEN | MINI_SETUP)));
+                int dest = !plan ? 0 : !resume ? 1 : plan & MINI_CLOSE ? 2 :
+                           plan & MINI_SETUP ? 3 : plan & MINI_OPEN ? 4 + tool : 1;
+                assert((result >> 8) == dest);
+            }
+}
+
+static void panel_layouts(void) {
+    static_assert(RP_WORDS == 29);
+    for (int kind = 1; kind <= 3; ++kind)
+        for (int ime = 0; ime < 801; ime += 5)
+            for (int direct = 0; direct < 2; ++direct) {
+                int32_t plan[RP_WORDS + 1] = {[RP_WORDS] = -1};
+                route_panel_layout(plan, kind, 97, ime, direct, 123);
+                assert(plan[RP_WORDS] == -1);
+                assert(plan[0] == (kind == 1 ? ime : kind == 2 || ime < 97 ? 97 : ime));
+                assert(plan[1] == 3 && plan[2] == (kind == 2 ? 2 : 3));
+                assert(plan[3] == (kind == 2));
+                for (int mode = 0; mode < 5; ++mode) {
+                    const int32_t *style = plan + 4 + mode * 5;
+                    assert((uint32_t)style[0] == (mode == 4 ? 123 : 0xff1c3460u));
+                    assert((uint32_t)style[1] == (mode == 4 ? 123 : 0xbe000000u));
+                    assert(style[2] == (mode == 3 ? 1 : mode == 4 ? 2 : 0));
+                    assert(style[3] == (kind == 1 && mode == 1));
+                    assert(style[4] == (kind == 1 && direct && mode != 4 ? 250 : 0));
+                }
+            }
+}
+
+// Replay deltas from the direct buffer. Compare all bound values with
+// unconditional setters, including source swaps during a stationary frame.
+static void display_updates(void) {
+    for (int kind = 1; kind <= 3; ++kind) {
+        struct route_display previous = {};
+        float x = 0, home = 0, y = 0, scale = 1, progress = 0, alpha = 1;
+        int layer = -1;
+        for (int i = 0; i < 8192; ++i) {
+            float t = (i % 513) / 512.f;
+            bool reduced = i & 1024;
+            struct panel_host host = {.progress = t, .kind = kind};
+            struct panel_frame f = {.home_alpha = 1 - t, .scale = 1};
+            if (!reduced && kind == 2) {
+                f.scale -= .05f * t;
+                f.panel_y = -200 * (1 - t);
+            } else if (!reduced) {
+                float span = kind == 1 ? 951 : -951;
+                f.panel_x = span * (1 - t);
+                f.home_x = -span * t;
+            }
+            struct route_display next = route_display(&host, kind, f);
+            int changes = route_updates(i % 191 ? &previous : nullptr, &next);
+            assert(!route_updates(&next, &next));
+            if (changes & 1) { x = next.frame[2]; home = next.frame[4]; }
+            if (changes & 2) y = next.frame[3];
+            if (changes & 4) scale = next.frame[5];
+            if (changes & 8) progress = next.frame[1];
+            int sampled = (i / 17) & 1;
+            if (layer != sampled || (changes & (sampled ? 32 : 16)))
+                alpha = next.layer[sampled].alpha;
+            assert(x == f.panel_x && home == f.home_x && y == f.panel_y);
+            assert(scale == f.scale && progress == t && alpha == (sampled && t < 1 ? 1 : 1 - t));
+            previous = next;
+            layer = sampled;
+        }
+    }
+}
+
 int main(void) {
+    dialogs();
+    panel_layouts();
+    display_updates();
     panels();
     editing();
     search();

@@ -112,6 +112,19 @@ int launch_icon_alpha(int ms, bool mini) {
     return hold + (int)((255-hold)*t*t*(3-2*t)+.5f);
 }
 
+struct launch_layers launch_layers(int ms, bool mini, int32_t fill, int dim, int alpha) {
+    struct launch_layers layers = {.icon_alpha = launch_icon_alpha(ms, mini)};
+    if (ms == ZOOM_MS) {
+        layers.backdrop = fill;
+    } else if (ms > 0) {
+        layers.backdrop = (int32_t)((uint32_t)dim << 24);
+        // Replace the alpha exactly as Paint.setAlpha does. Preserve RGB even
+        // for the first transparent samples since the bitmap shares this Paint.
+        layers.surface = ((uint32_t)fill & 0x00ffffffu) | (uint32_t)alpha << 24;
+    }
+    return layers;
+}
+
 bool launch_zoom(float *out, int width, int height, float density, struct rect tile) {
     float curve[Z_PARAMS];
     if (!out || !launch_curve(curve, width, height, density, tile)) return false;

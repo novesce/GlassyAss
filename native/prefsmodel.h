@@ -72,3 +72,29 @@ enum { PREFS_OPEN_GRID, PREFS_COLUMN, PREFS_ADJUST };
 enum { PREFS_TABS = 5 + PREFS_COLUMNS + PREFS_ROWS };
 bool prefs_grid_tabs(int32_t *tabs, int shape, int rows, int action);
 int prefs_grid_result(int shape, int initial);
+
+// The edit result travels in the return register. The render state stays
+// exactly 63 words, including all three material variants used by panes.
+enum prefs_binding {
+    PREFS_STYLE_MASK = 7, PREFS_NO_SELECTION = 6, PREFS_TUNE = 8,
+    PREFS_CLEAR_RIMS = 16, PREFS_DRAW_LENS = 32, PREFS_IS_REDUCED = 64
+};
+int prefs_binding(const struct prefs_glass *g, const struct prefs_material *m, bool reset);
+
+// Density and fixed preview artwork are stable over Home's lifetime.
+enum { PREFS_LEVELS = PREFS_TUNING + 1, PREFS_EDITOR_DOCK = 24,
+       PREFS_EDITOR_KEYS = PREFS_EDITOR_DOCK + 4 * PREFS_DOCK,
+       PREFS_EDITOR_WORDS = PREFS_EDITOR_KEYS + PREFS_LEVELS };
+const char *prefs_editor(int32_t values[PREFS_OPTICS], int32_t layout[PREFS_EDITOR_WORDS], float density);
+
+// Themes rows in view insertion order. A positive word is a slider key,
+// a negative word is a widget followed by its checked state or selection.
+enum prefs_widget {
+    PREFS_GLASS_SWITCH = -1, PREFS_MODE_SWITCH = -2, PREFS_RIMS_SWITCH = -3,
+    PREFS_MODE_NOTE = -4, PREFS_STYLE_GROUP = -5, PREFS_REDUCE_SWITCH = -6,
+    PREFS_FINE_ROW = -7, PREFS_RECIPE_FIRST = -8, PREFS_RECIPE_SECOND = -9, PREFS_PRO_ROW = -10
+};
+enum { PREFS_ROW_WORDS = 1 + PREFS_LEVELS + 2 * 9, PREFS_EXPLANATION = 192 };
+int prefs_rows(int32_t rows[PREFS_ROW_WORDS], const struct prefs_glass *g,
+               int mode, bool fine, bool pro);
+void prefs_explanation(char out[PREFS_EXPLANATION], int mode, bool automatic);

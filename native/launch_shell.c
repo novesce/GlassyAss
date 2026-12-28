@@ -37,6 +37,27 @@ int launch_menu(struct launch_item item, int out[LAUNCH_MENU_WORDS]) {
     return n;
 }
 
+const char *launch_caption(unsigned row) {
+    static const char *const labels[LAUNCH_LABELS] = {
+        [LR_FOLDER_NAME] = "Rename", [LR_FOLDER_EDIT] = "Edit folder contents",
+        [LR_FOLDER_REMOVE] = "Remove folder from Home", [LR_UNGROUP] = "Ungroup apps",
+        [LR_TAKE_OUT] = "Move out of ", [LR_RENAME] = "Change app name",
+        [LR_CATEGORY] = "Choose library category", [LR_REMOVE] = "Remove from Home Screen",
+        [LR_ADD] = "Add to Home Screen", [LR_ICON] = "Change icon",
+        [LR_HIDE_MINI] = "Hide mini app", [LR_HIDE_APP] = "Hide app",
+        [LR_LOCK] = "Require device unlock", [LR_UNLOCK] = "Remove app lock",
+        [LR_INFO] = "App info", [LR_UNPIN] = "Move out of dock", [LR_PIN] = "Move to dock",
+        [LR_EDIT] = "Edit Home Screen", [LR_CUSTOMIZE] = "Customize", [LR_SETTINGS] = "Home settings",
+    };
+    return row < gnu_countof(labels) ? labels[row] : nullptr;
+}
+
+unsigned launch_translations(void) {
+    static_assert(LAUNCH_LABELS < 32);
+    return (1u << LR_FOLDER_NAME) | (1u << LR_REMOVE) | (1u << LR_ADD) |
+           (1u << LR_ICON) | (1u << LR_INFO) | (1u << LR_EDIT);
+}
+
 // Preserve Java int arithmetic for insets and narrow windows.
 static int add(int a, int b) { return (int)((unsigned)a + (unsigned)b); }
 static int sub(int a, int b) { return (int)((unsigned)a - (unsigned)b); }

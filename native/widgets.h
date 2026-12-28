@@ -127,7 +127,11 @@ void widget_tile_paint(int kind, int mode, bool dark, int32_t ink, const float l
 // True asks Android to measure the resized value's font metrics once more.
 bool widget_tile_fit(float layout[TILE_FLOATS]);
 unsigned widget_inventory(int *owned, int count, int left, int right, int pending);
-enum widget_restore { WIDGET_KEEP, WIDGET_LOAD_PHOTO, WIDGET_LOAD_PROVIDER, WIDGET_RETRY, WIDGET_MISSING };
+enum widget_restore { WIDGET_KEEP, WIDGET_LOAD_PHOTO, WIDGET_LOAD_PROVIDER, WIDGET_RETRY, WIDGET_MISSING,
+                      WIDGET_LOAD_TILE, WIDGET_REFRESH_TILE };
+// One byte per slot, normal and safe-mode actions in the two nibbles.
+// A shared inventory keeps a temporarily missing provider in safe mode.
+int widget_restore_plan(int left, int right, unsigned attached, unsigned failed, unsigned present);
 enum widget_restore widget_restore(int slot, int id, bool attached, bool failed, unsigned present);
 enum widget_menu {
     WIDGET_EDIT = 1, WIDGET_SHOW = 2, WIDGET_CHANGE_PHOTO = 4, WIDGET_CONFIGURE = 8,
@@ -206,3 +210,21 @@ enum widget_photo_action {
     PHOTO_DISCARD, PHOTO_DISPLAY, PHOTO_PLACEHOLDER, PHOTO_COMMIT, PHOTO_LOAD_ERROR
 };
 enum widget_photo_action widget_photo_finish(bool restore, bool live, bool current, bool decoded);
+
+// The two slots share one setup batch. Each input prefix is replaced by
+// presentation flags, frame metrics and three choice records. The choice
+// records carry the selected index followed by the exact preference values.
+enum { WS_ID, WS_ACTIVE, WS_SHAPE, WS_INSET, WS_ZOOM, WS_LOCKED, WS_FIT, WS_INPUTS };
+enum { WS_FLAGS, WS_CURVE, WS_DP, WS_PX, WS_TEXT, WS_CORNERS = WS_TEXT + 5,
+       WS_PADDING = WS_CORNERS + 6, WS_WORDS = WS_PADDING + 7 };
+enum widget_option {
+    WO_FRAME = 1, WO_CLIP = 2, WO_LOCKED = 4, WO_FIT = 8,
+    WO_ZONE = 16, WO_WEATHER = 32, WO_TEXT = 64, WO_PHOTO = 128, WO_ATTACHED = 256
+};
+void widget_setup(const int32_t *look, float density, unsigned dirty, int32_t plans[2 * WS_WORDS]);
+struct widget_size widget_bind_content(int width, int height, int mode, int inset, int override);
+
+// Draw an outline and eight paired circles with one editor input call.
+// Empty cells produce a negative stroke and need no Canvas operations.
+enum { WIDGET_GRIPS = 8 + 8 * 2 };
+void widget_grips(struct widget_view, struct widget_cells, float out[WIDGET_GRIPS]);

@@ -14,7 +14,7 @@ enum { MIB = 1024 * 1024, LIMIT = 3 * MIB, THREADS = 4 };
 static size_t page_size;
 
 static void empty(struct area a) {
-    assert(!a.base && !a.len && !a.used);
+    assert(!a.base && !a.len && !a.used && !a.mapped);
 }
 
 static struct area acquire(size_t bytes) {
@@ -173,6 +173,25 @@ static void idle(void) {
         unsigned char resident;
         assert(!mincore((void *)p.last, page_size, &resident));
         assert(!(resident & 1));
+    }
+    // A small lens after idle exposes only the retained prefix. A
+    // second idle has no new pages to evict. The next large job can grow
+    // into the same mapping without ever touching an active allocation.
+    if (retained(p)) {
+        struct area lens = acquire(128*1024);
+        assert(lens.len == 256*1024 && lens.mapped == MIB);
+        assert(pages_of(lens).first == p.first);
+        fill(&lens,0x8d);
+        release(&lens);
+        scratch_idle();
+        struct area medium = acquire(512*1024);
+        assert(medium.len == 512*1024 && medium.mapped == MIB);
+        fill(&medium,0x63);
+        release(&medium);
+        scratch_idle();
+        unsigned char present;
+        assert(!mincore((void *)(p.first+512*1024-page_size), page_size, &present));
+        assert(!(present & 1));
     }
     check(live, 0x4a);
     spare = acquire(1024*1024);

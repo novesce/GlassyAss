@@ -288,17 +288,39 @@ void library_category_plan(int32_t *plan, struct library_category c, int count) 
     plan[port_shelf_category_end(c.rows - 1)] = count;
 }
 
+static int caption_padding(int spare, int low, int high) {
+    return gnu_clamp(spare / 2 - 1, low, high);
+}
+
 void library_captions(float *widths, int columns, int width, float density) {
     if (columns <= 0) return;
     int cell = width / columns, low = ga_dp(1, density), high = ga_dp(5, density);
     for (int x = 0; port_shelf_bind_column(x, columns); ++x) {
-        // A negative entry keeps the padding of an unchanged caption.
         if (widths[x] < 0) continue;
-        // Only a narrow band below the cell width needs integer conversion.
         float measured = widths[x];
         int spare = measured >= cell ? 0 : cell - (int)ceilf(measured);
-        widths[x] = gnu_clamp(spare / 2 - 1, low, high);
+        widths[x] = caption_padding(spare, low, high);
     }
+}
+
+// Only 2 * (high - low) pixels around the truncation point can affect
+// padding. Compile that interval once for every recycled row. Android still
+// measures each changed name with the actual TextPaint before setting it.
+int library_category_bindings(int32_t *plan, struct library_category c, int count, float density) {
+    if (c.columns <= 0 || c.rows < 1 || c.width < 0) return 0;
+    int cell = c.width / c.columns, low = ga_dp(1, density), high = ga_dp(5, density);
+    int first = gnu_max(0LL, cell - 2LL * (high + 1LL));
+    int last = gnu_max(0LL, cell - 2LL * (low + 1LL));
+    int64_t words = LIB_CATEGORY_HEADER + (int64_t)c.rows + 2 + last - first;
+    if (words > INT32_MAX || last < first) return 0;
+    if (plan) {
+        library_category_plan(plan, c, count);
+        int32_t *table = plan + LIB_CATEGORY_HEADER + c.rows;
+        *table++ = first;
+        for (int i = first; i <= last; ++i)
+            *table++ = caption_padding(cell - i, low, high);
+    }
+    return (int)words;
 }
 
 int library_category_top(int screen, int inset, int available, int height) {
@@ -338,6 +360,15 @@ void library_index(float *out, const struct sections_rail *rail, int pitch, int 
     out[1] = rail->origin;
     out[2] = port_shelf_rail_scale(rail->step, pitch);
     out[3] = rail->step * count;
+}
+
+// Vertex reuse and index reuse are independent. A translated shelf can
+// keep its exact selection while the same cards, bands and mask survive.
+// A new mask invalidates that prefix even if the origins have not moved.
+int library_selection(int previous, int total, bool eligible) {
+    if (eligible)
+        return previous >= 0 && previous <= total ? previous : LIB_SELECT;
+    return previous == LIB_FULL || previous == total ? LIB_FULL : LIB_RESTORE;
 }
 
 // A fractional pull expands the clip by one pixel. For any integer dy,

@@ -72,3 +72,29 @@ enum { RZ_ALPHA = ROUTE_HEADER + ROUTE_STRIDE, RZ_CURVE = RZ_ALPHA + 1, RZ_WORDS
 bool route_zoom_start(float out[RZ_WORDS], int width, int height, float density, bool night,
                       int screen_x, int screen_y, int x, int y, int w, int h);
 int route_zoom_tick(const float curve[Z_PARAMS], int pos, float t, float row[ROUTE_STRIDE]);
+
+// Dialog routing runs in the same batch as mini_task. Low bits are
+// attachment effects, the high byte is the single resume destination.
+enum route_tool { RT_SETTINGS, RT_THEMES, RT_LOCK, RT_GAMES, RT_CONTROLS, RT_APPS, RT_TOOLS };
+enum route_destination {
+    RD_WAIT, RD_READY, RD_CLOSE, RD_SETUP, RD_SETTINGS, RD_THEMES,
+    RD_LOCK, RD_GAMES, RD_CONTROLS, RD_APPS
+};
+enum { RT_REOPEN = 32, RT_DESTINATION = 8 };
+int route_dialog(int plan, int tool, bool resume);
+
+// PanelHost consumes deltas only between consecutive delivered frames.
+// Full bindings are mandatory for a fresh mount, reset or interrupted settle.
+enum route_update {
+    RU_X = 1, RU_Y = 2, RU_SCALE = 4, RU_ALPHA = 8, RU_SCRIM = 16, RU_SAMPLED = 32
+};
+int route_updates(const struct route_display *previous, const struct route_display *next);
+
+// Indexed by live PowerBudget mode. Source availability can change even
+// while the playhead is stationary, without another call into native code.
+enum { RP_BOTTOM, RP_BACK, RP_BACK_TEXT, RP_FOCUS, RP_MODES,
+       RP_BACKGROUND = 0, RP_FALLBACK, RP_SOURCE, RP_COPY, RP_RECLAIM, RP_STRIDE,
+       RP_WORDS = RP_MODES + 5 * RP_STRIDE };
+enum route_source { RS_SOFT, RS_WALLPAPER, RS_SOLID };
+void route_panel_layout(int32_t out[RP_WORDS], int kind, int navigation, int ime,
+                        bool direct, int32_t fast_color);

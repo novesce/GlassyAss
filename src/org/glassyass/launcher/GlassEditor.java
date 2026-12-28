@@ -17,6 +17,11 @@ final class GlassEditor {
     private final Dialog dialog;
     private final View root;
     private final int width, ink, blue, panel;
+    // prefs_editor emits two palettes, rounded dimensions, four icon bounds
+    // and the common fine-tuning sequence.
+    private static final int MAX_WIDTH=8, INSET=9, TOP=10, BOTTOM=11, GAP=12, SIDE=13,
+        SMALL=14, SWITCH=15, TRACK=16, CORNER=17, DOCK_MAX=18, FOOT=19, LEVEL=20;
+    private final int[] layout;
     private GlassOptions.Draft draft;
     private Dock dock;
     private Runnable cancelTuning;
@@ -26,9 +31,11 @@ final class GlassEditor {
         this.width = width;
         dialog = owner;
         root = content;
-        ink = dark ? 0xfff5f5fa : 0xff141418;
-        blue = dark ? 0xff75b8ff : 0xff1764cc;
-        panel = dark ? 0xff1c1c1e : Color.WHITE;
+        layout = h.glass.editor;
+        int palette = dark ? 4 : 0;
+        ink = layout[palette];
+        blue = layout[palette+1];
+        panel = layout[palette+2];
         draft = h.glass.new Draft();
         dock = new Dock();
     }
@@ -68,7 +75,8 @@ final class GlassEditor {
         }
         Sheet d = new Sheet();
         Window w = d.getWindow();
-        int paper = dark ? 0xff101014 : 0xfff2f2f7;
+        int[] layout = h.glass.editor;
+        int paper = layout[dark ? 7 : 3];
         w.setBackgroundDrawable(new ColorDrawable(paper));
         w.setStatusBarColor(paper);
         w.setNavigationBarColor(paper);
@@ -78,8 +86,8 @@ final class GlassEditor {
         ScrollView root = new SpringScroll(d.getContext());
         root.setLayoutDirection(h.language.direction);
         insets(root);
-        int width = Math.max(1, Math.min(h.dp(520), h.surface.getWidth()
-                - h.surface.left - h.surface.right) - h.dp(40));
+        int width = Math.max(1, Math.min(layout[MAX_WIDTH], h.surface.getWidth()
+                - h.surface.left - h.surface.right) - layout[INSET]);
         d.editor = new GlassEditor(h, d, root, width, dark);
         h.popup = h.setupDialog = d;
         d.setOnDismissListener(ignored -> {
@@ -96,44 +104,38 @@ final class GlassEditor {
     private void settings(ScrollView page, Runnable returnTo) {
         LinearLayout body = h.column();
         body.setGravity(Gravity.CENTER_HORIZONTAL);
-        body.setPadding(0, h.dp(10), 0, h.dp(24));
+        body.setPadding(0, layout[TOP], 0, layout[BOTTOM]);
         page.addView(body, -1, -2);
-        LinearLayout top = new LinearLayout(h);
-        top.setGravity(Gravity.CENTER_VERTICAL);
         Runnable close = () -> { dialog.dismiss(); returnTo.run(); };
-        top.addView(fineAction("Cancel", close));
-        TextView title = text("Liquid Glass", 19, ink);
-        title.setTypeface(h.art.bold);
-        top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(fineAction("Save", () -> { apply(); close.run(); }));
-        body.addView(top, width, -2);
+        header(body, "Liquid Glass", 19, close, "Save", () -> { apply(); close.run(); });
         LinearLayout.LayoutParams sample = new LinearLayout.LayoutParams(width, width * 2 / 5);
-        sample.setMargins(0, h.dp(12), 0, h.dp(16));
+        sample.setMargins(0, layout[GAP], 0, layout[SIDE]);
         body.addView(dock, sample);
         LinearLayout form = h.column();
         form.setBackground(h.rounded(panel, 18));
-        form.setPadding(h.dp(16), h.dp(8), h.dp(16), h.dp(12));
+        form.setPadding(layout[SIDE], layout[SMALL], layout[SIDE], layout[GAP]);
         body.addView(form, width, -2);
         bind(form, true);
         if (h.lite()) {
             TextView note = text("These settings apply in Full rendering mode.", 14, ink);
-            note.setPadding(0, h.dp(16), 0, 0);
+            note.setPadding(0, layout[SIDE], 0, 0);
             body.addView(note, width, -2);
         }
     }
     static Switch toggle(Home h, Dialog dialog, int ink, LinearLayout card, String title, boolean checked) {
+        int[] layout = h.glass.editor;
         Switch option = new Switch(dialog.getContext());
         option.setText(h.tr(title));
         option.setTextSize(15);
         option.setTypeface(h.art.font);
         option.setTextColor(ink);
-        option.setMinHeight(h.dp(48));
-        option.setSwitchPadding(h.dp(10));
+        option.setMinHeight(layout[SWITCH]);
+        option.setSwitchPadding(layout[TOP]);
         option.setChecked(checked);
         ColorStateList tint = new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}},
             new int[]{0xff34c759, 0xffc7c7cc});
         GradientDrawable track = h.rounded(Color.WHITE, 14);
-        track.setSize(h.dp(48), h.dp(28));
+        track.setSize(layout[SWITCH], layout[TRACK]);
         option.setTrackDrawable(track);
         option.setTrackTintList(tint);
         option.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
@@ -176,15 +178,15 @@ final class GlassEditor {
             clip.set(0, 0, W, H);
             getImageMatrix().mapRect(clip);
             outline.rewind();
-            outline.addRoundRect(clip, h.dp(18), h.dp(18), android.graphics.Path.Direction.CW);
+            outline.addRoundRect(clip, layout[CORNER], layout[CORNER], android.graphics.Path.Direction.CW);
             canvas.clipPath(outline);
             super.onDraw(canvas);
             canvas.concat(getImageMatrix());
             for (int i = 0; i < tiles.length; ++i) {
                 Bitmap icon = tiles[i];
                 if (icon == null || icon.isRecycled()) continue;
-                int x = PAD + (W - PAD * 2) / tiles.length * i + 14;
-                dest.set(x, (H - EDGE) / 2, x + EDGE, (H + EDGE) / 2);
+                int at = GlassOptions.DOCK + 4*i;
+                dest.set(layout[at], layout[at+1], layout[at+2], layout[at+3]);
                 canvas.drawBitmap(icon, null, dest, brush);
                 if (rim != null) canvas.drawBitmap(rim, null, dest, brush);
             }
@@ -193,12 +195,12 @@ final class GlassEditor {
         void refresh() {
             if (busy) { pending = true; return; }
             int[] style = draft.sample();
-            boolean rims = draft.rims();
+            boolean rims = draft.rims(), lens = draft.drawLens();
             busy = true;
             h.optics.execute(() -> {
                 Bitmap result = backdrop, edge = null;
                 try {
-                    if (style[0] != 0 && style[1] > 0) {
+                    if (lens) {
                         Bitmap lit = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
                         if (Home.lens(backdrop, lit, PAD, 50, .2f, 1.5f, style, 0)) result = lit;
                         if (rims) {
@@ -217,6 +219,17 @@ final class GlassEditor {
                 });
             });
         }
+    }
+
+    private void header(LinearLayout main, String title, int size, Runnable cancel, String done, Runnable accept) {
+        LinearLayout top = new LinearLayout(h);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(fineAction("Cancel", cancel));
+        TextView heading = text(title, size, ink);
+        heading.setTypeface(h.art.bold);
+        top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(fineAction(done, accept));
+        main.addView(top, width, -2);
     }
 
     private Button fineAction(String title, Runnable action) {
@@ -248,52 +261,25 @@ final class GlassEditor {
             sync.run();
         };
         cancelTuning = () -> { draft = prior; back.run(); };
-        LinearLayout top = new LinearLayout(h);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(fineAction("Cancel", cancelTuning));
-        TextView heading = text("Fine tune", 18, ink);
-        heading.setTypeface(h.art.bold);
-        top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(fineAction("Done", back));
-        main.addView(top, width, -2);
+        header(main, "Fine tune", 18, cancelTuning, "Done", back);
         dock = new Dock();
-        main.addView(dock, width, Math.min(h.dp(122), h.surface.getHeight() / 5));
+        main.addView(dock, width, Math.min(layout[DOCK_MAX], h.surface.getHeight() / 5));
         ScrollView scrollBars = new SpringScroll(dialog.getContext());
         LinearLayout list = h.column();
-        list.setPadding(h.dp(12), h.dp(10), h.dp(12), h.dp(14));
+        list.setPadding(layout[GAP], layout[TOP], layout[GAP], layout[FOOT]);
         list.setBackground(h.rounded(panel, 18));
         scrollBars.addView(list, -1, -2);
         LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(width, 0, 1);
-        slot.setMargins(0, h.dp(10), 0, h.dp(12));
+        slot.setMargins(0, layout[TOP], 0, layout[GAP]);
         main.addView(scrollBars, slot);
-        int[] keys = draft.keys();
-        SeekBar[] sliders = new SeekBar[GlassOptions.labels.length];
-        for (int key : keys) {
-            String label = h.tr(GlassOptions.labels[key]);
-            TextView value = text("", 15, ink);
-            list.addView(value, -1, -2);
-            SeekBar slider = sliders[key] = new SeekBar(dialog.getContext());
-            slider.setMax(100);
-            slider.setContentDescription(label);
-            slider.setProgressTintList(ColorStateList.valueOf(blue));
-            slider.setThumbTintList(ColorStateList.valueOf(blue));
-            slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                public void onProgressChanged(SeekBar b, int n, boolean user) {
-                    value.setText(label + "   " + n + "%");
-                    if (user) { draft.adjust(key, n); dock.refresh(); }
-                }
-                public void onStartTrackingTouch(SeekBar b) {}
-                public void onStopTrackingTouch(SeekBar b) {}
-            });
-            value.setText(label + "   " + draft.value(key) + "%");
-            slider.setProgress(draft.value(key));
-            list.addView(slider, -1, h.dp(46));
-        }
+        Level[] sliders = new Level[draft.adjustable() ? GlassOptions.LEVELS : 1];
+        for (int i = 0; i < sliders.length; ++i)
+            sliders[i] = new Level(list, layout[GlassOptions.KEYS+i], true);
         Switch reduce = toggle(h, dialog, ink, list, "Reduce glass on controls", draft.reduced());
         reduce.setOnCheckedChangeListener((v, on) -> draft.reduce(on));
         list.addView(fineAction("Reset", () -> {
             draft.reset();
-            for (int key : keys) sliders[key].setProgress(draft.value(key));
+            for (Level slider : sliders) slider.reset();
             reduce.setChecked(draft.reduced());
             dock.refresh();
             scrollBars.smoothScrollTo(0, 0);
@@ -302,44 +288,62 @@ final class GlassEditor {
         dock.refresh();
     }
 
-    private final class Level {
+    // Compact rows and the full list share the same accessibility label,
+    // tint, and draft edit path. Only the list tracks programmatic resets.
+    private final class Level implements SeekBar.OnSeekBarChangeListener {
         final TextView title;
-        final SeekBar bar;
+        final SeekBar bar = new SeekBar(dialog.getContext());
         final String label;
         final int key;
-        Level(LinearLayout form, int key) {
+        final boolean stacked;
+
+        Level(LinearLayout form, int key, boolean stacked) {
             this.key = key;
-            label = h.tr(GlassOptions.labels[key]);
-            title = text("", 14, ink);
-            LinearLayout row = new LinearLayout(h);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.addView(title, new LinearLayout.LayoutParams(0, -2, 2));
-            bar = new SeekBar(dialog.getContext());
+            this.stacked = stacked;
+            label = h.tr(h.glass.label(key));
+            title = text("", stacked ? 15 : 14, ink);
             bar.setMax(100);
             bar.setContentDescription(label);
-            bar.setProgressTintList(ColorStateList.valueOf(blue));
-            bar.setThumbTintList(ColorStateList.valueOf(blue));
-            row.addView(bar, new LinearLayout.LayoutParams(0, h.dp(46), 3));
-            form.addView(row, -1, -2);
-            bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                public void onProgressChanged(SeekBar b, int n, boolean user) {
-                    if (!user) return;
-                    draft.adjust(key, n);
-                    title.setText(label + "   " + n + "%");
-                    dock.refresh();
-                }
-                public void onStartTrackingTouch(SeekBar b) {}
-                public void onStopTrackingTouch(SeekBar b) {}
-            });
+            ColorStateList tint = ColorStateList.valueOf(blue);
+            bar.setProgressTintList(tint);
+            bar.setThumbTintList(tint);
+            bar.setOnSeekBarChangeListener(this);
+            if (stacked) {
+                form.addView(title, -1, -2);
+                show(draft.value(key));
+                reset();
+                form.addView(bar, -1, layout[LEVEL]);
+            } else {
+                LinearLayout row = new LinearLayout(h);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.addView(title, new LinearLayout.LayoutParams(0, -2, 2));
+                row.addView(bar, new LinearLayout.LayoutParams(0, layout[LEVEL], 3));
+                form.addView(row, -1, -2);
+            }
         }
+        private void show(int n) { title.setText(label + "   " + n + "%"); }
+        void reset() { bar.setProgress(draft.value(key)); }
+        public void onProgressChanged(SeekBar bar, int n, boolean user) {
+            if (stacked) show(n);
+            if (!user) return;
+            draft.adjust(key, n);
+            if (!stacked) show(n);
+            dock.refresh();
+        }
+        public void onStartTrackingTouch(SeekBar bar) {}
+        public void onStopTrackingTouch(SeekBar bar) {}
         void sync() {
-            boolean active = draft.enabled() && !draft.launcher();
-            int n = key == 1 ? draft.intensity() : draft.value(key);
-            bar.setEnabled(active);
+            int n = draft.display(key);
+            bar.setEnabled(draft.adjustable());
             bar.setProgress(n);
-            title.setAlpha(active ? 1 : .45f);
-            title.setText(label + "   " + n + "%");
+            title.setAlpha(draft.adjustable() ? 1 : .45f);
+            show(n);
         }
+    }
+
+    private static void available(View view, boolean enabled) {
+        view.setEnabled(enabled);
+        view.setAlpha(enabled ? 1 : .45f);
     }
 
     void bind(LinearLayout form, boolean settings) {
@@ -349,24 +353,22 @@ final class GlassEditor {
         LinearLayout styleRow = new LinearLayout(h);
         styleRow.setGravity(Gravity.CENTER_VERTICAL);
         styleRow.addView(style, new LinearLayout.LayoutParams(0, -2, 1));
-        style.setMinHeight(h.dp(46));
+        style.setMinHeight(layout[LEVEL]);
         Button tune = fineAction("Fine tune", null);
         styleRow.addView(tune, new LinearLayout.LayoutParams(0, -2, 1));
         form.addView(styleRow, -1, -2);
         Switch rims = toggle(h, dialog, ink, form, "App icon rims", draft.rims());
-        Level intensity = new Level(form, 1);
-        Level refraction = settings ? new Level(form, 4) : null;
+        Level intensity = new Level(form, 1, false);
+        Level refraction = settings ? new Level(form, 4, false) : null;
         Runnable sync = () -> {
             boolean on = draft.enabled();
-            style.setText(h.tr(draft.title(draft.style())) + "  ▾");
-            style.setContentDescription(h.tr("Style") + "   " + h.tr(draft.title(draft.style())));
-            tune.setEnabled(on && !draft.launcher());
-            tune.setAlpha(tune.isEnabled() ? 1 : .45f);
-            style.setEnabled(on);
+            String selected = h.tr(draft.title(draft.style()));
+            style.setText(selected + "  ▾");
+            style.setContentDescription(h.tr(h.glass.label(0)) + "   " + selected);
+            available(tune, draft.adjustable());
+            available(style, on);
             rims.setChecked(draft.rims());
-            rims.setEnabled(on);
-            style.setAlpha(on ? 1 : .45f);
-            rims.setAlpha(on ? 1 : .45f);
+            available(rims, on);
             intensity.sync();
             if (refraction != null) refraction.sync();
             dock.refresh();

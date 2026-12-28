@@ -17,6 +17,12 @@ struct launch_item {
 enum { LAUNCH_MENU_WORDS = 1 + LR_COUNT };
 int launch_menu(struct launch_item item, int out[LAUNCH_MENU_WORDS]);
 
+// Labels are cached once per Home. Only the raw translation keys are cached,
+// so the next menu still follows any language change.
+enum { LR_UNLOCK = LR_COUNT, LAUNCH_LABELS = LR_COUNT + 1 };
+const char *launch_caption(unsigned row);
+unsigned launch_translations(void);
+
 // A dialog has fixed content geometry and a live safe area. IME and system
 // bar updates only need the vertical padding and must not resize the panel.
 enum launch_sheet_word {

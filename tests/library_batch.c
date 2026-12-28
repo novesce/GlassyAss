@@ -67,9 +67,51 @@ static void faces(void) {
     }
 }
 
+// Compare the retained-frame scheduler to a fresh index selection at
+// each step. Mask changes, loss of eligibility, and animated tiles can all
+// occur without a vertex change, even when every triangle was removed.
+static void retained_faces(void) {
+    struct card_mesh m = {.side = 120, .valid = 1, .part = {{0, CARD_GRID, 0}}};
+    const int vertices[] = {0, 1, CARD_ROW + 1, 0, CARD_ROW + 1, CARD_ROW};
+    for (int i = 0; i < CARD_INDICES; ++i) {
+        int cell = i / 6;
+        m.triangles[i] = cell / CARD_GRID * CARD_ROW + cell % CARD_GRID + vertices[i % 6];
+    }
+    struct card_cover cover = {};
+    int16_t actual[CARD_INDICES], expected[CARD_INDICES];
+    int previous = LIB_FULL, reuses = 0;
+    assert(cards_select(actual, CARD_INDICES, &m, nullptr, 0) == CARD_INDICES);
+    for (int step = 0; step < 1200; ++step) {
+        bool eligible = (step / 11) % 3 != 0;
+        if (step % 17 == 0) {
+            memset(&cover, step % 3 == 0 ? 0xff : step % 3 == 1 ? 0 : 0x33, sizeof cover);
+            if (previous >= 0) previous = LIB_DIRTY;
+        }
+        int choice = library_selection(previous, CARD_INDICES, eligible);
+        if (choice == LIB_SELECT || choice == LIB_RESTORE) {
+            int n = cards_select(actual, CARD_INDICES, &m, eligible ? &cover : nullptr, 1);
+            assert(n >= 0);
+            choice = eligible ? n : LIB_FULL;
+        } else ++reuses;
+        bool unstable = step % 19 == 0 && m.verify[0];
+        if (unstable) {
+            assert(cards_select(actual, CARD_INDICES, &m, nullptr, 0) == CARD_INDICES);
+            choice = LIB_FULL;
+        }
+        int used = choice >= 0 ? choice : CARD_INDICES;
+        struct card_mesh ref = m;
+        assert(cards_select(expected, CARD_INDICES, &ref, eligible && !unstable ? &cover : nullptr, 1) == used);
+        assert(!memcmp(actual, expected, used * sizeof *actual));
+        assert(m.verify[0] == ref.verify[0]);
+        previous = choice;
+    }
+    assert(reuses > 1000);
+}
+
 int main(void) {
     profile();
     measurements();
     faces();
+    retained_faces();
     puts("library batch tests passed");
 }

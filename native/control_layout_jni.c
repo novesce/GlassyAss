@@ -37,11 +37,18 @@ JNIEXPORT jint JNICALL API(sample)(JNIEnv *env, jclass, jobject buffer, jint act
     return dirty;
 }
 
-JNIEXPORT jint JNICALL API(samplePlayback)(JNIEnv *env, jclass type, jobject buffer, jint active, jint battery,
+JNIEXPORT jint JNICALL API(samplePlayback)(JNIEnv *env, jclass, jobject buffer, jint active, jint battery,
         jint timeout, jint volume, jint maximum, jboolean playing, jlong position, jlong duration,
-        jlong updated, jlong now, jfloat speed) {
+        jlong updated, jlong now, jfloat speed, jboolean initial, jboolean title, jboolean artist,
+        jboolean title_changed, jboolean artist_changed, jboolean visible) {
+    if (!buffer || (*env)->GetDirectBufferCapacity(env, buffer) != sizeof(struct control_panel)) return 0;
+    struct control_panel *p = (*env)->GetDirectBufferAddress(env, buffer);
+    if (!p || (uintptr_t)p % alignof(struct control_panel)) return 0;
     int64_t ms = control_position(position, updated, now, speed, duration);
-    return API(sample)(env, type, buffer, active, battery, timeout, volume, maximum, playing, ms, duration);
+    int dirty = control_refresh(&p->sample, active, battery, timeout, volume, maximum, playing, ms, duration);
+    p->initial = initial;
+    control_present(p, dirty);
+    return control_media_plan(p, initial, dirty, title, artist, title_changed, artist_changed, visible);
 }
 
 static_assert(sizeof(struct control_meter) == 16 && offsetof(struct control_meter, level) == 0,
@@ -138,4 +145,14 @@ JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_ControlGlyphs_directory(JN
     jchar entries[CC_DIRECTORY];
     int n=control_directory(entries);
     return n ? (*env)->NewString(env,entries,n) : nullptr;
+}
+
+JNIEXPORT jstring JNICALL Java_org_glassyass_launcher_ControlGlyphs_actions(
+        JNIEnv *env, jclass, jintArray probes) {
+    jchar text[CC_ACTION_CHARS];
+    jint fields[CC_PROBES] = {};
+    int n = control_actions(text, fields);
+    if (!n || !probes) return nullptr;
+    (*env)->SetIntArrayRegion(env, probes, 0, CC_PROBES, fields);
+    return (*env)->ExceptionCheck(env) ? nullptr : (*env)->NewString(env, text, n);
 }

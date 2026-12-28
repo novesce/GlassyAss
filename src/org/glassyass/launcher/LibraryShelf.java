@@ -43,7 +43,6 @@ final class LibraryShelf extends SpringScroll {
     private static native int[] categoryLayout(float density, int columns, int root,
         int cellWidth, int cellHeight, int icon, int count);
     private static native void clearGlyph(float[] out, int width, int height, int size, int inset, boolean rtl);
-    private static native void captionInsets(float[] widths, int width, float density);
     private static native int categoryTop(int screen, int inset, int available, int height);
     private static native int[] customGrid(int width, int icon, float density, int columns, int percent);
     private static int[] profile(Home h, int[] layout, int[] groups, int[] grid) {
@@ -100,6 +99,7 @@ final class LibraryShelf extends SpringScroll {
         for (int i = 0, at = 0; i < count; ++i, at += 2)
             plan[at] = sections.count(i);
         layout = new int[PROFILE];
+        bands = layout;
         icons = profile(h, layout, plan, grid);
         if (icons == null) throw new IllegalStateException("Invalid library group plan");
         lenses = new LibraryGlass(h, this, side, count, layout[CARD_COLOR]);
@@ -463,10 +463,9 @@ final class LibraryShelf extends SpringScroll {
         int[] plan = categoryLayout(h.density, h.surface.gridColumns, root.getWidth(), h.surface.cellWidth,
             h.surface.cellHeight, fullIcon, apps.size());
         int columns = plan[0], width = plan[1], height = plan[2], edge = plan[3], y = plan[4];
-        // Row zero is the title. The final row has real, tappable blanks.
-        // Reuse just one row of bindings, including nulls for the last row.
-        Item[] members = new Item[columns];
-        float[] widths = new float[columns];
+        // The native width table follows the exclusive end of the last row.
+        int padding = CATEGORY_ROWS + plan[CATEGORY_ROWS] + 2;
+        int narrow = plan[padding - 1], range = plan.length - padding - 1;
         ListView panel = new ListView(h);
         panel.setDivider(null);
         panel.setItemsCanFocus(true);
@@ -509,35 +508,23 @@ final class LibraryShelf extends SpringScroll {
                         line.addView(app, new LinearLayout.LayoutParams(0, height, 1));
                     }
                 }
-                // An unchanged caption retains its padding. Keep the Android
-                // measurement before any text mutation, even on a partial row.
+                // Bind each target once. Blanks in the last row remain tappable.
                 int first = plan[CATEGORY_ROWS + i], end = plan[CATEGORY_ROWS + i + 1];
-                boolean measure = false;
-                for (int x = 0; x < columns; ++x) {
-                    FrameLayout cell = (FrameLayout) line.getChildAt(x);
-                    TextView caption = (TextView) cell.getChildAt(1);
-                    Item item = members[x] = first + x < end ? apps.get(first + x) : null;
-                    String title = item == null ? "" : item.name;
-                    if (fresh || !TextUtils.equals(title, caption.getText())) {
-                        widths[x] = item == null ? 0 : caption.getPaint().measureText(title);
-                        measure = true;
-                    } else widths[x] = -1;
-                }
-                if (measure) captionInsets(widths, width, h.density);
                 for (int x = 0; x < columns; ++x) {
                     FrameLayout cell = (FrameLayout) line.getChildAt(x);
                     Home.Tile image = (Home.Tile) cell.getChildAt(0);
-                    Item item = members[x];
+                    TextView caption = (TextView) cell.getChildAt(1);
+                    Item item = first + x < end ? apps.get(first + x) : null;
                     boolean active = item != null, wasActive = image.item != null;
-                    image.item = item;
-                    image.invalidate();
-                    int inset = (int) widths[x];
-                    if (inset >= 0) {
-                        TextView caption = (TextView) cell.getChildAt(1);
+                    String title = active ? item.name : "";
+                    if (fresh || !TextUtils.equals(title, caption.getText())) {
+                        int measured = active ? (int) Math.ceil(caption.getPaint().measureText(title)) : 0;
+                        int inset = plan[padding + Math.max(0, Math.min(range, measured - narrow))];
                         caption.setPadding(inset, 0, inset, 0);
-                        String title = active ? item.name : "";
                         if (!fresh || !title.isEmpty()) caption.setText(title);
                     }
+                    image.item = item;
+                    image.invalidate();
                     cell.setContentDescription(active ? item.name : null);
                     if (fresh || active != wasActive) {
                         cell.setOnLongClickListener(active ? holdApp : null);
@@ -1155,13 +1142,10 @@ final class LibraryShelf extends SpringScroll {
 
     // Keep software layers local to a screenful. A row is redrawn by
     // Android when one of its icons changes, including a live clock.
-    private static native int layerChanges(int[] out, int count, int pitch, int limit, int scroll,
-        int padding, int height, int first, int end);
-    private int rowBudget;
-    private static native int rowWindows(int[] out, int count, int pitch, int capacity,
-        int padding, int height);
-    private int[] windows;
-    private int windowCount, windowHeight, windowPadding, windowPitch;
+    private static native int[] layerChanges(int[] out, int[] cached, int count, int pitch, int limit,
+        int scroll, int padding, int height, int first, int budget);
+    private int rowBudget, band = BAND, windowHeight, windowPadding;
+    private int[] bands;
     int rowPitch() { return layout[PITCH]; }
 
     void trimRows(int limit) {
@@ -1169,35 +1153,31 @@ final class LibraryShelf extends SpringScroll {
         if (rowBudget > limit) cacheRows(0);
     }
 
-    void cacheRows(int limit) {
-        int count = stack.getChildCount(), height = h.surface.getHeight(), padding = getPaddingTop();
-        if (rowBudget == Math.min(count, limit) && (rowBudget == 0 || rowBudget == count ||
-                (windowHeight == height && windowPadding == padding && windowPitch == rowPitch()
-                    && windows != null && windows.length == 4 * count))) return;
-        updateRows(getScrollY(), limit);
-        windowCount = 0;
-        if (rowBudget <= 0 || rowBudget >= count) return;
-        if (windows == null || windows.length != count * 4) windows = new int[count * 4];
-        windowHeight = height;
-        windowPadding = padding;
-        windowPitch = rowPitch();
-        windowCount = rowWindows(windows, count, windowPitch, rowBudget, padding, height);
+    private boolean sameViewport() {
+        return windowHeight == h.surface.getHeight() && windowPadding == getPaddingTop();
     }
 
-    // An adjacent band replaces exactly one layer. Jumps use the native run plan.
+    void cacheRows(int limit) {
+        int count = stack.getChildCount();
+        if (rowBudget != Math.min(count, limit) ||
+                (rowBudget > 0 && rowBudget < count && !sameViewport()))
+            updateRows(getScrollY(), limit);
+    }
+
+    // The native table contains the exact outgoing and incoming rows.
+    // Its first and last intervals extend to the limits of integer scroll.
     private void shiftRows(int y) {
-        int first = layout[BAND], end = layout[BAND + 1];
-        boolean forward = y > layout[BAND + 3];
-        int next = first + (forward ? 1 : -1), at = next * 4;
-        if (next < 0 || next >= windowCount || y < windows[at + 2] || y > windows[at + 3]
-                || windowHeight != h.surface.getHeight() || windowPadding != getPaddingTop()
-                || windowPitch != rowPitch() || windows.length != stack.getChildCount() * 4) {
+        int forward = y > bands[band + 3] ? 1 : 0;
+        int next = band + (forward == 1 ? 4 : -4);
+        if (bands == layout || !sameViewport()
+                || y < bands[next + 2] || y > bands[next + 3]) {
             updateRows(y, rowBudget);
             return;
         }
-        System.arraycopy(windows, at, layout, BAND, 4);
-        stack.getChildAt(forward ? first : end - 1).setLayerType(LAYER_TYPE_NONE, null);
-        stack.getChildAt(forward ? end : next).setLayerType(LAYER_TYPE_SOFTWARE, null);
+        int drop = bands[band + 1 - forward], add = bands[next + forward];
+        band = next;
+        stack.getChildAt(drop).setLayerType(LAYER_TYPE_NONE, null);
+        stack.getChildAt(add).setLayerType(LAYER_TYPE_SOFTWARE, null);
     }
 
     private static final int BEGIN = 0, SAMPLE = 1, INTERCEPT = 2, FINISH = 3, SCROLLED = 4;
@@ -1255,8 +1235,14 @@ final class LibraryShelf extends SpringScroll {
     }
 
     private void updateRows(int y, int limit) {
-        rowBudget = layerChanges(layout, stack.getChildCount(), rowPitch(), limit, y, getPaddingTop(),
-            h.surface.getHeight(), layout[BAND], layout[BAND + 1]);
+        // The row count and pitch are fixed when this shelf is built.
+        int[] cached = bands != layout && limit == rowBudget && sameViewport() ? bands : null;
+        windowHeight = h.surface.getHeight();
+        windowPadding = getPaddingTop();
+        bands = layerChanges(layout, cached, stack.getChildCount(), rowPitch(), limit, y, windowPadding,
+            windowHeight, bands[band], rowBudget);
+        rowBudget = layout[BAND + 1] - layout[BAND];
+        band = bands == layout ? BAND : layout[BAND] * 4;
         // Release before acquiring, skipping empty runs and retained layers.
         for (int at = BAND + 5; at < BAND + layout[BAND + 4];) {
             int first = layout[at++], end = layout[at++], type = layout[at++];
@@ -1281,7 +1267,7 @@ final class LibraryShelf extends SpringScroll {
         if (!adjusting && contact != 0)
             adjustContact(SCROLLED, null, false);
         invalidateScrollWindow();
-        if (rowBudget > 0 && (y < layout[BAND + 2] || y > layout[BAND + 3])) shiftRows(y);
+        if (rowBudget > 0 && (y < bands[band + 2] || y > bands[band + 3])) shiftRows(y);
         // A fling can move ScrollView during draw, after the tree's pre-draw.
         if (lenses != null)
             lenses.scrolled();

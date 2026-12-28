@@ -446,3 +446,88 @@ int gallery_render(float p[static GM_FRAME],int mode,float progress,int w,int h)
     place_neighbor(p);
     return axis;
 }
+
+static void notice(struct gallery_panel *out,const char *title,const char *detail,
+                   const char *button,enum gallery_action action) {
+    out->labels[GA_TITLE]=title;
+    out->labels[GA_DETAIL]=detail;
+    out->labels[GA_BUTTON]=button;
+    out->values[GA_ACTION]=action;
+}
+
+void gallery_panel(enum gallery_stage stage,int count,int groups,bool opted,bool granted,
+                   bool partial,bool retry,struct gallery_panel *out) {
+    *out=(struct gallery_panel){};
+    if (stage==GA_OPTIONS) {
+        if (groups) {
+            out->labels[0]="Zoom In";
+            out->labels[1]="Zoom Out";
+            out->values[0]=count>=-2 && count<=0 ? GA_ZOOM_IN : -GA_ZOOM_IN;
+            out->values[1]=count>=0 && count<=2 ? GA_ZOOM_OUT : -GA_ZOOM_OUT;
+        }
+        out->labels[2]="Refresh";
+        out->labels[3]="Manage Photo Access";
+        out->values[2]=GA_REFRESH;
+        out->values[3]=GA_ACCESS_MENU;
+        return;
+    }
+    if (stage==GA_MANAGE) {
+        out->labels[0]="Change selected photos";
+        out->labels[1]="App settings";
+        out->values[0]=GA_REQUEST;
+        out->values[1]=GA_SETTINGS;
+        return;
+    }
+    if (stage==GA_ACCESS) {
+        bool allowed=granted || partial;
+        out->labels[GA_SUBTITLE]="On this device";
+        out->values[GA_VISIBLE]=opted && allowed;
+        out->values[GA_FORGET]=opted && !allowed;
+        if (!opted) notice(out,"Your photos stay here",
+            "View photos on this device without uploading them or changing the originals.",
+            allowed?"View photos":"Allow photo access",allowed?GA_OPT_VIEW:GA_OPT_REQUEST);
+        else if (!allowed) notice(out,"Photo access is off",
+            retry?"Allow GlassyAss to read photos so you can browse them here."
+                 :"Open Permissions in the GlassyAss app settings to allow photo access.",
+            retry?"Allow photo access":"Open settings",retry?GA_REQUEST:GA_SETTINGS);
+        return;
+    }
+    if (stage==GA_LIBRARY && (count<0 || groups<0 || (count>0 && !groups))) {
+        notice(out,"Can’t load photos","Check photo access and try again.","Try again",GA_REFRESH);
+        return;
+    }
+    if (count<0) {
+        notice(out,"Can’t load photos","Try again.","Search",GA_SEARCH);
+        return;
+    }
+    snprintf(out->count,sizeof out->count,"%d photo%s%s",count,count==1?"":"s",partial?" · Selected only":"");
+    out->labels[GA_SUBTITLE]=out->count;
+    if (count) return;
+    out->values[GA_FORGET]=stage==GA_LIBRARY;
+    if (stage==GA_PHOTOS) notice(out,"No Results","Try another filename or album.","Search",GA_SEARCH);
+    else if (partial) notice(out,"No photos selected","Choose which photos Gallery can show.",
+                             "Select photos",GA_REQUEST);
+    else notice(out,"No photos yet","Photos you take or save on this device will appear here.",
+                "Refresh",GA_REFRESH);
+}
+
+int gallery_begin(float p[static GM_FRAME],int mode,int direction) {
+    static constexpr int durations[]={335,280,235,235,250};
+    static_assert(gnu_countof(durations)==GM_DRAG);
+    if ((unsigned)mode>=GM_DRAG) return 0;
+    p[GM_DX]=p[GM_X];
+    p[GM_DY]=p[GM_Y];
+    p[GM_BEGIN]=mode==GM_OPEN ? 0 : p[GM_OPENNESS];
+    p[GM_STEP]=direction;
+    return durations[mode];
+}
+
+int gallery_drag(float p[static GM_FRAME],float dx,float dy,int w,int h,int index,int count,int axis) {
+    if (index<0 || index>=count) return GM_NO_SIDE;
+    p[GM_DX]=dx;
+    p[GM_DY]=dy;
+    p[GM_BEGIN]=(index>0) | ((index+1<count)<<1);
+    p[GM_STEP]=axis;
+    if (gallery_render(p,GM_DRAG,0,w,h)!=GM_HORIZONTAL) return GM_NO_SIDE;
+    return index+(p[GM_X]<0 ? 1 : -1);
+}

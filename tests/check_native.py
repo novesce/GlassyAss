@@ -67,7 +67,8 @@ def check(path, machine, bits):
 
 root = Path(sys.argv[1])
 arm64 = check(root / "arm64-v8a/libglassyass.so", "AArch64", 64)
-for abi, machine, bits in (("armeabi-v7a", "ARM", 32), ("x86_64", "Advanced Micro Devices X86-64", 64)):
+for abi, machine, bits in (("armeabi-v7a", "ARM", 32), ("x86", "Intel 80386", 32),
+                           ("x86_64", "Advanced Micro Devices X86-64", 64)):
     names = check(root / abi / "libglassyass.so", machine, bits)
     if arm64 != names:
         raise SystemExit(f"{abi}: JNI exports differ from arm64-v8a: {arm64 ^ names}")

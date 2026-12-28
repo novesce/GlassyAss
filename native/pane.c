@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "pane.h"
+#include "material.h"
 #include "gnu23.h"
 #include "ported.h"
 #include <math.h>
@@ -18,6 +19,22 @@ struct pane_style pane_style(uint32_t color, uint32_t wallpaper, float radius, f
     return (struct pane_style){flags,fill,cell ? port_pane_cell_radius(size) : radius,
                                cell ? port_pane_cell_right(x,size) : 0,cell ? port_pane_cell_bottom(y,size) : 0,
                                port_coats_light_finish(flags)};
+}
+
+int pane_paint(const struct pane_style *style) {
+    unsigned flags = style->flags;
+    int paint = style->light ? PANE_AERO_LIGHT : 0;
+    // Static wallpaper panes may bind a completed sample on their first
+    // draw. Captures and open folders must retain their own backing.
+    if (!(flags & (PANE_SOURCE | PANE_FOLDER | PANE_CELL))) {
+        paint |= PANE_FIRST_FRAME;
+        if (!(flags & PANE_NAV)) paint |= PANE_CACHEABLE;
+    }
+    if (flags & (PANE_FOLDER | PANE_CELL)) {
+        if (flags & PANE_RIM) paint |= PANE_HOME_RIM;
+        paint |= (flags & PANE_FOLDER ? HOME_FOLDER : HOME_CELL) << PANE_TINT_SHIFT;
+    }
+    return paint;
 }
 
 // Android Math.round(float) resolves the half after the multiplication

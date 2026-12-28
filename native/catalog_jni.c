@@ -99,7 +99,7 @@ JNIEXPORT jboolean JNICALL API(identify)(JNIEnv *env, jclass, jintArray rows, jo
 }
 
 JNIEXPORT jintArray JNICALL API(sectionPlan)(JNIEnv *env, jclass, jintArray rows, jintArray ids,
-        jobjectArray names, jstring target, jint mode, jboolean hidden, jint suggestions) {
+        jobjectArray names, jstring target, jint mode, jboolean hidden, jint suggestions, jstring omitted) {
     if (!rows || !ids || !names) return nullptr;
     int length = (*env)->GetArrayLength(env, rows);
     int n = length / SEC_APP_WORDS, m = (*env)->GetArrayLength(env, names);
@@ -121,10 +121,26 @@ JNIEXPORT jintArray JNICALL API(sectionPlan)(JNIEnv *env, jclass, jintArray rows
         name.data = (*env)->GetStringChars(env, target, nullptr);
         if (!name.data) goto done;
     }
+    struct catalog_cards cards = {.saved = name, .editor = mode == SECTION_LAYOUT};
+    if (omitted) {
+        cards.omitted.length = (*env)->GetStringLength(env, omitted);
+        cards.omitted.data = (*env)->GetStringChars(env, omitted, nullptr);
+        if (!cards.omitted.data) {
+            if (target) (*env)->ReleaseStringChars(env, target, name.data);
+            goto done;
+        }
+    }
     jint *data = n ? (*env)->GetIntArrayElements(env, rows, nullptr) : nullptr;
-    int size = n && !data ? -1 : catalog_sheet(work, words, data, n, strings.values, m,
-        target ? &name : nullptr, mode, hidden, suggestions);
+    int size = -1;
+    if (!n || data) {
+        if (cards.editor || (mode == SECTION_SHELF && (target || omitted)))
+            size = catalog_card_sheet(work, words, data, n, strings.values, m, hidden, suggestions, cards);
+        else
+            size = catalog_sheet(work, words, data, n, strings.values, m,
+                target ? &name : nullptr, mode, hidden, suggestions);
+    }
     if (data) (*env)->ReleaseIntArrayElements(env, rows, data, JNI_ABORT);
+    if (omitted) (*env)->ReleaseStringChars(env, omitted, cards.omitted.data);
     if (target) (*env)->ReleaseStringChars(env, target, name.data);
     if (size > 0) {
         result = (*env)->NewIntArray(env, size);
@@ -180,20 +196,5 @@ done:
     catalog_free(&order);
     release(&strings);
     free(text);
-    return result;
-}
-
-JNIEXPORT jintArray JNICALL API(visibleCards)(JNIEnv *env, jclass, jintArray ranks) {
-    int n = (*env)->GetArrayLength(env, ranks);
-    if (n == 0) return ranks;
-    int32_t *order = calloc((size_t)n, sizeof *order);
-    if (!order) { no_memory(env); return nullptr; }
-    jint *values = (*env)->GetIntArrayElements(env, ranks, nullptr);
-    if (!values) { free(order); return nullptr; }
-    int used = sections_visible(values, n, order);
-    (*env)->ReleaseIntArrayElements(env, ranks, values, JNI_ABORT);
-    jintArray result = (*env)->NewIntArray(env, used);
-    if (result && used) (*env)->SetIntArrayRegion(env, result, 0, used, order);
-    free(order);
     return result;
 }

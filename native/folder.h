@@ -309,4 +309,25 @@ int folder_flat_motion(const struct folder_grid *grid, struct folder_panel panel
                        const int32_t *offsets, int count, int side, bool open,
                        float out[FF_TRANSFORMS]);
 
+// Per-dialog state. The dwell target (drag.page) can lead the visible
+// page during a scroll. The rendered gap can also differ from drag.gap
+// while collapsing, or when restoring an interrupted drag.
+struct folder_strip {
+    struct folder_drag drag;
+    int page, first_dot, selected, preview;
+    int scroll_start, scroll_end;
+};
+struct folder_strip folder_strip_init(struct folder_grid grid);
+int folder_mount(struct folder_strip *s, int pixel, bool reset, int members,
+                 int icon, float density, int32_t out[FP_WORDS]);
+
+enum folder_seek { FS_PAGE, FS_RELEASE, FS_EDGE, FS_HINT, FS_INTERRUPT };
+struct folder_snap folder_seek(struct folder_strip *s, enum folder_seek event,
+    int target, int duration, int shown, bool reduced);
+enum folder_gap_event { FG_BEGIN, FG_REFRESH, FG_MOVE, FG_RESTORE, FG_CLEAR };
+// Low nibble is the child within a 4x4 page, next two bits are the
+// resident page. Above them are the origin bit and animation delay.
+int folder_gap_updates(struct folder_strip *s, enum folder_gap_event event, int rank,
+                       int members, bool reduced, unsigned laid_out, int32_t out[FG_WORDS]);
+
 #endif

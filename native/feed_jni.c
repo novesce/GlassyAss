@@ -15,7 +15,7 @@ struct page {
     int width;
     struct feed_plan plan;
     struct feed_metrics metrics;
-    int reserved;
+    uint8_t children[FEED_CHILDREN];
     union {
         struct zero_span two;
         struct {
@@ -30,7 +30,7 @@ static_assert(offsetof(struct page, two) == offsetof(struct zero_layout, two));
 static_assert(offsetof(struct page, plan) == 16 && offsetof(struct page, metrics) == 40);
 
 static_assert(offsetof(struct page, render) == 116 && offsetof(struct page, four) == 148);
-static_assert(sizeof(struct feed_render_plan) == 32);
+static_assert(sizeof(struct feed_render_plan) == 32 && offsetof(struct page,children)==60);
 
 static struct page *page(JNIEnv *env, jobject layout) {
     if (!layout || (*env)->GetDirectBufferCapacity(env, layout) != sizeof(struct page)) return nullptr;
@@ -50,7 +50,8 @@ JNIEXPORT void JNICALL PAGE(predict)(JNIEnv *env, jclass, jobject layout, jint w
 }
 
 JNIEXPORT jboolean JNICALL PAGE(step)(JNIEnv *env, jclass, jobject layout, jint event,
-                                      jboolean reduced, jboolean night, jboolean clock) {
+                                      jboolean reduced, jboolean night, jboolean clock,
+                                      jfloat density, jintArray style) {
     struct page *p = page(env, layout);
     if (!p) return false;
     // SHOW occurs once, immediately after measure. Snapshot the measured
@@ -58,6 +59,9 @@ JNIEXPORT jboolean JNICALL PAGE(step)(JNIEnv *env, jclass, jobject layout, jint 
     if (event == FEED_SHOW) {
         struct zero_layout m;
         memcpy(&m, p, offsetof(struct zero_layout, two));
+        int ui[FS_FIELDS];
+        if (!style || (*env)->GetArrayLength(env,style)!=FS_FIELDS || !feed_style(&m,density,ui)) return false;
+        (*env)->SetIntArrayRegion(env,style,0,FS_FIELDS,ui);
         p->state = (struct feed){m.columns, clock, FEED_VIEW};
         p->metrics = (struct feed_metrics){m.top, m.edit_top, m.clock, m.alpha, night};
     }
@@ -78,5 +82,6 @@ JNIEXPORT jint JNICALL PAGE(tiles)(JNIEnv *env, jclass, jobject layout, jint ran
     struct feed_tiles t = feed_targets(ranked, span->count, found, available);
     p->width = span->width;
     feed_render_plan(&p->render, p, port_feed_span_offset(wide ? 37 : 16, 0), t, flags);
+    feed_children(p->plan.flags,flags,p->children);
     return t.clock_target;
 }

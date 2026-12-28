@@ -53,10 +53,14 @@ final class PhotoWidget extends ImageView {
         }
     }
 
+    void fit(boolean entire) {
+        setScaleType(entire ? ScaleType.FIT_CENTER : ScaleType.CENTER_CROP);
+    }
+
     PhotoWidget(Home h, int slot, Bitmap bitmap, Runnable choose) {
         super(h);
         setBackgroundColor(0xff202027);
-        setScaleType(ScaleType.CENTER_CROP);
+        fit(false);
         setContentDescription("Open photo in Gallery");
         setOnClickListener(v -> {
             Runnable open = () -> {

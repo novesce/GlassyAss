@@ -20,7 +20,7 @@ struct area area_new(size_t n, bool prefault) {
     if (n >= 2u << 20 && current_budget().prefetch)
         madvise(p, n, MADV_HUGEPAGE);
 #endif
-    return (struct area){p, n, 0};
+    return (struct area){.base=p, .len=n, .mapped=n};
 }
 void *take(struct area *a, size_t n) {
     size_t i = (a->used + 63) & ~(size_t)63;
@@ -31,7 +31,7 @@ void *take(struct area *a, size_t n) {
 }
 void area_free(struct area *a) {
     if (a->base)
-        munmap(a->base, a->len);
+        munmap(a->base, a->mapped);
     *a = (struct area){};
 }
 // Workers exist only for heavy wallpaper/glass bakes. All slices finish before
@@ -81,7 +81,8 @@ static void discard(void *value) {
 }
 static void scratch_init(void) {
     long page = sysconf(_SC_PAGESIZE);
-    page_size = page > 0 ? (size_t)page : 1;
+    // Linux page sizes are powers of two, including Android's 16 KiB pages.
+    page_size = page > 0 && !(page & (page - 1)) ? (size_t)page : 1;
     scratch_ready = !pthread_key_create(&scratch_key, discard);
 }
 static struct optics *optics(bool create) {
@@ -105,24 +106,27 @@ static struct area scratch(size_t bytes, bool dense) {
         struct optics *o = optics(false);
         struct area *a = o ? &o->cached : nullptr;
         // Reuse the last partial page too, including on 16 KiB Android.
-        bytes = (bytes + page_size - 1) / page_size * page_size;
+        bytes = (bytes + page_size - 1) & -page_size;
 #ifdef MREMAP_MAYMOVE
         // Only grow parked (unreferenced) memory. Linux can transfer the
         // populated pages without copying or faulting them in again. On
         // failure the old spare is intact and ordinary mmap still works.
-        if (a && a->base && a->len < bytes) {
-            void *p = mremap(a->base, a->len, bytes, MREMAP_MAYMOVE);
+        if (a && a->base && a->mapped < bytes) {
+            void *p = mremap(a->base, a->mapped, bytes, MREMAP_MAYMOVE);
             if (p != MAP_FAILED) {
 #ifdef MADV_HUGEPAGE
-                if (a->len < (2u << 20) && bytes >= (2u << 20) && current_budget().prefetch)
+                if (a->mapped < (2u << 20) && bytes >= (2u << 20) && current_budget().prefetch)
                     madvise(p, bytes, MADV_HUGEPAGE);
 #endif
-                *a = (struct area){p, bytes, 0};
+                *a = (struct area){.base=p, .len=bytes, .mapped=bytes};
             }
         }
 #endif
-        if (a && a->len >= bytes) {
+        if (a && a->mapped >= bytes) {
             struct area result = *a;
+            // No syscall for reusing a discarded tail. Fresh pages fault
+            // only on use. Never advertise more than the high water mark.
+            result.len = gnu_max(a->len, bytes);
             *a = (struct area){};
             return result;
         }
@@ -143,13 +147,13 @@ struct area scratch_dense(size_t bytes) {
     return scratch(bytes, true);
 }
 void scratch_free(struct area *a) {
-    if (!a->base || a->len > current_budget().spare) {
+    if (!a->base || a->mapped > current_budget().spare) {
         area_free(a);
         return;
     }
     struct optics *o = optics(true);
     struct area *park = o ? &o->cached : nullptr;
-    if (park && a->len > park->len) {
+    if (park && a->mapped > park->mapped) {
         area_free(park);
         *park = *a;
         park->used = 0;
@@ -165,10 +169,12 @@ void scratch_idle(void) {
     // cold pages to Linux outside animation callbacks, keeping a small
     // hot prefix for icons. The next pass always initializes its own data.
     const size_t warm = current_budget().prefetch ? 256u << 10 : 64u << 10;
-    size_t keep = (warm + page_size - 1) / page_size * page_size;
+    size_t keep = (warm + page_size - 1) & -page_size;
     if (o->cached.len > keep && o->cached.len - keep >= (64u << 10)) {
         if (madvise(o->cached.base + keep, o->cached.len - keep, MADV_DONTNEED))
             area_free(&o->cached);
+        else
+            o->cached.len = keep; // Don't discard the same pages again on every small lens.
     }
 }
 void scratch_trim(void) {

@@ -169,6 +169,42 @@ static void bands(void) {
     }
 }
 
+static void exchanges(void) {
+    int32_t table[4 * 23 + 1];
+    for (int height = 1; height <= 107; height += 3)
+        for (int cap = 0; cap <= 24; ++cap) {
+            int words = shelf_transitions(nullptr, 0, 23, 11, cap, 19, height);
+            if (!cap || cap >= 23 || cap * 11 < height) {
+                assert(!words);
+                continue;
+            }
+            assert(words == 4 * (24 - cap));
+            table[words] = -81;
+            assert(!shelf_transitions(table, words - 1, 23, 11, cap, 19, height));
+            assert(shelf_transitions(table, words, 23, 11, cap, 19, height) == words);
+            assert(table[words] == -81);
+            for (int at = 0; at < words; at += 4) {
+                struct shelf_rows old = {at / 4, at / 4 + cap};
+                assert(table[at] == old.first && table[at + 1] == old.end - 1);
+                for (int y = -25; y <= 290; y++) {
+                    struct shelf_update u = shelf_update(23, 11, cap, y, 19, height, old);
+                    int forward = y > table[at + 3];
+                    if (!forward && y >= table[at + 2]) {
+                        assert(u.band.rows.first == old.first);
+                        continue;
+                    }
+                    int next = at + (forward ? 4 : -4);
+                    assert(next >= 0 && next < words);
+                    if (y < table[next + 2] || y > table[next + 3]) continue;
+                    assert(next == 4 * u.band.rows.first);
+                    int drop = table[at + 1 - forward], add = table[next + forward];
+                    assert(drop == u.drop[!forward].first && u.drop[!forward].end == drop + 1);
+                    assert(add == u.add[forward].first && u.add[forward].end == add + 1);
+                }
+            }
+        }
+}
+
 static void updates(void) {
     // All overlap patterns, including a shrink in the middle of the old
     // band, jumps in either direction, trims, and changing the budget.
@@ -394,6 +430,7 @@ int main(void) {
     list_and_cancel();
     handoffs();
     bands();
+    exchanges();
     updates();
     layers();
     search();

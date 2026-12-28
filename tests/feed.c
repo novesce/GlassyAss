@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "feed.h"
+#include "control_layout.h"
+#include <math.h>
+#include <string.h>
 #include <assert.h>
 #include <stdio.h>
 
@@ -58,7 +61,43 @@ static void transitions(int cols, int clock, bool reduced) {
     assert((p.flags & FEED_IMMEDIATE) && (p.flags & FEED_DISMISSIBLE) && !(p.flags & FEED_CONTROLS));
 }
 
+static void bindings(void) {
+    struct zero_layout layout={.icon=111,.pad=5,.button_w=120,.button_h=45,.tail=16,
+        .height=171,.inner_height=161,.remove=44,.margin=3,.text=17.75f,.clock=75.2f,.radius=48.7f};
+    int out[FS_FIELDS];
+    assert(!feed_style(&layout,NAN,out));
+    for (int dpi=80;dpi<=960;dpi++) {
+        float d=dpi/160.f;
+        assert(feed_style(&layout,d,out));
+        int prefix[]={111,5,120,45,16,171,161,44,3};
+        assert(!memcmp(out,prefix,sizeof prefix));
+        float text[]={layout.text,layout.clock,layout.radius};
+        assert(!memcmp(out+9,text,sizeof text));
+        int dp[]={60,20,22,14,12,36,4,29,72,48,44};
+        for (int i=0;i<11;i++) assert(out[12+i]==(int)roundf(dp[i]*d));
+        assert(out[23]==250 && out[24]==0x42ffffff && (uint32_t)out[25]==0xda252529);
+        assert(out[29]==6 && out[30]==5 && out[31]==7);
+    }
+    for (int columns=0;columns<=4;columns+=2) for (int clock=0;clock<=1;++clock)
+    for (int edit=0;edit<=1;++edit) {
+        struct feed f={columns,clock,FEED_VIEW};
+        enum feed_event event=edit?FEED_BEGIN:FEED_SHOW;
+        unsigned effects=feed_step(&f,event,false);
+        struct feed_plan plan=feed_plan(f,event,effects,(struct feed_metrics){});
+        feed_commands(effects,&plan);
+        uint8_t children[FEED_CHILDREN];
+        feed_children(plan.flags,plan.flags,children);
+        int at=0;
+        if (columns) assert(children[at++]==1);
+        if (clock && columns==4) assert(children[at++]==3);
+        if (clock) assert(children[at++]==2);
+        if (!columns && !clock && !edit) assert(children[at++]==4);
+        assert(children[at]==0);
+    }
+}
+
 int main(void) {
+    bindings();
     for (int i = 0; i <= 4; i += 2)
         for (int clock = 0; clock < 2; ++clock)
             for (int reduced = 0; reduced < 2; ++reduced)

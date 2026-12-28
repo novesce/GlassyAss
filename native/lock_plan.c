@@ -304,3 +304,160 @@ bool lock_targets(int32_t *out, int n, const int32_t *order, const int8_t *state
     }
     return used == n;
 }
+
+// Match the view insertion order, including the weighted list and the
+// separately scrolling settings card. A positive scroll index includes
+// ListView's nonselectable header. Search has no header.
+int lock_screen_plan(int32_t out[LS_WORDS], struct lock_screen s) {
+    const bool home = s.page == LP_HOME, select = s.page == LP_SELECT;
+    const bool pick = s.page == LP_PICK, setup = s.page == LP_SETUP;
+    out[LS_DISMISS_BACK] = home || setup;
+    out[LS_DRAFT] = select || pick;
+    out[LS_SELECT] = select;
+    out[LS_NAV] = home || s.page == LP_SETTINGS;
+    out[LS_SCROLL] = s.preserve && s.shown ? gp_min(s.first, s.shown - (s.page == LP_SEARCH)) : -1;
+    out[LS_SHIFT] = s.rtl ? -1 : 1;
+    out[LS_DURATION] = s.preserve ? -1 : s.reduced ? 0 : 300;
+    out[LS_MORE] = s.shown != 0;
+    out[LS_MORE_ALPHA] = gp_bits(s.shown ? 1.f : .4f);
+
+    int n = LS_BLOCKS;
+    // Each block has fixed arity. The longest variant is the settings card.
+    #define BLOCK(...) do { \
+        const int32_t block[] = {__VA_ARGS__}; \
+        if (sizeof block > (LS_WORDS - n) * sizeof *out) return 0; \
+        memcpy(out + n, block, sizeof block); \
+        n += sizeof block / sizeof *out; \
+    } while (0)
+    if (setup || s.page == LP_SETTINGS) {
+        BLOCK(LB_TITLE, setup ? LT_APP_LOCK : LT_SETTINGS);
+        BLOCK(LB_CARD, 16);
+        BLOCK(LB_CENTER, setup ? LT_SETUP : LT_METHOD, 16, LC_INK, 16);
+        BLOCK(LB_CENTER, setup ? LT_SETUP_HELP : LT_METHOD_HELP, 14, LC_SECONDARY, 8);
+        BLOCK(LB_CENTER, LT_SCOPE, 12, LC_MUTED, 12);
+        BLOCK(LB_GAP, 16);
+        BLOCK(LB_BUTTON, LT_SECURITY, 1);
+        BLOCK(LB_GAP, 8);
+        BLOCK(LB_BUTTON, LT_DONE, 0);
+    } else {
+        if (pick) {
+            BLOCK(LB_PICKER);
+            BLOCK(LB_CENTER, LT_PICK, 20, LC_INK, 32);
+            BLOCK(LB_CENTER, LT_SCOPE, 14, LC_MUTED, 8);
+            BLOCK(LB_GAP, 32);
+        } else if (s.page == LP_SEARCH) {
+            BLOCK(LB_SEARCH);
+            BLOCK(LB_CENTER, LT_NO_MATCH, 16, LC_INK, 92);
+            BLOCK(LB_CENTER, LT_SPELLING, 12, LC_MUTED, 4);
+        } else {
+            BLOCK(LB_TITLE, LT_APP_LOCK);
+            BLOCK(LB_SUMMARY);
+            BLOCK(LB_GAP, 24);
+            if (select) {
+                BLOCK(LB_COUNT);
+            } else {
+                BLOCK(LB_FILTERS);
+                BLOCK(LB_GAP, 16);
+                if (s.category) {
+                    BLOCK(LB_CATEGORY);
+                    BLOCK(LB_GAP, 12);
+                }
+                if (!s.shown) {
+                    if (!s.locked || s.category) {
+                        BLOCK(LB_CENTER, LT_EMPTY, 16, LC_INK, 32);
+                    } else {
+                        BLOCK(LB_CARD, 24);
+                        BLOCK(LB_CENTER, LT_FIRST, 16, LC_INK, 16);
+                        BLOCK(LB_CENTER, LT_SCOPE, 12, LC_MUTED, 4);
+                        BLOCK(LB_GAP, 16);
+                        BLOCK(LB_BUTTON, LT_CHOOSE, 1);
+                    }
+                }
+            }
+        }
+        BLOCK(LB_LIST, pick ? 32 : 24);
+        if (select || pick) {
+            BLOCK(LB_FOOTER, select ? 24 : 16);
+            BLOCK(LB_GAP, 8);
+            BLOCK(LB_BUTTON, pick ? LT_NOT_NOW : LT_CANCEL, 0);
+        }
+    }
+    BLOCK(LB_END);
+    #undef BLOCK
+    return n;
+}
+
+// A draft tap updates one checked bit and the entire footer together.
+// A negative row means presentation only, including frozen bulk targets.
+void lock_decision(int32_t out[LD_WORDS], enum lock_page page, int n, int row,
+                   bool locked, bool all, bool category) {
+    if (row >= 0 && (page == LP_SELECT || page == LP_PICK)) {
+        row ^= LOCK_CHECKED;
+        if (row & LOCK_CHECKED) {
+            if (n < INT32_MAX) ++n;
+        } else if (n > 0) --n;
+    }
+    lock_selection(out, n, locked, page == LP_PICK, all);
+    out[LD_ROW] = row;
+    out[LD_COUNT] = n;
+    out[LD_COMMIT] = page == LP_SEARCH ? LD_REFRESH : page == LP_PICK ? LD_PICKED :
+                     all || page == LP_SELECT ? LD_FEEDBACK : out[LOCK_KEEP] ? LD_KEEP : LD_HOME;
+    out[LD_ALL_TITLE] = all && !category;
+}
+
+// Search never has a split or draft. Shrinking only changes the last
+// visible row. When growing, initialize the newly exposed suffix.
+void lock_search_rows(int8_t *state, int previous, int count) {
+    if (!count || previous == count) return;
+    if (previous < count) {
+        if (previous) state[previous - 1] &= ~LOCK_LAST;
+        memset(state + previous, LOCK_HEADER_GAP, count - previous);
+        if (!previous) state[0] = LOCK_FIRST;
+    }
+    state[count - 1] |= LOCK_LAST;
+}
+
+// Select already contains the unchecked ring and both separate, round-cap
+// strokes. Preserve the joint's overdraw and draw the white tick last.
+int lock_indicator_art(const int8_t *marks, int words, float values[LI_VALUES],
+                       int8_t out[LI_BYTES]) {
+    enum { SELECT = 3, RING = 4, TICK = 2 * 5 };
+    if (words < LOCK_MARKS) return 0;
+    int start = (uint8_t)marks[SELECT];
+    if (start + RING + TICK >= words) return 0;
+    const int8_t *select = marks + start;
+    if (select[0] != LOCK_CIRCLE || select[RING] != LOCK_LINE ||
+        select[RING + 5] != LOCK_LINE || select[RING + TICK] != LOCK_END) return 0;
+
+    enum { LEFT = LOCK_PALETTE, TOP, RIGHT, BOTTOM, SHADOW_TOP, SHADOW_BOTTOM, KNOB_TOP, RADIUS };
+    static constexpr float dimensions[] = {-30, -13, 30, 13, -10, 12, -11, 11};
+    static_assert(LOCK_PALETTE + gnu_countof(dimensions) == LI_VALUES);
+    memcpy(values + LOCK_PALETTE, dimensions, sizeof dimensions);
+    static constexpr int8_t slider[] = {
+        LOCK_RECT, LEFT, TOP, RIGHT, BOTTOM, BOTTOM, BOTTOM,
+        LI_SHADOW, SHADOW_TOP, SHADOW_BOTTOM, RADIUS,
+        LI_KNOB, KNOB_TOP, RADIUS, RADIUS,
+        LOCK_END
+    };
+    static_assert(LI_PROGRAMS + 2 * (RING + 1) + 1 + TICK + sizeof slider <= LI_BYTES);
+    int n = LI_PROGRAMS;
+    for (int on = 0; on <= 1; ++on) {
+        out[on] = n;
+        memcpy(out + n, select, RING);
+        n += RING;
+        int radius = port_lock_indicator_radius(on);
+        int i = 0;
+        while (i < LOCK_PALETTE && values[i] != radius) ++i;
+        if (i == LOCK_PALETTE) return 0;
+        out[n - 1] = i;
+        if (on) {
+            out[n++] = LOCK_WHITE_FILL;
+            memcpy(out + n, select + RING, TICK);
+            n += TICK;
+        }
+        out[n++] = LOCK_END;
+    }
+    out[LI_SWITCH] = n;
+    memcpy(out + n, slider, sizeof slider);
+    return n + sizeof slider;
+}

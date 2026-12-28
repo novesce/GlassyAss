@@ -9,28 +9,28 @@
 
 #define API(f) Java_org_glassyass_launcher_FolderPages_##f
 
-// A private direct buffer owns the drag for exactly the lifetime of the view.
+// A private direct buffer owns the strip for exactly the lifetime of the view.
 // No global reference, native heap allocation or cleanup callback.
-static struct folder_drag *state(JNIEnv *env, jobject buffer) {
-    if ((*env)->GetDirectBufferCapacity(env, buffer) != (jlong)sizeof(struct folder_drag))
+static struct folder_strip *state(JNIEnv *env, jobject buffer) {
+    if ((*env)->GetDirectBufferCapacity(env, buffer) != (jlong)sizeof(struct folder_strip))
         return nullptr;
     return (*env)->GetDirectBufferAddress(env, buffer);
 }
 
 JNIEXPORT jint JNICALL API(stateBytes)(JNIEnv *, jclass) {
-    return sizeof(struct folder_drag);
+    return sizeof(struct folder_strip);
 }
 
 JNIEXPORT jintArray JNICALL API(openLayout)(JNIEnv *env, jclass, jobject buffer,
         jint count, jfloat density, jint width, jint height, jint left, jint top, jint right,
         jint bottom, jint cell_w, jint cell_h, jint smallest_dp, jint width_dp,
         jboolean landscape, jboolean hinge, jboolean dark, jint initial) {
-    struct folder_drag *d = state(env, buffer);
-    if (!d) return nullptr;
+    struct folder_strip *s = state(env, buffer);
+    if (!s) return nullptr;
     struct folder_layout layout = folder_layout(count, (struct folder_screen){
         density, width, height, left, top, right, bottom, cell_w, cell_h,
         smallest_dp, width_dp, landscape, hinge});
-    *d = (struct folder_drag){.grid = layout.grid};
+    *s = folder_strip_init(layout.grid);
     jint plan[FF_WORDS];
     folder_open_plan(&layout, density, dark, initial, plan);
     int words = folder_flat_grid(&layout, plan);
@@ -47,12 +47,11 @@ JNIEXPORT void JNICALL API(position)(JNIEnv *env, jclass, jintArray out,
 }
 
 JNIEXPORT jint JNICALL API(pagePlan)(JNIEnv *env, jclass, jobject buffer, jintArray out,
-        jint pixel, jint previous, jint start, jint selected, jint members, jint icon, jfloat density) {
-    struct folder_drag *d = state(env, buffer);
-    if (!d) return 0;
+        jint pixel, jboolean reset, jint members, jint icon, jfloat density) {
+    struct folder_strip *s = state(env, buffer);
+    if (!s) return 0;
     jint plan[FP_WORDS];
-    int n = folder_pages(&d->grid, pixel, previous, start, selected, members, icon, density, plan);
-    n = folder_pack_pages(plan, n);
+    int n = folder_mount(s, pixel, reset, members, icon, density, plan);
     (*env)->SetIntArrayRegion(env, out, 0, n, plan);
     return n;
 }
@@ -65,8 +64,9 @@ JNIEXPORT jlong JNICALL API(panelFrame)(JNIEnv *, jclass, jfloat small, jfloat l
     return ((jlong)f.alpha << 32) | bits;
 }
 
-JNIEXPORT jint JNICALL API(scrollPixel)(JNIEnv *, jclass, jfloat start, jfloat end, jfloat fraction) {
-    return folder_scroll(start, end, fraction);
+JNIEXPORT jint JNICALL API(scrollPixel)(JNIEnv *env, jclass, jobject buffer, jfloat fraction) {
+    struct folder_strip *s = state(env, buffer);
+    return s ? folder_scroll(s->scroll_start, s->scroll_end, fraction) : 0;
 }
 
 JNIEXPORT jboolean JNICALL API(closeTap)(JNIEnv *, jclass, jfloat x, jfloat y, jboolean editing,
@@ -92,58 +92,52 @@ JNIEXPORT jint JNICALL API(cellAction)(JNIEnv *, jclass, jint request, jboolean 
 // Supply the fixed grid only on the first sample after changing pages.
 JNIEXPORT void JNICALL API(pageFrame)(JNIEnv *env, jclass, jobject buffer, jfloatArray out,
         jint first, jint count, jint icon, jint seed, jlong elapsed) {
-    struct folder_drag *d = buffer ? state(env, buffer) : nullptr;
-    if (count <= 0 || count > FA_CELLS || (buffer && (!d || count > d->grid.size))) return;
+    struct folder_strip *s = buffer ? state(env, buffer) : nullptr;
+    if (count <= 0 || count > FA_CELLS || (buffer && (!s || count > s->drag.grid.size))) return;
     jfloat poses[FD_WORDS];
-    if (d) memset(poses, 0, FD_BADGE * sizeof(float));
-    int words = folder_draw_plan(d ? &d->grid : nullptr, count, icon, elapsed, poses);
+    if (s) memset(poses, 0, FD_BADGE * sizeof(float));
+    int words = folder_draw_plan(s ? &s->drag.grid : nullptr, count, icon, elapsed, poses);
     for (int i = 0; i < count; ++i)
         edit_pose((first + i) ^ seed, false, elapsed, poses + FD_POSES + i * 3);
     (*env)->SetFloatArrayRegion(env, out, 0, words, poses);
 }
 
-JNIEXPORT void JNICALL API(snap)(JNIEnv *env, jclass, jobject buffer, jintArray out,
-        jint page, jint shown, jint duration) {
-    struct folder_drag *d = state(env, buffer);
-    if (!d) return;
-    struct folder_snap s = folder_snap(&d->grid, page, shown, duration);
-    jint result[] = {s.pixel, s.duration};
-    (*env)->SetIntArrayRegion(env, out, 0, 2, result);
+JNIEXPORT jlong JNICALL API(seek)(JNIEnv *env, jclass, jobject buffer, jint event, jint target,
+        jint duration, jint shown, jboolean reduced) {
+    struct folder_strip *s = state(env, buffer);
+    if (!s) return 0;
+    struct folder_snap snap = folder_seek(s, event, target, duration, shown, reduced);
+    return (jlong)(((uint64_t)(uint32_t)snap.duration << 32) | (uint32_t)snap.pixel);
 }
 
 JNIEXPORT void JNICALL API(motionPlan)(JNIEnv *env, jclass, jobject buffer, jintArray geometry,
         jfloatArray out, jint width, jint height, jint grid_top, jint home_x, jint home_y,
         jint panel_x, jint panel_y, jfloat left, jfloat top, jfloat source_width,
         jfloat source_height, jfloat tx, jfloat ty, jfloat unit, jboolean open, jint count, jint side) {
-    struct folder_drag *d = state(env, buffer);
-    if (!d || count < 0 || count > FOLDER_MINIS || count > d->grid.size) return;
+    struct folder_strip *s = state(env, buffer);
+    if (!s || count < 0 || count > FOLDER_MINIS || count > s->drag.grid.size) return;
     struct folder_panel panel = {width, height, grid_top, home_x, home_y,
         panel_x, panel_y, left, top, source_width, source_height, tx, ty, unit};
     jint offsets[2 * FOLDER_MINIS];
     (*env)->GetIntArrayRegion(env, geometry, 0, 2 * count, offsets);
     if ((*env)->ExceptionCheck(env)) return;
     jfloat play[FF_TRANSFORMS];
-    int n = folder_flat_motion(&d->grid, panel, offsets, count, side, open, play);
+    int n = folder_flat_motion(&s->drag.grid, panel, offsets, count, side, open, play);
     (*env)->SetFloatArrayRegion(env, out, 0, n, play);
-}
-
-JNIEXPORT void JNICALL API(startNativeDrag)(JNIEnv *env, jclass, jobject buffer,
-        jint count, jint page, jint origin) {
-    struct folder_drag *d = state(env, buffer);
-    if (d) folder_start(d, count, page, origin);
 }
 
 JNIEXPORT jint JNICALL API(step)(JNIEnv *env, jclass, jobject buffer, jintArray out,
         jint event, jboolean drop, jboolean reduced, jfloat x, jfloat y, jint box_left, jint box_top, jint panel_left,
         jint panel_top, jint panel_height, jint title_top, jint grid_top, jint dots_top,
-        jint dots_bottom, jint dot_left, jint pitch, jint first_dot, jint exit_left,
+        jint dots_bottom, jint dot_left, jint pitch, jint exit_left,
         jint exit_top, jint exit_right, jint exit_bottom) {
-    struct folder_drag *d = state(env, buffer);
-    if (!d) return 0;
+    struct folder_strip *s = state(env, buffer);
+    if (!s) return 0;
     struct folder_bounds bounds = {box_left, box_top, panel_left, panel_top, panel_height,
-        title_top, grid_top, dots_top, dots_bottom, dot_left, pitch, first_dot,
+        title_top, grid_top, dots_top, dots_bottom, dot_left, pitch, s->first_dot,
         exit_left, exit_top, exit_right, exit_bottom};
     if (event == FOLDER_MOVE) event = port_folder_drag_event(drop);
+    struct folder_drag *d = &s->drag;
     struct folder_effect r = folder_step(d, event, folder_sample(d, event, x, y, &bounds));
     if (r.actions) {
         jint effect[] = {r.delay, r.pixel, r.rank};
@@ -153,12 +147,11 @@ JNIEXPORT jint JNICALL API(step)(JNIEnv *env, jclass, jobject buffer, jintArray 
 }
 
 JNIEXPORT jint JNICALL API(gapPlan)(JNIEnv *env, jclass, jobject buffer, jintArray out,
-        jint current, jint origin, jint gap, jint target, jboolean animate, jboolean reduced, jint laid_out) {
-    struct folder_drag *d = state(env, buffer);
-    if (!d || current < 0 || current >= d->grid.pages) return 0;
+        jint event, jint rank, jint members, jboolean reduced, jint laid_out) {
+    struct folder_strip *s = state(env, buffer);
+    if (!s) return 0;
     jint plan[FG_WORDS];
-    int n = folder_gap(&d->grid, current, origin, gap, target, animate, reduced, laid_out, plan);
-    n = folder_pack_gap(plan, n);
+    int n = folder_gap_updates(s, event, rank, members, reduced, laid_out, plan);
     if (n) (*env)->SetIntArrayRegion(env, out, 0, n, plan);
     return n;
 }

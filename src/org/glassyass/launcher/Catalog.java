@@ -395,7 +395,7 @@ final class Catalog {
     private static final int AUTOMATIC = 1, SCOPE = 3, SELECTED = 7;
     private static native boolean identify(int[] rows, String[] columns, String launcher);
     private static native int[] sectionPlan(int[] data, int[] ids, String[] names, String target,
-        int mode, boolean hidden, int suggestions);
+        int mode, boolean hidden, int suggestions, String omitted);
     private Inventory inventory;
 
     private final class Inventory {
@@ -455,17 +455,42 @@ final class Catalog {
         return "category." + (internal(app) ? app.key : app.component.getPackageName());
     }
 
-    private static final int MANAGE = 0, SHELF = 1, ASSIGN = 2;
+    private static final int MANAGE = 0, SHELF = 1, ASSIGN = 2, LAYOUT = 3;
     private static final String ORDER = "library.order", OMIT = "library.omit", TITLE = "library.title.";
-    private static final int NEW = -4, PRIVATE = -5, PICKS = -6;
-    private static native int[] visibleCards(int[] ranks);
+    private static final int NEW = -4, PICKS = -6;
+    private static final int CARD_WORDS = 3, UP = 1, DOWN = 2;
+
+    // Preference keys are literal decimal strings. A corrupt key containing
+    // a separator must never suppress either of its neighboring cards.
+    private String omissions() {
+        Set<String> keys = h.prefs.getStringSet(OMIT, Collections.emptySet());
+        if (keys.isEmpty()) return null;
+        StringBuilder omitted = new StringBuilder();
+        for (String key : keys)
+            if (key != null && key.indexOf(',') < 0) omitted.append(key).append(',');
+        return omitted.toString();
+    }
+
+    // Only the editor historically parsed IDs with Integer.parseInt.
+    // Preserve Android's Unicode decimal digits for imported preferences.
+    private static String editorDigits(String text) {
+        StringBuilder normalized = null;
+        for (int i = 0; i < text.length(); ++i) {
+            char c = text.charAt(i);
+            if (c < 128) continue;
+            int digit = Character.digit(c, 10);
+            if (digit < 0) continue;
+            if (normalized == null) normalized = new StringBuilder(text);
+            normalized.setCharAt(i, (char)('0' + digit));
+        }
+        return normalized == null ? text : normalized.toString();
+    }
 
     final class Sections {
-        private static final int RECENT = -1, HIDDEN = -2, SUGGEST = -3;
+        private static final int HIDDEN = -2, SUGGEST = -3;
         private final String[] names = labels.values().toArray(new String[0]);
         private final int[] data;
         private final int[] ids = new int[names.length];
-        private int[] order;
         // catalog.h: header followed by (group, first item, length) in display order.
         private static final int GROUPS = 0, HEADINGS = 1, HEADINGS_END = 2, OFFERS = 3, OFFER_COUNT = 4;
         private static final int HEADER = 5, STRIDE = 3, OFFSET = 1, LENGTH = 2;
@@ -482,7 +507,13 @@ final class Catalog {
                     rows[at + SELECTED] = h.prefs.getInt(scan.keys[i], rows[at + AUTOMATIC]);
                 } else rows[at] |= CONCEALED;
             }
-            data = sectionPlan(rows, ids, names, target, mode, !h.concealed.isEmpty(), suggestions);
+            if (mode == SHELF || mode == LAYOUT) {
+                target = h.prefs.getString(ORDER, "");
+                if (target.isEmpty()) target = null;
+                else if (mode == LAYOUT) target = editorDigits(target);
+            }
+            data = sectionPlan(rows, ids, names, target, mode, !h.concealed.isEmpty(), suggestions,
+                mode == SHELF ? omissions() : null);
             if (data == null)
                 throw new IllegalStateException("Invalid catalog sections");
         }
@@ -493,31 +524,11 @@ final class Catalog {
             int ref = data[row(i)];
             return ref < 0 ? ref - 3 : ids[ref];
         }
-        void arrangeCards() {
-            Set<String> hidden = h.prefs.getStringSet(OMIT, Collections.emptySet());
-            String saved = h.prefs.getString(ORDER, "");
-            if (saved.isEmpty() && hidden.isEmpty()) return;
-            HashMap<String, Integer> index = new HashMap<>();
-            for (String key : saved.split(",")) index.put(key, index.size());
-            int[] rank = new int[size()];
-            for (int i = 0; i < rank.length; ++i) {
-                String key = Integer.toString(id(i));
-                rank[i] = hidden.contains(key) ? -1 : index.getOrDefault(key, index.size());
-            }
-            order = visibleCards(rank);
-        }
-        int size() { return order == null ? data[GROUPS] : order.length; }
-        private int row(int i) { return HEADER + STRIDE * (order == null ? i : order[i]); }
+        int size() { return data[GROUPS]; }
+        private int row(int i) { return HEADER + STRIDE * i; }
         String name(int i) {
             int group = data[row(i)];
-            String alias = h.prefs.getString(TITLE + id(i), null);
-            if (alias != null && group < 0) return alias;
-            switch (group) {
-                case RECENT: return h.tr("Recently Added");
-                case HIDDEN: return h.tr("Hidden");
-                case SUGGEST: return h.tr("Suggestions");
-                default: return names[group];
-            }
+            return group < 0 ? cardName(id(i)) : names[group];
         }
         int count(int i) { return data[row(i) + LENGTH]; }
         List<Item> items(int i, List<Item> suggestions) {
@@ -540,9 +551,7 @@ final class Catalog {
     }
 
     Sections shelf(int suggestions) {
-        Sections cards = new Sections(SHELF, null, suggestions);
-        cards.arrangeCards();
-        return cards;
+        return new Sections(SHELF, null, suggestions);
     }
 
     ArrayList<String> groups() {
@@ -552,6 +561,11 @@ final class Catalog {
             result.add(sections.name(i));
         return result;
     }
+    private void renameCard(SharedPreferences.Editor editor, int id, String name) {
+        editor.putString((id >= CUSTOM ? "groupName." : TITLE) + id, name);
+        if (labels.containsKey(id)) labels.put(id, name);
+    }
+
     private void changeGroup(String old, String name) {
         if (name != null && !name.equals(old)) {
             // Every managed group already has a label, including empty custom ones.
@@ -567,11 +581,8 @@ final class Catalog {
             addCustom(editor, name);
         else {
             int id = idFor(old);
-            if (id < CUSTOM) {
-                if (name == null) return;
-                labels.put(id, name);
-                editor.putString(TITLE + id, name);
-            } else if (name == null) {
+            if (name == null) {
+                if (id < CUSTOM) return;
                 labels.remove(id);
                 editor.remove("groupName." + id);
                 ArrayList<String> order = new ArrayList<>(Arrays.asList(h.prefs.getString(ORDER, "").split(",")));
@@ -582,10 +593,7 @@ final class Catalog {
                 for (Map.Entry<String, ?> e : h.prefs.getAll().entrySet())
                     if (e.getKey().startsWith("category.") && Integer.valueOf(id).equals(e.getValue()))
                         editor.remove(e.getKey());
-            } else {
-                labels.put(id, name);
-                editor.putString("groupName." + id, name);
-            }
+            } else renameCard(editor, id, name);
         }
         editor.apply();
         manage();
@@ -636,20 +644,7 @@ final class Catalog {
         rows.addView(h.title(h.tr("Tap a name to rename it. Hiding a card keeps its apps in search."), 14));
         LinearLayout cards = h.column();
         rows.addView(cards);
-        // Follow the actual automatic order, even when the user has hidden cards.
-        Sections sections = new Sections(SHELF, null, 1);
-        LinkedHashSet<Integer> order = new LinkedHashSet<>();
-        for (String key : h.prefs.getString(ORDER, "").split(",")) {
-            try {
-                int id = Integer.parseInt(key);
-                if (labels.containsKey(id) || id == PICKS || id == PRIVATE || id == NEW) order.add(id);
-            } catch (NumberFormatException ignored) {}
-        }
-        for (int i = 0; i < sections.size(); i++) order.add(sections.id(i));
-        order.add(NEW);
-        order.addAll(labels.keySet());
-        order.add(PRIVATE);
-        cardRows(cards, new ArrayList<>(order));
+        cardRows(cards, new Sections(LAYOUT, null, 1).data);
         h.row(rows, h.tr("View App Library"), () -> { h.close(); h.library(false, null); });
     }
 
@@ -658,14 +653,16 @@ final class Catalog {
         return h.prefs.getString(TITLE + id, h.tr(id == PICKS ? "Suggestions" : id == NEW ? "Recently Added" : "Hidden"));
     }
 
-    private void cardRows(LinearLayout cards, ArrayList<Integer> order) {
+    private void cardRows(LinearLayout cards, int[] order) {
         cards.removeAllViews();
         Set<String> hidden = h.prefs.getStringSet(OMIT, Collections.emptySet());
-        for (int id : order) {
+        int rowHeight = h.dp(56), inset = h.dp(8), edge = h.dp(46);
+        for (int at = 0; at < order.length; at += CARD_WORDS) {
+            int slot = at, id = order[slot];
             String key = Integer.toString(id), name = cardName(id);
             LinearLayout row = new LinearLayout(h);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            cards.addView(row, -1, h.dp(56));
+            cards.addView(row, -1, rowHeight);
             Switch show = new Switch(h);
             show.setContentDescription("Show " + name);
             show.setChecked(!hidden.contains(key));
@@ -678,31 +675,40 @@ final class Catalog {
             TextView label = h.title(name, 15);
             label.setSingleLine();
             label.setEllipsize(TextUtils.TruncateAt.END);
-            label.setPaddingRelative(h.dp(8), 0, 0, 0);
+            label.setPaddingRelative(inset, 0, 0, 0);
             label.setGravity(Gravity.CENTER_VERTICAL);
             label.setOnClickListener(v -> edit(h.tr("Rename category"), name, null, text -> {
-                for (int other : order) if (other != id && cardName(other).equalsIgnoreCase(text)) {
+                for (int i = 0; i < order.length; i += CARD_WORDS) {
+                    if (i == slot || !cardName(order[i]).equalsIgnoreCase(text)) continue;
                     Toast.makeText(h, "Choose a different category name", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                if (id >= CUSTOM) h.prefs.edit().putString("groupName." + id, text).apply();
-                else h.prefs.edit().putString(TITLE + id, text).apply();
-                if (labels.containsKey(id)) labels.put(id, text);
+                SharedPreferences.Editor editor = h.prefs.edit();
+                renameCard(editor, id, text);
+                editor.apply();
                 layoutOptions();
             }));
             row.addView(label, new LinearLayout.LayoutParams(0, -1, 1));
-            for (int step : new int[]{-1, 1}) {
-                TextView move = h.button(step < 0 ? "↑" : "↓", () -> {
-                    int from = order.indexOf(id);
-                    Collections.swap(order, from, from + step);
-                    h.prefs.edit().putString(ORDER, TextUtils.join(",", order)).apply();
+            for (int direction = UP; direction <= DOWN; ++direction) {
+                boolean up = direction == UP;
+                int to = order[slot + direction];
+                TextView move = h.button(up ? "↑" : "↓", () -> {
+                    if (to < 0 || order[slot] != id) return;
+                    order[slot] = order[to];
+                    order[to] = id;
+                    StringBuilder saved = new StringBuilder();
+                    for (int i = 0; i < order.length; i += CARD_WORDS) {
+                        if (i != 0) saved.append(',');
+                        saved.append(order[i]);
+                    }
+                    h.prefs.edit().putString(ORDER, saved.toString()).apply();
                     cardRows(cards, order);
                 });
-                move.setContentDescription("Move " + name + (step < 0 ? " up" : " down"));
+                move.setContentDescription("Move " + name + (up ? " up" : " down"));
                 move.setPadding(0, 0, 0, 0);
-                move.setEnabled(id != order.get(step < 0 ? 0 : order.size() - 1));
+                move.setEnabled(to >= 0);
                 if (!move.isEnabled()) move.setAlpha(.3f);
-                row.addView(move, h.dp(46), h.dp(46));
+                row.addView(move, edge, edge);
             }
         }
     }

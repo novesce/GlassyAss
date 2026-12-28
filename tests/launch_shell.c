@@ -100,6 +100,14 @@ int main(void) {
         for (int dock = 0; dock <= 6; ++dock)
             for (int m = 0; m < 128; ++m)
                 menu((struct launch_item){owner, dock, m&1, m&2, m&4, m&8, m&16, m&32, m&64});
+    for (unsigned i = 0; i < LAUNCH_LABELS; ++i) {
+        assert((launch_caption(i) != nullptr) == (i != LR_SHORTCUTS));
+        assert(((launch_translations() >> i) & 1) ==
+               (i == 0 || i == 7 || i == 8 || i == 9 || i == 14 || i == 17));
+    }
+    assert(!launch_caption(LAUNCH_LABELS));
+    assert(!strcmp(launch_caption(4), "Move out of "));
+    assert(!strcmp(launch_caption(20), "Remove app lock"));
     choices();
     for (int w = 0; w < 3200; w += 37)
         for (int d = 4; d <= 40; ++d)

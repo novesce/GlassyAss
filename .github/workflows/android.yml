@@ -59,7 +59,7 @@ jobs:
           done
           sysroot="$ANDROID_HOME/ndk/$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
           test -f "$sysroot/usr/include/jni.h"
-          for target in aarch64-linux-android arm-linux-androideabi x86_64-linux-android; do
+          for target in aarch64-linux-android arm-linux-androideabi i686-linux-android x86_64-linux-android; do
             test -d "$sysroot/usr/include/$target"
             for input in crtbegin_so.o crtend_so.o libc.so libm.so libjnigraphics.so libdl.so libandroid.so; do
               test -s "$sysroot/usr/lib/$target/26/$input"

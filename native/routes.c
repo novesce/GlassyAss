@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "routes.h"
 #include "look.h"
+#include "mini.h"
+#include "power.h"
 #include "gnu23.h"
 #include "launcher_math.h"
 #include "widgets.h"
@@ -184,4 +186,52 @@ bool route_zoom(float out[ROUTE_ZOOM_FLOATS], int width, int height, float d, bo
         zoom_row(out, ROUTE_HEADER + ms * ROUTE_STRIDE, src);
     }
     return true;
+}
+
+// Preserve mini_task's ownership and revision rules. Result callbacks
+// acquire the same owner and dialog without opening another panel.
+int route_dialog(int plan, int tool, bool resume) {
+    static constexpr int destination[RT_TOOLS] = {
+        RD_SETTINGS, RD_THEMES, RD_LOCK, RD_GAMES, RD_CONTROLS, RD_APPS
+    };
+    if (plan == MINI_WAIT) return 0;
+    int effects = plan & (MINI_PARK | MINI_RELEASE | MINI_ATTACH | MINI_RESTORE);
+    if (port_mini_reopen_task(plan)) effects |= RT_REOPEN;
+    int next = RD_READY;
+    if (resume) {
+        if (plan & MINI_CLOSE) next = RD_CLOSE;
+        else if (plan & MINI_SETUP) next = RD_SETUP;
+        else if ((plan & MINI_OPEN) && (unsigned)tool < RT_TOOLS) next = destination[tool];
+    }
+    return effects | (next << RT_DESTINATION);
+}
+
+int route_updates(const struct route_display *a, const struct route_display *b) {
+    if (!a || a->frame[0] != b->frame[0])
+        return RU_X | (b->vertical ? RU_Y : 0) | RU_SCALE | RU_ALPHA | RU_SCRIM | RU_SAMPLED;
+    int mask = 0;
+    if (a->frame[2] != b->frame[2] || a->frame[4] != b->frame[4]) mask |= RU_X;
+    if (b->vertical && a->frame[3] != b->frame[3]) mask |= RU_Y;
+    if (a->frame[5] != b->frame[5]) mask |= RU_SCALE;
+    if (a->frame[1] != b->frame[1]) mask |= RU_ALPHA;
+    if (a->layer[0].alpha != b->layer[0].alpha) mask |= RU_SCRIM;
+    if (a->layer[1].alpha != b->layer[1].alpha) mask |= RU_SAMPLED;
+    return mask;
+}
+
+void route_panel_layout(int32_t out[RP_WORDS], int kind, int navigation, int ime,
+                        bool direct, int32_t fast_color) {
+    static_assert(FAST == 4);
+    out[RP_BOTTOM] = route_padding(kind, navigation, ime);
+    out[RP_BACK] = route_back(false, kind, false);
+    out[RP_BACK_TEXT] = route_back(false, kind, true);
+    out[RP_FOCUS] = kind == PANEL_SEARCH;
+    for (int mode = AUTOMATIC; mode <= FAST; ++mode) {
+        int32_t *row = out + RP_MODES + mode * RP_STRIDE;
+        row[RP_BACKGROUND] = mode == FAST ? fast_color : (int32_t)0xff1c3460u;
+        row[RP_FALLBACK] = mode == FAST ? fast_color : (int32_t)0xbe000000u;
+        row[RP_SOURCE] = mode == AERO ? RS_WALLPAPER : mode == FAST ? RS_SOLID : RS_SOFT;
+        row[RP_COPY] = kind == PANEL_LIBRARY && mode == FULL;
+        row[RP_RECLAIM] = kind == PANEL_LIBRARY && direct && mode != FAST ? 250 : 0;
+    }
 }

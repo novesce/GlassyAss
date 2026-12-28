@@ -112,3 +112,27 @@ void gallery_neighbor(float p[static GM_FRAME],int bw,int bh,int w,int h);
 int gallery_render(float p[static GM_FRAME],int mode,float progress,int w,int h);
 enum { GM_HORIZONTAL=1, GM_VERTICAL=2 };
 int gallery_motion(float state[static GM_LENGTH], int mode, float progress, int width, int height);
+
+// One decision per access check, provider response or completed search.
+// Null captions leave the existing subtitle intact (including "Searching…").
+enum gallery_stage { GA_ACCESS, GA_LIBRARY, GA_PHOTOS, GA_OPTIONS, GA_MANAGE };
+enum gallery_action { GA_CONTINUE, GA_REFRESH, GA_REQUEST, GA_SETTINGS, GA_SEARCH,
+                      GA_OPT_VIEW, GA_OPT_REQUEST, GA_ZOOM_IN, GA_ZOOM_OUT, GA_ACCESS_MENU };
+enum { GA_SUBTITLE, GA_TITLE, GA_DETAIL, GA_BUTTON, GA_FIELDS };
+enum { GA_ACTION, GA_FORGET, GA_VISIBLE };
+struct gallery_panel {
+    int values[GA_FIELDS];
+    const char *labels[GA_FIELDS];
+    char count[48];
+};
+// For a menu, count is the zoom step and groups indicates a mounted grid.
+// Negative actions are visible but disabled. Empty slots have no caption.
+void gallery_panel(enum gallery_stage stage,int count,int groups,bool opted,bool granted,
+                   bool partial,bool retry,struct gallery_panel *out);
+
+// Snapshot the live transform before Android cancels the old animator.
+// During drag, return the neighboring position (including one past either
+// edge), or GM_NO_SIDE for vertical motion. Axis stays locked until release.
+enum { GM_NO_SIDE=-2 };
+int gallery_begin(float p[static GM_FRAME],int mode,int direction);
+int gallery_drag(float p[static GM_FRAME],float dx,float dy,int w,int h,int index,int count,int axis);

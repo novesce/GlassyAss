@@ -275,7 +275,72 @@ static void motion(void) {
     }
 }
 
+static void panels(void) {
+    struct gallery_panel p;
+    for (int bits=0;bits<16;++bits) {
+        bool opted=bits&1, full=bits&2, partial=bits&4, retry=bits&8, grant=full||partial;
+        gallery_panel(GA_ACCESS,0,0,opted,full,partial,retry,&p);
+        assert(p.values[GA_VISIBLE]==(opted && grant));
+        assert(p.values[GA_FORGET]==(opted && !grant));
+        assert(!strcmp(p.labels[0],"On this device"));
+        int action=!opted ? (grant?GA_OPT_VIEW:GA_OPT_REQUEST) :
+            grant ? GA_CONTINUE : retry ? GA_REQUEST : GA_SETTINGS;
+        assert(p.values[GA_ACTION]==action);
+        for (int j=1;j<4;j++) assert((p.labels[j]!=nullptr)==(action!=GA_CONTINUE));
+    }
+    for (int count=-1;count<4;count++) for (int groups=-1;groups<=1;groups++)
+    for (int partial=0;partial<=1;partial++) {
+        gallery_panel(GA_LIBRARY,count,groups,false,false,partial,false,&p);
+        bool failed=count<0 || groups<0 || (count>0 && groups==0);
+        assert((p.labels[0]==nullptr)==failed);
+        assert(p.values[GA_FORGET]==(!failed && count==0));
+        assert(p.values[GA_ACTION]==(failed?GA_REFRESH:count?0:partial?GA_REQUEST:GA_REFRESH));
+        gallery_panel(GA_PHOTOS,count,groups,false,false,partial,false,&p);
+        assert(!p.values[GA_FORGET] && p.values[GA_ACTION]==(count>0?0:GA_SEARCH));
+        if (count<0) assert(!p.labels[0]);
+        else {
+            char text[48];
+            snprintf(text,sizeof text,"%d%s%s",count,count==1?" photo":" photos",partial?" · Selected only":"");
+            assert(!strcmp(text,p.labels[0]));
+        }
+    }
+    for (int zoom=-4;zoom<=4;zoom++) for (int grid=0;grid<=1;grid++) {
+        gallery_panel(GA_OPTIONS,zoom,grid,false,false,false,false,&p);
+        for (int j=0;j<2;j++) {
+            assert((p.labels[j]!=nullptr)==(bool)grid);
+            if (grid) assert((p.values[j]>0)==(fabs(zoom+(j?-1.:1.))<=1));
+        }
+        assert(p.values[2]==GA_REFRESH && p.values[3]==GA_ACCESS_MENU);
+    }
+    gallery_panel(GA_MANAGE,0,0,false,false,false,false,&p);
+    assert(p.values[0]==GA_REQUEST && p.values[1]==GA_SETTINGS && !p.labels[2] && !p.labels[3]);
+}
+
+static void tracking(void) {
+    for (int i=0;i<3;i++) for (int axis=0;axis<=2;axis++)
+    for (int dx=-300;dx<=300;dx+=30) for (int dy=-350;dy<=350;dy+=35) {
+        float actual[GM_FRAME]={0,100,600,500}, expected[GM_FRAME];
+        memcpy(expected,actual,sizeof expected);
+        expected[8]=dx; expected[9]=dy;
+        expected[10]=(i>0?1:0)|(i+1<3?2:0);
+        expected[11]=axis;
+        int movement=gallery_render(expected,GM_DRAG,0,600,800);
+        int target=gallery_drag(actual,dx,dy,600,800,i,3,axis);
+        assert(target==(movement==GM_HORIZONTAL?i+(expected[12]<0?1:-1):GM_NO_SIDE));
+        assert(!memcmp(expected,actual,sizeof expected));
+        actual[14]=.66f;
+        for (int mode=0;mode<GM_DRAG;mode++) {
+            int duration=gallery_begin(actual,mode,-1);
+            assert(duration==(mode==0?335:mode==1?280:mode==4?250:235));
+            assert(actual[8]==actual[12] && actual[9]==actual[13]);
+            assert(actual[10]==(mode==0?0:.66f) && actual[11]==-1);
+        }
+    }
+}
+
 int main(void) {
+    panels();
+    tracking();
     render();
     gui();
     releases();

@@ -224,7 +224,93 @@ static void panels(void) {
     }
 }
 
+static void editor(void) {
+    static const int units[]={520,40,10,24,12,16,8,48,28,18,122,14,46,38,4,90};
+    static const int keys[]={1,2,17,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+    static const uint32_t colors[]={0xff141418,0xff1764cc,0xffffffff,0xfff2f2f7,
+        0xfff5f5fa,0xff75b8ff,0xff1c1c1e,0xff101014};
+    for (int dpi=80; dpi<=960; ++dpi) {
+        int32_t values[PREFS_OPTICS], layout[PREFS_EDITOR_WORDS];
+        const char *labels=prefs_editor(values,layout,dpi/160.f);
+        assert(!strcmp(labels,"Style\nIntensity\nDiffusion\nRoundness\nRefraction\nBevel depth\nDispersion\n"
+            "Specular\nRim width\nEdge caustic\nFresnel sheen\nOuter rim\nGlass shadow\nSurface fill\nSaturation\n"
+            "Magnify\nLight angle\nAccent tint\nRegular\nClear\nFrosted\nVivid\nCrystal\nLauncher glass\n"
+            "Apple 26\nLiquid\nGlass\nClear Ice\nPrism\nCider\nAuto\nFull\nFrost\nAero\nFast\nFine tune\nHide fine tuning\nFull optics\nHide full optics"));
+        assert(!memcmp(values,optics[0],sizeof values) && !memcmp(layout,colors,sizeof colors));
+        for (int i=0; i<16; ++i) assert(layout[8+i]==rounded(units[i]*(dpi/160.f)));
+        for (int i=0; i<4; ++i) {
+            int x=24+(480-48)/4*i+14;
+            int rect[]={x,56,x+80,136};
+            assert(!memcmp(layout+24+i*4,rect,sizeof rect));
+        }
+        assert(!memcmp(layout+40,keys,sizeof keys));
+    }
+    static const int styles[]={INT_MIN,-1,0,1,2,3,4,5,6,7,INT_MAX};
+    for (int bits=0; bits<64; ++bits) for (size_t i=0; i<gnu_countof(styles); ++i) {
+        bool enabled=bits&1, launcher=bits&2, reduced=bits&4, reset=bits&8;
+        struct prefs_glass g={.enabled=enabled,.launcher=launcher,.values={
+            [0]=styles[i],[1]=(bits>>4)-1,[18]=reduced}};
+        struct prefs_material m=prefs_material(&g);
+        int result=prefs_binding(&g,&m,reset);
+        assert((result&7)==(launcher ? 5 : styles[i]>=2 && styles[i]<=6 ? styles[i]-2 : 6));
+        assert(!!(result&8)==(enabled&&!launcher));
+        assert(!!(result&16)==reset && !!(result&64)==reduced);
+        assert(!!(result&32)==(m.sharp[0]!=0 && m.sharp[1]>0));
+        assert(m.blurred[1]==(launcher ? 100 : g.values[1]));
+    }
+}
+
+// Recreate the original view insertion sequence, including both unselected
+// recipe rows and the second occurrence of refraction omitted by Themes.
+static void rows(void) {
+    for (int mode=0; mode<=4; ++mode) for (int flags=0; flags<32; ++flags)
+    for (int recipe=-1; recipe<6; ++recipe) {
+        bool enabled=flags&1, launcher=flags&2, fine=flags&4, pro=flags&8, reduced=flags&16;
+        struct prefs_glass g={.enabled=enabled,.launcher=launcher,.preset=recipe,
+            .values={[0]=recipe+2,[18]=reduced}};
+        int32_t out[PREFS_ROW_WORDS];
+        int n=prefs_rows(out,&g,mode,fine,pro);
+        int at=0;
+        assert(out[at++]==(mode==1));
+        if (mode==1) {
+            assert(out[at++]==-1 && out[at++]==enabled);
+            if (enabled) {
+                assert(out[at++]==-2 && out[at++]==launcher);
+                assert(out[at++]==-3 && out[at++]==launcher);
+                if (launcher) {
+                    assert(out[at++]==-4 && !out[at++]);
+                } else {
+                    int base[]={-5,recipe,1,4,-6,reduced,-7,35+fine};
+                    assert(!memcmp(out+at,base,sizeof base));
+                    at+=8;
+                    if (fine) {
+                        int more[]={2,17,3,-8,recipe,-9,recipe-3,-10,37+pro};
+                        assert(!memcmp(out+at,more,sizeof more));
+                        at+=9;
+                        if (pro) for (int k=5; k<=16; ++k) assert(out[at++]==k);
+                    }
+                }
+            }
+        }
+        assert(at==n && n<=PREFS_ROW_WORDS);
+    }
+    static const char *const modes[]={"Auto","Full","Frost","Aero","Fast"};
+    for (int mode=0; mode<=4; ++mode) for (int automatic=0; automatic<=1; ++automatic) {
+        char expected[256]={}, actual[PREFS_EXPLANATION];
+        if (automatic) sprintf(expected,"Auto chose %s. ",modes[mode]);
+        strcat(expected,mode==4 ? "Fast uses a small static wallpaper and opaque panels. Switch back to restore your wallpaper." :
+            mode==3 ? "Frutiger Aero uses glossy highlights without blur or refraction." :
+            mode==2 ? "Classic Frost uses a single soft wallpaper for the dock and panels." :
+            "Full uses your saved Liquid Glass and animation settings.");
+        if (mode!=1) strcat(expected," Motion is reduced. Choose Full to restore your effects.");
+        prefs_explanation(actual,mode,automatic);
+        assert(!strcmp(actual,expected));
+    }
+}
+
 int main(void) {
+    editor();
+    rows();
     panels();
     appearance();
     layouts();

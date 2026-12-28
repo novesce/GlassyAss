@@ -117,17 +117,17 @@ JNIEXPORT jint JNICALL EDIT(input)(JNIEnv *env, jclass, jintArray state, jintArr
     } else {
         read_cells(env, profile, cells);
     }
-    if (bounds && !fits(env, bounds, WIDGET_OUTLINE)) return WI_IDLE;
+    if (bounds && !fits(env, bounds, WIDGET_GRIPS)) return WI_IDLE;
     struct home *home = (struct home *)(intptr_t)ptr;
     struct widget_editor *e = (*env)->GetPrimitiveArrayCritical(env, state, nullptr);
     if (!e) return WI_IDLE;
     if (bounds) {
         int slot = e->selected;
         (*env)->ReleasePrimitiveArrayCritical(env, state, e, JNI_ABORT);
-        jfloat values[WIDGET_OUTLINE];
+        jfloat values[WIDGET_GRIPS];
         if ((unsigned)slot >= 2) return WI_IDLE;
-        widget_outline(v, cells[slot], values);
-        (*env)->SetFloatArrayRegion(env, bounds, 0, WIDGET_OUTLINE, values);
+        widget_grips(v, cells[slot], values);
+        (*env)->SetFloatArrayRegion(env, bounds, 0, WIDGET_GRIPS, values);
         return WI_IDLE;
     }
     int result = widget_input(e, cells, home ? &home->g : nullptr, v, action, argument, action_index, x, y);
@@ -197,20 +197,20 @@ JNIEXPORT jboolean JNICALL EDIT(editable)(JNIEnv *, jclass, jint slot, jint rows
 }
 
 JNIEXPORT jint JNICALL SLOTS(inventory)(JNIEnv *env, jclass, jintArray owned, jint left,
-                                       jint right, jint pending) {
-    if (!owned) return BOTH_WIDGETS;
-    int n = (*env)->GetArrayLength(env, owned);
-    if (!n) return 0;
-    jint *ids = (*env)->GetIntArrayElements(env, owned, nullptr);
-    if (!ids) return BOTH_WIDGETS;
-    unsigned present = widget_inventory(ids, n, left, right, pending);
-    (*env)->ReleaseIntArrayElements(env, owned, ids, 0);
-    return present;
-}
-
-JNIEXPORT jint JNICALL SLOTS(restoreAction)(JNIEnv *, jclass, jint slot, jint id,
-                                           jboolean attached, jboolean failed, jint present) {
-    return widget_restore(slot, id, attached, failed, present);
+                                       jint right, jint pending, jint attached, jint failed) {
+    // A null inventory means the service failed. An empty one is definitive.
+    unsigned present = BOTH_WIDGETS;
+    if (owned) {
+        int n = (*env)->GetArrayLength(env, owned);
+        if (!n) present = 0;
+        else {
+            jint *ids = (*env)->GetIntArrayElements(env, owned, nullptr);
+            if (!ids) return 0;
+            present = widget_inventory(ids, n, left, right, pending);
+            (*env)->ReleaseIntArrayElements(env, owned, ids, 0);
+        }
+    }
+    return widget_restore_plan(left, right, attached, failed, present);
 }
 
 JNIEXPORT jint JNICALL SLOTS(menu)(JNIEnv *env, jclass, jint slot, jint mask, jint id,
@@ -277,17 +277,20 @@ JNIEXPORT jboolean JNICALL Java_org_glassyass_launcher_WidgetTile_fitText(JNIEnv
     return resized;
 }
 
-JNIEXPORT jfloat JNICALL SLOTS(appearance)(JNIEnv *env, jclass, jint mode, jint curve, jint inset,
-                                          jfloat density, jintArray out) {
-    if (!fits(env, out, 3)) return 1;
-    struct widget_style s = widget_style(mode, curve, inset, density);
-    jint words[] = {s.frame, s.inset, s.padding};
-    (*env)->SetIntArrayRegion(env, out, 0, 3, words);
-    return s.curve;
+JNIEXPORT void JNICALL SLOTS(setup)(JNIEnv *env, jclass, jintArray look, jfloat density,
+                                      jint dirty, jintArray plans) {
+    if (!fits(env, look, LK_COUNT) || !fits(env, plans, 2 * WS_WORDS)) return;
+    LookValues values;
+    (*env)->GetIntArrayRegion(env, look, 0, LK_COUNT, values);
+    jint *p = (*env)->GetPrimitiveArrayCritical(env, plans, nullptr);
+    if (!p) return;
+    widget_setup(values, density, dirty, p);
+    (*env)->ReleasePrimitiveArrayCritical(env, plans, p, 0);
 }
 
-JNIEXPORT jlong JNICALL SLOTS(contentSize)(JNIEnv *, jclass, jint width, jint height, jint inset) {
-    struct widget_size s = widget_content(width, height, inset);
+JNIEXPORT jlong JNICALL SLOTS(contentSize)(JNIEnv *, jclass, jint width, jint height,
+                                            jint mode, jint inset, jint override) {
+    struct widget_size s = widget_bind_content(width, height, mode, inset, override);
     return (jlong)s.width << 32 | (uint32_t)s.height;
 }
 

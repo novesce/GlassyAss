@@ -50,7 +50,8 @@ final class SettingsHub {
         SECTION_GAP = 23, INNER_GAP = 24, DETAIL_PAD = 25, BADGE_X = 26, BADGE_Y = 27,
         MINI_HEIGHT = 28, MINI_ICON = 29, ACTION_MARGIN = 30, SLIDER_TOP = 31, CAPTION_TOP = 32,
         SAMPLE_EXTRA = 33, PICKER_BOTTOM = 34, PICKER_MARK = 35, POSITION_HEIGHT = 36,
-        TAB_PAD = 37, TAB_MIN = 38, GEAR_TEETH = 45;
+        TAB_PAD = 37, TAB_MIN = 38, GEAR_TEETH = 45,
+        SCHEDULE_PAD = 46, TIME_PAD = 47, ENTER_X = 48, ENTER_Y = 49;
     static final int CARD_RADIUS = 39, PREVIEW_RADIUS = 40, GRID_START = 41, GRID_END = 42,
         GRID_INK = 43, WALL_SHADE = 44, DOCK_ART = 47;
     private static final int BACK_ART = 0, GEAR_ART = 7, LAYERS_ART = 15, STRIPES_ART = 23,
@@ -62,7 +63,7 @@ final class SettingsHub {
     // geometry and fixed paint values are cached. Theme colors stay live.
     static final class Drawing {
         final float density;
-        final int[] px = new int[GEAR_TEETH + 1];
+        final int[] px = new int[ENTER_Y + 1];
         final float[] art = new float[DOCK_ART + 6];
         Drawing(float density) {
             this.density = density;
@@ -81,18 +82,36 @@ final class SettingsHub {
     }
     private android.util.ArrayMap<String, Bitmap> menuIcons, largeIcons;
     private static native void paintMenu(Bitmap[] images, String[] names);
-    private enum Entry {
-        PROMPT, CUSTOMIZE, GUIDE, DEFAULT, LABELS, OPTIONS, CHANGE, HOME_STYLE, SCREEN_GRID, EFFECTS, HIDDEN,
-        SHORTCUTS, LIBRARY, RENAME, COLORS, FIND, CONTROLS, LOCK, GLASS, RELEASES, MOTION, RELOAD, RESTORE
+    private static native String settingsCopy();
+    private static native int planContents(int[] out, int page, boolean home, boolean themed, boolean seen,
+        int ready, boolean lite, boolean widgets, boolean moving, boolean official, boolean history,
+        boolean hasResults, boolean dark, boolean glass, int mode, int light, int night, float density);
+    private static final int CARDS = 2, BODY = CARDS + 10, ROW = 4;
+    private int[] rows;
+    // Lazy even for a hub created to query the launcher role. Cache only the
+    // English keys and IDs so changing language never leaves stale labels.
+    private static final class Bindings {
+        static final String[] copy = settingsCopy().split("\n", -1);
+        static final Page[] pages = Page.values();
+        static final Action[] actions = Action.values();
+        static final Control[] controls = Control.values();
+    }
+    private enum Action {
+        CUSTOMIZE, GUIDE, LANGUAGE, DEFAULT, HIDDEN, LIBRARY, CONTROLS, LOCK, GLASS, RENDERING,
+        RELOAD, RESTORE, WALLPAPER, CALCULATOR, PACKS, FONTS, MATERIALS, CHECK, INSTALL
+    }
+    private static final int LIVE = 1, NAVIGATION = 2, ROTATE = 3, UPDATE = 4, WIDGETS = 5;
+    private enum Control {
+        SECTION, NOTE, LINK, TOGGLE, PROMPT, SIZES, STYLE, APPEARANCE, SLOT, MODE, LIGHT, DARK,
+        CLEAR, STATUS, MINIS, APPS, GRID, EFFECTS, MOTION_GROUP
     }
     private static final int NORMAL = 36, HERO = 42, FONT_MIN = 48, FONT_RANGE = 49;
-    private static native int planRows(int[] out, boolean home, boolean themed, boolean seen, int ready);
     private static native void planEffects(int[] out, int saved, int requested, float density);
     // One batch per dialog. Capture values needed by deferred callbacks locally.
     private static final int ROOT = 0, BACK_ANIMATIONS = 1, TOP = 2, BOTTOM = 3, SAVED = 4,
         NAV_PAD = 5, NAV_HEIGHT = 6, NAV_STROKE = 7, TITLE_INSET = 8, PIN = 9,
         EFFECT_WIDTH = 10, EFFECT_HEIGHT = 11, EFFECT_TOP = 12, EFFECT_BOTTOM = 13,
-        CHANGE_ICON = 14, CALCULATOR_SECOND = 15, TEXT_HEIGHT = 20, ICON_EDGE = 22,
+        TEXT_HEIGHT = 20, ICON_EDGE = 22,
         SIZE_RANGE = 23, SIZE_MIN = 24, ICON_INSET = 31, TEXT_INSET = 32, APP_PAD = 33, APP_GAP = 34, APP_HEIGHT = 35;
     private static native int restorePage(int page, boolean themed, boolean profile);
     private static native void planPage(int[] out, int page, float density, boolean pinned,
@@ -105,8 +124,6 @@ final class SettingsHub {
     private static native int sizePreview(int[] out, int edge, int pitch, float density, boolean compact,
         int progress, int font, boolean fixed, boolean hidden, int saved, int savedFont, boolean live,
         boolean user, boolean tracking, boolean release, int width, int height, int displayed, int displayedFont);
-    private static native void planChoices(int[] out, boolean style, boolean dark, boolean first, int mode, float density,
-        int light, int night);
     private static native boolean resolveMode(int mode, boolean systemDark, int now, int light,
         int night, int[] theme);
     private static native boolean resolvePalette(int mode, boolean systemDark, int now, int light,
@@ -142,6 +159,7 @@ final class SettingsHub {
             theme = new int[19];
             layout = new int[9];
             plan = new int[FONT_RANGE + 1];
+            rows = new int[BODY + ROW * 40];
         }
         px = drawing(h.density).px;
         dark = readMode(h, theme);
@@ -157,9 +175,6 @@ final class SettingsHub {
         measurePage(layout, h.surface.getWidth(), h.surface.getHeight(), h.surface.left + h.surface.right,
             h.surface.top + h.surface.bottom, h.density, h.surface.cellWidth, c.smallestScreenWidthDp,
             c.screenWidthDp);
-    }
-    int dp(float n) {
-        return h.dp(n);
     }
     TextView text(String title, int size, boolean bold) {
         TextView v = h.title(h.tr(title), size);
@@ -206,37 +221,34 @@ final class SettingsHub {
         } catch (IllegalArgumentException ignored) {
             page = Page.ROOT;
         }
-        Page target = restorePage(page.ordinal(), h.themed, h.surface.screenProfile != null)
-            == page.ordinal() ? page : Page.ROOT;
-        switch (target) {
-        case MINI: miniApps(); break;
-        case UPDATES: updates(); break;
-        case ICON: choose(true); break;
-        case NAME: choose(false); break;
-        case GENERAL: general(); break;
-        case TEXT_SIZE: sizeOrigin = state.getBundle("origin"); textSize(); break;
-        case STYLE: style(); break;
-        case SEARCH: search(); break;
-        case APPEARANCE: appearance(); break;
-        case GRID: grid(); break;
-        case ANIMATIONS: animations(); break;
-        case TRANSITION: case ANIMATION_TRANSITION: transitions(page); break;
-        default: show();
-        }
+        int target = restorePage(page.ordinal(), h.themed, h.surface.screenProfile != null);
+        if (page == Page.TEXT_SIZE) sizeOrigin = state.getBundle("origin");
+        if (target == Page.ROOT.ordinal()) show();
+        else open(Bindings.pages[target]);
         if (h.popup instanceof PageDialog && ((PageDialog) h.popup).page == page && page != Page.ROOT) {
             ScrollView scroll = ((PageDialog) h.popup).scroll;
             scroll.post(() -> scroll.scrollTo(0, state.getInt("pageY")));
         }
     }
-    private void open(String name, Page page) {
+    private void open(Page page) {
+        if (page == Page.GRID && h.surface.screenProfile == null) return;
         h.close();
         preparePage();
         planPage(plan, page.ordinal(), h.density, layout[PIN_TRANSITION] != 0, functionsSelected,
             position, toolsPosition, h.themed);
         boolean root = plan[ROOT] != 0;
+        boolean history = page == Page.SEARCH && h.prefs.getBoolean("recents", true);
+        int mode = page == Page.APPEARANCE ? h.prefs.getInt("settingsMode", INITIAL) : INITIAL;
+        int end = planContents(rows, page.ordinal(), root && isDefaultHome(), h.themed,
+            root && h.prefs.getBoolean("styleSeen", false), root ? Updates.state(h).getInt("ready", 0) : 0,
+            h.lite(), h.widgets, h.movingWallpaper, page == Page.UPDATES && Updates.official(h),
+            history, history && !"[]".equals(h.prefs.getString("history", "[]")), dark, h.glass.enabled,
+            mode, mode == AUTO ? h.prefs.getInt("settingsLight", LIGHT_START) : LIGHT_START,
+            mode == AUTO ? h.prefs.getInt("settingsDark", DARK_START) : DARK_START, h.density);
+        String name = Bindings.copy[rows[0]];
         Bundle origin = page == Page.TEXT_SIZE ? sizeOrigin : null;
         Runnable backAction = origin != null ? () -> restore(origin)
-            : plan[BACK_ANIMATIONS] != 0 ? this::animations : this::show;
+            : plan[BACK_ANIMATIONS] != 0 ? () -> open(Page.ANIMATIONS) : this::show;
         PageDialog dialog = new PageDialog(page);
         h.popup = dialog;
         Window w = dialog.getWindow();
@@ -312,7 +324,7 @@ final class SettingsHub {
             content.addView(scroll, -1, -1);
         content.setLayoutDirection(h.language.direction);
         int direction=h.language.direction==View.LAYOUT_DIRECTION_RTL ? -1 : 1;
-        SpringMotion.enter(content,root ? 0 : direction*dp(44),root ? dp(18) : 0,1,SpringMotion.CRISP);
+        SpringMotion.enter(content,root ? 0 : direction*px[ENTER_X],root ? px[ENTER_Y] : 0,1,SpringMotion.CRISP);
         dialog.setContentView(content);
         dialog.show();
         w.setLayout(-1, -1);
@@ -324,6 +336,9 @@ final class SettingsHub {
             if (h.popup == dialog)
                 h.popup = null;
         });
+        if (root) stack.addView(text(name, 28, true));
+        if (page == Page.STYLE) h.prefs.edit().putBoolean("styleSeen", true).apply();
+        bind(page, end);
     }
 
     private void navigation(LinearLayout content, ScrollView scroll) {
@@ -471,16 +486,12 @@ final class SettingsHub {
             if (key != null && !key.isEmpty() && !icons.containsKey(key) && h.visible(app))
                 icons.put(key, app);
         }
-        function(first, icons, "Control Center", "Control everything easily in one place",
-            "ic_control_center", () -> ControlSettings.show(h));
-        function(first, icons, "Theme", "Style your screen", "ic_theme_pack", h.glass::panel);
-        function(first, icons, "Wallpaper", "Make screens uniquely yours", "ic_appearance", h::appearance);
-        function(plan[CALCULATOR_SECOND] != 0 ? second : first, icons, "Calculator", "Easy to use for daily math tasks",
-            "calculator_icon", () -> h.safe(new Intent(h, Calculator.class)));
-        if (plan[CHANGE_ICON] != 0)
-            function(first, icons, "Change App Icon", "Use an image or an icon style",
-                "ic_change_app_icon_settings", () -> choose(true));
-        function(second, icons, "App Lock", "Use your device lock to protect apps", "ic_app_lock", h.guard::panel);
+        String[] copy = Bindings.copy;
+        for (int i = BODY; i < rows[1]; i += ROW) {
+            int at = rows[i+1];
+            function(rows[i] == 0 ? first : second, icons, copy[at], copy[at+2], copy[at+1],
+                action(Page.ROOT, rows[i+2]));
+        }
     }
 
     private void function(LinearLayout column, android.util.ArrayMap<String, Home.Item> icons,
@@ -680,9 +691,6 @@ final class SettingsHub {
         }
         paintMenu(images, names);
     }
-    private void item(String title, String icon, Runnable action) {
-        item(title, icon, action, NORMAL, false);
-    }
     private void item(String title, String icon, Runnable action, int style, boolean badgeVisible) {
         boolean hero = style == HERO;
         divider(icon != null);
@@ -776,29 +784,28 @@ final class SettingsHub {
             && Home.class.getName().equals(info.activityInfo.name);
     }
 
-    private void defaultPrompt(int style) {
-        stack.addView(new Space(h), -1, dp(16));
+    private void defaultPrompt(String label, String icon) {
+        stack.addView(new Space(h), -1, px[ROW_PAD]);
         section(null);
-        item("Go To Launcher", "icon_logo_rounded", h::close, style, false);
-        stack.addView(new Space(h), -1, dp(24));
-        section(null);
+        item(label, icon, h::close, HERO, false);
+        spacedSection();
         TextView title = text("Select Default Launcher", 16, true);
-        title.setPadding(dp(16), dp(16), dp(16), 0);
+        title.setPadding(px[ROW_PAD], px[ROW_PAD], px[ROW_PAD], 0);
         block.addView(title);
         TextView description = text("Choose GlassyAss as your Home app to return here from other apps.", 14, false);
         description.setTextColor(theme[DETAIL]);
-        description.setPadding(dp(16), 0, dp(16), dp(8));
+        description.setPadding(px[ROW_PAD], 0, px[ROW_PAD], px[INNER_GAP]);
         block.addView(description);
         divider(false);
         TextView action = text("Set as default", 16, false);
         action.setGravity(Gravity.CENTER);
-        action.setPadding(dp(8), dp(8), dp(8), dp(8));
+        action.setPadding(px[INNER_GAP], px[INNER_GAP], px[INNER_GAP], px[INNER_GAP]);
         action.setTextColor(Color.WHITE);
         action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
             h.rounded(h.look.color(Look.ACCENT), 40), null));
         action.setOnClickListener(v -> h.chooseDefault());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(dp(16), dp(16), dp(16), dp(16));
+        lp.setMargins(px[ROW_PAD], px[ROW_PAD], px[ROW_PAD], px[ROW_PAD]);
         block.addView(action, lp);
     }
 
@@ -811,21 +818,7 @@ final class SettingsHub {
         menuIcons = new android.util.ArrayMap<>();
         largeIcons = new android.util.ArrayMap<>();
         try {
-            open("Settings", Page.ROOT);
-            stack.addView(text("Settings", 28, true));
-            Entry[] entries = Entry.values();
-            int[] rows = new int[3 * entries.length];
-            int count = planRows(rows, isDefaultHome(), h.themed, h.prefs.getBoolean("styleSeen", false),
-                Updates.state(h).getInt("ready", 0));
-            for (int i = 0; count-- > 0;) {
-                Entry entry = entries[rows[i++]];
-                switch (rows[i++]) {
-                case 1: section("General"); break;
-                case 2: section("App Functions Settings"); break;
-                case 3: section("Launcher"); break;
-                }
-                bindEntry(entry, rows[i++]);
-            }
+            open(Page.ROOT);
             // Both lists have been bound. Fill the shared bitmaps before the
             // first traversal and release the construction maps immediately.
             paintMenu();
@@ -840,54 +833,90 @@ final class SettingsHub {
         TextView foot = text(version, 14, false);
         foot.setGravity(Gravity.CENTER);
         foot.setTextColor(muted);
-        foot.setPadding(0, dp(24), 0, 0);
+        foot.setPadding(0, px[SECTION_GAP], 0, 0);
         stack.addView(foot);
     }
-    private void bindEntry(Entry entry, int style) {
-        switch (entry) {
-        case PROMPT: defaultPrompt(style); break;
-        case CUSTOMIZE: item("Customize", "ic_appearance", () -> new Customize(h).show()); break;
-        case GUIDE:
-            item("Welcome Guide", "icon_logo_rounded", () -> Welcome.show(h), style, false);
-            item("Language", "language", () -> Welcome.language(h));
-            break;
-        case DEFAULT: item("Select Default Launcher", "ic_set_default", h::chooseDefault); break;
-        case OPTIONS: item("General", "ic_settings_icon", this::general); break;
-        case LABELS: item("Flexible Text Size", "label_size", () -> { sizeOrigin = null; textSize(); }); break;
-        case CHANGE: item("Change App Icon", "ic_change_app_icon_settings", () -> choose(true)); break;
-        case HOME_STYLE: item("Homescreen Style", "ic_homescreen_style", this::style, NORMAL, style != 0); break;
-        case SCREEN_GRID: item("Screen Grid", "ic_green_grid", this::grid); break;
-        case EFFECTS: item("Page Transition", "ic_page_transition", this::transitions); break;
-        case HIDDEN: item("Hidden Apps", "ic_hidden_apps_settings", h.catalog::privatePanel); break;
-        case SHORTCUTS: item("Mini Apps", "ic_app_hub", this::miniApps); break;
-        case LIBRARY: item("App Library", "ic_app_library_settings", h.catalog::manage); break;
-        case RENAME: item("Change App Name", "ic_change_app_name_settings", () -> choose(false)); break;
-        case COLORS: item("Appearance", "ic_appearance", this::appearance); break;
-        case FIND: item("Search", "search", this::search); break;
-        case CONTROLS: item("Control Center", "ic_control_center", () -> ControlSettings.show(h)); break;
-        case LOCK: item("App Lock", "ic_app_lock", h.guard::panel); break;
-        case GLASS:
-            item("Liquid Glass", "ic_appearance", () -> GlassEditor.open(h, this::restore));
-            item("Rendering", "ic_green_grid", h.glass::panel);
-            break;
-        case RELEASES:
-            item(style != 0 ? "Launcher updates · Ready" : "Launcher updates",
-                "ic_force_reload_settings", this::updates);
-            break;
-        case MOTION: item("App Animations", "ic_app_animation_settings", this::animations); break;
-        case RELOAD:
-            item("Force Reload", "ic_force_reload_settings", () -> {
-                h.close();
-                h.scan();
-            });
-            break;
-        case RESTORE: item("Restore Home Layout", "ic_homescreen_style", h::restoreLayout); break;
+    // Listeners capture immutable arguments. The next page can reuse rows
+    // immediately, even when a previous dialog is still being dismissed.
+    private Runnable action(Page from, int target) {
+        if (target < Bindings.pages.length) {
+            Page next = Bindings.pages[target];
+            return () -> {
+                if (next == Page.TEXT_SIZE) sizeOrigin = from == Page.ROOT ? null : save(h.popup);
+                open(next);
+            };
+        }
+        switch (Bindings.actions[target - Bindings.pages.length]) {
+        case CUSTOMIZE: return () -> new Customize(h).show();
+        case GUIDE: return () -> Welcome.show(h);
+        case LANGUAGE: return () -> Welcome.language(h);
+        case DEFAULT: return h::chooseDefault;
+        case HIDDEN: return h.catalog::privatePanel;
+        case LIBRARY: return h.catalog::manage;
+        case CONTROLS: return () -> ControlSettings.show(h);
+        case LOCK: return h.guard::panel;
+        case GLASS: return () -> GlassEditor.open(h, from == Page.ROOT ? this::restore : () -> open(from));
+        case RENDERING: return h.glass::panel;
+        case RELOAD: return () -> { h.close(); h.scan(); };
+        case RESTORE: return h::restoreLayout;
+        case WALLPAPER: return h::appearance;
+        case CALCULATOR: return () -> h.safe(new Intent(h, Calculator.class));
+        case PACKS: return () -> InstalledIcons.open(h);
+        case FONTS: return () -> LauncherFonts.open(h);
+        case MATERIALS: return () -> new Customize(h).materials();
+        case CHECK: return () -> Updates.checkNow(h);
+        case INSTALL: return () -> Updates.installNow(h);
+        default: throw new AssertionError(target);
         }
     }
-    void miniApps() {
-        open("Mini Apps", Page.MINI);
-        note("Choose which built-in shortcuts appear on Home, in App Library and in search. Your installed apps stay separate.");
-        section("Shortcuts");
+
+    private void bind(Page page, int end) {
+        String[] copy = Bindings.copy;
+        for (int i = rows[1]; i < end; i += ROW) {
+            int at = rows[i+1], arg = rows[i+2], value = rows[i+3];
+            String label = copy[at], key = copy[at+1];
+            switch (Bindings.controls[rows[i]]) {
+            case SECTION: section(at == 0 ? null : label); break;
+            case NOTE: note(label); break;
+            case LINK:
+                item(label, page == Page.ROOT ? key : null, action(page, arg),
+                    (value & 1) != 0 ? HERO : NORMAL, (value & 2) != 0);
+                break;
+            case TOGGLE: toggle(label, key, arg, value != 0); break;
+            case PROMPT: defaultPrompt(label, key); break;
+            case SIZES: sizeControls(); break;
+            case STYLE: stylePicker(label, key); break;
+            case APPEARANCE: picker(false, (light, choice) -> setMode(choice)); break;
+            case SLOT: item(h.slots.slotTitle(arg), null, () -> h.slots.change(arg), NORMAL, false); break;
+            case MODE: modeOption(label, arg, value != 0); break;
+            case LIGHT: spacedSection(); schedule(label, true, arg, value); break;
+            case DARK: schedule(label, false, arg, value); break;
+            case CLEAR: clearHistory(label); break;
+            case STATUS: updateStatus(); break;
+            case MINIS: shortcuts(); break;
+            case APPS: apps(arg != 0); break;
+            case GRID: bindGrid(); break;
+            case EFFECTS: transitions(); break;
+            case MOTION_GROUP:
+                stack.addView(new Space(h), -1, px[INNER_GAP]);
+                section(null);
+                block.setBackground(h.rounded(fill, 10));
+                block.setPadding(0, px[INNER_GAP], 0, px[INNER_GAP]);
+                break;
+            }
+        }
+    }
+
+    // Package entry points used by Customize and the Home editor.
+    void grid() { open(Page.GRID); }
+    void animations() { open(Page.ANIMATIONS); }
+    void style() { open(Page.STYLE); }
+    void appearance() { open(Page.APPEARANCE); }
+    void search() { open(Page.SEARCH); }
+    void general() { open(Page.GENERAL); }
+    void miniApps() { open(Page.MINI); }
+
+    private void shortcuts() {
         LinearLayout actions = new LinearLayout(h);
         stack.addView(actions, -1, -2);
         TextView hide = bulkAction(actions, "Hide All");
@@ -938,7 +967,6 @@ final class SettingsHub {
         hide.setOnClickListener(v -> { h.miniVisible(null, false); refresh.run(); });
         show.setOnClickListener(v -> { h.miniVisible(null, true); refresh.run(); });
         refresh.run();
-        note("To return here even with Settings Launcher hidden, hold a blank area on Home and choose Edit → Mini Apps.");
     }
     private TextView bulkAction(LinearLayout actions, String label) {
         TextView v = text(label, 16, true);
@@ -950,25 +978,8 @@ final class SettingsHub {
         actions.addView(v, p);
         return v;
     }
-    private void updates() {
-        open("Launcher updates", Page.UPDATES);
-        if (!Updates.official(h)) {
-            note("Local build. Update with an APK signed by the same key to keep your layout. "
-                + "GitHub releases use a separate key.");
-            return;
-        }
-        section("GitHub releases");
-        Switch auto = option("Automatic updates", Updates.AUTO, h.prefs.getBoolean(Updates.AUTO, true));
-        auto.setOnCheckedChangeListener((v, on) -> {
-            h.prefs.edit().putBoolean(Updates.AUTO, on).apply();
-            Updates.schedule(h);
-        });
-        note("Checks hourly when idle on an unmetered network with enough battery. "
-            + "Android may ask you to approve installation.");
-        section(null);
-        item("Check now", null, () -> Updates.checkNow(h));
+    private void updateStatus() {
         SharedPreferences state = Updates.state(h);
-        item("Install update", null, () -> Updates.installNow(h));
         View install = block.getChildAt(block.getChildCount() - 1);
         TextView status = note("");
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -986,9 +997,8 @@ final class SettingsHub {
             }
         });
     }
-    void choose(boolean icons) {
-        open(icons ? "Change App Icon" : "Change App Name", icons ? Page.ICON : Page.NAME);
-        section("Apps");
+    void choose(boolean icons) { open(icons ? Page.ICON : Page.NAME); }
+    private void apps(boolean icons) {
         for (Home.Item app : h.apps)
             if (h.visible(app)) {
                 divider(false);
@@ -1036,37 +1046,26 @@ final class SettingsHub {
         }
     }
 
-    void general() {
-        open("General", Page.GENERAL);
-        section("Options");
-        Switch nav = option("Hide Navigation", "full_screen_option",
-            h.prefs.getBoolean("full_screen_option", false));
-        nav.setOnCheckedChangeListener((v, checked) -> {
-            h.prefs.edit().putBoolean("full_screen_option", checked).apply();
-            applyNavigation(h);
-        });
-        String rotation = org.glassyass.launcher.legacy.Workspace.ROTATE;
-        Switch landscape = option("Allow landscape", rotation, h.prefs.getBoolean(rotation, false));
-        landscape.setOnCheckedChangeListener((v, enabled) -> {
-            h.prefs.edit().putBoolean(rotation, enabled).apply();
-            org.glassyass.launcher.legacy.Workspace.applyOrientation(h.owner());
-        });
-        option("Auto Arrange Home Screen", "arrange", h.prefs.getBoolean("arrange", false));
-        if (h.lite()) item("Rendering", null, h.glass::panel);
-        else option("Blur effect", "blur", h.prefs.getBoolean("blur", true));
-        sizeControls();
-        section("GlassyAss");
-        option("Add new apps to Home", "add", h.prefs.getBoolean("add", true));
-    }
-
-    private void openSizes() {
-        sizeOrigin = save(h.popup);
-        textSize();
-    }
-
-    private void textSize() {
-        open("Flexible Text Size", Page.TEXT_SIZE);
-        sizeControls();
+    private void toggle(String label, String key, int action, boolean value) {
+        boolean live = action == LIVE || action == WIDGETS;
+        Switch toggle = option(label, key, live ? value : h.prefs.getBoolean(key, value));
+        if (action == WIDGETS) {
+            toggle.setOnCheckedChangeListener((v, enabled) -> {
+                h.widgets = enabled;
+                SharedPreferences.Editor edit = h.prefs.edit().putBoolean(key, enabled);
+                if (enabled && h.prefs.getInt("widgetMask", 3) == 0) edit.putInt("widgetMask", 3);
+                edit.apply();
+                h.surface.layoutScene(true);
+                open(Page.STYLE);
+            });
+        } else if (action == NAVIGATION || action == ROTATE || action == UPDATE) {
+            toggle.setOnCheckedChangeListener((v, on) -> {
+                h.prefs.edit().putBoolean(key, on).apply();
+                if (action == UPDATE) Updates.schedule(h);
+                else if (action == NAVIGATION) applyNavigation(h);
+                else org.glassyass.launcher.legacy.Workspace.applyOrientation(h.owner());
+            });
+        }
     }
 
     private SeekBar sizeSlider(String name, TextView percent, int range, int position) {
@@ -1090,7 +1089,6 @@ final class SettingsHub {
     }
 
     private void sizeControls() {
-        section("Change App Size");
         Switch hide = option("Hide app name", "labels", !h.labels);
         Switch flexible = option("Flexible Text Size", "flexible", h.prefs.getBoolean("flexible", true));
         divider(false);
@@ -1135,7 +1133,6 @@ final class SettingsHub {
         reset.setTextColor(h.look.color(Look.ACCENT));
         reset.setBackground(new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null, new ColorDrawable(Color.WHITE)));
         block.addView(reset, -1, px[ROW_HEIGHT]);
-        note("Flexible text fits the space below each Home icon. Text size also adjusts labels in folders and App Library.");
         boolean compact = layout[COMPACT] != 0;
         int shortEdge = layout[SHORT_EDGE];
         // Touch changes stay local until release. Key and accessibility
@@ -1220,19 +1217,14 @@ final class SettingsHub {
 
     // Both pickers use two 112:200 cards with the whole column tappable.
     private interface Selection { void accept(boolean first, int mode); }
-    private static final int AUTO_MODE = 10, SCHEDULED = 11,
-        SYSTEM_MODE = 12, FOLLOW_SYSTEM = 13;
-    private int[] picker(boolean style, boolean first, int current, Selection select) {
+    private void picker(boolean style, Selection select) {
         float[] art = drawing(h.density).art;
-        int[] cards = plan; // The page layout is complete. Only card fields are read below.
-        planChoices(cards, style, dark, first, current, h.density,
-            current == AUTO ? h.prefs.getInt("settingsLight", LIGHT_START) : LIGHT_START,
-            current == AUTO ? h.prefs.getInt("settingsDark", DARK_START) : DARK_START);
+        int[] cards = rows;
         section(null);
         LinearLayout choices = new LinearLayout(h);
         block.addView(choices, -1, -2);
-        for (int k = 0; k < AUTO_MODE;) {
-            boolean left = k == 0;
+        for (int k = CARDS; k < BODY;) {
+            boolean left = k == CARDS;
             int start = cards[k++], end = cards[k++], color = cards[k++];
             boolean selected = cards[k++] != 0;
             int mode = cards[k++];
@@ -1272,92 +1264,53 @@ final class SettingsHub {
             });
             choices.addView(column, new LinearLayout.LayoutParams(0, -2, 1));
         }
-        return cards;
     }
 
-    void style() {
-        open("Homescreen Style", Page.STYLE);
-        h.prefs.edit().putBoolean("styleSeen", true).apply();
-        if (h.lite()) note("These choices apply in Full mode. Choose Rendering in Settings to change modes.");
-        String modern = "Apply the modern OS 26 interface";
-        String classic = "Experience the OS 18 visual style";
+    private void stylePicker(String modern, String classic) {
         TextView description = text(h.glass.enabled ? modern : classic, 14, false);
-        picker(true, h.glass.enabled, INITIAL, (enabled, mode) -> {
+        picker(true, (enabled, mode) -> {
             description.setText(enabled ? modern : classic);
             // Keep the user's recipe, fine tuning and optional icon pack intact.
             h.glass.setEnabled(enabled, false);
         });
         description.setTextColor(muted);
-        description.setPadding(dp(12), dp(8), dp(12), 0);
+        description.setPadding(px[DETAIL_PAD], px[INNER_GAP], px[DETAIL_PAD], 0);
         stack.addView(description);
-        section("Home Screen");
-        Switch widgets = option("Home widgets", "widgets", h.widgets);
-        widgets.setOnCheckedChangeListener((v, enabled) -> {
-            h.widgets = enabled;
-            android.content.SharedPreferences.Editor edit = h.prefs.edit().putBoolean("widgets", enabled);
-            if (enabled && h.prefs.getInt("widgetMask", 3) == 0)
-                edit.putInt("widgetMask", 3);
-            edit.apply();
-            h.surface.layoutScene(true);
-            style();
-        });
-        if (h.widgets) {
-            for (int i = 0; i < 2; i++) {
-                int slot = i;
-                item(h.slots.slotTitle(i), null,
-                    () -> h.slots.change(slot));
-            }
-        }
-        item("Icon Packs", null, () -> InstalledIcons.open(h));
-        item("Fonts", null, () -> LauncherFonts.open(h));
-        option("Original icon pack", "icons", h.prefs.getBoolean("icons", true));
-        item("Wallpaper", null, h::appearance);
-        option("Moving wallpaper", "movingWallpaper", h.movingWallpaper);
-        item("Liquid Glass", null, () -> GlassEditor.open(h, this::style));
-        item("Flexible Text Size", null, this::openSizes);
     }
-    void search() {
-        open("Search Settings", Page.SEARCH);
-        section("General");
-        option("App Suggestions", "suggest", h.prefs.getBoolean("suggest", true));
-        boolean history = h.prefs.getBoolean("recents", true);
-        Switch recents = option("Search history", "recents", history);
-        if (history && !"[]".equals(h.prefs.getString("history", "[]"))) {
-            TextView clear = text("Clear recent results", 16, false);
-            clear.setTextColor(0xffff3b30);
-            clear.setGravity(Gravity.CENTER);
-            clear.setOnClickListener(v -> {
-                h.prefs.edit().remove("history").apply();
-                clear.setVisibility(View.GONE);
-            });
-            stack.addView(clear, -1, dp(48));
-            recents.setOnClickListener(v -> {
-                if (!recents.isChecked())
-                    clear.setVisibility(View.GONE);
-            });
-        }
-        note("Only apps opened from search are remembered here. Search text stays private.");
+    private void clearHistory(String label) {
+        Switch recents = (Switch) block.getChildAt(block.getChildCount() - 1);
+        TextView clear = text(label, 16, false);
+        clear.setTextColor(0xffff3b30);
+        clear.setGravity(Gravity.CENTER);
+        clear.setOnClickListener(v -> {
+            h.prefs.edit().remove("history").apply();
+            clear.setVisibility(View.GONE);
+        });
+        stack.addView(clear, -1, px[ROW_HEIGHT]);
+        recents.setOnClickListener(v -> {
+            if (!recents.isChecked()) clear.setVisibility(View.GONE);
+        });
     }
 
     private void setMode(int mode) {
         h.prefs.edit().putInt("settingsMode", mode).apply();
         h.refreshMode();
-        appearance();
+        open(Page.APPEARANCE);
     }
 
-    private void schedule(boolean light, int initialHour, int initialMinute) {
+    private void schedule(String label, boolean light, int initialHour, int initialMinute) {
         String key = light ? "settingsLight" : "settingsDark";
         String time = String.format(Locale.getDefault(), "%02d:%02d", initialHour, initialMinute);
         divider(false);
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPaddingRelative(dp(16), dp(13), dp(12), dp(13));
-        row.addView(text(light ? "Light Mode From" : "Dark Mode From", 14, false),
+        row.setPaddingRelative(px[ROW_PAD], px[SCHEDULE_PAD], px[DETAIL_PAD], px[SCHEDULE_PAD]);
+        row.addView(text(label, 14, false),
             new LinearLayout.LayoutParams(0, -2, 1));
         TextView badge = text(time, 14, false);
         badge.setTextColor(theme[DETAIL]);
         badge.setBackground(h.rounded(theme[BADGE], 8));
-        badge.setPadding(dp(9), dp(6), dp(9), dp(6));
+        badge.setPadding(px[TIME_PAD], px[SLIDER_TOP], px[TIME_PAD], px[SLIDER_TOP]);
         row.addView(badge);
         block.addView(row, -1, -2);
         row.setOnClickListener(button -> {
@@ -1371,55 +1324,28 @@ final class SettingsHub {
                 }
                 h.prefs.edit().putInt(key, next).apply();
                 h.refreshMode();
-                appearance();
+                open(Page.APPEARANCE);
             }, initialHour, initialMinute, true);
             picker.show();
         });
     }
 
-    private void modeOption(String name, int choice, boolean selected) {
-        stack.addView(new Space(h), -1, dp(24));
+    private void spacedSection() {
+        stack.addView(new Space(h), -1, px[SECTION_GAP]);
         section(null);
+    }
+    private void modeOption(String name, int choice, boolean selected) {
+        spacedSection();
         Switch toggle = option(name, "settingsMode", selected);
-        toggle.setMinHeight(dp(48));
+        toggle.setMinHeight(px[ROW_HEIGHT]);
         toggle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14);
         toggle.setOnCheckedChangeListener((v, enabled) -> setMode(enabled ? choice : theme[MANUAL_MODE]));
     }
 
-    void appearance() {
-        open("Appearance", Page.APPEARANCE);
-        int mode = h.prefs.getInt("settingsMode", INITIAL);
-        int[] cards = picker(false, false, mode, (light, choice) -> setMode(choice));
-        boolean scheduled = cards[SCHEDULED] != 0;
-        modeOption("Auto", cards[AUTO_MODE], scheduled);
-        note("Your interface will automatically change according to the time of day.");
-        if (scheduled) {
-            stack.addView(new Space(h), -1, dp(24));
-            section(null);
-            schedule(true, cards[14], cards[15]);
-            schedule(false, cards[16], cards[17]);
-            note("Schedule automatic interface changes.");
-        }
-        modeOption("System", cards[SYSTEM_MODE], cards[FOLLOW_SYSTEM] != 0);
-        note("Your interface will be adjusted according to system settings.");
-        section("Home Screen");
-        item("Liquid Glass", null, () -> GlassEditor.open(h, this::appearance));
-        item("Flexible Text Size", null, this::openSizes);
-        item("Surface finishes & colors", null, () -> new Customize(h).materials());
-        item("Wallpaper", null, h::appearance);
-        option("Moving wallpaper", "movingWallpaper", h.movingWallpaper);
-    }
-
-    void grid() {
-        if (h.surface.screenProfile == null) return;
-        open("Screen Grid", Page.GRID);
+    private void bindGrid() {
         SettingsPreview preview = new SettingsPreview(h, theme[PREVIEW_INK], theme[PREVIEW], false);
         SettingsPreview.Grid selected = preview.new Grid();
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(layout[GRID_WIDTH], layout[GRID_HEIGHT]);
-        size.gravity = Gravity.CENTER_HORIZONTAL;
-        size.topMargin = px[ROW_PAD];
-        size.bottomMargin = px[ROW_PAD];
-        stack.addView(preview, size);
+        placePreview(preview, layout[GRID_WIDTH], layout[GRID_HEIGHT], px[ROW_PAD], px[ROW_PAD]);
 
         LinearLayout rows = gridTabs();
         HorizontalScrollView scroll = new SpringScroll.Row(h);
@@ -1449,23 +1375,20 @@ final class SettingsHub {
             final int[] options = new int[(COLUMNS + 10) * WORDS];
             void populate() {
                 int count = gridOptions(options, selected.tabs, selected.cols);
-                if (cols.getChildCount() == 0) {
-                    for (int i = 0; i < COLUMNS && i < count; ++i) {
-                        int at = i * WORDS, value = options[at];
-                        String name = options[at + 2] != 0 ? "Auto" : String.valueOf(value);
-                        gridTab(cols, name, options[at + 1] != 0, () -> {
+                rows.removeAllViews();
+                for (int i = cols.getChildCount() == 0 ? 0 : COLUMNS; i < count; ++i) {
+                    int at = i * WORDS, value = options[at], caption = options[at+2];
+                    boolean column = i < COLUMNS;
+                    String name = column ? (caption != 0 ? "Auto" : String.valueOf(value))
+                                         : selected.tabs[1] + " × " + caption;
+                    gridTab(column ? cols : rows, name, options[at+1] != 0, () -> {
+                        if (column) {
                             selected.selectColumn(value);
                             populate();
-                        });
-                    }
-                }
-                rows.removeAllViews();
-                for (int i = COLUMNS; i < count; ++i) {
-                    int at = i * WORDS, value = options[at];
-                    String name = selected.tabs[1] + " × " + options[at + 2];
-                    gridTab(rows, name, options[at + 1] != 0, () -> {
-                        selected.rows = value;
-                        selected.adjust();
+                        } else {
+                            selected.rows = value;
+                            selected.adjust();
+                        }
                     });
                 }
             }
@@ -1531,29 +1454,11 @@ final class SettingsHub {
         parent.addView(tab, new LinearLayout.LayoutParams(-2, -1, 1));
     }
 
-    void animations() {
-        open("App Animations", Page.ANIMATIONS);
-        stack.addView(new Space(h), -1, dp(8));
-        section(null);
-        block.setBackground(h.rounded(fill, 10));
-        block.setPadding(0, dp(8), 0, dp(8));
-        option("Resume Animation", "unlock_animation", h.prefs.getBoolean("unlock_animation", false));
-        option("Open/Close Apps Animation", "remote_animation", h.prefs.getBoolean("remote_animation", true));
-        section("Motion");
-        if (h.lite()) note("Frost, Aero and Fast reduce motion. Your settings apply again in Full mode.");
-        else option("Reduce motion", "reduced", h.prefs.getBoolean("reduced", false));
-        item("Page Transition", null, () -> transitions(Page.ANIMATION_TRANSITION));
-    }
-    private void transitions() {
-        transitions(Page.TRANSITION);
-    }
-    private void transitions(Page page) {
-        open("Page Transition", page);
-        SettingsPreview preview = new SettingsPreview(h, theme[PREVIEW_INK], theme[PREVIEW], true);
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(plan[EFFECT_WIDTH], plan[EFFECT_HEIGHT]);
+    private void placePreview(SettingsPreview preview, int width, int height, int top, int bottom) {
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(width, height);
         size.gravity = Gravity.CENTER_HORIZONTAL;
-        size.topMargin = plan[EFFECT_TOP];
-        size.bottomMargin = plan[EFFECT_BOTTOM];
+        size.topMargin = top;
+        size.bottomMargin = bottom;
         // Keep the preview visible as the effect list scrolls. Short landscape
         // windows need the whole page to scroll so the list remains reachable.
         if (plan[PIN] != 0) {
@@ -1562,6 +1467,10 @@ final class SettingsHub {
         } else {
             stack.addView(preview, size);
         }
+    }
+    private void transitions() {
+        SettingsPreview preview = new SettingsPreview(h, theme[PREVIEW_INK], theme[PREVIEW], true);
+        placePreview(preview, plan[EFFECT_WIDTH], plan[EFFECT_HEIGHT], plan[EFFECT_TOP], plan[EFFECT_BOTTOM]);
         section(null);
         String[] effects = {"Default", "Rotation", "Flip", "Zoom In", "Alpha"};
         TextView[] rows = new TextView[effects.length];

@@ -58,3 +58,20 @@ struct feed_render_plan {
 bool feed_dispatch(struct feed_render_plan *, unsigned ops, int flags);
 void feed_render_plan(struct feed_render_plan *, const void *layout, int span,
                       struct feed_tiles, int flags);
+
+// Preserve the measured dimensions needed after SHOW overwrites the header.
+// The editor, picker and both widgets share a single set of control metrics.
+enum feed_style {
+    FS_ICON, FS_PAD, FS_BUTTON_W, FS_BUTTON_H, FS_TAIL, FS_HEIGHT, FS_INNER_H,
+    FS_REMOVE, FS_MARGIN, FS_TEXT, FS_CLOCK, FS_RADIUS, FS_BOTTOM, FS_FROST_RADIUS,
+    FS_SHEET_RADIUS, FS_INSET, FS_TOP, FS_HANDLE_W, FS_HANDLE_H, FS_HANDLE_GAP,
+    FS_CANCEL_W, FS_CANCEL_H, FS_ADD_H, FS_SCROLL_MS, FS_FROST, FS_SHEET, FS_HANDLE,
+    FS_REMOVE_INK, FS_REMOVE_FILL, FS_PICK_WIDE, FS_PICK_SMALL, FS_PICK_CLOCK, FS_FIELDS
+};
+bool feed_style(const struct zero_layout *,float density,int out[FS_FIELDS]);
+
+// A row break belongs to the clock, so cards can be bound in screen order
+// without re-evaluating the state machine in the view layer.
+enum feed_child { FC_END, FC_APPS, FC_CLOCK, FC_NEXT_LINE, FC_ADD };
+enum { FEED_CHILDREN=4 };
+void feed_children(int flags,int effects,uint8_t out[FEED_CHILDREN]);

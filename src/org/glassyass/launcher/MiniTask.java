@@ -9,6 +9,8 @@ import android.os.*;
 import android.view.*;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.WeakHashMap;
 
 // Android owns the task stack. The six launcher tools keep using the same live
@@ -30,19 +32,17 @@ public abstract class MiniTask extends LauncherActivity {
     private boolean opened;
     private int revision;
 
+    // The six dialog hosts match route_tool. Standalone activities only
+    // use the catalog mapping for launch and Recents descriptions.
+    private static final List<String> IDS = Arrays.asList("HomeSettings", "Themes", "Security",
+        "GamePicks", "Controls", "Library", "Calculator", "Gallery", "Forecast");
+    private static final List<Class<? extends Activity>> PAGES = Arrays.asList(Settings.class, Themes.class,
+        Lock.class, Games.class, Controls.class, Apps.class, Calculator.class, Gallery.class, Weather.class);
+    private final int tool = PAGES.indexOf(getClass());
+
     static Class<? extends Activity> component(String id) {
-        switch (id) {
-            case "Calculator": return Calculator.class;
-            case "Gallery": return Gallery.class;
-            case "Forecast": return Weather.class;
-            case "HomeSettings": return Settings.class;
-            case "Themes": return Themes.class;
-            case "Security": return Lock.class;
-            case "GamePicks": return Games.class;
-            case "Controls": return Controls.class;
-            case "Library": return Apps.class;
-            default: return null;
-        }
+        int slot = IDS.indexOf(id);
+        return slot < 0 ? null : PAGES.get(slot);
     }
 
     static void ready(Home h) {
@@ -81,8 +81,11 @@ public abstract class MiniTask extends LauncherActivity {
     private static void describe(Activity page) {
         Home h=live.get();
         if (h==null) return;
+        int slot=PAGES.indexOf(page.getClass());
+        if (slot<0) return;
+        String id=IDS.get(slot);
         for (Home.Item item:h.apps) {
-            if (!item.mini || component(item.component.getClassName())!=page.getClass()) continue;
+            if (!item.mini || !id.equals(item.component.getClassName())) continue;
             if (item.image!=null)
                 page.setTaskDescription(new ActivityManager.TaskDescription(item.name,item.image,Color.BLACK));
             break;
@@ -105,37 +108,38 @@ public abstract class MiniTask extends LauncherActivity {
             state.putBundle("settingsPage",settingsPage);
         }
     }
-    // Matches mini_action. Android alone holds Home, Activity and Dialog references.
-    private static final int PARK=0, RELEASE=1, ATTACH=2, RESTORE=3, REOPEN=4,
-        WAIT=5, CLOSE=6, OPEN=7, SETUP=8;
-    private final boolean[] flags=new boolean[9];
+    // One transition returns attachment effects and a resume destination.
+    private static final int PARK=2, RELEASE=4, ATTACH=8, RESTORE=16, REOPEN=32;
+    private static final int WAIT=0, READY=1, CLOSE=2, SETUP=3, SETTINGS=4, THEMES=5,
+        LOCK=6, GAMES=7, CONTROLS=8, APPS=9;
+    private static native int taskRoute(int tool,boolean resume,boolean ready,int owner,boolean sameHome,
+        int revision,int prior,boolean opened,int parked,int controls);
 
-    private boolean acquire(boolean resume) {
+    private int acquire(boolean resume) {
         Home h=live.get();
-        boolean ready=h!=null && !h.isFinishing() && !h.isDestroyed() && !h.apps.isEmpty();
-        int controls=-1;
-        if (ready && resume && this instanceof Controls) {
-            ControlPosition.Entry entry=ControlPosition.entry(h.prefs);
-            controls=entry==ControlPosition.Entry.DISABLED ? 0 : entry==ControlPosition.Entry.SETUP ? 1 : 2;
-        }
-        Mini.taskTransition(ready,h==null || h.tool==null ? 0 : h.tool==this ? 1 : 2,
-            home==h,h==null?0:h.revision,revision,opened,
-            parked==null ? 0 : parked.isShowing() ? 2 : 1,controls,flags);
-        if (flags[PARK]) h.tool.park();
-        if (flags[RELEASE]) release();
-        if (flags[ATTACH]) {
+        // A cold task can arrive before Home has loaded the native library.
+        if (h==null) return WAIT;
+        boolean ready=!h.isFinishing() && !h.isDestroyed() && !h.apps.isEmpty();
+        // Entry is ordered DISABLED, SETUP, PANEL as in mini_task.
+        int controls=ready && resume && this instanceof Controls ? ControlPosition.entry(h.prefs).ordinal() : -1;
+        int plan=taskRoute(tool,resume,ready,h.tool==null ? 0 : h.tool==this ? 1 : 2,
+            home==h,h.revision,revision,opened,parked==null ? 0 : parked.isShowing() ? 2 : 1,controls);
+        if ((plan & PARK)!=0) h.tool.park();
+        if ((plan & RELEASE)!=0) release();
+        if ((plan & ATTACH)!=0) {
             home=h;
             revision=h.revision;
             h.tool=this;
-            if (flags[RESTORE]) h.popup=parked;
+            if ((plan & RESTORE)!=0) h.popup=parked;
             parked=null;
-            if (flags[REOPEN]) opened=false;
+            if ((plan & REOPEN)!=0) opened=false;
         }
-        return !flags[WAIT];
+        return plan >>> 8;
     }
     @Override protected void onResume() {
         super.onResume();
-        if (!acquire(true)) {
+        int destination=acquire(true);
+        if (destination==WAIT) {
             // A cold restore from Recents needs the launcher model first.
             waiting=new Intent(this,getClass());
             if (settingsPage!=null) waiting.putExtra("settingsPage",settingsPage);
@@ -144,28 +148,30 @@ public abstract class MiniTask extends LauncherActivity {
             finish();
             return;
         }
-        if (flags[CLOSE]) {
+        if (destination==CLOSE) {
             release();
             finishAndRemoveTask();
             return;
         }
-        if (flags[OPEN]) {
-            opened=true;
-            if (flags[SETUP]) ControlSettings.setup(home);
-            else if (this instanceof Controls) home.controls();
-            else if (this instanceof Settings) {
-                if (settingsPage==null) home.settings();
-                else new SettingsHub(home).restore(settingsPage);
-                settingsPage=null;
-            }
-            else if (this instanceof Themes) home.glass.panel();
-            else if (this instanceof Lock) home.guard.panel();
-            else if (this instanceof Games) {
-                ArrayList<Home.Item> games=new ArrayList<>();
-                for (Home.Item item:home.apps)
-                    if (item.game && home.visible(item)) games.add(item);
-                Mini.games(home,games);
-            } else if (this instanceof Apps) Mini.apps(home);
+        if (destination==READY) return;
+        opened=true;
+        switch (destination) {
+        case SETUP: ControlSettings.setup(home); break;
+        case CONTROLS: home.controls(); break;
+        case SETTINGS:
+            if (settingsPage==null) home.settings();
+            else new SettingsHub(home).restore(settingsPage);
+            settingsPage=null;
+            break;
+        case THEMES: home.glass.panel(); break;
+        case LOCK: home.guard.panel(); break;
+        case GAMES:
+            ArrayList<Home.Item> games=new ArrayList<>();
+            for (Home.Item item:home.apps)
+                if (item.game && home.visible(item)) games.add(item);
+            Mini.games(home,games);
+            break;
+        case APPS: Mini.apps(home); break;
         }
     }
     // Keep a stopped task's window separate from whichever task now owns the
@@ -209,10 +215,10 @@ public abstract class MiniTask extends LauncherActivity {
     }
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
-        if (acquire(false)) home.toolResult(code,result,data);
+        if (acquire(false)!=WAIT) home.toolResult(code,result,data);
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] result) {
         super.onRequestPermissionsResult(code,names,result);
-        if (acquire(false)) home.controlActions.permission(home,code,result);
+        if (acquire(false)!=WAIT) home.controlActions.permission(home,code,result);
     }
 }

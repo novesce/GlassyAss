@@ -227,3 +227,42 @@ JNIEXPORT jstring JNICALL GALLERY(selectPhoto)(JNIEnv *env, jclass, jint total, 
     (*env)->SetFloatArrayRegion(env,viewport,0,PHOTO_DOWN_X,reset);
     return title;
 }
+
+JNIEXPORT jobjectArray JNICALL GALLERY(panel)(JNIEnv *env,jclass,jint stage,jint count,jint groups,
+        jboolean opted,jboolean granted,jboolean partial,jboolean retry,jintArray values) {
+    if ((unsigned)stage>GA_MANAGE || !values || (*env)->GetArrayLength(env,values)!=GA_FIELDS) return nullptr;
+    struct gallery_panel p;
+    gallery_panel(stage,count,groups,opted,granted,partial,retry,&p);
+    jclass string=(*env)->FindClass(env,"java/lang/String");
+    if (!string) return nullptr;
+    jobjectArray labels=(*env)->NewObjectArray(env,GA_FIELDS,string,nullptr);
+    if (!labels) return nullptr;
+    for (int i=0;i<GA_FIELDS;++i) if (p.labels[i]) {
+        jstring label=(*env)->NewStringUTF(env,p.labels[i]);
+        if (!label) return nullptr;
+        (*env)->SetObjectArrayElement(env,labels,i,label);
+        (*env)->DeleteLocalRef(env,label);
+        if ((*env)->ExceptionCheck(env)) return nullptr;
+    }
+    (*env)->SetIntArrayRegion(env,values,0,GA_FIELDS,p.values);
+    return labels;
+}
+
+JNIEXPORT jint JNICALL GALLERY(beginPhoto)(JNIEnv *env,jclass,jfloatArray data,jint mode,jint direction) {
+    if (!data || (*env)->GetArrayLength(env,data)!=GM_FRAME) return 0;
+    float p[GM_FRAME];
+    (*env)->GetFloatArrayRegion(env,data,GM_X,3,p+GM_X);
+    int duration=gallery_begin(p,mode,direction);
+    if (duration) (*env)->SetFloatArrayRegion(env,data,GM_DX,4,p+GM_DX);
+    return duration;
+}
+
+JNIEXPORT jint JNICALL GALLERY(dragPhoto)(JNIEnv *env,jclass,jfloatArray data,jfloat dx,jfloat dy,
+        jint w,jint h,jint index,jint count,jint axis) {
+    if (!data || (*env)->GetArrayLength(env,data)!=GM_FRAME) return GM_NO_SIDE;
+    float p[GM_FRAME];
+    (*env)->GetFloatArrayRegion(env,data,0,GM_FRAME,p);
+    int target=gallery_drag(p,dx,dy,w,h,index,count,axis);
+    (*env)->SetFloatArrayRegion(env,data,GM_DX,GM_FIT-GM_DX,p+GM_DX);
+    return target;
+}

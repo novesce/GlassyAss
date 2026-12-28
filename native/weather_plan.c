@@ -160,3 +160,90 @@ void weather_motion(float arrival,int scroll,int height,float density,bool pin,
     out[WM_DAYS_Y]=port_dp(40,density)*(1-out[WM_DAYS]);
     out[WM_DETAILS_Y]=port_dp(52,density)*(1-out[WM_DETAILS]);
 }
+
+// Preserve default LayoutParams (different for horizontal, vertical and
+// scroll parents). Only explicit sizes are converted to pixels.
+static int *bind_view(int *p,int parent,int role,int value,int width,int height,int option) {
+    p[W_PARENT]=parent;
+    p[W_ROLE]=role;
+    p[W_VALUE]=value;
+    p[W_WIDTH]=width;
+    p[W_HEIGHT]=height;
+    p[W_OPTION]=option;
+    return p+W_FIELDS;
+}
+
+int weather_views(float density,int out[W_CAPACITY]) {
+    if (!weather_screen(density,out)) return 0;
+    static_assert(W_INPUT+1==WEATHER_TEXT_COUNT);
+    const int *px=out+WEATHER_PX;
+    int *p=out+W_TEMPLATES;
+    // Option flags occupy the low four bits. A padding reference points
+    // directly to four independently rounded pixels in the same batch.
+    static const int pads[][4]={
+        {20,0,0,0}, {0,3,0,22}, {0,0,0,15}, {0,10,0,10}, {0,14,0,0}, {0,0,0,10}
+    };
+    int pad[gnu_countof(pads)];
+    for (size_t i=0;i<gnu_countof(pads);++i) {
+        pad[i]=(int)(p-out)*W_PADDING;
+        for (int k=0;k<4;++k) *p++=px[pads[i][k]];
+    }
+    // Card padding, bottom margin in pixels and Mini.glass radius in dp.
+    int card=p-out;
+    *p++=px[14]; *p++=px[12]; *p++=px[14]; *p++=px[6];
+    *p++=px[12]; *p++=19;
+    out[W_FORECAST]=p-out;
+    p=bind_view(p,W_PAGE,W_COLUMN,W_HERO,W_DEFAULT,0,0);
+    p=bind_view(p,W_HERO,W_LOCATION,~0,W_DEFAULT,0,W_TWO_LINES|W_ELLIPSIZE);
+    p=bind_view(p,W_HERO,W_DEGREES,WEATHER_TEMP,W_DEFAULT,0,W_WATCH|pad[0]);
+    p=bind_view(p,W_HERO,W_SKY_LABEL,0,W_DEFAULT,0,0);
+    p=bind_view(p,W_HERO,W_DAILY,2,W_DEFAULT,0,W_WATCH|pad[1]);
+    p=bind_view(p,W_PAGE,W_SAVED,~1,W_DEFAULT,0,pad[2]);
+
+    p=bind_view(p,W_PAGE,W_CARD,W_HOURS,W_FILL,W_WRAP,card);
+    p=bind_view(p,W_HOURS,W_SECTION,~2,W_DEFAULT,0,W_START|pad[5]);
+    p=bind_view(p,W_HOURS,W_DIVIDER,0,W_FILL,out[WEATHER_DIVIDER],0);
+    p=bind_view(p,W_HOURS,W_SCROLL,W_STRIP,W_DEFAULT,0,0);
+    p=bind_view(p,W_STRIP,W_LINE,W_CELLS,W_DEFAULT,0,0);
+    for (int at=WEATHER_HOURS_AT;at<WEATHER_DAYS_AT;at+=WEATHER_HOUR_FIELDS) {
+        const int *r=out+at;
+        p=bind_view(p,W_CELLS,W_CENTER,W_ROW,out[HOUR_W],out[HOUR_H],0);
+        p=bind_view(p,W_ROW,W_HOUR,r[0],W_DEFAULT,0,0);
+        p=bind_view(p,W_ROW,W_ICON,r[1],out[HOUR_ICON_W],out[HOUR_ICON_H],0);
+        // Width and height are used only for the absent-rain spacer.
+        p=bind_view(p,W_ROW,W_CHANCE,r[2],1,out[HOUR_SPACER],0);
+        p=bind_view(p,W_ROW,W_RESULT,r[3],W_DEFAULT,0,W_WATCH);
+    }
+    p=bind_view(p,W_PAGE,W_CARD,W_DAYS,W_FILL,W_WRAP,card);
+    p=bind_view(p,W_DAYS,W_SECTION,~3,W_DEFAULT,0,W_START|pad[5]);
+    for (int at=WEATHER_DAYS_AT;at<WEATHER_LAYOUT;at+=WEATHER_DAY_FIELDS) {
+        const int *r=out+at;
+        p=bind_view(p,W_DAYS,W_DIVIDER,0,W_FILL,out[WEATHER_DIVIDER],0);
+        p=bind_view(p,W_DAYS,W_LINE,W_ROW,W_FILL,out[DAY_H],0);
+        p=bind_view(p,W_ROW,W_DAILY,r[0],out[DAY_NAME_W],W_WRAP,W_START);
+        p=bind_view(p,W_ROW,W_ICON,r[1],out[DAY_ICON_W],out[DAY_ICON_H],0);
+        p=bind_view(p,W_ROW,W_LOW,r[2],out[DAY_LOW_W],W_WRAP,W_WATCH);
+        p=bind_view(p,W_ROW,W_RANGE,r[4],W_WEIGHT,W_WRAP,r[5]);
+        p=bind_view(p,W_ROW,W_DAILY,r[3],out[DAY_HIGH_W],W_WRAP,W_WATCH);
+    }
+    p=bind_view(p,W_PAGE,W_CARD,W_INFO,W_FILL,W_WRAP,card);
+    p=bind_view(p,W_INFO,W_SECTION,~4,W_DEFAULT,0,W_START|pad[5]);
+    p=bind_view(p,W_INFO,W_DIVIDER,0,W_FILL,out[WEATHER_DIVIDER],0);
+    p=bind_view(p,W_INFO,W_DETAIL,3,W_DEFAULT,0,W_WATCH|pad[3]);
+    p=bind_view(p,W_PAGE,W_STAMP,~5,W_DEFAULT,0,0);
+
+    for (int i=W_RESULT_ROW;i<=W_SKY_ROW;++i) {
+        out[i]=p-out;
+        p=bind_view(p,W_PAGE,W_COLUMN,W_ROW,W_WEIGHT,W_WRAP,0);
+        p=bind_view(p,W_ROW,i==W_RESULT_ROW?W_RESULT:W_CITY,~0,W_DEFAULT,0,W_START|W_TWO_LINES);
+        p=bind_view(p,W_ROW,W_AREA,~1,W_DEFAULT,0,W_START);
+        if (i==W_SKY_ROW) {
+            p=bind_view(p,W_ROW,W_SAVED,0,W_DEFAULT,0,W_START|pad[4]);
+            p=bind_view(p,W_PAGE,W_COLUMN,W_ROW,px[98],W_WRAP,0);
+            p=bind_view(p,W_ROW,W_CITY_TEMP,1,W_DEFAULT,0,0);
+            p=bind_view(p,W_ROW,W_HOUR,2,W_DEFAULT,0,0);
+        } else if (i==W_RESULT_ROW) p=bind_view(p,W_PAGE,W_ADD,~2,px[42],W_WRAP,0);
+    }
+    out[W_END]=p-out;
+    return p-out;
+}

@@ -84,7 +84,7 @@ JNIEXPORT jint JNICALL PREVIEW(editGrid)(JNIEnv *env, jclass cls, jintArray prof
 
 // GlassOptions owns both arrays. Refresh the render variants only on edits,
 // so reads from views and render setup need no further JNI calls.
-JNIEXPORT jboolean JNICALL GLASS(editOptics)(JNIEnv *env, jclass, jintArray values, jintArray state,
+JNIEXPORT jint JNICALL GLASS(editOptics)(JNIEnv *env, jclass, jintArray values, jintArray state,
         jint action, jint key, jint value) {
     enum { FLAGS = 6, WORDS = FLAGS + 3 * PREFS_OPTICS };
     if (!values || !state || (*env)->GetArrayLength(env, values) != PREFS_OPTICS ||
@@ -105,25 +105,39 @@ JNIEXPORT jboolean JNICALL GLASS(editOptics)(JNIEnv *env, jclass, jintArray valu
     memcpy(data + FLAGS, m.blurred, sizeof m.blurred);
     memcpy(data + FLAGS + PREFS_OPTICS, m.sharp, sizeof m.sharp);
     memcpy(data + FLAGS + 2 * PREFS_OPTICS, m.folder, sizeof m.folder);
-    (*env)->SetIntArrayRegion(env, values, 0, PREFS_OPTICS, g.values);
+    // Sliders modify one persisted value. Switches only affect the state
+    // packet, so neither path needs to copy the complete tuning array back.
+    if (action == PREFS_SLIDER && key > 0 && key < PREFS_OPTICS-1)
+        (*env)->SetIntArrayRegion(env, values, key, 1, g.values + key);
+    else if (action == PREFS_REDUCE)
+        (*env)->SetIntArrayRegion(env, values, PREFS_OPTICS-1, 1, g.values + PREFS_OPTICS-1);
+    else if (action == PREFS_RECIPE || action == PREFS_STYLE || action == PREFS_GUIDE_STYLE)
+        (*env)->SetIntArrayRegion(env, values, 0, PREFS_OPTICS, g.values);
     (*env)->SetIntArrayRegion(env, state, 0, WORDS, data);
-    return reset_rims;
+    return prefs_binding(&g, &m, reset_rims);
 }
 
-JNIEXPORT void JNICALL GLASS(planPanel)(JNIEnv *env, jclass, jintArray values, jintArray state,
-        jboolean lite, jboolean fine, jboolean pro, jintArray out) {
-    if (!values || !state || (*env)->GetArrayLength(env, values) != PREFS_OPTICS ||
-        (*env)->GetArrayLength(env, state) < 3) return;
-    jint flags[3];
-    (*env)->GetIntArrayRegion(env, state, 0, 3, flags);
-    struct prefs_glass g = {.preset = flags[0], .enabled = flags[1], .launcher = flags[2]};
-    (*env)->GetIntArrayRegion(env, values, 0, PREFS_OPTICS, g.values);
-    struct prefs_panel p = prefs_panel(&g, lite, fine, pro);
-    jint data[8 + PREFS_TUNING] = {
-        p.reset, p.enabled, p.launcher, p.reduced, p.style, p.first, p.second, p.count
-    };
-    memcpy(data + 8, p.sliders, sizeof p.sliders);
-    write_ints(env, out, data, 8 + PREFS_TUNING);
+JNIEXPORT jstring JNICALL GLASS(seed)(JNIEnv *env, jclass, jintArray values, jintArray layout,
+        jfloat density) {
+    jint defaults[PREFS_OPTICS], editor[PREFS_EDITOR_WORDS];
+    const char *labels = prefs_editor(defaults, editor, density);
+    write_ints(env, values, defaults, PREFS_OPTICS);
+    write_ints(env, layout, editor, PREFS_EDITOR_WORDS);
+    return (*env)->NewStringUTF(env,labels);
+}
+
+JNIEXPORT jstring JNICALL GLASS(planPanel)(JNIEnv *env, jclass, jint preset, jboolean enabled,
+        jboolean launcher, jint style, jint reduced, jint mode, jboolean automatic,
+        jboolean fine, jboolean pro, jintArray out) {
+    struct prefs_glass g = {.preset=preset, .enabled=enabled, .launcher=launcher,
+                            .values={[0]=style,[18]=reduced}};
+    jint rows[PREFS_ROW_WORDS];
+    int n = prefs_rows(rows, &g, mode, fine, pro);
+    rows[0] = n;
+    write_ints(env, out, rows, n);
+    char detail[PREFS_EXPLANATION];
+    prefs_explanation(detail,mode,automatic);
+    return (*env)->NewStringUTF(env,detail);
 }
 
 JNIEXPORT void JNICALL PREVIEW(planCard)(JNIEnv *env, jclass, jboolean style, jboolean first,

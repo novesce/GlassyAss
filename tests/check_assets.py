@@ -13,6 +13,12 @@ allowed = {
 }
 
 with ZipFile(sys.argv[1]) as apk:
+    # Verify the signed archive too. A library left in the build directory
+    # would still pass the pre-packaging JNI checks.
+    cpus = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+    entries = sorted(n for n in apk.namelist() if n.startswith("lib/") and n.endswith(".so"))
+    if entries != sorted(f"lib/{cpu}/libglassyass.so" for cpu in cpus):
+        raise SystemExit(f"Unexpected packaged native libraries: {entries}")
     local = {}
     private_art = 0
     for name in apk.namelist():

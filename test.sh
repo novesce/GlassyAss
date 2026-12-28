@@ -88,6 +88,7 @@ check_plan library_batch native/{library,cards}.c
 check_plan widgets_batch native/{widgets,feed}.c
 check_plan folders_batch native/{folder,routes,find,launch,widgets}.c
 check_plan mini_batch native/{mini,gallery,weather_plan}.c
+check_plan welcome_preview native/{preview,setting_plan,home,panels,indicator}.c
 check_plan settings_batch native/{custom,look,preview,setting_plan,home,panels,indicator}.c
 check_plan setting_options native/{setting_plan,prefsmodel}.c
 check_plan icons_batch native/{catalog,sections,find,icon_cache}.c

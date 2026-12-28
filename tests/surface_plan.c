@@ -171,7 +171,49 @@ static void icons(void) {
     }
 }
 
+// Read the shared dial exactly as the Canvas binding does. Both the
+// numeral runs and the second endpoints must remain bit-identical.
+static void faces(void) {
+    static_assert(FACE_ICON == 279 && FACE_SECONDS == 534 && FACE_HANDS == 774 && FACE_CAP == 782);
+    float centers[DIAL_CENTERS], combined[FACE_WORDS], original[DIAL_RENDER_FLOATS];
+    for (int i = 0; i < DIAL_CENTERS; ++i) centers[i] = (i - 11) * 2.5f;
+    surface_faces(centers, combined);
+    int end = surface_dial_render(false, centers, original);
+    assert(end == FACE_ICON && !memcmp(original, combined, end * sizeof(float)));
+    end = surface_dial_render(true, centers, original);
+    assert(FACE_ICON + end == FACE_HANDS && !memcmp(original, combined + FACE_ICON, end * sizeof(float)));
+    float strokes[] = {.011f, -.066f, .044f, -.244f, .011f, -.066f, .044f, -.344f,
+                       .0275f, .011f, .0165f};
+    assert(sizeof strokes == (FACE_WORDS - FACE_HANDS) * sizeof(float));
+    assert(!memcmp(strokes, combined + FACE_HANDS, sizeof strokes));
+}
+
+static void live_icons(void) {
+    static_assert(DIAL_ICON - DIAL_ORIGINS == 117 && DIAL_SWEEP == 61);
+    float data[DIAL_ICON] = {}, full[DIAL_ICON];
+    for (int h = 0; h < 12; ++h) for (int m = 0; m < 60; ++m) {
+        int time = dial_icon_minute(h, m, full);
+        float metrics[] = {m + .5f, -h - .5f, m * .5f, -h * 5.f};
+        memcpy(data + 117, metrics, sizeof metrics);
+        float expected[] = {128 + -metrics[0], 58 + -metrics[1], 130 + -metrics[2], 151 + -metrics[3]};
+        // A wallpaper with no visible calendar never emits a month. When
+        // visible, even the longest month must leave the metrics untouched.
+        if (m & 1) {
+            float date[DIAL_DATE];
+            dial_date(120, 183, 410, 3, 31, date);
+            assert(surface_calendar(3, 31, 87, 20, 31, date, data) == 38);
+        }
+        assert(dial_live(h, m, data + 117, data) == time);
+        assert(!memcmp(data, full, 61 * sizeof(float)));
+        assert(!memcmp(data + 61, expected, sizeof expected));
+        assert(dial_live(h, (m+1)%60, nullptr, data) == h*60+(m+1)%60);
+        assert(!memcmp(data + 61, expected, sizeof expected));
+    }
+}
+
 int main(void) {
+    faces();
+    live_icons();
     icons();
     replay();
     dials();

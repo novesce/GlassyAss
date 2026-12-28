@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "preview.h"
+#include "look.h"
 #include "setting_plan.h"
 #include <assert.h>
 #include <math.h>
@@ -65,7 +66,60 @@ static void guide(void) {
     }
 }
 
+// Replay the painter flags against the original unoptimized commands.
+// Alternating fallback icons must never change the caption paint. Dates
+// and interleaved app names should each need just one size measurement.
+static void paint(void) {
+    int32_t v[LK_OFFSET] = {[LK_SIZE] = 110, [LK_FONT] = 107, [LK_SHADOW] = 2};
+    int32_t defaults[LK_DIAL - LK_INK];
+    for (int k = 0; k < LK_DIAL - LK_INK; ++k) defaults[k] = 0xff102030u + k;
+    struct preview_theme theme = {0xff010203, 0xff040506, 0xffabcdef};
+    struct preview_sample s = {853, 371, 307, 640, LK_ALL, -1, 2.625f, false};
+    for (int flags = 0; flags < 64; ++flags) {
+        v[LK_WEIGHT] = flags & 1 ? 2 : 1;
+        v[LK_LABELS] = !!(flags & 2);
+        v[LK_SECONDS] = !!(flags & 4);
+        v[LK_DIAL] = flags % 3;
+        s.lite = flags & 8;
+        int mode = (flags >> 4) % 3;
+        int32_t tint = flags & 1 ? 0x01234567 : 0;
+        for (s.area = LK_ALL; s.area <= LK_RIGHT; ++s.area)
+            for (s.key = -1; s.key < LK_OFFSET; ++s.key) {
+                struct preview_scene scene = {};
+                int count = preview_look(&scene, s, v, defaults, theme);
+                struct preview_scene before = scene;
+                preview_paint(&scene, count, mode, tint);
+                bool apps = before.attrs[0][0] == PV_ICON, captions = apps && v[LK_LABELS];
+                int32_t filter = !apps || !mode ? 0 : mode == 1 ? 1 : (int32_t)(0xff000000u | tint);
+                assert(scene.filter == filter && scene.bold == (!captions || v[LK_WEIGHT] == 2));
+                assert(scene.blur == (captions ? 2*s.density : 0));
+                assert(!memcmp(scene.coords, before.coords, sizeof scene.coords));
+                int32_t ink[2] = {};
+                float stroke = -1, size = -1;
+                int changes = 0, widths = 0, colors = 0;
+                for (int i = 0; i < count; ++i) {
+                    const int32_t *cmd = before.attrs[i];
+                    int op = scene.attrs[i][0], verb = op & PV_VERB;
+                    bool text = verb == PV_TEXT || verb == PV_LABEL;
+                    assert(verb == cmd[0] && scene.attrs[i][1] == cmd[1] && scene.attrs[i][2] == cmd[2]);
+                    if (op & PV_SET_INK) { ink[text] = cmd[1]; ++colors; }
+                    if (op & PV_SET_SIZE) { size = scene.coords[i][2]; ++changes; }
+                    if (op & PV_SET_WIDTH) { stroke = scene.coords[i][4]; ++widths; }
+                    if (verb == PV_ICON) ink[0] = cmd[2] & 1 ? -1 : cmd[1];
+                    else assert(ink[text] == cmd[1]);
+                    if (text) assert(size == scene.coords[i][2]);
+                    if (verb == PV_LINE) assert(stroke == scene.coords[i][4]);
+                }
+                if (apps) assert(changes == captions && colors == captions);
+                if (s.area == LK_RIGHT) assert(changes == 3);
+                if (s.area == LK_LEFT && v[LK_DIAL] != 2)
+                    assert(widths == 1 + (v[LK_SECONDS] && !s.lite));
+            }
+    }
+}
+
 int main(void) {
+    paint();
     for (int i = 0; i < 21; i++) {
         assert(setting_language(i));
         assert(setting_locale(setting_language(i)) == i);
@@ -77,5 +131,5 @@ int main(void) {
     swatches();
     actions();
     guide();
-    puts("Swatch geometry, transition order and guide bindings passed");
+    puts("Swatch geometry, paint batches, transition order and guide bindings passed");
 }

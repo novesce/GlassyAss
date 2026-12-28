@@ -40,3 +40,19 @@ int32_t search_direct(void *buffer, size_t bytes, int32_t length, bool suggest, 
 // the caller. A bounded overlay only needs the first maximum matches.
 int32_t search_window(void *buffer, size_t bytes, const uint16_t *query, int32_t length,
                       bool suggest, int64_t now, int32_t maximum);
+
+// Immutable per-overlay records. Keep literal, relative and weighted label
+// layout distinct so the same cell binder works with RTL and hidden captions.
+enum search_cell { SC_SUGGEST, SC_HISTORY, SC_RESULT, SC_COUNT };
+enum search_field {
+    SC_ICON, SC_LEFT, SC_TOP, SC_RIGHT, SC_BOTTOM, SC_FILL, SC_SIZE, SC_LABEL_START,
+    SC_LABEL_END, SC_LIMIT, SC_FLAGS, SC_FIELDS
+};
+enum { SC_VERTICAL=1, SC_REMEMBER=2, SC_WRAP_ROW=4, SC_RELATIVE=8 };
+struct search_sizes {
+    int icon, cell_top, label_width, inset, elevation, small_icon, label_inset, gap, row;
+};
+enum { SC_CARD_BOTTOM=SC_COUNT*SC_FIELDS, SC_HISTORY_TOP, SC_CLEAR_INK, SC_LENS_INK,
+       SC_BINDINGS };
+void search_cells(int out[SC_BINDINGS],struct search_sizes sizes,bool labels,
+                  bool suggestions,int corner,bool glass,int tint);

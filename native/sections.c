@@ -69,7 +69,7 @@ bool sections_build(int32_t *data, size_t words, int n, int m, int mode, int tar
 bool sections_group(const int32_t *data, int32_t *labels, size_t words, int n, int m,
                     int mode, int target, bool hidden, int suggestions) {
     if (!labels || (n && !data) || n < 0 || n > INT32_MAX / SEC_APP_WORDS || m < 3 ||
-        target < -1 || target >= m || mode < SECTION_MANAGE || mode > SECTION_ASSIGN || suggestions < 0 ||
+        target < -1 || target >= m || mode < SECTION_MANAGE || mode > SECTION_LAYOUT || suggestions < 0 ||
         words > INT32_MAX || words != 4ULL * n + (SEC_LABEL_WORDS + 1ULL) * m
             + SEC_COUNTS + SEC_NEWEST + SEC_EXTRA) return false;
     int32_t *counts = labels + m * SEC_LABEL_WORDS;
@@ -93,7 +93,7 @@ bool sections_group(const int32_t *data, int32_t *labels, size_t words, int n, i
         label[SEC_END] = label[SEC_LISTED] = 0;
     }
 
-    bool shelf = mode == SECTION_SHELF;
+    bool shelf = mode == SECTION_SHELF || mode == SECTION_LAYOUT;
     int visible = 0, previous = 0;
     for (int i = 0; i < n; ++i) {
         const int32_t *app = data + i * SEC_APP_WORDS;
@@ -106,8 +106,12 @@ bool sections_group(const int32_t *data, int32_t *labels, size_t words, int n, i
         int group = resolved[i] = resolve(labels, m, sorted, app[SEC_SELECTED]);
         labels[group * SEC_LABEL_WORDS + SEC_END]++;
         if (shelf) {
-            if (!(app[SEC_FLAGS] & SECTION_INTERNAL)) newest(data, counts + SEC_RECENTS, recent, i);
-            if (!visible || app[SEC_BUCKET] != previous) headings[counts[SEC_HEADINGS]++] = visible;
+            if (!(app[SEC_FLAGS] & SECTION_INTERNAL)) {
+                if (mode == SECTION_LAYOUT) counts[SEC_RECENTS] = 1;
+                else newest(data, counts + SEC_RECENTS, recent, i);
+            }
+            if (mode != SECTION_LAYOUT && (!visible || app[SEC_BUCKET] != previous))
+                headings[counts[SEC_HEADINGS]++] = visible;
             previous = app[SEC_BUCKET];
         }
         ++visible;
@@ -135,6 +139,8 @@ bool sections_group(const int32_t *data, int32_t *labels, size_t words, int n, i
             include(labels, order, &groups, labels[j * SEC_LABEL_WORDS + SEC_LABEL], false);
     if (shelf && hidden) order[groups++] = SECTION_HIDDEN;
     counts[SEC_GROUPS] = groups;
+    // The editor needs natural order only, never the member scatter.
+    if (mode == SECTION_LAYOUT) return true;
 
     // Stable counting sort. Only the shelf prepends Library activities to
     // Mini Apps, in reverse encounter order just like repeated add(0, item).

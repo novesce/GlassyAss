@@ -13,7 +13,7 @@ TARGETS = {
     "armeabi-v7a": ("ARM", 32, "arm-linux-androideabi"),
     "armeabi": ("ARM", 32, None),
     "x86_64": ("Advanced Micro Devices X86-64", 64, "x86_64-linux-android"),
-    "x86": ("Intel 80386", 32, None),
+    "x86": ("Intel 80386", 32, "i686-linux-android"),
 }
 
 

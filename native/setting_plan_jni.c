@@ -68,13 +68,6 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Welcome_measure(JNIEnv *env, 
     write_plan(env, out, layout, gnu_countof(layout));
 }
 
-JNIEXPORT void JNICALL HUB(planChoices)(JNIEnv *env, jclass, jintArray out, jboolean style,
-        jboolean dark, jboolean first, jint mode, jfloat density, jint light, jint night) {
-    jint data[SET_CHOICE_WORDS];
-    setting_choices(data, style, dark, first, mode, density, light, night);
-    write_plan(env, out, data, gnu_countof(data));
-}
-
 // Preview both sliders in one batch using the same fractional pixels as Home.
 JNIEXPORT jboolean JNICALL PREVIEW(sizeChange)(JNIEnv *env, jclass, jintArray out, jint edge, jint pitch,
         jfloat density, jboolean compact, jint progress, jint font, jboolean fixed, jboolean hidden,
@@ -120,14 +113,25 @@ JNIEXPORT void JNICALL PREVIEW(projectGrid)(JNIEnv *env, jclass, jfloatArray rec
     (*env)->ReleasePrimitiveArrayCritical(env, rects, r, 0);
 }
 
-JNIEXPORT jint JNICALL HUB(planRows)(JNIEnv *env, jclass, jintArray out, jboolean home,
-        jboolean themed, jboolean seen, jint ready) {
-    struct setting_row rows[SET_ENTRIES];
-    int n = setting_rows(rows, home, themed, seen, ready);
-    if (!out || (*env)->GetArrayLength(env, out) < 3 * n) return 0;
-    jint data[3 * SET_ENTRIES];
-    setting_bindings(data, rows, n);
-    write_plan(env, out, data, 3 * n);
+JNIEXPORT jstring JNICALL HUB(settingsCopy)(JNIEnv *env, jclass) {
+    return (*env)->NewStringUTF(env, setting_copy);
+}
+
+JNIEXPORT jint JNICALL HUB(planContents)(JNIEnv *env, jclass, jintArray out, jint page,
+        jboolean home, jboolean themed, jboolean seen, jint ready, jboolean lite,
+        jboolean widgets, jboolean moving, jboolean official, jboolean history,
+        jboolean has_results, jboolean dark, jboolean glass, jint mode, jint light,
+        jint night, jfloat density) {
+    if (!out) return 0;
+    jint data[SET_CONTENT_WORDS];
+    int n = setting_contents(data, page, (struct setting_state){
+        .home = home, .themed = themed, .seen = seen, .ready = ready, .lite = lite,
+        .widgets = widgets, .moving = moving, .official = official, .history = history,
+        .has_results = has_results, .dark = dark, .glass = glass, .mode = mode,
+        .light = light, .night = night, .density = density
+    });
+    if (!n || (*env)->GetArrayLength(env, out) < n) return 0;
+    (*env)->SetIntArrayRegion(env, out, 0, n, data);
     return n;
 }
 

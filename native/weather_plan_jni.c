@@ -125,3 +125,13 @@ JNIEXPORT jobjectArray JNICALL Java_org_glassyass_launcher_Weather_currentTile(
     if (!(*env)->ExceptionCheck(env)) (*env)->SetObjectArrayElement(env,tile,2,caption);
     return tile;
 }
+
+JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_Weather_viewPlan(
+        JNIEnv *env,jclass,jfloat density) {
+    jint plan[W_CAPACITY];
+    int count=weather_views(density,plan);
+    if (!count) return nullptr;
+    jintArray result=(*env)->NewIntArray(env,count);
+    if (result) (*env)->SetIntArrayRegion(env,result,0,count,plan);
+    return result;
+}

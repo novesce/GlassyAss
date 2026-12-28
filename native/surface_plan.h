@@ -36,6 +36,13 @@ enum { DIAL_CENTERS = 12 * 2, DIAL_ICON_END = DIAL_DIGITS + 4 * DIGIT_STRIDE,
 static_assert((int)DIAL_RENDER_FLOATS >= (int)DIAL_PLAN_FLOATS);
 int surface_dial_render(bool icon, const float centers[DIAL_CENTERS], float out[DIAL_RENDER_FLOATS]);
 
+// One immutable allocation for both faces. The icon tail holds two
+// {stem width, joint y, blade width, tip y} records and cap/second widths.
+enum { FACE_ICON = DIAL_PLAN_FLOATS, FACE_SECONDS = FACE_ICON + DIAL_ICON_END,
+       FACE_HANDS = FACE_ICON + DIAL_RENDER_FLOATS, FACE_CAP = FACE_HANDS + 8,
+       FACE_WORDS = FACE_CAP + 3 };
+void surface_faces(const float centers[DIAL_CENTERS], float out[FACE_WORDS]);
+
 // Weekday headings followed by day numbers. Keep ARGB out of float words.
 enum { MONTH_CELLS = 7 + 31, MONTH_STRIDE = 3 };
 struct surface_month {
@@ -49,7 +56,9 @@ int surface_month(int offset, int days, float header, int width, int height,
 // Reuse the icon clock array during date changes. Input is dial_date,
 // output is {x, y, signed Look key} per cell followed by today's radius.
 enum { CALENDAR_RADIUS = MONTH_CELLS * MONTH_STRIDE, CALENDAR_WORDS = CALENDAR_RADIUS + 1 };
-static_assert((int)CALENDAR_WORDS <= (int)DIAL_ICON);
+// Android stores live date measurements in the last four words until
+// minutePlan consumes them, even when the month plane is not allocated.
+static_assert(CALENDAR_WORDS <= DIAL_ICON - DIAL_ORIGINS);
 int surface_calendar(int offset, int days, float header, int width, int height,
                      const float date[DIAL_DATE], float data[CALENDAR_WORDS]);
 
@@ -61,6 +70,9 @@ bool surface_icon(struct icon_fit box, int edge, float out[ICON_CROP_WORDS]);
 // The last draw row overlays the focus path (19..28) with folder replay
 // after presentation. Binding the material sets the two persistent words.
 enum { CANVAS_FOCUS = 19, CANVAS_PAGES = 29, CANVAS_HEIGHT = 30, CANVAS_SPLIT = 31 };
+// Metadata word 3. Clock discoveries made while recording a page or
+// drawing a live Android icon are added by the consumer.
+enum { CANVAS_HAPTIC = 1, CANVAS_TICK = 2, CANVAS_INVALIDATE_SLOTS = 4 };
 enum { CANVAS_ROTATE = GRID_RUN + 1, CANVAS_FLIP, CANVAS_SCALE };
 // Only pane opcodes use these two page-transform bits for texture selection.
 enum { CANVAS_WALL = DRAW_ROTATE, CANVAS_LOWER = DRAW_FLIP };
@@ -89,7 +101,9 @@ void surface_layout(int width, int height, float density, bool themed,
 
 // Extra results on resize only. The worker reuses the four caption words
 // for the decoded photo's cover rectangle after Android has measured labels.
-enum { SCENE_FONT = SURFACE_LAYOUT, SCENE_FACE, SCENE_STYLE, SCENE_FLAGS, SCENE_APP_LABEL, SCENE_LAYOUT };
+enum { SCENE_FONT = SURFACE_LAYOUT, SCENE_FACE, SCENE_STYLE, SCENE_FLAGS, SCENE_APP_LABEL,
+       SCENE_FROST_W, SCENE_FROST_H, SCENE_BADGE_RADIUS, SCENE_BADGE_WIDTH, SCENE_BADGE_HALF,
+       SCENE_LAYOUT };
 enum { TABLET_MOTION = 1, KEEP_SCENE = 2, REUSE_SKY = 4, COLD_SCENE = 8 };
 struct scene_options {
     bool themed, labels, lite, tiny, refresh, baking, optics;
@@ -98,3 +112,33 @@ struct scene_options {
 void surface_scene(float density, const int32_t profile[SURFACE_PROFILE], const int32_t *look,
                    struct scene_options options, float out[SCENE_LAYOUT]);
 void surface_cover(int width, int height, int source_width, int source_height, float out[4]);
+
+// Android measures localized text before Home.size. Word 14 temporarily
+// carries its padded width as float bits until Home.size returns label size.
+enum { SURFACE_SCREEN = 41, SURFACE_SEARCH_WIDTH = 14 };
+struct surface_screen {
+    int width, height, top, bottom, left, right, columns;
+    int smallest_dp, width_dp;
+    bool hinge, rtl, labels, flexible;
+    int percent, slots, transition, paging_slop, touch_slop, rows, offset;
+    float density, text_width;
+};
+void surface_profile(struct surface_screen screen, int32_t out[SURFACE_SCREEN]);
+
+// Resolve look and material once on publication. The three control words
+// correspond to no resize handle, left selected and right selected.
+enum surface_brush {
+    BRUSH_DOCK, BRUSH_SEARCH, BRUSH_FLAT, BRUSH_FAST, BRUSH_FROST,
+    BRUSH_FOLDER, BRUSH_LEFT, BRUSH_RIGHT, BRUSH_TITLE,
+    BRUSH_FACE, BRUSH_HOUR, BRUSH_SECOND, BRUSH_DIGITAL, BRUSH_MARK, BRUSH_NUMBER,
+    BRUSH_WASH, BRUSH_BACKGROUND, BRUSH_CONTROLS, BRUSH_RESIZE_LEFT, BRUSH_RESIZE_RIGHT,
+    BRUSH_BADGE, SURFACE_BRUSHES = BRUSH_BADGE + BADGE_DURATION + 1
+};
+enum { CANVAS_PAINT_SHIFT = 4, CANVAS_PAINT_MASK = 7, CANVAS_MASK_PATH = 128 };
+struct surface_material {
+    unsigned style;
+    int mode;
+    bool night, lens, reduced;
+};
+void surface_brushes(const int32_t *look, const int32_t *defaults, const int32_t *base,
+                     const int32_t *ink, struct surface_material material, int32_t out[SURFACE_BRUSHES]);

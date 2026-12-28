@@ -1062,3 +1062,86 @@ void menu_glyphs(float out[MG_WORDS]) {
         grid[5] = 2;
     }
 }
+
+struct folder_strip folder_strip_init(struct folder_grid grid) {
+    return (struct folder_strip){.drag.grid = grid, .page = -1, .first_dot = -1,
+                                 .selected = -1, .preview = -1};
+}
+
+int folder_mount(struct folder_strip *s, int pixel, bool reset, int members,
+                 int icon, float density, int32_t out[FP_WORDS]) {
+    const struct folder_grid *g = &s->drag.grid;
+    int words = folder_pages(g, pixel, reset ? -1 : s->page, s->first_dot, s->selected,
+                             members, icon, density, out);
+    s->page = out[FP_PAGE];
+    s->first_dot = out[FP_DOT_START];
+    s->selected = out[FP_SELECTED];
+    // Once the dot has caught up, the next page boundary changes
+    // neither selection nor residency. Merge across that boundary so
+    // Android can skip the callback into native at the end of a settle.
+    int dot = (int)(.9f * g->width), half = g->width / 2;
+    if (s->page == s->selected && dot < g->width - 1) {
+        int base = s->page * g->width;
+        out[FP_LOW] = s->page ? base - g->width + dot + 1 : 0;
+        out[FP_HIGH] = base + gnu_min(half, INT32_MAX - base);
+    }
+    if (s->page == g->pages - 1 && (s->selected == s->page || g->pages == 1))
+        out[FP_HIGH] = INT32_MAX;
+    return folder_pack_pages(out, words);
+}
+
+// A finger can take over a running settle only outside the original
+// slop / 3 threshold. The caller supplies the live, rubber-banded offset.
+struct folder_snap folder_seek(struct folder_strip *s, enum folder_seek event,
+    int target, int duration, int shown, bool reduced) {
+    const struct folder_grid *g = &s->drag.grid;
+    switch (event) {
+    case FS_INTERRUPT:
+        if (llabs((int64_t)shown - s->scroll_end) >= duration / 3)
+            return (struct folder_snap){shown, -1};
+        target = s->page * g->width;
+        duration = 0;
+        break;
+    case FS_PAGE:
+        target = folder_snap(g, target, shown, 750).pixel;
+        duration = 750;
+        break;
+    case FS_EDGE:
+        duration = 750;
+        break;
+    case FS_RELEASE: case FS_HINT:
+        break;
+    }
+    s->scroll_start = shown;
+    s->scroll_end = target;
+    return (struct folder_snap){target, reduced || shown == target ? 0 : duration};
+}
+
+int folder_gap_updates(struct folder_strip *s, enum folder_gap_event event, int rank,
+                       int members, bool reduced, unsigned laid_out, int32_t out[FG_WORDS]) {
+    struct folder_drag *d = &s->drag;
+    const struct folder_grid *g = &d->grid;
+    if (s->page < 0 || s->page >= g->pages) return 0;
+    if (event == FG_BEGIN) {
+        folder_start(d, members, s->page, rank);
+        s->preview = rank;
+    }
+    if (d->origin < 0 || s->preview < 0) return 0;
+    int target = event == FG_CLEAR ? -1 : event == FG_RESTORE ? d->origin :
+                 event == FG_MOVE ? rank : s->preview;
+    int words = folder_gap(g, s->page, d->origin, s->preview, target,
+                           event == FG_MOVE, reduced, laid_out, out);
+    s->preview = target;
+    int n = 0, first = gnu_max(0, s->page - 1) * g->size;
+    for (int i = 0; i < words; i += FG_STRIDE) {
+        int index = out[i + FG_INDEX], delay = out[i + FG_DELAY];
+        bool origin = first + index == d->origin;
+        // Only the dragged cell changes opacity. Keep still hides
+        // that cell if a newly mounted page is awaiting its refresh.
+        int slot = (index / g->size) * FA_CELLS + index % g->size;
+        out[n++] = gap_command(slot, origin, delay);
+        out[n++] = out[i + FG_X];
+        out[n++] = out[i + FG_Y];
+    }
+    return n;
+}
