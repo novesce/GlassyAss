@@ -44,6 +44,8 @@ build/test-indicator
 build/test-glass
 "$cc" "${flags[@]}" native/{cards,art,launcher_glass,mobile,glass/software_glass}.c tests/cards.c -pthread -lm -o build/test-cards
 build/test-cards
+"$cc" "${flags[@]}" native/cards.c tests/cover_extra.c -lm -o build/test-cover-extra
+build/test-cover-extra
 "$cc" "${flags[@]}" native/{workspace,calculator}.c tests/calculator.c -lm -o build/test-calculator
 build/test-calculator
 "$cc" "${flags[@]}" native/{workspace,roles}.c tests/roles.c -lm -o build/test-roles

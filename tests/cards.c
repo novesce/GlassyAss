@@ -143,6 +143,66 @@ static void horizontal(int rtl) {
     }
 }
 
+// Sweep both edges of a retained rounded card. Use actual vertices rather
+// than the precomputed integer thresholds to filter the original triangles.
+static void slide(void) {
+    enum { SIDE = 223 };
+    struct card_mesh m = {.side = SIDE};
+    int32_t origin[] = {0, 0};
+    int16_t full[CARD_INDICES], out[CARD_INDICES];
+    setup(&m, 2, SIDE * .5f);
+    struct card_draw b = cards_visible(&m, origin, 1, 0, 0, -23, SIDE, SIDE - 40);
+    assert(b.count == 1 && !b.next);
+    cards_faces(full, &m, b);
+    unsigned previous = (1u << (2 * CARD_GRID)) - 1;
+    for (int narrow = 0; narrow <= 1; ++narrow) {
+        int width = narrow ? SIDE / 3 : SIDE;
+        for (int dx = 1 - SIDE; dx < width; ++dx) {
+            unsigned keep = 0;
+            for (int col = 0; col < CARD_GRID; ++col) {
+                bool left = true, right = true;
+                for (int row = 0; row < CARD_ROW; ++row)
+                    for (int edge = 0; edge < 2; ++edge) {
+                        double x = (double)dx + m.xy[2 * (row * CARD_ROW + col + edge)];
+                        left &= x < -1;
+                        right &= x > width + 1;
+                    }
+                if (!left && !right) keep |= 3u << (2 * col);
+            }
+            assert(cards_clip(&m, dx, width) == (keep != previous));
+            assert(!cards_clip(&m, dx, width));
+            previous = keep;
+            struct card_cover cover = {};
+            for (int masked = 0; masked <= 1; ++masked) {
+                if (masked) cover.row[6] = 0x10101;
+                int n = cards_select(out, CARD_INDICES, &m, &cover, 1);
+                int used = 0;
+                bool verify = false;
+                for (int j = 0; j < b.indices; j += 3) {
+                    unsigned bit = 1u << ((j / 3) % (2 * CARD_GRID));
+                    if (!(keep & bit)) continue;
+                    int band = m.part[0].first + j / (6 * CARD_GRID);
+                    if (cover.row[band] & bit) {
+                        verify = true;
+                        continue;
+                    }
+                    assert(!memcmp(out + used, full + j, 3 * sizeof *out));
+                    used += 3;
+                }
+                assert(n == used && m.verify[0] == verify);
+            }
+        }
+    }
+    assert(cards_select(out, CARD_INDICES, &m, nullptr, 0) == b.indices);
+    assert(!memcmp(full, out, b.indices * sizeof *out) && !m.verify[0]);
+    cards_clip(&m, -SIDE / 2, SIDE);
+    struct card_cover empty = {};
+    int n = cards_select(out, CARD_INDICES, &m, &empty, 1);
+    assert(n > 0 && n < b.indices && !m.verify[0]);
+    b = cards_visible(&m, origin, 1, 0, 0, -23, SIDE, SIDE - 40);
+    assert(!b.face_start && !b.end_dirty);
+}
+
 static void coverage(void) {
     struct card_mesh m = {.side = 256};
     int32_t positions[] = {0, -400, 0, 0, 270, 0}, tile[] = {16, 16, 120, 120};
@@ -206,6 +266,7 @@ static void coverage(void) {
 }
 
 int main(void) {
+    slide();
     coverage();
     horizontal(0);
     horizontal(1);

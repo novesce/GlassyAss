@@ -726,6 +726,27 @@ bool paint_scene(const struct grid *g, uint32_t *bg, uint32_t *dst, int palette,
     return ok;
 }
 
+// Find the largest empty central square while the worker already owns
+// the rim's premultiplied pixels. Keep two texels for translation and
+// bilinear filtering. Smaller holes cost more to clip than to blend.
+int icon_rim_inset(const uint32_t *pixels, int edge) {
+    if (!pixels || edge < 80 || edge > 512) return 0;
+    int inset = 0;
+    for (int y = 0; y < edge - inset; ++y) {
+        const uint32_t *row = pixels + y * edge;
+        for (int x = inset; x < edge - inset; ++x) {
+            if (!row[x]) continue;
+            int depth = x < edge - 1 - x ? x : edge - 1 - x;
+            if (depth > y) depth = y;
+            if (depth > edge - 1 - y) depth = edge - 1 - y;
+            inset = depth + 1;
+            if (inset + 2 > edge / 4) return 0;
+            if (inset > y || inset >= edge - y) break;
+        }
+    }
+    return inset + 2;
+}
+
 // One transparent edge shared across all shortcuts. Sample Pear's own
 // material on a neutral card and extract just its edge lighting. Reusing the
 // reflection keeps the icon center, including live clock hands, untouched.

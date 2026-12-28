@@ -19,6 +19,9 @@ struct card_mesh {
     struct card_part part[CARD_BATCH];
     int32_t local[CARD_BATCH * 2], slot[CARD_BATCH];
     int side, valid;
+    int enter_x[CARD_GRID], leave_x[CARD_GRID];
+    uint32_t clipped[CARD_BATCH]; // Two triangle bits per offscreen column.
+    bool reduced; // The published prefix can have holes even without icon coverage.
 };
 struct card_draw {
     int count, next, first_dirty, end_dirty;
@@ -43,6 +46,9 @@ bool cards_cover(struct card_cover *out, const struct card_mesh *mesh, const int
                  const uint32_t *pixels, int width, int height, int stride);
 int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *mesh,
                   const struct card_cover *covers, int count);
+// After cards_visible and on retained horizontal moves, update the per-slot
+// clip for masked draws. True means the index selection needs refreshing.
+bool cards_clip(struct card_mesh *m, int dx, int width);
 // Select into the active Canvas array. Null coverage restores all indices.
 int cards_select(int16_t *dst, int capacity, struct card_mesh *m,
                  const struct card_cover *covers, int count);

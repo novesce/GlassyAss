@@ -295,7 +295,9 @@ final class LibraryShelf extends SpringScroll {
             && v.getAnimation() == null;
     }
 
-    boolean steady() { return aligned && getAlpha() == 1 && !listing && categoryAnimation == null; }
+    // PanelHost fades the whole group together. A horizontal translation
+    // leaves the opaque icons and the glass in the same coordinate space.
+    boolean steady() { return getAlpha() == 1 && !listing && categoryAnimation == null; }
 
     private final class IconCard extends FrameLayout {
         private int count;
@@ -324,10 +326,15 @@ final class LibraryShelf extends SpringScroll {
             if (h.surface.iconFilter != null) tilePaint.setColorFilter(h.surface.iconFilter);
             super.dispatchDraw(canvas);
             if (h.surface.iconFilter != null) tilePaint.setColorFilter(null);
-            Bitmap rim = h.surface.tileRim();
-            if (rim != null)
-                for (int i = 0; i < count; i++)
-                    drawIcon(canvas, rim, layout[RIMS + i]);
+            Surface.Rim rim = h.surface.tileRim();
+            if (rim == null || count == 0) return;
+            boolean unit = h.powerBudget.direct && steady() && getScaleX() == 1 && getScaleY() == 1
+                && LibraryShelf.this.getScaleY() == 1 && LibraryShelf.this.getScaleX() == 1;
+            for (int i = 0; i < count; i++) {
+                int at = layout[RIMS + i];
+                target.set(icons[at], icons[at + 1], icons[at + 2], icons[at + 3]);
+                rim.draw(canvas, target, tilePaint, unit);
+            }
         }
 
         @Override protected boolean drawChild(Canvas canvas, View child, long time) {

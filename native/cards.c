@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "cards.h"
+#include "gnu23.h"
 #include "ported.h"
 #include <math.h>
+#include <string.h>
 
 // Both edges of a horizontal band bow at the rounded corners. Derive
 // conservative bounds from the actual mesh once, including those vertices.
 void cards_prepare(struct card_mesh *m) {
     m->valid = 0;
+    m->reduced = false;
     m->verify[0] = 0;
     for (int i = 0; i < CARD_GRID; ++i) {
         const float *y = m->xy + i * 2 * CARD_ROW + 1;
@@ -21,6 +24,17 @@ void cards_prepare(struct card_mesh *m) {
         // to the lower viewport edge. Both tables are nonincreasing.
         m->enter[i] = -1 - (int)floorf(hi);
         m->leave[i] = 1 - (int)ceilf(lo);
+
+        // Both sides of the column can bend inward. Include every row so
+        // these bounds remain valid across changes in the vertical slice.
+        lo = hi = m->xy[2*i];
+        for (int j = 0; j < CARD_ROW; ++j) {
+            const float *x = m->xy + 2*(j*CARD_ROW + i);
+            lo = fminf(lo, fminf(x[0], x[2]));
+            hi = fmaxf(hi, fmaxf(x[0], x[2]));
+        }
+        m->enter_x[i] = -1 - (int)floorf(hi);
+        m->leave_x[i] = 1 - (int)ceilf(lo);
     }
 }
 
@@ -120,12 +134,11 @@ static inline struct card_draw visible(struct card_mesh *m, const int32_t *origi
             break;
         }
     }
-    // A nonempty verification list means the previous index prefix may
-    // contain holes. Never inherit it into a new batch (including a spill).
-    if (m->verify[0]) {
-        batch.face_start = 0;
-        m->verify[0] = 0;
-    }
+    // Neither viewport holes nor icon holes can seed the next index prefix.
+    if (m->reduced) batch.face_start = 0;
+    m->reduced = false;
+    m->verify[0] = 0;
+    memset(m->clipped, 0, sizeof m->clipped);
     m->valid = rectangles ? 0 : batch.count;
     batch.floats = lines * 2 * CARD_ROW;
     batch.indices = indices;
@@ -180,38 +193,64 @@ bool cards_cover(struct card_cover *out, const struct card_mesh *m, const int32_
         height > 8192 || stride < width || stride > 16384 || box[0] < 0 || box[1] < 0 || box[0] > 8192 || box[1] > 8192 ||
         box[2] > m->side || box[3] > m->side || m->side > 8192 ||
         box[2] <= box[0] + 4 || box[3] <= box[1] + 4) return false;
-    const float sx = (float)width / (box[2] - box[0]), sy = (float)height / (box[3] - box[1]);
+    const double sx = (double)width / (box[2] - box[0]), sy = (double)height / (box[3] - box[1]);
+    // Both faces need TL and BR. The other corner can fall outside the
+    // inset independently on a rounded mesh. Reuse vertex tests across cells.
+    unsigned inside[CARD_ROW] = {};
+    for (int y = 0; y < CARD_ROW; ++y) {
+        const float *v = m->xy + 2 * y * CARD_ROW;
+        for (int x = 0; x < CARD_ROW; ++x, v += 2)
+            if (v[0] >= box[0] + 2 && v[0] <= box[2] - 2 &&
+                v[1] >= box[1] + 2 && v[1] <= box[3] - 2)
+                inside[y] |= 1u << x;
+    }
     bool any = false;
     for (int y = 0; y < CARD_GRID; ++y) {
-        for (int x = 0; x < CARD_GRID; ++x) {
+        unsigned cells = inside[y] & (inside[y + 1] >> 1);
+        while (cells) {
+            int x = __builtin_ctz(cells);
+            cells &= cells - 1;
+            unsigned hidden = ((inside[y] >> (x + 1)) & 1u) | (((inside[y + 1] >> x) & 1u) << 1);
+            if (!hidden) continue;
             const float *a = m->xy + 2 * (y * CARD_ROW + x), *b = a + 2 * CARD_ROW;
-            float l = fminf(a[0], b[0]) - box[0] - 2, r = fmaxf(a[2], b[2]) - box[0] + 2;
-            float t = fminf(a[1], a[3]) - box[1] - 2, d = fmaxf(b[1], b[3]) - box[1] + 2;
-            if (!(l >= 0 && r <= box[2] - box[0] && t >= 0 && d <= box[3] - box[1])) continue;
-            int x0 = (int)(l * sx) - 1, x1 = (int)(r * sx) + 1;
-            int y0 = (int)(t * sy) - 1, y1 = (int)(d * sy) + 1;
-            if (x0 < 0 || y0 < 0 || x1 >= width || y1 >= height) continue;
-            // The two triangles share the TL -> BR diagonal. Test the
-            // complete box first. For partly transparent icons only discard
-            // a half if every nonopaque texel is outside its expanded edge.
-            unsigned hidden = 3;
-            float dx = (b[2] - a[0]) * sx, dy = (b[3] - a[1]) * sy;
-            float ax = (a[0] - box[0]) * sx, ay = (a[1] - box[1]) * sy;
-            float guard = fabsf(dx) * (2.f * sy + 2) + fabsf(dy) * (2.f * sx + 2);
+            const float *tr = hidden & 1 ? a + 2 : a, *bl = hidden & 2 ? b : b + 2;
+            double l = gnu_min(gnu_min(a[0], bl[0]), gnu_min(tr[0], b[2])) - box[0] - 2;
+            double r = gnu_max(gnu_max(a[0], bl[0]), gnu_max(tr[0], b[2])) - box[0] + 2;
+            double t = gnu_min(gnu_min(a[1], tr[1]), gnu_min(bl[1], b[3])) - box[1] - 2;
+            double d = gnu_max(gnu_max(a[1], tr[1]), gnu_max(bl[1], b[3])) - box[1] + 2;
+            // Texel centres are at i + .5. The full bitmap clamps its edge
+            // taps. Keep a small outward allowance at floating-point ties.
+            const double eps = .0001;
+            int x0 = gnu_max(0, (int)(l * sx - .5 - eps));
+            int x1 = gnu_min(width - 1, (int)(r * sx + .5 + eps));
+            int y0 = gnu_max(0, (int)(t * sy - .5 - eps));
+            int y1 = gnu_min(height - 1, (int)(d * sy + .5 + eps));
+            double dx = ((double)b[2] - a[0]) * sx, dy = ((double)b[3] - a[1]) * sy;
+            double ax = (a[0] - box[0]) * sx, ay = (a[1] - box[1]) * sy;
+            // Project the two-pixel inset plus one texel of bilinear
+            // support onto the shared diagonal's normal.
+            double guard = dx * (2 * sy + 1 + eps) + dy * (2 * sx + 1 + eps);
             bool diagonal = dx > 0 && dy > 0 &&
-                dx * (a[3] - a[1]) * sy < dy * (a[2] - a[0]) * sx &&
-                dx * (b[1] - a[1]) * sy > dy * (b[0] - a[0]) * sx;
+                (!(hidden & 1) || dx * (tr[1] - a[1]) * sy < dy * (tr[0] - a[0]) * sx) &&
+                (!(hidden & 2) || dx * (bl[1] - a[1]) * sy > dy * (bl[0] - a[0]) * sx);
             for (int j = y0; hidden && j <= y1; ++j) {
                 const uint32_t *row = pixels + j * stride;
                 uint32_t mask = UINT32_MAX;
                 for (int i = x0; i <= x1; ++i) mask &= row[i];
                 if (mask >> 24 == 255) continue;
                 if (!diagonal) { hidden = 0; break; }
-                for (int i = x0; hidden && i <= x1; ++i) {
-                    if (row[i] >> 24 == 255) continue;
-                    float cross = dx * (j + .5f - ay) - dy * (i + .5f - ax);
-                    if (cross <= guard) hidden &= ~1u;
-                    if (cross >= -guard) hidden &= ~2u;
+                // Cross product decreases with x. Only the leftmost and
+                // rightmost nonopaque taps can set the two extrema.
+                double cross = dx * (j + .5 - ay);
+                if (hidden & 1) {
+                    int i = x1;
+                    while (i > x0 && row[i] >> 24 == 255) --i;
+                    if (cross - dy * (i + .5 - ax) <= guard) hidden &= ~1u;
+                }
+                if (hidden & 2) {
+                    int i = x0;
+                    while (i < x1 && row[i] >> 24 == 255) ++i;
+                    if (cross - dy * (i + .5 - ax) >= -guard) hidden &= ~2u;
                 }
             }
             if (hidden) {
@@ -223,6 +262,31 @@ bool cards_cover(struct card_cover *out, const struct card_mesh *m, const int32_
     return any;
 }
 
+// A retained batch keeps its original vertex positions. Compare exact
+// triangle masks, so a subpixel change within a column never repins faces.
+bool cards_clip(struct card_mesh *m, int dx, int width) {
+    if (!m || width <= 0 || m->valid < 1 || m->valid > CARD_BATCH) return false;
+    static_assert(2 * CARD_GRID < 32);
+    constexpr uint32_t all = (1u << (2 * CARD_GRID)) - 1;
+    bool changed = false;
+    for (int i = 0; i < m->valid; ++i) {
+        int64_t x = (int64_t)m->local[2*i] + dx;
+        uint32_t mask = 0;
+        if (x < 0 || x + m->side > width) {
+            int first = 0, end = CARD_GRID;
+            while (first < end && x < m->enter_x[first]) ++first;
+            while (end > first && x - width > m->leave_x[end-1]) --end;
+            uint32_t kept = (1u << (2*end)) - (1u << (2*first));
+            mask = all ^ kept;
+        }
+        if (m->clipped[i] != mask) {
+            m->clipped[i] = mask;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 // Preserve index ordering, vertex offsets and UVs. Only the index buffer
 // changes. The template can rebuild the complete prefix on demand.
 int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *m,
@@ -232,16 +296,20 @@ int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *m,
     static_assert(2 * CARD_GRID < 32);
     // Only bindings actually hiding triangles can invalidate this batch.
     // A partial edge row often has no covered triangles at all.
-    int n = 0, checks = 0;
+    int n = 0, checks = 0, full = 0;
     for (int i = 0; i < m->valid; ++i) {
-        int start = n;
         int slot = m->slot[i];
         struct card_part p = m->part[i];
         if (slot < 0 || slot >= count || p.first + p.bands > CARD_GRID ||
             p.line + p.bands >= CARD_BATCH * CARD_ROW) return -1;
+        constexpr unsigned all = (1u << (CARD_GRID * 2)) - 1;
+        unsigned visible = all & ~m->clipped[i];
+        unsigned hidden = 0;
+        full += p.bands * 6 * CARD_GRID;
         for (int j = 0; j < p.bands; ++j) {
-            constexpr unsigned all = (1u << (CARD_GRID * 2)) - 1;
-            unsigned bits = (~covers[slot].row[p.first + j]) & all;
+            unsigned cover = covers[slot].row[p.first + j];
+            hidden |= cover;
+            unsigned bits = visible & ~cover;
             int offset = (p.line + j) * CARD_ROW;
             // Whole uncovered bands are the common case near both rims.
             // A contiguous run lets GCC vectorize the index rebase.
@@ -265,12 +333,13 @@ int cards_exposed(int16_t *restrict dst, int capacity, struct card_mesh *m,
                 bits &= ~(((1u << run) - 1) << first);
             }
         }
-        if (n - start < p.bands * 6 * CARD_GRID) {
+        if (hidden & visible) {
             if (slot >= UINT8_MAX) return -1;
             m->verify[checks++] = slot + 1;
         }
     }
     if (checks < CARD_BATCH) m->verify[checks] = 0;
+    m->reduced = n < full;
     return n;
 }
 
@@ -292,6 +361,7 @@ int cards_select(int16_t *dst, int capacity, struct card_mesh *m,
         // band topology is still in part[], even on a retained frame.
         cards_faces(dst, m, (struct card_draw){.count = m->valid});
         m->verify[0] = 0;
+        m->reduced = false;
     }
     return port_shelf_draw_indices(compact, used, indices);
 }

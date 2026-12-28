@@ -569,6 +569,9 @@ settings by 101 depth settings as well as edge and invalid rectangles.
 The shelf harness compares the GNU23 App Library mesh cache against a CUDA
 scan of the original clipping rules. It verifies every triangle index,
 position and texture coordinate across 10,240 frames at five scroll speeds.
+A second pass checks 8,000 icon cases across 200 grid settings, including
+rounded corners, cutouts, pinholes and translucent pixels. It checks the
+filter footprint before treating any part of the glass as hidden.
 It also checks the Android 8–9 rectangle batches and compares 40,960
 software row placements with an exhaustive CUDA search. The search
 maximizes visible coverage, then minimizes row movement on reversals.
@@ -743,7 +746,10 @@ third-party code, user data or fonts.
   and omits fully hidden bands. Visible triangles keep their original positions
   and texture coordinates. Android reuses the packed geometry until a band
   enters or leaves. Each card records static icons together and draws their
-  rims in one pass. Live tiles keep independent updates.
+  rims in one pass. On the software path, GNU23 also skips offscreen
+  columns during page swipes and triangles fully behind stable opaque
+  icons. At native size the renderer skips the transparent center of each
+  rim. Scaled rims keep the original filtering. Live tiles update independently.
   Android 8 and 9 keep the screen-aligned rounded texture on hardware and detected software GLES drivers.
   Each path keeps the same material while scrolling and at rest.
 - C handles app classification, initial dock and folder placement, icon

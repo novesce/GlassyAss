@@ -22,4 +22,5 @@ void launcher_ray(int side, float radius, float x, float y, float *u, float *v);
 // Straight Android ARGB input, premultiplied AndroidBitmap RGBA output.
 // The control variant has a separate angular profile and a soft inset.
 bool launcher_rim(uint32_t *dst, int w, int h, float radius, float density, uint32_t argb, bool control);
+int icon_rim_inset(const uint32_t *pixels, int edge);
 bool paint_icon_rim(uint32_t *dst, int edge, float density, const int *style);

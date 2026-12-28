@@ -107,7 +107,7 @@ public final class ShelfRound {
                     // exposure. Losing a binding must restore the full array.
                     glass("layoutBatch").invoke(null, view, positions, 320, 320, mesh, 0, false);
                     long actual = (long)glass("paintFrame").invoke(null, view, mesh, positions,
-                        vertices, coords, fused, 320, 320, 320, 320, 0, top, 0, 0, 0, 320, 1f, 0f, 0f, masks);
+                        vertices, coords, fused, 320, 320, 320, 320, 0, top, 0, 0, 0, 320, 1f, 0f, 0f, masks, -1);
                     if (actual != packed || view.getInt(60) != used || mesh.get(0) != 1)
                         throw new AssertionError("fused coverage plan");
                     for (int i = 0; i < used; ++i)
@@ -126,6 +126,29 @@ public final class ShelfRound {
                             c.drawBitmap(images[0], null, dst, art);
                         }
                         if (!a.sameAs(b)) throw new AssertionError("visible glass changed at " + shift);
+                        ++trials;
+                    }
+                    // Follow the same partial card across several seams,
+                    // then reverse. Check the retained indices as well as
+                    // first publication against the fully drawn card.
+                    int previous = -1;
+                    for (float x : new float[]{0, .25f, 16.25f, 122.75f, 243.25f, 319, 182, 0, -84.5f, -250, 0}) {
+                        int dx = Math.round(x);
+                        actual = (long)glass("paintFrame").invoke(null, view, mesh, positions,
+                            vertices, coords, fused, 320, 320, 320, 320, 0, top, dx, 0, 0, 320, 1f,
+                            x - dx, 0f, masks, previous);
+                        previous = view.getInt(60);
+                        if (actual != packed || previous < 0 || previous > used || (x == 0 && previous != used))
+                            throw new AssertionError("unrestored slide at " + x);
+                        for (Bitmap target : new Bitmap[]{a,b}) {
+                            target.eraseColor(0xff413257);
+                            Canvas c = new Canvas(target);
+                            c.translate(x, top);
+                            c.drawVertices(Canvas.VertexMode.TRIANGLES, (int)packed & 65535, vertices, 0,
+                                coords, 0, null, 0, target == a ? full : fused, 0, target == a ? n : previous, fill);
+                            c.drawBitmap(images[0], null, dst, art);
+                        }
+                        if (!a.sameAs(b)) throw new AssertionError("visible glass changed at x=" + x);
                         ++trials;
                     }
                     if (alpha == 255 && top == 0)
@@ -152,7 +175,12 @@ public final class ShelfRound {
                     || !packedMasks.equals(separate)) throw new AssertionError("packed card masks");
         }
         images[0].eraseColor(0xfe000000);
-        if (LibraryGlass.coverage(mesh, images, boxes, masks)) throw new AssertionError("false opacity");
+        if (!LibraryGlass.coverage(mesh, images, boxes, masks))
+            throw new AssertionError("missing transparent mask");
+        for (int i = 0; i < masks.capacity(); ++i)
+            if (masks.get(i) != 0) throw new AssertionError("false opacity");
+        if (LibraryGlass.coverage(mesh, images, boxes, ByteBuffer.allocateDirect(47)))
+            throw new AssertionError("accepted undersized mask");
         System.out.println(trials + " byte-identical covered Android frames");
     }
 
@@ -184,8 +212,45 @@ public final class ShelfRound {
         System.out.println("24 byte-identical opaque backdrop copies");
     }
 
+    private static void rims() {
+        int[] style = {2,72,65,50,16,28,3,2,22,0,9,4,4,45,50,0,63,0,0};
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        Bitmap a = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888);
+        Bitmap b = Bitmap.createBitmap(300, 300, Bitmap.Config.ARGB_8888);
+        Random rng = new Random(804);
+        int trials = 0, clipped = 0;
+        for (int mode : new int[]{2, 7}) for (int edge : new int[]{44, 79, 80, 93, 110, 138, 165, 225}) {
+            style[0] = mode;
+            Bitmap image = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
+            int inset = Home.iconRim(image, 2f, style);
+            if (inset < 0) throw new AssertionError("Rim bake failed");
+            if (inset > 0) ++clipped;
+            Surface.Rim rim = new Surface.Rim(image, inset);
+            for (int i = 0; i < 64; ++i) {
+                int bg = rng.nextInt() | 0xff000000;
+                a.eraseColor(bg);
+                b.eraseColor(bg);
+                Canvas ca = new Canvas(a), cb = new Canvas(b);
+                float x = rng.nextInt(200) - 35 + (i % 8) * .125f;
+                float y = rng.nextInt(200) - 35 - (i / 8) * .125f;
+                ca.translate(x,y);
+                cb.translate(x,y);
+                int size = i % 4 == 0 ? 63 : edge;
+                RectF dst = new RectF(0,0,size,size);
+                ca.drawBitmap(image, null, dst, paint);
+                rim.draw(cb, dst, paint, true);
+                if (!a.sameAs(b) || cb.getSaveCount() != ca.getSaveCount())
+                    throw new AssertionError("Rim changed at " + mode + "/" + edge + "/" + i);
+                ++trials;
+            }
+        }
+        if (clipped == 0) throw new AssertionError("No rim clipping");
+        System.out.println(trials + " exact Android rim comparisons");
+    }
+
     public static void main(String[] args) throws Exception {
         buffers();
+        rims();
         backdrop();
         Field result = LibraryGlass.Texture.class.getDeclaredField("ready");
         result.setAccessible(true);

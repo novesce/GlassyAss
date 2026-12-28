@@ -205,7 +205,7 @@ final class GlassEditor {
                         if (Home.lens(backdrop, lit, PAD, 50, .2f, 1.5f, style, 0)) result = lit;
                         if (rims) {
                             Bitmap layer = Bitmap.createBitmap(EDGE, EDGE, Bitmap.Config.ARGB_8888);
-                            if (Home.iconRim(layer, 1.5f, style)) edge = layer;
+                            if (Home.iconRim(layer, 1.5f, style) >= 0) edge = layer;
                         }
                     }
                 } catch (OutOfMemoryError ignored) { /* The plain wallpaper remains usable. */ }

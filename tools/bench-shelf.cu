@@ -5,6 +5,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 enum { GRID = 12, ROWS = 20, CARDS = 16, FRAMES = 1024 };
+// Each probe uses one complete, unclipped card. The four quadrants share
+// an RGBA fixture. Padded rows exercise Android bitmap stride handling.
+enum { FACES = 2*GRID*GRID, DEVICES = 8, COLUMNS = 5, SCALES = 5,
+       SOURCES = 5, SHAPES = 4, ICON_STRIDE = 199, ICON_ROWS = 192,
+       ATLAS = SOURCES*SHAPES*ICON_STRIDE*ICON_ROWS,
+       PROBES = DEVICES*COLUMNS*SCALES*SOURCES*SHAPES*2 };
+struct overlap {
+    int side, edge, inset, icons, width, height, image;
+    float xy[2*(GRID+1)*(GRID+1)];
+    int16_t faces[3*FACES];
+    uint8_t dropped[FACES];
+    int slide;
+    uint32_t clipped;
+};
 struct profile {
     int side, pitch, height, step;
     float xy[2*(GRID+1)*(GRID+1)];
@@ -55,6 +69,7 @@ void first_moves(int *out) {
 #include "dialplan.h"
 #include "power.h"
 #include "cards.h"
+#include <math.h>
 #include "launcher_glass.h"
 #include <assert.h>
 #include <string.h>
@@ -140,6 +155,85 @@ void scroll_cases(struct scan *out) {
            n-misses, n, changes, anchored);
 }
 
+// Round the outer corners and give the boundary partial alpha. Also
+// test a large cutout, single-texel leaks and an all-alpha-254 control.
+static void icon_fixture(uint32_t *dst, int w, int h, int shape) {
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+        float u = (x+.5f)/w-.5f, v = (y+.5f)/h-.5f;
+        float a = fmaxf(0, fabsf(u)-.27f), b = fmaxf(0, fabsf(v)-.27f);
+        unsigned alpha = a*a+b*b < .225f*.225f ? 255 : a*a+b*b < .23f*.23f ? 127 : 0;
+        if (shape == 1 && (u+.07f)*(u+.07f)+v*v < .125f*.125f) alpha = 0;
+        if (shape == 2 && ((x == w/2 && y == h/2) || (x == w/3 && y == 2*h/3))) alpha = 254;
+        if (shape == 3) alpha = 254;
+        dst[y*ICON_STRIDE+x] = (alpha << 24) | (alpha ? 0x123456u : 0);
+    }
+}
+
+void overlap_cases(struct overlap *out, uint32_t *atlas) {
+    static constexpr int sizes[SOURCES][2] = {{48,48},{96,96},{128,128},{192,192},{157,111}};
+    static constexpr int widths[DEVICES] = {320,480,720,1080,1200,1440,1920,2560};
+    static constexpr float densities[DEVICES] = {1,1.5f,2,2.625f,2,3.5f,2,2.5f};
+    static constexpr int scales[SCALES] = {70,85,100,110,120};
+    static_assert(CARD_INDICES == 3 * FACES);
+    for (int i = 0; i < SOURCES*SHAPES; ++i)
+        icon_fixture(atlas+i*ICON_STRIDE*ICON_ROWS, sizes[i/SHAPES][0], sizes[i/SHAPES][1], i%SHAPES);
+    int n = 0;
+    for (int device = 0; device < DEVICES; ++device)
+    for (int cols = 0; cols < COLUMNS; ++cols)
+    for (int scale = 0; scale < SCALES; ++scale) {
+        int w = widths[device];
+        float d = densities[device];
+        int icon = (int)(w * (w/d < 600 ? .153f : .10f));
+        struct library_grid g = library_custom(w, icon, d, cols, scales[scale]);
+        struct card_mesh m = {.side = g.side};
+        int options[] = {device%2 ? LAUNCHER_GLASS : 2, 100, 25, 50, 16, 28, 3, 2, 22,
+                         0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
+        assert(library_mesh(g.side, .474f*icon, d, options, GRID, m.xy, m.uv, m.triangles) >= 0);
+        cards_prepare(&m);
+        int32_t origin[2] = {};
+        struct card_draw draw = cards_visible(&m, origin, 1, 0, 0, 0, g.side, g.side);
+        assert(draw.indices == CARD_INDICES && draw.count == 1);
+        for (int icons = 3; icons <= 4; ++icons)
+        for (int i = 0; i < SOURCES*SHAPES; ++i) {
+            struct overlap *c = out+n++;
+            c->side = g.side;
+            c->edge = g.icon;
+            c->inset = g.side/2 - (int)(12*d+.5f)/2 - g.icon;
+            c->icons = icons;
+            c->width = sizes[i/SHAPES][0];
+            c->height = sizes[i/SHAPES][1];
+            c->image = i*ICON_STRIDE*ICON_ROWS;
+            memcpy(c->xy, m.xy, sizeof c->xy);
+            memcpy(c->faces, m.triangles, sizeof c->faces);
+            struct card_cover cover = {};
+            for (int q = 0; q < icons; ++q) {
+                int far = g.side-c->inset-g.icon;
+                int x = q&1 ? far : c->inset, y = q&2 ? far : c->inset;
+                int32_t box[] = {x,y,x+g.icon,y+g.icon};
+                cards_cover(&cover, &m, box, atlas+c->image, c->width, c->height, ICON_STRIDE);
+            }
+            // Derive skips from the actual ordered index stream. No mask
+            // or per-cell coverage calculation is passed to the GPU.
+            int16_t visible[CARD_INDICES];
+            int used = cards_exposed(visible, CARD_INDICES, &m, &cover, 1);
+            assert(used >= 0 && used <= CARD_INDICES && used%3 == 0);
+            int cursor = 0;
+            for (int f = 0; f < FACES; ++f) {
+                c->dropped[f] = cursor == used ||
+                    memcmp(visible+cursor, c->faces+3*f, 3*sizeof *visible) != 0;
+                if (!c->dropped[f]) cursor += 3;
+            }
+            assert(cursor == used && m.verify[0] == (used < CARD_INDICES));
+            c->slide = (int)((unsigned)n * 7919u % (2u*g.side-1u)) + 1 - g.side;
+            cards_clip(&m, c->slide, g.side);
+            c->clipped = m.clipped[0];
+            cards_clip(&m, 0, g.side);
+            assert(!m.clipped[0]);
+        }
+    }
+    assert(n == PROBES);
+}
+
 static struct card_mesh mesh;
 static int32_t origins[4*ROWS];
 static_assert((int)GRID == (int)CARD_GRID && (int)CARDS == (int)CARD_BATCH, "mesh ABI");
@@ -219,6 +313,132 @@ static void check(cudaError_t error) {
         fprintf(stderr, "%s\n", cudaGetErrorString(error));
         exit(1);
     }
+}
+
+extern "C" void overlap_cases(overlap *, uint32_t *);
+
+struct point { double x, y; };
+__device__ double edge(point a, point b, double x, double y) {
+    return (b.x-a.x)*(y-a.y) - (b.y-a.y)*(x-a.x);
+}
+
+// One block per original face. Invert the bilinear sampler: a texel can
+// affect a point up to one texel pitch away on either axis. Expand that
+// support by two destination pixels. Test the resulting rectangle against
+// all three triangle edges plus the two coordinate axes (separating axes).
+// This covers fractional translations too, without the CPU's diagonal rule.
+__global__ void overlap_oracle(const overlap *cases, const uint32_t *atlas, int *samples) {
+    int f = blockIdx.x, id = blockIdx.y;
+    const overlap &c = cases[id];
+    if (c.clipped & (1u << (f % (2 * GRID)))) {
+        bool left = true, right = true;
+        for (int k = 0; k < 3; k++) {
+            double x = (double)c.xy[2*c.faces[3*f+k]] + c.slide;
+            left &= x < -1;
+            right &= x > c.side + 1;
+        }
+        if (!left && !right) {
+            if (!threadIdx.x) samples[id*FACES+f] = -1;
+            return;
+        }
+    }
+    if (!c.dropped[f]) return;
+    point v[3];
+    double l = c.side, t = c.side, r = 0, b = 0;
+    for (int j = 0; j < 3; ++j) {
+        int k = 2*c.faces[3*f+j];
+        v[j] = {c.xy[k], c.xy[k+1]};
+        l = fmin(l,v[j].x); r = fmax(r,v[j].x);
+        t = fmin(t,v[j].y); b = fmax(b,v[j].y);
+    }
+    int left = -1, top = -1;
+    for (int q = 0; q < c.icons; ++q) {
+        int x = q&1 ? c.side-c.edge-c.inset : c.inset;
+        int y = q&2 ? c.side-c.edge-c.inset : c.inset;
+        if (l >= x+2 && t >= y+2 && r <= x+c.edge-2 && b <= y+c.edge-2) {
+            left = x; top = y;
+        }
+    }
+    bool unsafe = left < 0 || edge(v[0],v[1],v[2].x,v[2].y) <= 0;
+    double sx = double(c.edge)/c.width, sy = double(c.edge)/c.height;
+    double rx = sx+2, ry = sy+2;
+    for (int i = threadIdx.x; i < c.width*c.height && !unsafe; i += blockDim.x) {
+        int u = i%c.width, w = i/c.width;
+        if ((atlas[c.image+w*ICON_STRIDE+u] >> 24) == 255) continue;
+        double x = left+(u+.5)*sx, y = top+(w+.5)*sy;
+        if (x+rx <= l || x-rx >= r || y+ry <= t || y-ry >= b) continue;
+        bool touches = true;
+        for (int j = 0; j < 3; ++j) {
+            point a = v[j], z = v[(j+1)%3];
+            touches &= edge(a,z,x,y) + fabs(z.y-a.y)*rx + fabs(z.x-a.x)*ry > 0;
+        }
+        unsafe = touches;
+    }
+    int *result = samples+id*FACES+f;
+    if (__syncthreads_or(unsafe)) {
+        if (!threadIdx.x) *result = -1;
+        return;
+    }
+    // Count covered pixel centers, assigning shared boundaries once.
+    int width = int(ceil(r))-int(l), height = int(ceil(b))-int(t), hit = 0;
+    for (int i = threadIdx.x; i < width*height; i += blockDim.x) {
+        double x = int(l)+i%width+.5, y = int(t)+i/width+.5;
+        bool inside = true;
+        for (int j = 0; j < 3; ++j) {
+            point a = v[j], z = v[(j+1)%3];
+            double e = edge(a,z,x,y);
+            inside &= e > 0 || (e == 0 && (a.y > z.y || (a.y == z.y && a.x < z.x)));
+        }
+        hit += inside;
+    }
+    if (hit) atomicAdd(result, hit);
+}
+
+static void test_overlap() {
+    overlap *cases = new overlap[PROBES], *gpu;
+    uint32_t *atlas = new uint32_t[ATLAS](), *textures;
+    int *samples = new int[PROBES*FACES], *counts;
+    overlap_cases(cases,atlas);
+    check(cudaMalloc(&gpu,sizeof(overlap)*PROBES));
+    check(cudaMalloc(&textures,sizeof(uint32_t)*ATLAS));
+    check(cudaMalloc(&counts,sizeof(int)*PROBES*FACES));
+    check(cudaMemcpy(gpu,cases,sizeof(overlap)*PROBES,cudaMemcpyHostToDevice));
+    check(cudaMemcpy(textures,atlas,sizeof(uint32_t)*ATLAS,cudaMemcpyHostToDevice));
+    check(cudaMemset(counts,0,sizeof(int)*PROBES*FACES));
+    overlap_oracle<<<dim3(FACES,PROBES),128>>>(gpu,textures,counts);
+    check(cudaGetLastError());
+    check(cudaMemcpy(samples,counts,sizeof(int)*PROBES*FACES,cudaMemcpyDeviceToHost));
+    const char *names[] = {"rounded","cutout","pinholes","alpha254"};
+    for (int shape = 0; shape < SHAPES; ++shape) {
+        int skipped = 0, offscreen = 0, total = 0;
+        long long pixels = 0;
+        for (int i = shape; i < PROBES; i += SHAPES) {
+            const overlap &c = cases[i];
+            for (int f = 0; f < FACES; ++f) {
+                int n = samples[i*FACES+f];
+                if (n < 0) {
+                    fprintf(stderr,"Unsafe %s probe %d, card %d, icon %d, bitmap %dx%d, face %d\n",
+                            names[shape],i,c.side,c.edge,c.width,c.height,f);
+                    exit(1);
+                }
+                skipped += c.dropped[f];
+                if (!c.dropped[f] && (c.clipped & (1u << (f % (2 * GRID))))) ++offscreen;
+                pixels += n;
+                ++total;
+            }
+        }
+        if (!offscreen || (shape == 3 ? skipped != 0 : !pixels)) abort();
+        printf("CUDA %s: %d/%d faces saved (%.2f%%), %lld pixel centers behind icons\n",
+               names[shape],skipped,total,100.*skipped/total,pixels);
+        printf("  Translated cards omit %d more offscreen faces, %.2f%% total skipped\n",
+               offscreen,100.*(skipped+offscreen)/total);
+    }
+    printf("CUDA verified %d shelf cases across %d grid settings with 2px guard and bilinear support\n",
+           PROBES, DEVICES*COLUMNS*SCALES);
+    check(cudaFree(counts)); check(cudaFree(textures)); check(cudaFree(gpu));
+    delete[] samples;
+    delete[] atlas;
+    delete[] cases;
 }
 
 // Independent whole-page accounting. Multiply each candidate's cost
@@ -399,6 +619,7 @@ static void test_planes() {
 }
 
 int main() {
+    test_overlap();
     test_planes();
     scan *cases = new scan[SCANS], *gpu;
     scroll_cases(cases);

@@ -205,9 +205,23 @@ JNIEXPORT jlong JNICALL GLASS(paintFrame)(JNIEnv *env, jclass type, jobject buff
     }
     struct library_sample s = {width, height, bitmap_w, bitmap_h, left, top, x, y,
         clip_top, clip_bottom, zoom, subpixel, shift};
+    int old_dx = v->dx, old_width = v->width;
     uint64_t hit = library_frame(v, s, !coords);
     if (hit) {
         if (!coords) return hit;
+        // The viewport key tracks whole cards. A retained partial card can
+        // cross a mesh seam without changing any vertex or UV. Recheck on
+        // entry to masked rendering too, after an unmasked slide.
+        if (masks && (previous < 0 || old_dx != v->dx || old_width != v->width)) {
+            struct card_mesh *m = nullptr;
+            if (mesh && (*env)->GetDirectBufferCapacity(env, mesh) == sizeof *m)
+                m = (*env)->GetDirectBufferAddress(env, mesh);
+            if (!m) {
+                v->retained = 0;
+                return 0;
+            }
+            if (cards_clip(m, v->dx, v->width)) previous = LIB_DIRTY;
+        }
         int choice = library_selection(previous, (hit >> 16) & 0xffff, masks != nullptr);
         if (choice == LIB_SELECT || choice == LIB_RESTORE) {
             int used = GLASS(exposed)(env, type, mesh, masks, faces);

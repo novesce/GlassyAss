@@ -293,8 +293,29 @@ final class Surface extends View {
     Bitmap wallpaper, glass, softened, controlBlur;
     LibraryGlass.Texture libraryBackdrop;
     int libraryAlpha;
-    private Bitmap iconRim;
-    Bitmap tileRim() { return iconRim; }
+    static final class Rim {
+        final Bitmap image;
+        final int inset;
+
+        Rim(Bitmap image, int inset) {
+            this.image = image;
+            this.inset = inset;
+        }
+
+        void draw(Canvas c, RectF dst, Paint paint, boolean unit) {
+            // A split clip changes filter rounding on scaled bitmaps.
+            // Use it only at native pixel size on the direct software path.
+            if (inset > 0 && unit && !c.isHardwareAccelerated()
+                    && dst.width() == image.getWidth() && dst.height() == image.getHeight()) {
+                int saved = c.save();
+                c.clipOutRect(dst.left + inset, dst.top + inset, dst.right - inset, dst.bottom - inset);
+                c.drawBitmap(image, null, dst, paint);
+                c.restoreToCount(saved);
+            } else c.drawBitmap(image, null, dst, paint);
+        }
+    }
+    private Rim iconRim;
+    Rim tileRim() { return iconRim; }
     int wallpaperType = -2;
     volatile int generation;
     private boolean baking;
@@ -322,9 +343,10 @@ final class Surface extends View {
     // displayed until the actual window, insets and full material key match.
     private static final class WarmScene {
         final int[] key;
-        final Bitmap bg, fg, rim;
+        final Bitmap bg, fg;
+        final Rim rim;
         boolean published;
-        WarmScene(int[] key, Bitmap bg, Bitmap fg, Bitmap rim) {
+        WarmScene(int[] key, Bitmap bg, Bitmap fg, Rim rim) {
             this.key = key;
             this.bg = bg;
             this.fg = fg;
@@ -344,12 +366,13 @@ final class Surface extends View {
         }
     }
     private volatile WarmScene warmScene;
-    private Bitmap renderRim(int size, int[] style) {
+    private Rim renderRim(int size, int[] style) {
         if (size < 1) return null;
         Bitmap layer = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        if (!Home.iconRim(layer, d, style)) return null;
+        int inset = Home.iconRim(layer, d, style);
+        if (inset < 0) return null;
         if (!host.powerBudget.direct) layer.prepareToDraw();
-        return layer;
+        return new Rim(layer, inset);
     }
     private void preload(int palette, boolean rims) {
         try {
@@ -365,7 +388,7 @@ final class Surface extends View {
                 return;
             }
             bg.setHasAlpha(false);
-            Bitmap rim = renderRim(rims ? Math.min(512, key[15]) : 0, style);
+            Rim rim = renderRim(rims ? Math.min(512, key[15]) : 0, style);
             warmScene = new WarmScene(key, bg, fg, rim);
             host.loaded("scene-preloaded", host.launchNs);
         } catch (OutOfMemoryError ignored) {
@@ -374,7 +397,7 @@ final class Surface extends View {
     }
     private boolean matches(WarmScene s, int w, int h, int palette, int[] profile, int[] style, int rim) {
         return s != null && s.bg.getWidth() == w && s.bg.getHeight() == h
-            && (s.rim == null ? 0 : s.rim.getWidth()) == rim
+            && (s.rim == null ? 0 : s.rim.image.getWidth()) == rim
             && sceneMatches(s.key, profile, style, palette, Float.floatToIntBits(d), host.art.local,
                 Build.FINGERPRINT.hashCode());
     }
@@ -754,7 +777,8 @@ final class Surface extends View {
             readyGlass.set(null);
             warmScene = null;
             libraryBackdrop = null;
-            wallpaper = glass = iconRim = softened = controlBlur = null;
+            wallpaper = glass = softened = controlBlur = null;
+            iconRim = null;
             frostPaint.setShader(null);
             wallpaperType = -2;
             libraryAlpha = 0;
@@ -804,7 +828,7 @@ final class Surface extends View {
                 if (!preloaded && warm != null && !warm.published) {
                     warm.bg.recycle();
                     warm.fg.recycle();
-                    if (warm.rim != null) warm.rim.recycle();
+                    if (warm.rim != null) warm.rim.image.recycle();
                 }
                 Bitmap bg = preloaded ? warm.bg : reuse != null ? reuse :
                     Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
@@ -864,7 +888,7 @@ final class Surface extends View {
                 host.loaded(cached ? "scene-hit" : "scene-rendered", host.launchNs);
                 if (id != generation)
                     return;
-                final Bitmap readyRim = preloaded ? warm.rim : ok ? renderRim(rimSize, style) : null;
+                final Rim readyRim = preloaded ? warm.rim : ok ? renderRim(rimSize, style) : null;
                 // A single small wallpaper pyramid for the three Home overlays.
                 // Never recompute it in response to a finger or a frame callback.
                 int sw = (int) layout[9], sh = (int) layout[10];
@@ -1131,7 +1155,8 @@ final class Surface extends View {
             wallpaper = bg;
             photoContrast(brightPhoto);
             libraryBackdrop = null;
-            iconRim = glass = null;
+            iconRim = null;
+            glass = null;
             softened = controlBlur = ready;
             bindMaterial(style);
             baking = false;
@@ -1501,7 +1526,7 @@ final class Surface extends View {
         }
         if (iconRim != null) {
             paint.setColor(0x00ffffff | (opacity << 16));
-            c.drawBitmap(iconRim, null, bounds, paint);
+            c.drawBitmap(iconRim.image, null, bounds, paint);
         }
         return clock;
     }

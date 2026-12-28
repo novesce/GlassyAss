@@ -43,7 +43,7 @@ public final class Home extends LauncherActivity {
     static native int badgeAt(long ptr, ByteBuffer scene, int count, float x, float y);
     static native boolean blurBitmap(Bitmap base, float folderDensity);
     static boolean blurPanel(Bitmap base) { return blurBitmap(base, 0); }
-    static native boolean iconRim(Bitmap output, float density, int[] tuning);
+    static native int iconRim(Bitmap output, float density, int[] tuning);
     static native boolean rim(Bitmap output, float radius, float density, int color, boolean control);
     static native boolean lens(
         Bitmap base, Bitmap glass, int pad, float radius, float depth, float density, int[] tuning,

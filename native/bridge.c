@@ -491,21 +491,22 @@ JNIEXPORT jboolean JNICALL API(rim)(JNIEnv *env, jclass cl, jobject output, jflo
     return ok;
 }
 
-JNIEXPORT jboolean JNICALL API(iconRim)(JNIEnv *env, jclass cl, jobject output, jfloat density,
+JNIEXPORT jint JNICALL API(iconRim)(JNIEnv *env, jclass cl, jobject output, jfloat density,
                                         jintArray options) {
     AndroidBitmapInfo info;
     if (!options || (*env)->GetArrayLength(env, options) != 19 || !output ||
         AndroidBitmap_getInfo(env, output, &info) || info.width != info.height ||
         info.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || info.stride != info.width * 4)
-        return JNI_FALSE;
+        return -1;
     jint style[19];
     (*env)->GetIntArrayRegion(env, options, 0, 19, style);
     uint32_t *pixels;
     if (AndroidBitmap_lockPixels(env, output, (void **)&pixels))
-        return JNI_FALSE;
+        return -1;
     bool ok = paint_icon_rim(pixels, info.width, density, style);
+    int inset = ok ? icon_rim_inset(pixels, info.width) : -1;
     AndroidBitmap_unlockPixels(env, output);
-    return ok;
+    return inset;
 }
 
 JNIEXPORT jintArray JNICALL Java_org_glassyass_launcher_LibraryGlass_material(

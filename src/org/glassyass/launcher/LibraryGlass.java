@@ -391,7 +391,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         // Their coverage is in card coordinates and includes a filter guard.
         // Keep the same mask during vertical translation, even at subpixels.
         boolean eligible = covered && !flat && !canvas.isHardwareAccelerated() &&
-            scale == 1 && subpixelX == 0 && shelf.steady() && home.surface.iconFilter == null;
+            scale == 1 && shelf.steady() && home.surface.iconFilter == null;
         long result;
         float ty;
         if (top >= minTop && top <= maxTop && left == batchLeft && flat == batchFlat && eligible == batchCovered) {

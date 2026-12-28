@@ -120,6 +120,7 @@ jlong cards_publish(JNIEnv *env, jobject buffer, jobject positions,
         jlong bytes = (*env)->GetDirectBufferCapacity(env, masks);
         const struct card_cover *covers = (*env)->GetDirectBufferAddress(env, masks);
         if (covers && bytes == size / 2 * (jlong)sizeof *covers) {
+            cards_clip(m, dx, width);
             int capacity = (*env)->GetArrayLength(env, faces);
             int16_t *out = (*env)->GetPrimitiveArrayCritical(env, faces, nullptr);
             if (!out) { m->valid = 0; return 0; }
@@ -163,7 +164,6 @@ JNIEXPORT jboolean JNICALL API(coverage)(JNIEnv *env, jclass, jobject buffer,
     // bytes of rectangles before we publish its 48-byte mask. Use memcpy
     // for the output so the overlapping int32_t input is never type-punned.
     static_assert(sizeof(struct card_cover) <= 16 * sizeof(int32_t));
-    bool any = false;
     for (int card = 0; card < n / 4; ++card) {
         struct card_cover mask = {};
         for (int i = 4 * card; i < 4 * card + 4; ++i) {
@@ -176,8 +176,8 @@ JNIEXPORT jboolean JNICALL API(coverage)(JNIEnv *env, jclass, jobject buffer,
             void *data;
             if (!AndroidBitmap_getInfo(env, icon, &info) && info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
                 !(info.stride & 3) && !AndroidBitmap_lockPixels(env, icon, &data)) {
-                any |= cards_cover(&mask, m, rect + 4 * i, data,
-                                   info.width, info.height, info.stride / 4);
+                cards_cover(&mask, m, rect + 4 * i, data,
+                            info.width, info.height, info.stride / 4);
                 AndroidBitmap_unlockPixels(env, icon);
             }
             (*env)->DeleteLocalRef(env, icon);
@@ -185,7 +185,9 @@ JNIEXPORT jboolean JNICALL API(coverage)(JNIEnv *env, jclass, jobject buffer,
         }
         memcpy(covers + card, &mask, sizeof mask);
     }
-    return any;
+    // Success means every mask was initialized. Even with no opaque
+    // icons, a valid empty mask lets us clip offscreen mesh columns.
+    return true;
 }
 
 JNIEXPORT jint JNICALL API(exposed)(JNIEnv *env, jclass, jobject buffer, jobject masks, jshortArray faces) {
