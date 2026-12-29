@@ -76,6 +76,8 @@ check_plan() {
     "$cc" "${flags[@]}" "$@" "tests/$name.c" -lm -o "build/test-$name"
     "build/test-$name"
 }
+check_plan icon_preset native/icon_preset.c
+check_plan theme_pack native/{theme_pack,roles,workspace}.c
 check_plan surface_plan native/{surface_plan,dialplan,widgets}.c
 check_plan control_presentation native/control_{layout,edit}.c
 check_plan library_layout native/library.c

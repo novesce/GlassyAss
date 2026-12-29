@@ -682,7 +682,7 @@ final class Surface extends View {
         digitalWidth = 0;
         iconFilter = Coating.filter(look);
         iconPaint.setColorFilter(iconFilter);
-        if (host.palette >= 0 || host.fast()) bright = false;
+        if ((host.palette >= 0 && !ThemeChoice.optional(host.palette)) || host.fast()) bright = false;
         final int palette = host.palette;
         final int[] style = host.glass.snapshot();
         android.content.res.Configuration config = getResources().getConfiguration();
@@ -874,7 +874,7 @@ final class Surface extends View {
                 }
                 if (id != generation)
                     return;
-                final boolean brightPhoto = palette<0 && theme<0 && lightPhoto(bg);
+                final boolean brightPhoto = ((palette < 0 && theme < 0) || ThemeChoice.optional(palette)) && lightPhoto(bg);
                 // Never overlap the decoded full-resolution photo with a new
                 // RGBA lens plane. A disabled lens needs only the wallpaper,
                 // just as in Lite, but keeps Full's original flat fallback.
@@ -1538,7 +1538,7 @@ final class Surface extends View {
             paint.setColor(0x00ffffff | (opacity >>> 16) << 24);
             c.drawRoundRect(bounds, w * .235f, w * .235f, paint);
         }
-        if (iconRim != null) {
+        if (iconRim != null && (!it.ownShape || (it.live && (clock || it.style.equals("calendar_icon"))))) {
             paint.setColor(0x00ffffff | (opacity << 16));
             c.drawBitmap(iconRim.image, null, bounds, paint);
         }

@@ -12,7 +12,8 @@ import java.io.*;
 import java.util.*;
 
 final class Artwork {
-    final Context context;
+    final Home context;
+    ThemeChoice selection = ThemeChoice.NONE;
     final boolean local, bundled, starters;
     final File downloaded;
     final Typeface font, bold;
@@ -151,6 +152,7 @@ final class Artwork {
     }
     static final int STARTER = 5;
     Bitmap starter(int palette, boolean thumbnail) {
+        if (ThemeChoice.optional(palette)) return ThemeChoice.wallpaper(context, palette, thumbnail);
         int number = palette - STARTER + 1;
         return starters && number >= 1 && number <= 8
             ? read("start_wallpaper_" + number + ".webp", thumbnail ? 16 : 1)
@@ -244,9 +246,9 @@ final class Artwork {
 
     // loadIcon() on One UI can return an already masked and padded bitmap.
     // Ask for the activity's original resource first, respecting icon aliases.
-    Bitmap application(PackageManager pm, ResolveInfo ri, String style, int edge) {
-        if (personal(style) || (!style.isEmpty() && local)) {
-            Bitmap themed = render(style, null, edge);
+    Bitmap application(PackageManager pm, ResolveInfo ri, String style, int edge, String label) {
+        if (personal(style) || (!style.isEmpty() && (local || selection != ThemeChoice.NONE))) {
+            Bitmap themed = render(style, null, edge, true, label);
             if (themed != null)
                 return themed;
         }
@@ -257,12 +259,12 @@ final class Artwork {
                 Resources res = pm.getResourcesForApplication(app.applicationInfo);
                 Drawable raw = res.getDrawableForDensity(id, prepareTile(edge), null);
                 if (raw != null)
-                    return render("", raw, edge);
+                    return render("", raw, edge, false, label);
             } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
                 // A package update, split or OEM overlay can invalidate an ID.
             }
         }
-        return render("", ri.loadIcon(pm), edge);
+        return render("", ri.loadIcon(pm), edge, false, label);
     }
 
     // The icon loader and the icon picker share a single worker. Reuse one
@@ -345,11 +347,16 @@ final class Artwork {
     // The local pack keeps the original adaptive layers. Crop their safe area
     // before applying the continuous corners, never a second system mask.
     Bitmap render(String style, Drawable fallback, int edge) {
-        return render(style, fallback, edge, local);
+        return render(style, fallback, edge, local || selection != ThemeChoice.NONE);
     }
     Bitmap render(String style, Drawable fallback, int edge, boolean usePack) {
-        if (personal(style)) {
-            Bitmap image = BitmapFactory.decodeFile(iconFile(context, style).getPath());
+        return render(style, fallback, edge, usePack, style);
+    }
+    Bitmap render(String style, Drawable fallback, int edge, boolean usePack, String label) {
+        boolean personal = personal(style);
+        Bitmap image = personal ? BitmapFactory.decodeFile(iconFile(context, style).getPath())
+            : usePack ? selection.icon(style) : null;
+        if (personal || image != null) {
             if (image == null) return null;
             try {
                 Bitmap tile = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
@@ -358,8 +365,8 @@ final class Artwork {
                 target.set(0, 0, edge, edge);
                 canvas.drawBitmap(image, null, target, brush);
                 prepareTile(edge);
-                canvas.drawPath(mask, clear);
-                return tile;
+                if (personal && !style.startsWith("icon-pack-")) canvas.drawPath(mask, clear);
+                return personal ? tile : selection.finish(tile, label);
             } finally {
                 image.recycle();
             }
@@ -391,7 +398,7 @@ final class Artwork {
             drawSource(canvas,paint,fallback,edge);
         }
         canvas.drawPath(mask, clear);
-        return bitmap;
+        return selection.finish(bitmap, label);
     }
     private void drawLayer(Canvas canvas, Bitmap layer) {
         try {
@@ -460,6 +467,7 @@ final class Artwork {
         TextView files = h.row(outer, h.tr("Browse files"), () -> IconEditor.open(h, item, true));
         files.setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_upload, 0, 0, 0);
         files.setCompoundDrawablePadding(h.dp(12));
+        h.row(outer, "Downloaded icons", () -> ThemePicker.choose(h,item));
         if (!h.themed) {
             new EditorPalette(h).sheet(outer,false,null);
             return;

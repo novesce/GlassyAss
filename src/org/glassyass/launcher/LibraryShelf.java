@@ -314,11 +314,11 @@ final class LibraryShelf extends SpringScroll {
             canvas.drawBitmap(image, null, target, tilePaint);
         }
 
-        private void drawTile(Canvas canvas, Bitmap image, int at) {
+        private void drawTile(Canvas canvas, Home.Item item, int at) {
             if (clipped && !tileClip.intersects(icons[at], icons[at + 1], icons[at + 2], icons[at + 3]))
                 return;
-            layout[RIMS + count++] = at;
-            drawIcon(canvas, image, at);
+            if (!item.ownShape) layout[RIMS + count++] = at;
+            drawIcon(canvas, item.image, at);
         }
 
         @Override protected void dispatchDraw(Canvas canvas) {
@@ -352,7 +352,7 @@ final class LibraryShelf extends SpringScroll {
                         || !staticPreview(cell.apps, cell.size))
                     return super.drawChild(canvas, child, time);
                 for (int i = 0, at = cell.offset + RECTS; i < cell.size; ++i, at += 4)
-                    drawTile(canvas, cell.apps.get(3 + i).image, at);
+                    drawTile(canvas, cell.apps.get(3 + i), at);
                 return false;
             }
             if (!(child instanceof IconCell))
@@ -369,7 +369,7 @@ final class LibraryShelf extends SpringScroll {
             }
             for (int i = 0, at = cell.offset + RECTS; i < size; ++i, at += 4) {
                 Home.Tile tile = (Home.Tile) cell.getChildAt(i);
-                drawTile(canvas, tile.item.image, at);
+                drawTile(canvas, tile.item, at);
             }
             return false;
         }

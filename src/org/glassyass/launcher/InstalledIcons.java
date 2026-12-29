@@ -82,14 +82,16 @@ final class InstalledIcons {
         return pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0);
     }
     private static void apply(Home h, String key) {
-        h.prefs.edit().putString(KEY, key).apply();
+        h.prefs.edit().putString(KEY, key).remove(ThemeChoice.ICONS).apply();
         h.scan();
         h.close();
     }
     static void open(Home h) {
         StyleSheet page = new StyleSheet(h, "Icon Packs");
         String current = h.prefs.getString(KEY,"");
-        page.row("GlassyAss", "Use your existing icons", current.isEmpty(), () -> apply(h,""));
+        boolean optional = !ThemeChoice.selected(h.prefs).isEmpty();
+        page.row("GlassyAss", "Use your existing icons", !optional && current.isEmpty(), () -> apply(h,""));
+        page.row("Optional themes & icons", "Icon sets, styles and wallpapers", optional, () -> ThemePicker.open(h));
         page.section("Installed packs");
         page.note("Install an Android icon pack, then return here. Individual icon choices take priority. Unmatched apps keep their existing icons.");
         android.widget.TextView status = page.text("Finding packs…",14,page.colors[3]);
@@ -120,7 +122,7 @@ final class InstalledIcons {
                 if (!page.shell.isAttachedToWindow()) return;
                 if (packs.isEmpty()) status.setText("No compatible packs found.");
                 else page.list.removeView(status);
-                packs.forEach((pkg,title) -> page.row(title,pkg,current.equals(pkg),() -> {
+                packs.forEach((pkg,title) -> page.row(title,pkg,!optional && current.equals(pkg),() -> {
                     status.setText("Checking matches…");
                     if (status.getParent()==null) page.list.addView(status);
                     h.icons.execute(() -> {

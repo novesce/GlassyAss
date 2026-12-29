@@ -21,4 +21,5 @@ for test in HomeMenuTest WelcomePreviewTest WidgetEditorTest ControlEntryTest Lo
     java -ea -Xcheck:jni -Djava.library.path="$out" -cp "$cp" "org.glassyass.launcher.$test"
 done
 
+bash tools/test-theme-packs.sh
 bash tools/port/review.sh --cpu-only

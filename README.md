@@ -232,6 +232,15 @@ Android controls the system bars and window manager.
   and are limited to 1 MiB uncompressed. **Reset** restores automatic matching. Turn **Original icon pack** off under
   **Homescreen Style** to use Android's original artwork. Your individual
   choices are kept for next time.
+- **Themes → Optional themes & icons** offers individual downloads and ZIP
+  imports from [GlassyAss-icons](https://github.com/novesce/GlassyAss-icons/releases/tag/optional-v1).
+  Choose a pack to preview it before applying anything. **Gold glass** maps the
+  four welcome tiles to Camera, Messages, Music and Weather. **Icon style
+  presets** includes Crystal and Glossy Icon for a wider range of apps.
+  **Change icon → Downloaded icons** lets you pick a single tile, including
+  artwork with no matching app on your phone. A single assignment is copied
+  into your personal icons and survives removing the downloaded pack.
+  **Current choices** lets you undo a set, a finish or a wallpaper separately.
 - Hold an icon for 300 ms to see its shortcut menu. Release to choose a
   command, or keep moving past 16 dp to start dragging. Drop it on the center of
   another Home icon to make a folder. Drop near the edge of the destination
@@ -750,6 +759,27 @@ adaptive icon layers and four live clock images) from the separate
 [GlassyAss-icons](https://github.com/novesce/GlassyAss-icons) repository over
 HTTPS, verifies its pinned SHA-256 content digest before extracting, and stores
 the images in app-private storage across updates.
+
+The 18 optional packs use a separate fixed release tag. By default, none is
+downloaded. The GNU23 catalog maps filenames to roles and pins each archive's
+size and SHA-256. Android checks the full ZIP before parsing it and publishes
+complete packs in app-private storage. The icon worker applies the selected
+finish before caching and keeps its identity separate from the default cache.
+No network requests or per-frame shading are needed for installed icons.
+
+The collection includes 106 role images in five sets, 60 visual presets,
+13 standalone wallpapers and ten preview themes. Each theme supplies an
+additional wallpaper. Its example icon strip and widget are static, so
+applying it preserves the actual widgets and apps. Some finishes approximate
+the original lighting, texture and foreground from flattened source images.
+No account, external wallpaper links or APK code are part of a pack.
+To check all published archives locally, run the following with an empty
+output directory.
+
+```sh
+gh release download optional-v1 -R novesce/GlassyAss-icons -D build/optional-packs
+bash tools/test-theme-packs.sh build/optional-packs
+```
 
 Optionally, a private local build can also read the eight starter wallpapers
 from a verified 1.0.1 base APK by setting `GLASSYASS_ICON_APK` when running

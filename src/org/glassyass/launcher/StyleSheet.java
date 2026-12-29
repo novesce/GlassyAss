@@ -55,6 +55,9 @@ final class StyleSheet {
         group = null;
     }
     TextView row(String title, String subtitle, boolean selected, Runnable click) {
+        return row(title, subtitle, selected, click, null);
+    }
+    TextView row(String title, String subtitle, boolean selected, Runnable click, View preview) {
         if (group == null) {
             group = h.column();
             group.setBackground(h.rounded(colors[2], 17));
@@ -70,6 +73,11 @@ final class StyleSheet {
         item.setGravity(Gravity.CENTER_VERTICAL);
         item.setPaddingRelative(h.dp(16), h.dp(10), h.dp(14), h.dp(10));
         item.setMinimumHeight(h.dp(50));
+        if (preview != null) {
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(h.dp(50),h.dp(50));
+            size.setMarginEnd(h.dp(12));
+            item.addView(preview, size);
+        }
         LinearLayout labels = h.column();
         TextView name = text(title, 16, colors[0]);
         labels.addView(name);

@@ -89,6 +89,7 @@ final class IconCache implements AutoCloseable {
         this.pack = pack;
         home = h;
         art = h.art;
+        art.selection = ThemeChoice.load(h, art.selection);
         this.revision = revision;
         this.edge = edge;
         try {
@@ -101,7 +102,7 @@ final class IconCache implements AutoCloseable {
             // host APK update so replacing local artwork invalidates old pixels.
             String context = RENDER_VERSION + "/" + pkg.lastUpdateTime + "/" + pkg.versionCode
                 + "/" + Build.VERSION.SDK_INT + "/" + Build.VERSION.INCREMENTAL
-                + "/" + usePack + "/" + art.local + "/" + pack.identity
+                + "/" + usePack + "/" + art.local + "/" + pack.identity + art.selection.identity
                 + "/" + (usePack && art.downloaded != null ? art.downloaded.lastModified() : 0)
                 + "/" + c.densityDpi + "/" + c.uiMode
                 + "/" + c.getLocales().toLanguageTags() + "/" + c.screenLayout + "/" + c.colorMode

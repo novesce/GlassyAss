@@ -69,7 +69,7 @@ public final class Home extends LauncherActivity {
         int category = ApplicationInfo.CATEGORY_UNDEFINED;
         final ComponentName component;
         Bitmap image;
-        boolean game, live;
+        boolean game, live, ownShape;
         boolean mini, miniDefault, miniHidden;
         String miniIcon;
         int iconVersion;
@@ -447,7 +447,7 @@ public final class Home extends LauncherActivity {
         percent = prefs.getInt("size", 100);
         art = new Artwork(this);
         palette = prefs.getInt("palette", art.starters ? Artwork.STARTER + 3 : 4);
-        if (!art.starters && palette >= Artwork.STARTER)
+        if (!art.starters && palette >= Artwork.STARTER && !ThemeChoice.optional(palette))
             palette = 4;
         themed = art.local && prefs.getBoolean("icons", true);
         refreshMotion();
@@ -697,11 +697,12 @@ public final class Home extends LauncherActivity {
         key = Artwork.chosenIcon(settings, cn.flattenToString(), key, usePack);
         Bitmap icon = cache.get(id, key);
         if (icon == null) {
-            icon = art.render(key, getDrawable(R.drawable.launcher), edge, usePack);
-            if (icon == null) icon = art.render(defaultIcon, getDrawable(R.drawable.launcher), edge, usePack);
+            icon = art.render(key, getDrawable(R.drawable.launcher), edge, usePack, name);
+            if (icon == null) icon = art.render(defaultIcon, getDrawable(R.drawable.launcher), edge, usePack, name);
             else cache.put(id, key, icon);
         }
         Item shortcut = new Item(cn, name, icon, null, roles, row);
+        shortcut.ownShape = art.selection.shaped(key);
         shortcut.miniIcon = defaultIcon;
         shortcut.mini = true;
         list.add(shortcut);
@@ -716,13 +717,15 @@ public final class Home extends LauncherActivity {
         }
         int version = ++item.iconVersion;
         int edge = item.image.getWidth();
-        boolean usePack = themed;
+        boolean usePack = themed || !ThemeChoice.selected(prefs).isEmpty();
         String key = Artwork.chosenIcon(prefs.getAll(), item.key, item.miniIcon, usePack);
         icons.execute(() -> {
-            Bitmap image = art.render(key, getDrawable(R.drawable.launcher), edge, usePack);
+            Bitmap image = art.render(key, getDrawable(R.drawable.launcher), edge, usePack, item.original);
+            boolean shaped = art.selection.shaped(key);
             ui.post(() -> {
                 if (ptr == 0 || item.iconVersion != version || !apps.contains(item)) return;
                 item.image = image;
+                item.ownShape = shaped;
                 surface.layoutScene(false);
                 MiniTask.refresh(item);
             });
@@ -770,7 +773,7 @@ public final class Home extends LauncherActivity {
     private static native int iconEdge(long heap, float density, int apps, boolean fast, boolean tiny);
     void scan() {
         int version = ++revision;
-        boolean usePack = themed;
+        boolean usePack = themed || !ThemeChoice.selected(prefs).isEmpty();
         icons.execute(() -> {
             if (version != revision || Thread.currentThread().isInterrupted())
                 return;
@@ -786,7 +789,8 @@ public final class Home extends LauncherActivity {
             loaded("query", scanning);
             int edge = iconEdge(Runtime.getRuntime().maxMemory(), density, visible.size(), fast(),
                 lite() && powerBudget.tiny);
-            InstalledIcons pack = new InstalledIcons(pm, prefs.getString(InstalledIcons.KEY,""), visible);
+            String installed = ThemeChoice.selected(prefs).isEmpty() ? prefs.getString(InstalledIcons.KEY,"") : "";
+            InstalledIcons pack = new InstalledIcons(pm, installed, visible);
             try (IconCache cache = new IconCache(this, edge, usePack, version, pack)) {
                 collect(version, usePack, scanning, pm, visible, roles, edge, cache);
             } finally {
@@ -876,6 +880,7 @@ public final class Home extends LauncherActivity {
             type = Artwork.chosenIcon(settings, entry.key, type, usePack);
             if (cache.pack.covers(entry.key) && !settings.containsKey("icon." + entry.key))
                 type = "@" + type;
+            entry.ownShape = art.selection.shaped(type);
             entry.live = usePack && !type.isEmpty() && type.equals(entry.style);
             entry.installed = times[2 * owner + 1];
             entry.category = info.applicationInfo.category;
@@ -1009,14 +1014,14 @@ public final class Home extends LauncherActivity {
                 Drawable mapped = cache.pack.drawable(job.item.key);
                 if (mapped != null) {
                     try {
-                        Bitmap image = art.render("", mapped, edge);
+                        Bitmap image = art.render("", mapped, edge, false, job.item.original);
                         cache.put(job.info, job.style, job.stamp, image);
                         return image;
                     } catch (RuntimeException ignored) { /* stale split resource */ }
                 }
-                return art.application(pm, job.info, style, edge);
+                return art.application(pm, job.info, style, edge, job.item.original);
             }
-            Bitmap b = art.application(pm, job.info, style, edge);
+            Bitmap b = art.application(pm, job.info, style, edge, job.item.original);
             if (b != null) {
                 cache.put(job.info, job.style, job.stamp, b);
                 return b;
@@ -2046,7 +2051,7 @@ public final class Home extends LauncherActivity {
             if ((effect & ICONS) != 0) {
                 themed = art.local && value;
                 if (value && !art.local) fetchIcons();
-                else scan();
+                scan();
             }
             if ((effect & LABELS) != 0) labels = value;
             if ((effect & MOTION) != 0) refreshMotion();
@@ -2160,6 +2165,11 @@ public final class Home extends LauncherActivity {
                 }
                 scan();
             }
+            return;
+        }
+        if (code == ThemePicker.IMPORT) {
+            if (result == RESULT_OK && data != null && data.getData() != null)
+                ThemePicker.importFile(this, data.getData());
             return;
         }
         if (StyleFiles.result(this,code,result,data)) return;
