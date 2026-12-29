@@ -14,13 +14,13 @@ final class HomeMenuTest {
         int[] rows = new int[21];
         String[] labels = new String[21];
         int plan = (int) menu.invoke(null, 5, 4, true, false, false, false, true, false, true, rows, labels);
-        int[] expected = {5, 5, 6, 7, 9, 11, 12, 13, 14, 16, 17, 18, 19};
+        int[] expected = {5, 5, 6, 9, 11, 12, 13, 14, 16, 17, 18, 19, 7};
         assert Arrays.equals(Arrays.copyOf(rows, plan & 255), expected);
         assert labels[13] == null && "Remove app lock".equals(labels[20]);
         assert "Move out of ".equals(labels[4]);
         int folder = (int) menu.invoke(null, 1, 4, true, false, true, false, true, false, false, rows, null);
         assert (folder >>> 8) == (plan >>> 8);
-        assert Arrays.equals(Arrays.copyOf(rows, folder & 255), new int[]{1,0,1,2,3,15,17,18,19});
+        assert Arrays.equals(Arrays.copyOf(rows, folder & 255), new int[]{1,0,1,15,17,18,19,3,2});
         assert "Rename".equals(labels[rows[1]]);
         assert (int) menu.invoke(null, -1, 4, false, false, true, false, false, false, false,
             new int[20], labels) == 0;

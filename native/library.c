@@ -71,6 +71,30 @@ void library_metrics(struct library_screen s, int32_t out[LIB_METRICS]) {
     }
 }
 
+// Android supplies role-specific sp measurements at layout time. Share
+// row pitch with the scrolling, prefetch and glass coverage plans.
+void library_text_metrics(int32_t p[LIB_METRICS], float d, float caption, float body, float field) {
+    int old = p[LIB_CAPTION];
+    // Keep the standard gap for one line. Enlarged category names can
+    // wrap to two lines without moving the next row into their bounds.
+    if (caption > 15.f * d) {
+        int lines = ga_dp(2.6f, caption);
+        p[LIB_CAPTION] = gnu_max(old, lines + ga_dp(9, d));
+        p[LIB_PITCH] += p[LIB_CAPTION] - old;
+    }
+    int heading = ga_dp(1.35f, body) + 2 * p[LIB_HEADING_PAD];
+    p[LIB_HEADING_HEIGHT] = gnu_max(p[LIB_HEADING_HEIGHT], heading);
+    p[LIB_RESULT_HEIGHT] = gnu_max(p[LIB_RESULT_HEIGHT], heading);
+    int needed = ga_dp(1.35f, field) + ga_dp(10, d);
+    int extra = gnu_max(0, needed - p[LIB_FIELD_HEIGHT]);
+    p[LIB_FIELD_HEIGHT] += extra;
+    p[LIB_FIELD_BOTTOM] += extra;
+    p[LIB_SHADE] += extra;
+    p[LIB_LIST_TOP] += extra;
+    p[LIB_SHELF_TOP] += extra;
+    p[LIB_EMPTY_TOP] += extra;
+}
+
 void library_profile(struct library_screen s, bool legacy, bool night, int32_t out[LIB_PROFILE]) {
     library_metrics(s, out);
     out[LIB_SCROLL_BOTTOM] = port_shelf_scroll_padding(legacy, out[LIB_BOTTOM]);

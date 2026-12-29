@@ -67,6 +67,7 @@ public final class Gallery extends LauncherActivity {
     private volatile int searchId;
     private boolean selectedOnly;
     private Library library;
+    private Uri[] linked;
     private Viewer viewer;
     private boolean motionEnabled, lowMemory;
     private static native int releasePhoto(float[] state,float x,float y,float threshold,
@@ -145,6 +146,7 @@ public final class Gallery extends LauncherActivity {
             album=state.getInt("album");
             query=state.getString("query","");
             reopen = state.getLong("photo", -1);
+            if (state.getBoolean("linked")) linked = SharedPhotos.saved(this);
         }
         thread.start();
         worker = new Handler(thread.getLooper());
@@ -240,7 +242,46 @@ public final class Gallery extends LauncherActivity {
                 return true;
             });
         }
+        if (stage==OPTIONS && linked!=null) {
+            menu.getMenu().add("Device library").setOnMenuItemClickListener(v->{switchSource(null);return true;});
+            menu.getMenu().add("Disconnect selected photos").setOnMenuItemClickListener(v->{
+                SharedPhotos.disconnect(this);
+                switchSource(null);
+                return true;
+            });
+        }
+        if (stage==OPTIONS)
+            menu.getMenu().add("Google Photos…").setOnMenuItemClickListener(v -> { cloud(); return true; });
         menu.show();
+    }
+
+    private void cloud() {
+        Uri[] saved=SharedPhotos.saved(this);
+        android.app.AlertDialog.Builder dialog=new android.app.AlertDialog.Builder(this)
+            .setTitle("Google Photos")
+            .setMessage("Choose up to 50 photos in Android’s picker. Enable Google Photos as your cloud media provider to include backed-up pictures. Only selected links are kept. Choosing again replaces them.")
+            .setPositiveButton("Choose photos",(d,i)->SharedPhotos.choose(this))
+            .setNegativeButton("Cancel",null);
+        if (saved.length>0) dialog.setNeutralButton("View "+saved.length,(d,i)->switchSource(saved));
+        dialog.show();
+    }
+
+    private void switchSource(Uri[] source) {
+        linked=source;
+        mode=LIBRARY;
+        query="";
+        clear();
+        first=0;
+        reopen=-1;
+        if (resumed) refresh();
+    }
+
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if (request==SharedPhotos.PICK && result==RESULT_OK && data!=null) {
+            Uri[] selection=SharedPhotos.link(this,data);
+            if (selection!=null) switchSource(selection);
+        }
     }
 
     private void act(int action) {
@@ -289,7 +330,8 @@ public final class Gallery extends LauncherActivity {
     }
 
     @Override public void onBackPressed() {
-        browse(BACK);
+        if (linked!=null && mode==LIBRARY) switchSource(null);
+        else browse(BACK);
     }
 
     private boolean blocked(int stage,int count,int groups) {
@@ -318,6 +360,8 @@ public final class Gallery extends LauncherActivity {
         note.setPadding(0, dp(10), 0, dp(24));
         box.addView(note, -2, -2);
         box.addView(button(labels[3], ACTION, () -> act(action)), -2, -2);
+        if (stage==ACCESS || stage==LOAD)
+            box.addView(button("Google Photos…",CLEAR_SHAPE,this::cloud),-2,-2);
         scroll.addView(box);
         body.addView(scroll);
         return true;
@@ -351,6 +395,7 @@ public final class Gallery extends LauncherActivity {
         super.onNewIntent(intent);
         // Gallery is singleTask. The next resume must use the newly tapped
         // widget (or the regular library when launched from its icon).
+        linked=null;
         setIntent(intent);
     }
 
@@ -384,6 +429,7 @@ public final class Gallery extends LauncherActivity {
         state.putInt("album", album);
         state.putString("query", query);
         state.putLong("photo", reopen);
+        state.putBoolean("linked",linked!=null);
         super.onSaveInstanceState(state);
     }
 
@@ -437,6 +483,25 @@ public final class Gallery extends LauncherActivity {
             open(0,false);
             return;
         }
+        if (linked!=null && linked.length>0) {
+            access.setVisibility(VISIBLE);
+            session=new CancellationSignal();
+            Library selection=new Library(linked.length,false);
+            // Picker URIs are opaque. Use selection-local IDs, never parse
+            // provider paths or assume cloud media have MediaStore rows.
+            selection.sources=linked;
+            Names names=selection.names[0]=new Names(linked.length);
+            StringBuilder labels=new StringBuilder();
+            for (int i=0;i<linked.length;i++) {
+                selection.ids[i]=i+1;
+                names.ends[2*i]=labels.append("Photo ").append(i+1).length();
+                names.ends[2*i+1]=labels.append("Selected photos").length();
+            }
+            names.text=labels.toString();
+            show(selection,Mini.albums(selection.buckets,false,0));
+            return;
+        }
+        linked=null;
         if (blocked(ACCESS,0,0)) return;
         ProgressBar spinner = new ProgressBar(this);
         spinner.setIndeterminateTintList(ColorStateList.valueOf(layout[MUTED]));
@@ -528,6 +593,7 @@ public final class Gallery extends LauncherActivity {
     // these rows directly. Only BitmapFactory needs explicit EXIF rotation.
     private static final class Library {
         final long[] ids, dates;
+        Uri[] sources;
         final int[] buckets, rotations;
         final Names[] names;
         String folder(int i) { return names[i/BLOCK].folder(i); }
@@ -671,7 +737,7 @@ public final class Gallery extends LauncherActivity {
             worker.post(() -> searchPhotos(request,source,needle));
             return;
         } else {
-            title.setText("Library");
+            title.setText(library.sources==null?"Library":"Selected photos");
             photoCount=library.ids.length;
         }
         showPhotos();
@@ -794,9 +860,10 @@ public final class Gallery extends LauncherActivity {
         CancellationSignal signal = session;
         int slot=widgetSlot;
         long id=slot>=0?-1:library.ids[photo];
+        Uri source=slot>=0?null:library.sources==null?ContentUris.withAppendedId(IMAGES,id):library.sources[photo];
         int rotation=slot>=0 || library.rotations==null?0:library.rotations[photo];
         Runnable job = () -> {
-            Bitmap bitmap = decode(id,rotation,slot,small,signal);
+            Bitmap bitmap = decode(source,rotation,slot,small,signal);
             main.post(() -> {
                 if (!signal.isCanceled()) ready.accept(bitmap);
             });
@@ -806,9 +873,8 @@ public final class Gallery extends LauncherActivity {
         return job;
     }
 
-    private Bitmap decode(long id,int rotation,int slot,boolean small,CancellationSignal signal) {
+    private Bitmap decode(Uri uri,int rotation,int slot,boolean small,CancellationSignal signal) {
         if (slot >= 0) return PhotoWidget.read(this, slot);
-        Uri uri = ContentUris.withAppendedId(IMAGES, id);
         ContentResolver resolver = getContentResolver();
         int edge = layout[small ? TILE : PREVIEW];
         try {

@@ -33,10 +33,11 @@ static jintArray group_plan(JNIEnv *env, jintArray groups, jint columns, const j
 JNIEXPORT jintArray JNICALL SHELF(metrics)(JNIEnv *env, jclass, jintArray out,
         jintArray groups, jint columns, jfloat density, jint width, jint top, jint bottom,
         jint left, jint right, jint cell_width, jint cell_height, jint icon, jint side,
-        jint span, jint mini, jboolean legacy, jboolean night) {
+        jint span, jint mini, jboolean legacy, jboolean night, jfloat caption, jfloat body, jfloat field) {
     jint plan[LIB_PROFILE];
     library_profile((struct library_screen){density, width, top, bottom, left, right,
         cell_width, cell_height, icon, side, span, mini}, legacy, night, plan);
+    library_text_metrics(plan, density, caption, body, field);
     int count = (*env)->GetArrayLength(env, out);
     jintArray result = out;
     if (groups) {

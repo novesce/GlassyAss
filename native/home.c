@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "home.h"
+#include "gnu23.h"
 #include "ios_spring.h"
 #include "launch_shell.h"
 #include "ported.h"
@@ -46,11 +47,60 @@ struct page_effect page_effect(int effect, float phase) {
     return (struct page_effect){scale, alpha, angle};
 }
 
+// The cover is a single phone page with a side dock. Opening a book
+// adds a second page without changing the widget editor's cell space.
+// duo is the signed displacement from Home to the other half.
+static bool book_grid(struct grid *g, int w, int h, float d, struct display s,
+                      bool widgets, int percent) {
+    int width=w-s.left-s.right, height=h-s.top-s.bottom;
+    int gap=dp(9,d), pill=dp(25,d);
+    if (width<dp(280,d) || height<dp(362,d)) return false;
+    int left=s.left, right=w-s.right, center=w/2;
+    bool open=gnu_min(center-left,right-center)>=dp(274,d) && height>=dp(450,d)
+              && w>=dp(580,d) && gnu_min(w,h)>=dp(480,d);
+    int half=open ? gnu_min(center-left,right-center) : width;
+    int cols=s.columns ? gnu_clamp(s.columns,4,6) : 4;
+    int pitch=gnu_min((half-3*gap)/(cols+1), (height-4*gap-pill)/6);
+    pitch=gnu_min(pitch,dp(101,d));
+    if (pitch<dp(42,d)) return false;
+    int rows=6, rail=pitch, block=cols*pitch;
+    int origin=open ? (s.rtl ? center-half : center) : left;
+    int cover=origin+(half-block-rail-gap)/2;
+    int shelf=s.rtl ? cover : cover+block+gap;
+    int x=cover+(s.rtl ? rail+gap : 0);
+    int step=gnu_min((height-pill-4*gap)/rows,pitch+pitch/8);
+    int top=s.top+(height-pill-gap-rows*step)/2;
+    struct cell_metrics cell=cell_metrics(gnu_min(dp(385,d),half),pitch,d,true,percent,
+                                          s.fixed_labels,s.hide_labels);
+    int padding=inset(step,cell.icon);
+    g->vertical=true;
+    g->cols=cols; g->rows=rows; g->capacity=cols*rows;
+    g->cell_w=pitch; g->cell_h=step;
+    g->icon=g->dock_icon=cell.icon;
+    g->label=cell.label;
+    g->side=x;
+    g->top=g->natural_top=top+padding;
+    g->dock_count=4;
+    g->dock=(struct rect){shelf,top+step,rail,4*step};
+    int pw=gnu_min(block,gnu_max(s.pill_width,dp(62,d)));
+    g->search=(struct rect){x+(block-pw)/2,h-s.bottom-gap-pill,pw,pill};
+    g->bottom=g->search.y;
+    if(open) {
+        int other=(s.rtl ? center : center-half)+(half-block)/2;
+        g->duo=other-x;
+    }
+    g->pager=(struct page_layout){.left=left,.top=top,.width=width,.height=height,
+        .stride=width+dp(8,d),.fade=true,.tablet=open};
+    grid_widgets(g,widgets?BOTH_WIDGETS:0);
+    return true;
+}
+
 struct grid grid_profile(int w, int h, float d, struct display screen, bool widgets, int percent) {
     int left = screen.left, right = screen.right, top = screen.top, bottom = screen.bottom;
     int width = w - left - right;
     struct grid g = {.width = w, .height = h, .scale = d};
-    bool landscape = w > h, spread = landscape || screen.folded_out;
+    if (screen.folded_out && book_grid(&g,w,h,d,screen,widgets,percent)) return g;
+    bool landscape = w > h, spread = landscape;
     bool tablet = screen.tablet, rail = spread && !tablet;
     int cols = screen.columns ? (int)limit(screen.columns, 4, 6) : tablet ? 5 : 4;
     int edge = dp(8, d), pad = dp(5.5f, d), head = top + dp(rail ? 10 : 20, d);
@@ -77,23 +127,44 @@ struct grid grid_profile(int w, int h, float d, struct display screen, bool widg
         cols = (width - 2 * pad) / pitch;
         rows = 4;
     }
+    // Use both window axes. A phone in landscape keeps its own layout.
+    bool pad_ui = tablet && !screen.folded_out && gnu_min(w, h) >= dp(600, d)
+        && width >= dp(560, d) && h - top - bottom >= dp(460, d);
+    int tray = 0;
+    if (pad_ui) {
+        // Six columns on an 800dp portrait tablet. Fit the two-square
+        // widget footprints on the same pitch as the surrounding apps.
+        int inner = width - 2 * dp(24, d);
+        constexpr int max_cols = 10;
+        if (!screen.columns) cols = gnu_clamp(inner / dp(111, d), 5, max_cols);
+        else cols = gnu_clamp(screen.columns, 4, 6);
+        pitch = gnu_min(dp(138, d), inner / cols);
+        tray = gnu_min(dp(84, d), (width - 2 * dp(14, d)) / 7);
+        int available = h - head - dockGap - tray - edge - gap - pill;
+        rows = gnu_clamp((available + pitch / 3) / pitch, 3, 8);
+        pitch = gnu_min(pitch, available / rows);
+    }
     // Safety for very short windows and extreme aspect ratios outside of
     // the handset profiles. Keep the search control clear of the last row.
     cols = (int)limit(cols, 4, GRID_MAX_COLS);
-    rows = (int)limit(rows, 1, spread ? 4 : GRID_MAX_ROWS);
+    rows = (int)limit(rows, 1, spread && !pad_ui ? 4 : GRID_MAX_ROWS);
     int maxWidth = rail ? (width - 3 * dp(16, d)) / (cols + 1) : width / cols;
     int maxHeight = rail ? (h - head - bottom - gap - pill) / rows
                          : (h - head - dockGap - edge - gap - pill) / (rows + 1);
+    if (pad_ui) maxHeight = (h - head - dockGap - tray - edge - gap - pill) / rows;
     pitch = (int)fmaxf(1, fminf(pitch, fminf(maxWidth, maxHeight)));
     // The expanded workspace can fit more columns than its dock profile.
     int dockCount = rail ? rows : (cols > 6 ? 6 : cols);
+    if (pad_ui) dockCount = gnu_clamp((width - 2 * dp(14, d)) / tray - 1, 6, 10);
     int side = rail ? dp(16, d) : (width - pitch * cols) / 2;
     int gridX = left + side;
     if (rail && screen.rtl)
         gridX += pitch + dp(16, d);
-    struct cell_metrics cell = cell_metrics(w < h ? w : h, pitch, d, !tablet && !spread,
+    int base = pad_ui ? gnu_min(dp(640, d), gnu_min(w, h)) : gnu_min(w, h);
+    struct cell_metrics cell = cell_metrics(base, pitch, d, !tablet && !spread,
                                             percent, screen.fixed_labels, screen.hide_labels);
-    int icon = cell.icon, padding = inset(pitch, icon);
+    int icon = pad_ui ? gnu_min(cell.icon, tray - dp(8, d)) : cell.icon;
+    int padding = inset(pitch, icon);
     g.label = cell.label;
     g.cell_w = g.cell_h = pitch;
     g.cols = cols;
@@ -109,6 +180,11 @@ struct grid grid_profile(int w, int h, float d, struct display screen, bool widg
     } else
         g.dock = (struct rect){left + (width - pitch * dockCount) / 2, h - dockGap - pitch,
                                pitch * dockCount, pitch};
+    if (pad_ui) {
+        int span = (dockCount + 1) * tray;
+        g.tray = screen.rtl ? -tray : tray;
+        g.dock = (struct rect){left + (width - span) / 2, h - dockGap - tray, span, tray};
+    }
     // Keep the reference minimum target if the alternative typeface is narrower.
     int pillWidth = (int)fminf(width, fmaxf(screen.pill_width, dp(61.5f, d)));
     int pillBottom = rail ? h - bottom - gap : (int)g.dock.y - edge - gap;
@@ -255,30 +331,85 @@ struct grid grid_make(float w, float h, float d, float top, float bottom, int co
         .tablet = fminf(w, h) >= 500 * d || w >= 600 * d, .large_tablet = fminf(w, h) >= 720 * d};
     return grid_profile(w, h, d, screen, widgets, percent);
 }
+static inline int spread_capacity(const struct grid *g) {
+    return g->duo ? 2*g->capacity : g->capacity;
+}
 static int first(const struct home *s, int page) {
-    return s->g.dock_count + (page ? s->g.first + (page - 1) * s->g.capacity : 0);
+    return s->g.dock_count + (page ? s->g.first + (page - 1) * spread_capacity(&s->g) : 0);
 }
 static int page_of(const struct home *s, int slot) {
-    return slot < first(s, 1) ? 0 : 1 + (slot - first(s, 1)) / s->g.capacity;
+    return slot < first(s, 1) ? 0 : 1 + (slot - first(s, 1)) / spread_capacity(&s->g);
+}
+int home_anchor(const struct home *s) {
+    if(s->goal<=0 || !s->g.capacity) return 0;
+    if(s->anchor>0 && s->anchor<s->count && page_of(s,s->anchor)==s->goal)
+        return s->anchor;
+    return first(s,s->goal);
+}
+void home_restore(struct home *s, int anchor) {
+    if(anchor<=0 || s->count<1 || !s->g.capacity) return;
+    s->anchor=gnu_min(anchor,s->count-1);
+    s->page=s->goal=page_of(s,s->anchor);
+    s->raw=s->goal*s->g.pager.stride;
 }
 void home_resize(struct home *s, struct grid g, int count, bool reduced) {
-    int page = s->goal;
+    int page = s->goal, anchor=home_anchor(s);
+    bool folding = !!s->g.duo != !!g.duo;
     int capacity = g.dock_count, limit = s->dock_limit;
     if (limit > 0 && limit - 1 < capacity) g.dock_count = limit - 1;
     if (count >= 0 && g.dock_count > count) g.dock_count = count;
     *s = (struct home){.g = g, .count = count, .reduced = reduced, .press = NONE, .over = NONE,
                        .dock_capacity = capacity, .dock_limit = limit};
     int extra = count - g.dock_count - g.first;
-    s->pages = 1 + (extra > 0 ? (extra + g.capacity - 1) / g.capacity : 0);
+    s->pages = 1 + (extra > 0 ? 1 + (extra - 1) / spread_capacity(&g) : 0);
     s->slop = dp(16, g.scale);
     s->touch_slop = dp(8, g.scale);
     s->contact.badge = NONE;
     s->page = s->goal = page >= s->pages ? s->pages - 1 : page;
     s->raw = s->goal * g.pager.stride;
+    if(folding) home_restore(s,anchor);
+    else s->anchor=anchor;
+}
+// Share the exact dock bounds with the background worker. Suggested
+// shortcuts and Library are transient and never enter the saved icon order.
+void grid_tray(struct grid *g, int pins, int suggested, int out[TRAY_WORDS]) {
+    if (out) memset(out, 0, TRAY_WORDS * sizeof *out);
+    if (!g->tray) {
+        if (g->duo && out) {
+            int gap = dp(12,g->scale);
+            out[TODAY_X]=(int)g->side+g->duo;
+            out[TODAY_Y]=grid_origin_y(g);
+            out[TODAY_WIDTH]=g->cols*(int)g->cell_w;
+            out[TODAY_HEIGHT]=(int)g->bottom-out[TODAY_Y];
+            out[TODAY_CARD]=gnu_min(dp(186,g->scale),gnu_max(dp(124,g->scale),out[TODAY_WIDTH]/2));
+            out[TODAY_GAP]=gap;
+        }
+        return;
+    }
+    int pitch = abs(g->tray), space = (int)g->dock.w / pitch;
+    int count = gnu_clamp(pins, 0, space - 1);
+    int extra = gnu_clamp(suggested, 0, gnu_min(3, space - count - 1));
+    int width = (count + extra + 1) * pitch;
+    g->dock.x += ((int)g->dock.w - width) / 2;
+    g->dock.w = width;
+    if (out) {
+        bool rtl = g->tray < 0;
+        out[TRAY_LEFT] = (int)g->dock.x + (rtl ? 0 : count * pitch);
+        out[TRAY_TOP] = (int)g->dock.y;
+        out[TRAY_PITCH] = pitch;
+        out[TRAY_APPS] = extra;
+        out[TRAY_DIVIDER] = count ? gnu_max(1, dp(1, g->scale)) : 0;
+        out[TRAY_RTL] = rtl;
+    }
 }
 // Keep the glass footprint fixed. Actual pins and a pending insertion
 // share the same pixel-aligned coordinates for drawing and hit testing.
 static struct rect dock_cell(const struct grid *g, int slot, int count) {
+    if (g->tray) {
+        int pitch = abs(g->tray);
+        int start = g->tray < 0 ? g->dock.x + g->dock.w - count * pitch : g->dock.x;
+        return (struct rect){start + slot * pitch, g->dock.y, pitch, pitch};
+    }
     struct rect r = {g->dock.x, g->dock.y, g->cell_w, g->cell_h};
     if (g->vertical)
         r.y += inset(g->dock.h, count * g->cell_h) + slot * g->cell_h;
@@ -300,7 +431,12 @@ static struct rect cell(const struct home *s, int slot, int page) {
     int k = slot - first(s, page);
     if (!page && g->widgets)
         k = g->first_cells[k];
-    return (struct rect){g->side + (k % g->cols) * g->cell_w + (page - s->page) * g->pager.stride,
+    int offset=0;
+    if (page && g->duo) {
+        if (k<g->capacity) offset=g->duo;
+        else k-=g->capacity;
+    }
+    return (struct rect){g->side + offset + (k % g->cols) * g->cell_w + (page - s->page) * g->pager.stride,
                          grid_origin_y(g) + k / g->cols * g->cell_h, g->cell_w, g->cell_h};
 }
 static struct rect icon(const struct home *s, int i, int p) {
@@ -311,6 +447,8 @@ static struct rect icon(const struct home *s, int i, int p) {
 int hit(struct home *s, float x, float y) {
     const struct grid *g = &s->g;
     if (inside(g->dock, x, y)) {
+        if (g->tray && (g->tray > 0 ? x >= g->dock.x + g->dock.w - g->tray : x < g->dock.x - g->tray))
+            return OPEN_LIBRARY;
         int slot = dock_index(g, x, y, g->dock_count, false);
         return slot < s->count ? slot : NONE;
     }

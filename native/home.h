@@ -47,6 +47,8 @@ struct grid {
     float width, height, top, bottom, scale, cell_w, cell_h, side, icon, label, dock_icon;
     int cols, rows, first, capacity, dock_count, natural_top, offset;
     bool vertical, prefer_right;
+    int duo; // Signed displacement to the adjacent page on an open foldable.
+    int tray; // Signed tablet dock pitch, negative when the Library is on the left.
     struct rect dock, search, clock, month;
     unsigned widgets;
     // Only the resolved slots reserve cells. Keep requests intact when
@@ -79,6 +81,7 @@ struct home {
     int panel_inset;
     float travel, last_x, residue;
     const unsigned char *folders;
+    int anchor; // Preserve the same logical page through a fold or recreation.
     int dock_capacity, dock_limit; // limit is pins + 1, zero until the first restore
 };
 // The settings preview uses the same constrained icon and caption sizes
@@ -113,9 +116,14 @@ struct display {
 void grid_widgets(struct grid *g, unsigned mask);
 void grid_rows(struct grid *g, int rows, int offset);
 int grid_origin_y(const struct grid *g);
+enum { TRAY_LEFT, TRAY_TOP, TRAY_PITCH, TRAY_APPS, TRAY_DIVIDER, TRAY_RTL, TODAY_X, TODAY_Y,
+       TODAY_WIDTH, TODAY_HEIGHT, TODAY_CARD, TODAY_GAP, TRAY_WORDS };
+void grid_tray(struct grid *g, int pins, int suggested, int out[TRAY_WORDS]);
 struct grid grid_profile(int w, int h, float density, struct display screen, bool widgets, int percent);
 struct grid grid_make(float w, float h, float scale, float top, float bottom, int columns, bool widgets,
                       int percent);
+int home_anchor(const struct home *);
+void home_restore(struct home *, int);
 void home_resize(struct home *, struct grid, int, bool);
 int input(struct home *, int, float, float, int64_t);
 int render(struct home *, struct command *, int64_t);

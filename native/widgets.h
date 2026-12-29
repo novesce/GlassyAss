@@ -110,7 +110,14 @@ unsigned widget_commit(int32_t slots[4], int index, int current, unsigned mask,
 
 // Host inventory is consumed once on start. Leave only orphan IDs for deletion.
 enum { WIDGET_BUILTIN = -1, WIDGET_PHOTO = -2, WIDGET_TODAY = -10, WIDGET_ZONE = -11,
-       WIDGET_BATTERY = -12, WIDGET_WEATHER = -13 };
+       WIDGET_BATTERY = -12, WIDGET_WEATHER = -13, WIDGET_DIGITAL = -14,
+       WIDGET_WORLD = -15, WIDGET_CALENDAR = -16, WIDGET_APPS = -17, WIDGET_STYLE = -18,
+       WIDGET_ASSIST = -19, WIDGET_FORECAST = -20, WIDGET_DIAL = -21, WIDGET_WEEK = -22,
+       WIDGET_AGENDA = -23, WIDGET_LAST = WIDGET_AGENDA };
+enum { BOARD_STRIDE = 8, BOARD_WORDS = 64 * BOARD_STRIDE };
+enum { BW_TEXT, BW_DISK, BW_HAND, BW_ICON, BW_ACTION, BW_PILL };
+int widget_board(int kind, int w, int h, float density, int zoom, int count,
+                 const int32_t clock[4], int32_t out[BOARD_WORDS]);
 // Cached WidgetTile plan. Android supplies the width at the original value
 // size and three ascent/descent pairs. Keep ARGB words out of the float array.
 enum {

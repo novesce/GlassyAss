@@ -61,10 +61,13 @@ struct prefs_layout prefs_layout(int width, int height, int horizontal_insets, i
     int space = gnu_clamp(h - dp(292, d), dp(176, d), dp(458, d));
     float scale = width > 0 && height > 0
         ? fminf((width - dp(52, d)) / (float)width, space / (float)height) : 0;
+    int sidebar = smallest_dp >= 600 && w >= dp(736, d) && h >= dp(420, d)
+        ? gnu_clamp(w * 36 / 100, dp(290,d), dp(366,d)) : 0;
+    w -= sidebar;
     int margin = gnu_max(dp(16, d), (w - dp(640, d)) / 2);
     int column = (w - 2 * margin - dp(16, d)) / 2;
     return (struct prefs_layout){
-        .margin = margin,
+        .margin = margin, .sidebar = sidebar,
         .nav_width = gnu_max(1, gnu_min(w, border + items + gnu_min(2, room - items))),
         .function_width = column >= dp(288, d) ? column : 0,
         .preview_width = gnu_max(1, (int)roundf(width * scale)),

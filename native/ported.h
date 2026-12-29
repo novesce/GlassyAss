@@ -1545,7 +1545,7 @@ GA_PORT_INLINE bool port_launch_after_first(int32_t v_i) {
     return (v_i != ((int32_t)5));
 }
 GA_PORT_INLINE int32_t port_shelf_card_fill(bool v_night) {
-    return (v_night ? -1422707917 : 1845164794);
+    return (v_night ? 1697788471 : 955972346);
 }
 GA_PORT_INLINE int32_t port_shelf_icon_slot_start(int32_t v_i) {
     return ((int32_t)((uint32_t)(4) * (uint32_t)(v_i)));

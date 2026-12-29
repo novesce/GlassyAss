@@ -161,8 +161,11 @@ JNIEXPORT jint JNICALL API(dockPins)(JNIEnv *env, jclass cl, jlong ptr, jint pin
     if (pins >= 0 && pins <= GRID_MAX_ROWS) STATE->dock_limit = pins + 1;
     return STATE->dock_capacity;
 }
+JNIEXPORT jint JNICALL API(pageAnchor)(JNIEnv *, jclass, jlong ptr) {
+    return ptr ? home_anchor(STATE) : 0;
+}
 JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray layout, jfloat density,
-                                 jint n, jboolean reduced, jbyteArray folderFlags) {
+                                 jint n, jboolean reduced, jbyteArray folderFlags, jint suggestions, jintArray tray, jint anchor) {
     jint v[PROFILE_WORDS];
     struct grid g;
     if (!ptr || !profile(env, layout, density, &g, v))
@@ -170,6 +173,11 @@ JNIEXPORT void JNICALL API(size)(JNIEnv *env, jclass cl, jlong ptr, jintArray la
     free((void *)STATE->folders);
     bool editing = STATE->editing;
     home_resize(STATE, g, n, reduced);
+    if (anchor>0) home_restore(STATE,anchor);
+    jint strip[TRAY_WORDS];
+    grid_tray(&STATE->g, STATE->g.dock_count, suggestions, strip);
+    if (tray && (*env)->GetArrayLength(env, tray) == TRAY_WORDS)
+        (*env)->SetIntArrayRegion(env, tray, 0, TRAY_WORDS, strip);
     STATE->editing = editing;
     STATE->effect = v[19];
     STATE->slop = v[20];
@@ -349,7 +357,14 @@ JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_framePlan(
     int result = home_scene(ptr, frame_ns, base, w, h, gw, gh, density, baseline, unit,
                             search_width, search_baseline, roundness, seed, elapsed, retained, launcher, second);
     struct surface_view view = {w, h, shade, density, editing};
-    return surface_present(base, result, view, second, time);
+    int count = surface_present(base, result, view, second, time);
+    if (ptr && STATE->g.duo) {
+        // surface_present already packed the invalidation flag into signals.
+        // Reuse its scratch word for the first page's normalized displacement.
+        struct dial_buffer *batch = base;
+        batch->draw[MAX_COMMANDS-1].words[5]=STATE->page;
+    }
+    return count;
 }
 JNIEXPORT jint JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject glass, jfloat d,
                                      jintArray layout, jint palette, jintArray options) {
@@ -373,6 +388,9 @@ JNIEXPORT jint JNICALL API(bake)(JNIEnv *env, jclass cl, jobject base, jobject g
     struct grid g;
     if (!profile(env, layout, d, &g, v) || !options || (*env)->GetArrayLength(env, options) != 19)
         return -1;
+    // The immutable optics profile reuses the gesture slop word for the
+    // suggested count. It participates in the disk cache key too.
+    grid_tray(&g, v[16], v[20], nullptr);
     (*env)->GetIntArrayRegion(env, options, 0, 19, settings);
     if (AndroidBitmap_getInfo(env, base, &a) || AndroidBitmap_getInfo(env, glass, &b) ||
         a.format != ANDROID_BITMAP_FORMAT_RGBA_8888 || a.format != b.format || a.width != b.width ||

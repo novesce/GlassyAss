@@ -492,9 +492,14 @@ void surface_scene(float density, const int32_t profile[SURFACE_PROFILE], const 
                    struct scene_options s, float out[SCENE_LAYOUT]) {
     surface_layout(profile[0], profile[1], density, s.themed, profile, out);
     int weight = look[LK_WEIGHT];
-    out[SCENE_FONT] = look_label_size(profile[14], look[LK_FONT]);
-    // Folder and library cells use a 13dp base independent of the Home grid.
-    out[SCENE_APP_LABEL] = look_label_size(13 * density, look[LK_FONT]);
+    // Fixed icon cells share their bottom space with the next touch
+    // target. Fit the system scale inside it, retaining the saved font
+    // percentage. Scrollable headings and lists scale independently.
+    float scale = s.caption_scale > 0 ? fminf(1.35f, s.caption_scale) : 1.f;
+    float label = look_label_size(profile[14], look[LK_FONT]);
+    float gap = (profile[27] - profile[15]) * .52f;
+    out[SCENE_FONT] = fminf(label * scale, fmaxf(label, gap));
+    out[SCENE_APP_LABEL] = look_label_size(13 * density, look[LK_FONT]) * scale;
     out[SCENE_FACE] = port_scene_caption_bold(weight) ? 2 : port_scene_caption_regular(weight) ? 1 : 0;
     if (!port_scene_caption_optical(weight)) out[1] = 0;
     out[SCENE_STYLE] = dial_style(look, s.themed, s.labels, s.lite);
@@ -535,7 +540,7 @@ void surface_profile(struct surface_screen s, int32_t out[SURFACE_SCREEN]) {
     int32_t profile[SURFACE_SCREEN] = {
         s.width, s.height, s.top, s.bottom, s.left, s.right, s.columns,
         (int32_t)((uint32_t)gp_cast(ceilf(search)) + 2u * (uint32_t)padding),
-        s.smallest_dp >= 720 ? 2 : tablet, s.smallest_dp >= 600 && s.hinge, s.rtl,
+        s.smallest_dp >= 720 ? 2 : tablet, s.hinge, s.rtl,
         !s.labels ? -1 : !s.flexible, s.percent, s.slots, [SURFACE_SEARCH_WIDTH] = gp_bits(search),
         [19] = s.transition, s.paging_slop, s.touch_slop, [28] = s.rows, s.offset
     };

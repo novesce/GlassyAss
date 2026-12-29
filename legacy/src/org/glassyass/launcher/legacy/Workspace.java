@@ -25,8 +25,13 @@ public class Workspace {
 
     // Both Homes and the companion tasks share a single, per-app preference.
     // USER respects Android's rotation lock. Never write a system setting.
+    public static boolean tablet(Activity host) {
+        // Use APIs available in the standalone API 1 build too.
+        DisplayMetrics m = host.getResources().getDisplayMetrics();
+        return m.density > 0 && Math.min(m.widthPixels,m.heightPixels) >= 600 * m.density;
+    }
     public static void applyOrientation(Activity host) {
-        boolean rotate = host.getSharedPreferences("home", 0).getBoolean(ROTATE, false);
+        boolean rotate = host.getSharedPreferences("home", 0).getBoolean(ROTATE, tablet(host));
         int mode = rotate ? ActivityInfo.SCREEN_ORIENTATION_USER : ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
         if (host.getRequestedOrientation() != mode) host.setRequestedOrientation(mode);
     }
@@ -344,7 +349,7 @@ public class Workspace {
         final int cols=prefs.getInt("columnsLegacy",0);
         final int scale=prefs.getInt("scaleLegacy",100);
         final SharedPreferences display=home.getSharedPreferences("home",0);
-        final boolean rotate=display.getBoolean(ROTATE,false);
+        final boolean rotate=display.getBoolean(ROTATE,tablet(home));
         String[] options={"Colors · "+COLORS[palette],"Columns · "+(cols==0?"Auto":String.valueOf(columns)),
             "Icon size · "+scale+"%",names?"Hide Home labels":"Show Home labels","Reset appearance",
             rotate?"Lock to portrait":"Allow landscape"};

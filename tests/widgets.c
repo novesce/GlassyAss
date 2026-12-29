@@ -520,11 +520,35 @@ static void grips(void) {
     }
 }
 
+static void boards(void) {
+    int32_t values[]={6,31,31,1385}, p[BOARD_WORDS+1];
+    for(int w=50;w<=980;w+=57) for(int h=45;h<=870;h+=61)
+    for(int kind=WIDGET_WORLD;kind>=WIDGET_LAST;--kind) {
+        p[BOARD_WORDS]=42;
+        int n=widget_board(kind,w,h,1.75f,140,8,values,p);
+        assert(n>0 && n<=BOARD_WORDS && n%BOARD_STRIDE==0 && p[BOARD_WORDS]==42);
+        int actions=0, today=0;
+        for(int i=0;i<n;i+=BOARD_STRIDE) {
+            assert(p[i]>=BW_TEXT && p[i]<=BW_PILL);
+            assert(p[i+1]>=0 && p[i+1]<40);
+            assert(p[i+2]>=0 && p[i+2]<=w && p[i+3]>=0 && p[i+3]<=h);
+            actions+=p[i]==BW_ACTION;
+            today+=p[i]==BW_DISK;
+        }
+        if(kind==WIDGET_WORLD) assert(actions==4 && today>=8);
+        if(kind==WIDGET_WEEK) assert(n==(1+7+7+1)*BOARD_STRIDE);
+        if(kind==WIDGET_WEEK || kind==WIDGET_CALENDAR) assert(today==1);
+    }
+    assert(widget_board(WIDGET_APPS,310,160,1,100,20,values,p)==8*BOARD_STRIDE);
+    assert(widget_board(WIDGET_APPS,160,160,1,100,20,values,p)==4*BOARD_STRIDE);
+    assert(widget_board(WIDGET_APPS,160,160,1,100,0,values,p)==BOARD_STRIDE);
+}
 int main(void) {
+    boards();
     setup_plans();
     grips();
     tile_rendering();
-    for (int id=WIDGET_WEATHER;id<=WIDGET_TODAY;id++) {
+    for (int id=WIDGET_LAST;id<=WIDGET_TODAY;id++) {
         auto initial=widget_requests(3,0,0,id,id);
         assert(initial.cells[0].w==2 && initial.cells[1].col==2);
         assert(widget_restore(0,id,false,false,0)==WIDGET_KEEP);

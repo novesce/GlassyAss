@@ -165,7 +165,7 @@ final class HomeSearch {
             | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(1000)});
         input.setTypeface(h.art.font);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        input.setTextSize(18);
         input.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         input.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
         input.setIncludeFontPadding(false);
@@ -187,10 +187,12 @@ final class HomeSearch {
         glassIcon.setMarginStart(px[LENS_START]);
         bar.addView(lens, glassIcon);
         hit = label("", 18, ink);
+        hit.setIncludeFontPadding(false);
+        hit.setMinHeight(px[TAG]);
         hit.setPadding(px[INSET], 0, px[INSET], 0);
         hit.setBackground(ripple(grid[8], 12));
         hit.setOnClickListener(v -> submit());
-        FrameLayout.LayoutParams tag = new FrameLayout.LayoutParams(-2, px[TAG], Gravity.CENTER_VERTICAL | Gravity.START);
+        FrameLayout.LayoutParams tag = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL | Gravity.START);
         tag.setMarginEnd(px[END]);
         bar.addView(hit, tag);
         action = new View(h) {
@@ -444,7 +446,6 @@ final class HomeSearch {
 
     private TextView label(String name, int size, int color) {
         TextView v = h.title(name, size);
-        v.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size);
         v.setSingleLine();
         v.setEllipsize(TextUtils.TruncateAt.END);
         v.setTextColor(color);
@@ -469,14 +470,19 @@ final class HomeSearch {
         row.setMinimumHeight(px[FIELD]);
         TextView heading = headingLabel(title, PRIMARY);
         if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
-        row.addView(heading, new LinearLayout.LayoutParams(0, px[HEADING], 1));
+        heading.setMinHeight(px[HEADING]);
+        heading.setSingleLine(false);
+        row.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         TextView more = button == null ? null : headingLabel(button, SECONDARY);
         if (more != null) {
             more.setMinWidth(px[FIELD]);
+            more.setMinHeight(px[FIELD]);
+            more.setMaxWidth(Math.max(px[FIELD], h.surface.getWidth() / 2));
+            more.setSingleLine(false);
             more.setPaddingRelative(px[INSET], 0, 0, 0);
             more.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
             more.setBackground(ripple(Color.TRANSPARENT, 16));
-            row.addView(more, -2, px[FIELD]);
+            row.addView(more, -2, -2);
         }
         parent.addView(row, -1, -2);
         if (line)
@@ -650,6 +656,7 @@ final class HomeSearch {
         content.removeAllViews();
         if (matches.isEmpty()) {
             TextView empty = label(h.tr("No matching apps"), 17, PRIMARY);
+            empty.setSingleLine(false);
             empty.setGravity(Gravity.CENTER);
             empty.setCompoundDrawablesWithIntrinsicBounds(0, R.drawable.search, 0, 0);
             empty.setCompoundDrawablePadding(px[INSET]);

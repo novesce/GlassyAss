@@ -1421,7 +1421,7 @@ final class Reviewed {
     }
 
     // LibraryGlass.java.fill
-    static int port_shelf_card_fill(boolean night) { return night ? -1422707917 : 1845164794; }
+    static int port_shelf_card_fill(boolean night) { return night ? 1697788471 : 955972346; }
 
     // LibraryGlass.java.prepareCoverage
     static int port_shelf_icon_slot_start(int i) { return 4 * i; }

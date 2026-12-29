@@ -3,6 +3,7 @@
 [![Android on Azure Linux](https://github.com/novesce/GlassyAss/actions/workflows/android.yml/badge.svg)](https://github.com/novesce/GlassyAss/actions/workflows/android.yml)
 
 An Android home screen with a GNU23 layout, gesture and glass engine.
+See the [interface audit](docs/ui-audit.md) for tested layouts and remaining gaps.
 
 GlassyAss was inspired by **Super Launcher OS** and its approach to bringing
 an iOS-like experience to Android. Our goal is to explore that experience
@@ -101,9 +102,30 @@ different on Home. Use Undo and Redo while editing.
 
 ## Using the launcher
 
-Home starts in portrait. Enable **Settings → General → Allow landscape**
-to follow Android’s rotation preference. Mini Apps and the welcome guide follow
-the same setting. Android can override app orientation on large screens.
+Phones start in portrait. Tablets follow Android’s rotation preference by
+default. **Settings → General → Allow landscape** changes this for Home, Mini
+Apps and the welcome guide. Your saved choice takes precedence. Android can
+override app orientation on large screens.
+
+On a tablet, the regular launcher uses a centered bottom dock and fits the
+Home grid to both dimensions. The two default widgets each span 2 × 2 cells.
+A fresh layout pins up to eight apps. There is room for up to ten pins on wide
+screens. Up to three suggestions fill spare places beside the pins when
+suggestions are enabled. The last button opens App Library. Existing pinned
+apps keep their order. Settings opens in two panes when space permits.
+
+**Settings → General → Duo layout** switches between a single phone page
+with a four-place side dock on the cover and paired pages on a wide inner
+screen. This layout comes on by default when Android reports a hinge-angle
+sensor. Turn it off for a flip phone or turn it on if your book-style
+foldable lacks the sensor. Screen size and insets determine whether both
+pages fit. The layout assumes a central fold.
+
+Open the first spread to scroll **Today** beside Home. Hold any Today card
+to replace it with another built-in widget. Your two Home widget slots
+remain independent. Later spreads show two pages of apps in reading order.
+This arrangement follows [Apple’s iPhone Duo overview](https://www.apple.com/newsroom/2026/09/apple-unveils-iphone-duo/).
+Android controls the system bars and window manager.
 
 - The regular launcher starts with a language picker and **Welcome Guide**.
   Preview Auto Arrange, wallpaper, icon size and Flexible Text Size. Continue
@@ -151,7 +173,7 @@ the same setting. Android can override app orientation on large screens.
   position. Drag a pin along the dock to reorder it or onto a vacant
   Home cell to unpin it. Dropping an app on a full dock swaps it with
   the highlighted pin. Swipe between icons to change pages.
-- **Edit → Add Widget** lists installed Android widgets. Search by app or
+- **Edit → Add Widget** lists built-in and installed Android widgets. Search by app or
   widget name and choose one of two slots on the first Home page. Android
   may ask you to approve or configure it. Hold a widget, choose **Move or
   resize**, drag its center to move it or drag an edge or corner to resize it.
@@ -171,6 +193,14 @@ the same setting. Android can override app orientation on large screens.
   folder names. Use the ••• menu to zoom the grid or manage photo access.
   Tap a thumbnail to expand it, swipe sideways for the next photo or
   double-tap to zoom. At normal zoom, swipe down to return to the grid.
+  To include backed-up images, choose **••• → Google Photos… → Choose photos**.
+  On supported devices, [enable Google Photos in the Android photo picker](https://support.google.com/photos/answer/14442861?hl=en).
+  You can select up to 50 images at a time. Go back to **Google Photos…**
+  to reopen the selection or replace it. **Device library** switches back
+  to local images. **Disconnect selected photos** forgets the selection
+  without deleting images. The [system picker](https://developer.android.com/training/data-storage/shared/photopicker)
+  handles account access. Providers can limit access to the current session.
+  Older devices fall back to the document picker. There is no automatic sync.
   Calculator highlights the pending operator. Tap a History entry to
   bring back the calculation. Both Mini Apps respect reduced motion.
 - Open a Mini App from its icon, then press **Recents** (III on Samsung)
@@ -260,11 +290,19 @@ the same setting. Android can override app orientation on large screens.
   refract a softened copy of Home. Both glass styles keep a thin tint so
   colors behind the panel remain visible. A custom opaque material replaces
   this effect. Choose Original in the folder surface editor to restore it.
-- Home has two slots. The default clock and calendar can be replaced with
-  Today, World Clock, Battery, Weather, a photo or an installed Android widget.
-  Weather reads the last forecast saved by the Weather Mini App. Battery
-  uses Android’s change notifications. Android app shortcuts
-  are available when GlassyAss has permission as the Home app.
+- Home has two widget slots. Keep the original clock and calendar, choose a
+  photo or Android widget, or try these built-in options.
+  - **Analog Clock**, **Digital Clock**, **World Clock** and **Four Clocks**
+    use the device clock. Tap a dial in Four Clocks to change its city.
+  - **Today**, **Week** and **Month** show dates without calendar access.
+    **Upcoming Events** prompts only when you tap it. Granting read access
+    displays up to five events in the next seven days on Home.
+  - **Weather** and **Weather Forecast** use the city and last saved data
+    from Weather. Tap to open the Mini App. **Battery** follows system changes.
+  - **App Suggestions** opens suggested apps directly. Resize it to a wide
+    tile for up to eight shortcuts. **Themes** opens Customize or Materials.
+    **Assistant** uses Android’s assistant and voice search when available.
+- Android app shortcuts are available when GlassyAss has permission as the Home app.
 - App Lock requests the Android device credential on launches through
   GlassyAss. Other launch paths, notifications, Recents, and other launchers
   remain outside its scope. Game Picks lists installed
@@ -341,8 +379,8 @@ widget slots and leave the other cells usable.
 
 This is an independent implementation. The standard wallpaper is generated, the
 font is GNU FreeSans, search has a minimum target width, and extreme window
-sizes have extra bounds checks. The expanded dock keeps at most six initial
-apps. These choices, installed apps, OEM insets, and Android font fallback
+sizes have extra bounds checks. The phone dock starts with up to six apps and
+the tablet dock with up to eight. These choices, installed apps, OEM insets, and Android font fallback
 can all change the result. The phone fixture checks geometry, not full-app
 pixel parity.
 

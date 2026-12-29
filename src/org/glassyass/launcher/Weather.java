@@ -495,6 +495,32 @@ public final class Weather extends LauncherActivity {
     }
 
     // Same forecast parser and unit conversions as the full-screen app.
+    static int outlook(Home h, String[] out) {
+        SharedPreferences prefs=h.getSharedPreferences("Weather",MODE_PRIVATE);
+        try {
+            JSONObject city=new JSONArray(prefs.getString("cities","[]")).getJSONObject(0);
+            JSONObject data=new JSONObject(prefs.getString(key(city),""));
+            double[] weather=new double[INPUTS];
+            String[] local=new String[TIMES];
+            unpack(data,weather,local,0,0);
+            int[] plan=new int[CONTROLS+1];
+            String[] report=Mini.readForecast(weather,prefs.getBoolean("fahrenheit",false),
+                data.getLong("fetched"),System.currentTimeMillis(),plan,local);
+            if(report!=null) {
+                out[0]=city.optString("name","Weather")+"  "+report[TEMP]+(plan[3]==0?" · Saved":"");
+                java.time.format.DateTimeFormatter day=java.time.format.DateTimeFormatter.ofPattern("EEE",h.language.locale);
+                JSONArray dates=data.getJSONObject("daily").getJSONArray("time");
+                for(int i=0;i<5;i++) {
+                    out[1+2*i]=java.time.LocalDate.parse(dates.getString(i)).format(day);
+                    int low=TEMP+1+HOURS+i;
+                    out[2+2*i]=report[low]+"  –  "+report[low+DAYS];
+                }
+                return 5;
+            }
+        } catch(JSONException | java.time.DateTimeException ignored) {}
+        out[0]="Weather"; out[1]="Choose city";
+        return 1;
+    }
     static String[] tile(Context c) {
         SharedPreferences prefs=c.getSharedPreferences("Weather",MODE_PRIVATE);
         try {

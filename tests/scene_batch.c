@@ -25,6 +25,13 @@ static void resize(void) {
     LookValues look = {[LK_FONT]=103};
     float full[SURFACE_LAYOUT], p[SCENE_LAYOUT];
     surface_layout(1081, 2341, 2.625f, true, profile, full);
+    profile[27] = 200;
+    surface_scene(2.625f, profile, look, (struct scene_options){.caption_scale=2}, p);
+    assert(p[SCENE_FONT] == 27 * (103 / 100.f) * 1.35f);
+    assert(p[SCENE_APP_LABEL] == 13 * 2.625f * (103 / 100.f) * 1.35f);
+    profile[27] = 133;
+    surface_scene(2.625f, profile, look, (struct scene_options){.caption_scale=2}, p);
+    assert(p[SCENE_FONT] == 27 * (103 / 100.f));
     for (int i = 0; i < 4096; ++i) {
         profile[8] = i % 3;
         profile[9] = i & 1;

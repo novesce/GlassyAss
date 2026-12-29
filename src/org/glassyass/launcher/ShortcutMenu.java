@@ -8,8 +8,6 @@ import android.graphics.*;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.provider.Settings;
-import android.text.TextUtils;
-import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 
@@ -66,7 +64,7 @@ final class ShortcutMenu extends FrameLayout {
         setOnClickListener(v -> dismiss(true));
         setFocusableInTouchMode(true);
         for (int i = 0, at = ROWS; i < box[COUNT]; i++) {
-            LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, box[ROW]);
+            LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, LayoutParams.WRAP_CONTENT);
             row.setMargins(box[MARGIN_X], box[MARGIN_Y], box[MARGIN_X], box[MARGIN_Y]);
             rows.addView(new Option(box[at++], box[at++], i == 0 ? 0 : dark ? 0x32ffffff : 0x2a3c3c43), row);
         }
@@ -100,13 +98,14 @@ final class ShortcutMenu extends FrameLayout {
                 case MORE: setText(h.tr("More")); break;
             }
             setTextColor(ink);
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+            setTextSize(15);
+            setMinHeight(box[ROW]);
             setIncludeFontPadding(false);
             setFocusable(true);
-            setSingleLine();
-            setEllipsize(TextUtils.TruncateAt.END);
+            setHorizontallyScrolling(false);
             setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            setPaddingRelative(box[PAD_START], 0, box[PAD_END], 0);
+            int gap = box[PADDING];
+            setPaddingRelative(box[PAD_START], gap, box[PAD_END], gap);
             setBackground(new RippleDrawable(ColorStateList.valueOf(0x507f7f85), null,
                 h.rounded(Color.WHITE, box[MASK_DP])));
             setOnClickListener(this);

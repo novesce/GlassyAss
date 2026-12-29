@@ -108,7 +108,7 @@ final class HomeOrder {
             ArrayList<Item> rest = new ArrayList<>(size);
             for (int i = 0; i < size; i++) rest.add(h.apps.get(appAt(i)));
             h.defaults(rest);
-            edit[PINS] = Math.min(capacity, h.items.size());
+            edit[PINS] = Math.min(Math.min(capacity, 8), h.items.size());
         } else {
             for (int i = 0; i < size;) {
                 int index = appAt(i++);

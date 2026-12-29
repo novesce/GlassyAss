@@ -457,7 +457,7 @@ final class Welcome {
         slider.setProgressTintList(tint);
         slider.setThumbTintList(tint);
         controls.addView(slider, -1, layout[SLIDER_HEIGHT]);
-        int[] metrics = new int[9], sizes = new int[2 + 4 * (layout[RANGE] + 1)];
+        int[] metrics = new int[10], sizes = new int[2 + 4 * (layout[RANGE] + 1)];
         SettingsHub.measureLayout(h, metrics);
         Runnable update = () -> {
             int font = h.look.v[Look.FONT];

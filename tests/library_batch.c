@@ -11,10 +11,20 @@ static void profile(void) {
         struct library_screen s = {.density = (i + 80) / 80.f, .span = 301 + i, .bottom = i};
         int32_t p[LIB_PROFILE];
         library_profile(s, legacy, night, p);
+        int32_t large[LIB_PROFILE];
+        memcpy(large, p, sizeof large);
+        library_text_metrics(large, s.density, 26*s.density, 32*s.density, 36*s.density);
+        assert(large[LIB_CAPTION] > p[LIB_CAPTION]);
+        assert(large[LIB_PITCH] == large[LIB_CAPTION] + s.side);
+        assert(large[LIB_FIELD_HEIGHT] > p[LIB_FIELD_HEIGHT]);
+        assert(large[LIB_HEADING_HEIGHT] > p[LIB_HEADING_HEIGHT]);
+        assert(large[LIB_RESULT_HEIGHT] >= large[LIB_HEADING_HEIGHT]);
+        for (int i = LIB_FIELD_BOTTOM; i <= LIB_SHELF_TOP; ++i)
+            assert(large[i] - p[i] == large[LIB_FIELD_HEIGHT] - p[LIB_FIELD_HEIGHT]);
         assert(p[LIB_SCROLL_BOTTOM] == (legacy ? 0 : p[LIB_BOTTOM]));
         assert(p[LIB_CANCEL_MAX] == s.span / 2);
         assert((uint32_t)p[LIB_FIELD_COLOR] == (night ? 0x80434343u : 0x66ffffffu));
-        assert((uint32_t)p[LIB_CARD_COLOR] == (night ? 0xab333333u : 0x6dfafafau));
+        assert((uint32_t)p[LIB_CARD_COLOR] == (night ? 0x65323237u : 0x38fafafau));
         for (int q = 0; q <= 1; ++q) {
             int expected[] = {q ? 0 : 8, p[q ? LIB_FIELD_CLEAR : LIB_INSET],
                               q ? 8 : 0, q ? 4 : 0, q ? 0 : 4};

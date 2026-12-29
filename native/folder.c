@@ -977,14 +977,21 @@ void shortcut_menu_plan(struct folder_screen s, bool dark, bool modern, bool fol
     // Capture the type when the menu opens. Folder rename routes through
     // the full folder menu, while app rename goes directly to the catalog.
     int n = 0;
-    for (int glyph = folder ? MG_RENAME : MG_INFO; glyph <= MG_MORE; ++glyph) {
+    // The glyph IDs are shared with Android. Order actions independently
+    // so Remove always ends the menu, including when App info is omitted.
+    struct menu_entry { int glyph, app, folder; };
+    static constexpr struct menu_entry rows[] = {
+        {MG_INFO,   SM_APP_INFO,   SM_APP_INFO},
+        {MG_RENAME, SM_RENAME_APP, SM_RENAME_FOLDER},
+        {MG_EDIT,   SM_EDIT_HOME,  SM_EDIT_HOME},
+        {MG_MORE,   SM_MORE,       SM_MORE},
+        {MG_REMOVE, SM_REMOVE_APP, SM_REMOVE_FOLDER},
+    };
+    for (size_t i = folder ? 1 : 0; i < gnu_countof(rows); ++i) {
+        int glyph = rows[i].glyph;
         int32_t *row = out + SM_ROWS + n++ * SM_ROW_WORDS;
-        static constexpr int actions[] = {
-            SM_APP_INFO, SM_RENAME_APP, SM_EDIT_HOME, SM_REMOVE_APP, SM_MORE
-        };
         row[0] = glyph;
-        row[1] = folder && glyph == MG_RENAME ? SM_RENAME_FOLDER :
-                 folder && glyph == MG_REMOVE ? SM_REMOVE_FOLDER : actions[glyph];
+        row[1] = folder ? rows[i].folder : rows[i].app;
         row[2] = glyph == MG_REMOVE ? (dark ? 0xffff6961 : 0xffc62521) :
                                      (dark ? 0xffffffff : 0xff161618);
     }

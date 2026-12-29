@@ -36,7 +36,10 @@ public final class Home extends LauncherActivity {
     private static native int dockPins(long ptr, int pins);
     int dockCapacity() { return dockPins(ptr, -1); }
     static native void size(
-        long ptr, int[] profile, float density, int count, boolean reduced, byte[] folders);
+        long ptr, int[] profile, float density, int count, boolean reduced, byte[] folders,
+        int suggestions, int[] tray, int anchor);
+    private static native int pageAnchor(long ptr);
+    int restoreAnchor;
     static native int touch(long ptr, int action, float x, float y, long time, int velocity, int[] pair);
     static native int launchPlan(ByteBuffer scene, int count, int slot, int w, int h,
         boolean reduced, boolean animate, int[] box);
@@ -347,6 +350,12 @@ public final class Home extends LauncherActivity {
         HISTORY = 16, USAGE = 32, ICONS = 64, LABELS = 128, MOTION = 256;
     private static native int[] controlsPlan(float density, String[] keys);
     private int[] controls;
+    // Ask Android for the actual size of each role. Large font settings
+    // can scale 12sp captions differently from 18sp search fields.
+    float sp(float size) {
+        return android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
+            size, getResources().getDisplayMetrics());
+    }
     int dp(float v) {
         return Math.round(v * density);
     }
@@ -463,6 +472,7 @@ public final class Home extends LauncherActivity {
         if (!art.local && prefs.getBoolean("icons", true))
             fetchIcons();
         surface = new Surface(this);
+        restoreAnchor=state==null?0:state.getInt("homeAnchor",0);
         slots = new WidgetSlots(this, state);
         guard = new Guard(this);
         panels = new PanelHost(this);
@@ -557,6 +567,7 @@ public final class Home extends LauncherActivity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         if (slots != null) slots.save(out);
+        if (ptr!=0) out.putInt("homeAnchor",restoreAnchor>0?restoreAnchor:pageAnchor(ptr));
     }
     @Override
     protected void onResume() {
@@ -1052,6 +1063,7 @@ public final class Home extends LauncherActivity {
         catalog.scanned(discovered);
         homeOrder = order;
         homeOrder.restore(this, previous);
+        slots.refreshSuggestions();
         loaded("arranged", launchNs);
         MiniTask.ready(this);
         if (firstGuide) {
@@ -1873,7 +1885,9 @@ public final class Home extends LauncherActivity {
             else {
                 if (action == TAKE_OUT) text += parent.name;
                 if (action == LOCK && guard.requires(it)) text = menuLabels[20];
-                row(box, text, () -> menuAction(it, parent, pos, action));
+                TextView entry = row(box, text, () -> menuAction(it, parent, pos, action));
+                if (action == REMOVE || action == FOLDER_REMOVE || action == UNGROUP)
+                    entry.setTextColor(0xffff807a);
             }
         }
         LinearLayout outer = column();
@@ -2115,6 +2129,7 @@ public final class Home extends LauncherActivity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] result) {
         super.onRequestPermissionsResult(code, permissions, result);
+        if (code==WidgetBoard.READ_EVENTS && slots!=null) { slots.tick(); return; }
         controlActions.permission(this, code, result);
     }
     @Override

@@ -39,16 +39,21 @@ final class LibraryShelf extends SpringScroll {
         LENS_HEIGHT = 63, LENS_GAP = 64;
     private static native void iconPlan(int[] plan, int first);
     private static native int[] metrics(int[] out, int[] groups, int columns, float density, int width, int top, int bottom,
-        int left, int right, int cellWidth, int cellHeight, int icon, int side, int span, int mini, boolean legacy, boolean night);
+        int left, int right, int cellWidth, int cellHeight, int icon, int side, int span, int mini, boolean legacy, boolean night,
+        float caption, float body, float field);
     private static native int[] categoryLayout(float density, int columns, int root,
         int cellWidth, int cellHeight, int icon, int count);
     private static native void clearGlyph(float[] out, int width, int height, int size, int inset, boolean rtl);
     private static native int categoryTop(int screen, int inset, int available, int height);
     private static native int[] customGrid(int width, int icon, float density, int columns, int percent);
+    private static float captionSize(Home h) {
+        return h.sp(13) * (h.look.v[Look.FONT] / 100f);
+    }
     private static int[] profile(Home h, int[] layout, int[] groups, int[] grid) {
         Surface s = h.surface;
         return metrics(layout, groups, grid[0], h.density, s.getWidth(), s.top, s.bottom, s.left, s.right,
-            s.cellWidth, s.cellHeight, grid.length > 6 ? grid[6] : s.iconSize, grid[1], grid[3], grid[5], LEGACY_SCROLL, h.night);
+            s.cellWidth, s.cellHeight, grid.length > 6 ? grid[6] : s.iconSize, grid[1], grid[3], grid[5], LEGACY_SCROLL, h.night,
+            captionSize(h), h.sp(16), h.sp(18));
     }
     private final int[] layout;
     private final int fullIcon;
@@ -133,7 +138,6 @@ final class LibraryShelf extends SpringScroll {
 
     private static TextView label(Home home, String name, int size) {
         TextView t = home.title(name, size);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size);
         t.setTextColor(home.look.color(Look.LIBRARY));
         t.setLetterSpacing(0);
         t.setSingleLine();
@@ -452,10 +456,20 @@ final class LibraryShelf extends SpringScroll {
             }
         }
         TextView text = label(h, name, 13);
-        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, h.surface.appLabelPx);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, captionSize(h));
+        text.setIncludeFontPadding(false);
         text.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         text.setLetterSpacing(.01f);
         text.setPadding(0, layout[CAPTION_TOP], 0, 0);
+        if (text.getTextSize() > 15 * h.density) {
+            // Avoid leaving the last letter on its own line for a name
+            // just wider than the card. Measure only when binding a group.
+            float width = text.getPaint().measureText(name);
+            if (width > side && width <= side * 1.15f)
+                text.setTextSize(TypedValue.COMPLEX_UNIT_PX, text.getTextSize() * (side - 1) / width);
+            text.setSingleLine(false);
+            text.setMaxLines(2);
+        }
         // Reserve the caption and inter-row gap together. FreeSans' full
         // font bounds otherwise add extra space on every subsequent row.
         unit.addView(text, side, layout[CAPTION]);
@@ -781,7 +795,8 @@ final class LibraryShelf extends SpringScroll {
         field.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         field.setTypeface(h.art.font);
         field.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        field.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        field.setTextSize(18);
+        field.setIncludeFontPadding(false);
         field.setTextColor(h.look.color(Look.PEBBLE, Color.WHITE));
         field.setLetterSpacing(.045f);
         field.setCursorVisible(false);
@@ -877,7 +892,7 @@ final class LibraryShelf extends SpringScroll {
             TextView message = (TextView) empty;
             message.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             message.setPadding(layout[CLEAR_SIZE], layout[EMPTY_TOP], layout[CLEAR_SIZE], 0);
-            message.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
+            message.setTextSize(20);
             message.setTextColor(h.look.color(Look.LIBRARY));
             Drawable symbol = h.getDrawable(R.drawable.search).mutate();
             symbol.setTint(message.getCurrentTextColor());
@@ -1447,6 +1462,7 @@ final class LibraryShelf extends SpringScroll {
             int size = layout[RESULT_SIZE];
             heading = label(h, "", 16);
             heading.setTypeface(h.art.bold);
+            heading.setIncludeFontPadding(false);
             heading.setGravity(Gravity.START | Gravity.TOP);
             heading.setPaddingRelative(layout[RESULT_INSET], layout[HEADING_PAD], 0, layout[HEADING_PAD]);
             if (android.os.Build.VERSION.SDK_INT >= 28)

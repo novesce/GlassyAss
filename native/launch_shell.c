@@ -11,13 +11,11 @@ int launch_menu(struct launch_item item, int out[LAUNCH_MENU_WORDS]) {
         if (port_menu_missing(pos)) return 0;
         out[n++] = LR_FOLDER_NAME;
         out[n++] = LR_FOLDER_EDIT;
-        out[n++] = LR_FOLDER_REMOVE;
-        out[n++] = LR_UNGROUP;
     } else {
         if (port_menu_has_owner(item.owner) && item.in_folder) out[n++] = LR_TAKE_OUT;
         out[n++] = LR_RENAME;
         out[n++] = LR_CATEGORY;
-        out[n++] = item.hidden ? LR_ADD : LR_REMOVE;
+        if (item.hidden) out[n++] = LR_ADD;
         out[n++] = LR_ICON;
         if (item.mini) {
             out[n++] = LR_HIDE_MINI;
@@ -34,6 +32,12 @@ int launch_menu(struct launch_item item, int out[LAUNCH_MENU_WORDS]) {
     out[n++] = LR_EDIT;
     out[n++] = LR_CUSTOMIZE;
     out[n++] = LR_SETTINGS;
+    if (item.folder) {
+        out[n++] = LR_UNGROUP;
+        out[n++] = LR_FOLDER_REMOVE;
+    } else if (!item.hidden) {
+        out[n++] = LR_REMOVE;
+    }
     return n;
 }
 

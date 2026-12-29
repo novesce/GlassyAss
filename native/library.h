@@ -24,6 +24,7 @@ struct library_screen {
     float density;
     int width, top, bottom, left, right, cell_width, cell_height, icon, side, span, mini;
 };
+void library_text_metrics(int32_t out[LIB_METRICS], float density, float caption, float body, float field);
 void library_metrics(struct library_screen s, int32_t out[LIB_METRICS]);
 
 // Header and search states follow the construction-only quadrants.

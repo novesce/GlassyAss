@@ -98,6 +98,7 @@ final class WidgetSlots extends FrameLayout {
             b.putString("widgetProvider", requested.flattenToString());
     }
     void start() {
+        if(today!=null) today.refresh(true);
         int[] owned = null;
         try {
             owned = host.getAppWidgetIds();
@@ -153,11 +154,20 @@ final class WidgetSlots extends FrameLayout {
             message("Could not load the " + SIDE[index] + " widget");
         }
     }
+    void refreshSuggestions() {
+        if(today!=null) today.apps();
+        for(Slot slot:children) if (slot!=null && slot.widget instanceof WidgetTile) {
+            WidgetTile tile=(WidgetTile)slot.widget;
+            if(tile.kind==WidgetTile.APPS) tile.refresh(true);
+        }
+    }
     void tick() {
+        if(today!=null) today.refresh(false);
         for (Slot slot : children) if (slot!=null && slot.widget instanceof WidgetTile)
             ((WidgetTile)slot.widget).refresh(false);
     }
     void stop() {
+        if(today!=null) today.pauseTiles();
         for (Slot slot : children) if (slot!=null && slot.widget instanceof WidgetTile)
             ((WidgetTile)slot.widget).pause();
         clearDown();
@@ -182,6 +192,76 @@ final class WidgetSlots extends FrameLayout {
                 home.edit(true);
             });
     }
+    private LinearLayout dockTools;
+    private TodayPane today;
+    void todayFrame(float page) { if (today!=null) today.position(page); }
+    private void todayPane(int[] tray) {
+        if (tray[8]<=0 || !home.widgets) {
+            if(today!=null) { removeView(today); today=null; }
+            return;
+        }
+        if(today==null) {
+            today=new TodayPane(home);
+            addView(today,new LayoutParams(1,1,Gravity.TOP|Gravity.LEFT));
+        }
+        today.place(tray);
+    }
+    private final ArrayList<Home.Item> suggested = new ArrayList<>(3);
+    int suggestedCount() {
+        suggested.clear();
+        if (!home.apps.isEmpty() && home.prefs.getBoolean("suggest",true)) {
+            for (Home.Item app : home.catalog.available(true)) {
+                int i = home.items.indexOf(app);
+                if ((i >= 0 && i < home.pinnedCount) || home.hidden.contains(app.key)) continue;
+                suggested.add(app);
+                if (suggested.size() == 3) break;
+            }
+        }
+        return suggested.size();
+    }
+    // The dock is painted by Surface. The trailing buttons are real
+    // Android views so keyboard and accessibility users can activate them.
+    void tabletDock(int[] tray, int icon) {
+        todayPane(tray);
+        if (dockTools != null) { removeView(dockTools); dockTools = null; }
+        int side = tray[2], count = tray[3];
+        if (side == 0) return;
+        dockTools = new LinearLayout(home);
+        dockTools.setLayoutDirection(tray[5] != 0 ? LAYOUT_DIRECTION_RTL : LAYOUT_DIRECTION_LTR);
+        LayoutParams box = new LayoutParams(side * (count+1), side, Gravity.LEFT | Gravity.TOP);
+        box.leftMargin = tray[0];
+        box.topMargin = tray[1];
+        for (int i = 0; i <= count; i++) {
+            FrameLayout button = new FrameLayout(home);
+            button.setFocusable(true);
+            View glyph;
+            if (i < count) {
+                Home.Item app = suggested.get(i);
+                Home.Tile tile = home.new Tile();
+                tile.item = app;
+                glyph = tile;
+                button.setContentDescription(app.name);
+                button.setOnClickListener(v -> {
+                    if (home.visible(app) && !home.hidden.contains(app.key) && home.apps.contains(app))
+                        home.launchFrom(app, tile);
+                });
+            } else {
+                ImageView library = new ImageView(home);
+                library.setImageResource(R.drawable.tray_library);
+                glyph = library;
+                button.setContentDescription(home.tr("App Library"));
+                button.setOnClickListener(v -> home.library(false,null));
+            }
+            button.addView(glyph, new LayoutParams(icon,icon,Gravity.CENTER));
+            if (i == 0 && tray[4] > 0) {
+                View rule = new View(home);
+                rule.setBackgroundColor(0x66ffffff);
+                button.addView(rule, new LayoutParams(tray[4],icon,Gravity.START | Gravity.CENTER_VERTICAL));
+            }
+            dockTools.addView(button,side,side);
+        }
+        addView(dockTools,box);
+    }
     void clearDown() {
         if (widgetDown != null) widgetDown.recycle();
         widgetDown = null;
@@ -192,7 +272,10 @@ final class WidgetSlots extends FrameLayout {
         int action = e.getActionMasked();
         if (action != MotionEvent.ACTION_MOVE) clearDown();
         if (home.panels.editing()) return home.surface.dispatchTouchEvent(e);
-        if (action == MotionEvent.ACTION_DOWN) touchedSlot = false;
+        if (action == MotionEvent.ACTION_DOWN)
+            touchedSlot = today!=null && today.getVisibility()==VISIBLE && e.getX()>=today.getX()
+                && e.getX()<today.getX()+today.getWidth() && e.getY()>=today.getY()
+                && e.getY()<today.getY()+today.getHeight();
         boolean handled = super.dispatchTouchEvent(e);
         if (action == MotionEvent.ACTION_DOWN && touchedSlot)
             widgetDown = MotionEvent.obtain(e);
@@ -395,6 +478,8 @@ final class WidgetSlots extends FrameLayout {
                 });
                 home.sheet(panel,true,null);
             });
+        if (slots[index]==WidgetTile.WORLD) page.note("Tap any clock to change its city.");
+        if (slots[index]==WidgetTile.AGENDA) page.note("Tap Upcoming Events to allow calendar access. Only visible events from the next seven days are used.");
         if ((flags & WEATHER) != 0) page.note("Shows the most recently selected city and saved forecast. Tap the widget to refresh in Weather.");
         if ((flags & TILE_TEXT) != 0) choice(page, index, "Text size", "widgetZoom", TEXT, TEXT_SIZES);
         if ((flags & ATTACHED) != 0) {
@@ -413,6 +498,7 @@ final class WidgetSlots extends FrameLayout {
         page.row("Material and colors",null,false,()->new Customize(home).widget(index));
         page.row("Reset widget options","Keeps your widget and its position",false,()->{
             SharedPreferences.Editor edit=home.prefs.edit();
+            for(int city=0;city<4;city++) edit.remove("widgetCity"+index+"."+city);
             for(String key:new String[]{"Label","Shape","Inset","Fit","Locked","Zone","Zoom"})
                 edit.remove("widget"+key+index);
             update(index,edit);

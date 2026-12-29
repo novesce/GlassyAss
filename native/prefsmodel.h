@@ -17,7 +17,7 @@ struct prefs_theme prefs_theme(bool dark);
 
 struct prefs_layout {
     int margin, function_width, preview_width, preview_height;
-    int pitch, short_edge, nav_width;
+    int pitch, short_edge, nav_width, sidebar;
     bool compact, pin_transition;
 };
 struct prefs_layout prefs_layout(int width, int height, int horizontal_insets, int vertical_insets,

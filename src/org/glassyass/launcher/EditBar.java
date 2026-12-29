@@ -7,7 +7,6 @@ import android.content.res.Configuration;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.transition.TransitionValues;
-import android.util.TypedValue;
 import android.view.*;
 import android.widget.*;
 
@@ -37,7 +36,7 @@ final class EditBar extends FrameLayout {
         boolean dark = h.look.darkSurface(Look.MENU, h.night);
         boolean landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
         boolean hinge = !landscape && config.smallestScreenWidthDp >= 600
-            && h.getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle");
+            && Surface.duo(h);
         android.util.DisplayMetrics fallback = getResources().getDisplayMetrics();
         Surface s = h.surface;
         barPlan(plan, h.density, s.getWidth(), s.getHeight(), s.left, s.right,
@@ -167,10 +166,7 @@ final class EditBar extends FrameLayout {
         row.addView(symbol, image);
         row.setMinimumHeight(h.dp(44));
         TextView text = h.title(h.tr(label), 15);
-        text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         text.setTextColor(ink);
-        text.setSingleLine();
-        text.setEllipsize(android.text.TextUtils.TruncateAt.END);
         text.setPadding(plan[GAP], plan[GAP], plan[GAP], plan[GAP]);
         row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
         row.setOnClickListener(v -> {

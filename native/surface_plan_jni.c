@@ -51,13 +51,13 @@ JNIEXPORT jint JNICALL API(monthPlan)(JNIEnv *env, jclass, jint offset, jint day
 
 JNIEXPORT jfloatArray JNICALL API(sceneLayout)(JNIEnv *env, jclass, jfloat d, jintArray profile,
         jintArray look, jboolean themed, jboolean labels, jboolean lite, jboolean tiny,
-        jboolean refresh, jboolean baking, jboolean optics, jint palette, jint type, jint ww, jint wh) {
+        jboolean refresh, jboolean baking, jboolean optics, jint palette, jint type, jint ww, jint wh, jfloat caption_scale) {
     if (!profile || (*env)->GetArrayLength(env, profile) < SURFACE_PROFILE ||
         !look || (*env)->GetArrayLength(env, look) < LK_COUNT) return nullptr;
     jint grid[SURFACE_PROFILE], values[LK_COUNT];
     (*env)->GetIntArrayRegion(env, profile, 0, SURFACE_PROFILE, grid);
     (*env)->GetIntArrayRegion(env, look, 0, LK_COUNT, values);
-    struct scene_options options = {themed, labels, lite, tiny, refresh, baking, optics, palette, type, ww, wh};
+    struct scene_options options = {themed, labels, lite, tiny, refresh, baking, optics, palette, type, ww, wh, caption_scale};
     float layout[SCENE_LAYOUT];
     surface_scene(d, grid, values, options, layout);
     jfloatArray out = (*env)->NewFloatArray(env, SCENE_LAYOUT);

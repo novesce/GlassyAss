@@ -8,16 +8,23 @@ import android.os.BatteryManager;
 import android.provider.AlarmClock;
 import android.text.*;
 import android.view.View;
+import android.widget.FrameLayout;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 // The Home clock and lifecycle drive these tiles. No new timer, polling,
 // network request or full-size bitmap. C computes the layout on resize.
-final class WidgetTile extends View {
+final class WidgetTile extends FrameLayout {
     static final int TODAY=-10, CLOCK=-11, BATTERY=-12, WEATHER=-13;
-    static final String[] NAMES={"Today","World Clock","Battery","Weather"};
-    static boolean valid(int id) { return id<=TODAY && id>=WEATHER; }
+    static final int DIGITAL=-14, WORLD=-15, MONTH=-16, APPS=-17, THEME=-18,
+        ASSIST=-19, FORECAST=-20, DIAL=-21, WEEK=-22, AGENDA=-23;
+    static final String[] NAMES={"Today","World Clock","Battery","Weather","Digital Clock",
+        "Four Clocks","Month","App Suggestions","Themes","Assistant","Weather Forecast",
+        "Analog Clock","Week","Upcoming Events"};
+    static boolean valid(int id) { return id<=TODAY && id>=AGENDA; }
+    static native int board(int kind,int width,int height,float density,int zoom,int count,int[] values,int[] out);
+    private final WidgetBoard content;
     // Mirrors the cached geometry and paint records in widgets.h.
     private static final int X=0, SIZE=4, RADIUS=8, ELLIPSIS=9, BASE_SIZE=10,
         MEASURED=11, METRICS=12, BASELINE=18;
@@ -25,7 +32,7 @@ final class WidgetTile extends View {
     private static native void plan(int width,int height,float density,int zoom,int shape,
         int kind,int slot,int[] look,float[] out,int[] render);
     private static native boolean fitText(float[] layout);
-    private final Home h;
+    final Home h;
     final int kind,index;
     private final TextPaint paint=new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final float[] dims=new float[BASELINE+3];
@@ -46,9 +53,12 @@ final class WidgetTile extends View {
     WidgetTile(Home home,int slot,int id) {
         super(home);
         h=home; kind=id; index=slot;
+        setWillNotDraw(false);
+        content=id<=WORLD ? new WidgetBoard(this) : null;
         paint.setTextAlign(Paint.Align.CENTER);
         setOnClickListener(v->{
-            if(kind==WEATHER) {
+            if (content!=null && kind!=FORECAST) { content.activate(); return; }
+            if(kind==WEATHER || kind==FORECAST) {
                 for(Home.Item it:h.apps) if(it.mini && "Forecast".equals(it.component.getClassName())) {
                     if (h.visible(it)) { h.launch(it,null); return; }
                     break;
@@ -56,12 +66,13 @@ final class WidgetTile extends View {
                 h.slots.message("Show Weather in Settings → Mini Apps first.");
             } else if(kind==TODAY) h.safe(new Intent(Intent.ACTION_VIEW,
                 Uri.parse("content://com.android.calendar/time/"+System.currentTimeMillis())));
-            else if(kind==CLOCK) h.safe(new Intent(AlarmClock.ACTION_SHOW_ALARMS));
+            else if(kind==CLOCK || kind==DIGITAL) h.safe(new Intent(AlarmClock.ACTION_SHOW_ALARMS));
             else h.safe(new Intent(android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS));
         });
         if(kind==BATTERY) update("Battery","—",""); else refresh(true);
     }
     void refresh(boolean resume) {
+        if(content!=null) { content.refresh(resume); return; }
         if(kind==BATTERY) {
             if(resume && !listening && isAttachedToWindow()) {
                 h.registerReceiver(power,new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -94,6 +105,7 @@ final class WidgetTile extends View {
         }
     }
     void pause() {
+        if(content!=null) content.pause();
         if(listening) { h.unregisterReceiver(power); listening=false; }
     }
     @Override protected void onAttachedToWindow() {
@@ -107,6 +119,12 @@ final class WidgetTile extends View {
         setContentDescription(title+", "+value+", "+detail);
         fit();
     }
+    // The host gives its slots exact bounds. Create and size the tap targets
+    // before FrameLayout measures them, including the very first Home frame.
+    @Override protected void onMeasure(int widthSpec,int heightSpec) {
+        if(content!=null) content.prepare(MeasureSpec.getSize(widthSpec),MeasureSpec.getSize(heightSpec));
+        super.onMeasure(widthSpec,heightSpec);
+    }
     @Override protected void onSizeChanged(int w,int height,int oldW,int oldH) { style(); }
     void style() {
         int w=getWidth(), height=getHeight();
@@ -114,7 +132,8 @@ final class WidgetTile extends View {
         plan(w,height,h.density,h.prefs.getInt("widgetZoom"+index,100),
             h.prefs.getInt("widgetShape"+index,0),kind,index,h.look.v,dims,render);
         sky=render[START]==0?null:new LinearGradient(0,0,w,height,render[START],render[END],Shader.TileMode.CLAMP);
-        fit();
+        if(content==null) fit();
+        else content.prepare(w,height);
     }
     private void line(int i) {
         paint.setTypeface(i==render[BOLD]?h.art.bold:h.art.font);
@@ -150,6 +169,7 @@ final class WidgetTile extends View {
             canvas.drawRoundRect(0,0,getWidth(),getHeight(),dims[RADIUS],dims[RADIUS],paint);
             paint.setShader(null);
         }
+        if(content!=null) { content.draw(canvas,paint,render[INK]); return; }
         paint.setColor(render[INK]);
         for(int i=0;i<render[COUNT];i++) {
             line(i);

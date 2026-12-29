@@ -19,11 +19,11 @@ static void menu(struct launch_item item) {
     int i = 0;
     assert(n > 0 && words[i++] == pos);
     if (item.folder) {
-        for (int row = 0; row < 4; ++row) assert(words[i++] == row);
+        assert(words[i++] == 0 && words[i++] == 1);
     } else {
         if (item.owner >= 0 && item.in_folder) assert(words[i++] == 4);
         assert(words[i++] == 5 && words[i++] == 6);
-        assert(words[i++] == (item.hidden ? 8 : 7));
+        if (item.hidden) assert(words[i++] == 8);
         assert(words[i++] == 9);
         if (item.mini) {
             assert(words[i++] == 10);
@@ -34,6 +34,8 @@ static void menu(struct launch_item item) {
     }
     if (pos >= 0) assert(words[i++] == (pos < item.dock ? 15 : 16));
     assert(words[i++] == 17 && words[i++] == 18 && words[i++] == 19);
+    if (item.folder) assert(words[i++] == 3 && words[i++] == 2);
+    else if (!item.hidden) assert(words[i++] == 7);
     assert(n == i);
 }
 

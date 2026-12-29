@@ -82,6 +82,10 @@ static void layouts(void) {
     p = prefs_layout(0, 0, 0, 0, 1, 0, 0, 0);
     assert(p.preview_width == 1 && p.preview_height == 1);
     assert(p.nav_width == 1);
+    p=prefs_layout(1200,800,0,36,1,120,800,1200);
+    assert(p.sidebar==366 && 1200-p.sidebar-2*p.margin==640);
+    p=prefs_layout(710,800,0,36,1,120,710,710);
+    assert(!p.sidebar);
 }
 
 static void grids(void) {

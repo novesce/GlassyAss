@@ -170,7 +170,7 @@ static void layouts(void) {
         (struct display){
             .tablet = true, .folded_out = true, .top = 70, .bottom = 45, .left = 10, .right = 15},
         true, 100);
-    assert(fold.rows == 4 && fold.side >= 10 && fold.dock.x + fold.dock.w <= 1768 - 15);
+    assert(fold.rows == 6 && fold.duo && fold.vertical && fold.side >= 1768/2 && fold.dock.x + fold.dock.w <= 1768 - 15);
     static const int sizes[][3] = {{320, 540, 160},   {720, 1600, 320},  {1080, 2340, 450},
                                    {1440, 3200, 540}, {2560, 1440, 320}, {800, 480, 240},
                                    {1800, 1920, 480}, {2048, 2732, 320}, {1125, 2436, 480}};
@@ -1049,7 +1049,78 @@ static void grid_adjustments(void) {
     }
 }
 
+static void book_workspace(void) {
+    for (int rtl=0;rtl<2;rtl++) for(int w=320;w<=1300;w+=40) {
+        struct display screen={.tablet=w>=600,.folded_out=true,.rtl=rtl,.top=32,.bottom=44};
+        struct grid g=grid_profile(w,790,1,screen,true,100);
+        assert(g.vertical && !g.tray && g.dock_count==4 && g.rows==6 && g.cols==4);
+        int tray[TRAY_WORDS];
+        grid_tray(&g,4,3,tray);
+        assert(!tray[TRAY_PITCH] && !!g.duo==(w>=580));
+        if(g.duo) {
+            int x=tray[TODAY_X],end=x+tray[TODAY_WIDTH];
+            assert(x>=0 && end<=w && (rtl ? x>=w/2 : end<=w/2));
+            assert((rtl ? g.side+4*g.cell_w<=w/2 : g.side>=w/2));
+            assert(tray[TODAY_HEIGHT]>0);
+        }
+        struct home s={};
+        home_resize(&s,g,109,true);
+        int n=0;
+        for(int p=0;p<s.pages;p++) {
+            s.page=s.goal=p; s.raw=p*g.pager.stride;
+            struct command cmd[MAX_COMMANDS];
+            int len=render(&s,cmd,0);
+            for(int j=0;j<len;j++) if (cmd[j].kind==ICON) {
+                struct command r=cmd[j];
+                assert(r.x>=0 && r.x+r.w<=w && r.y>=32 && r.y+r.h<=790-44);
+                assert(hit(&s,r.x+r.w/2,r.y+r.h/2)==r.slot);
+                if(r.slot>=4) assert(r.slot==4+n++);
+            }
+        }
+        assert(n==105);
+        int anchor=home_anchor(&s);
+        assert(anchor>0 && anchor<109);
+        struct home recreated={};
+        struct grid next=grid_profile(g.duo?360:820,790,1,screen,true,100);
+        home_resize(&recreated,next,109,true);
+        home_restore(&recreated,anchor);
+        assert(home_anchor(&recreated)==anchor);
+        home_resize(&recreated,g,109,true);
+        assert(recreated.goal==s.goal && recreated.raw==s.raw);
+    }
+}
+
+static void tablet_workspace(void) {
+    for (int rtl=0; rtl<2; ++rtl) for (int w=600; w<=1500; w+=50)
+    for (int h=600; h<=1300; h+=100) {
+        struct display screen={.tablet=true,.rtl=rtl,.top=32,.bottom=50,.left=8,.right=12};
+        struct grid g=grid_profile(w,h,1,screen,true,100);
+        assert(g.tray && !g.vertical && g.dock_count>=6 && g.dock_count<=10);
+        assert(g.clock.w==g.month.w && g.clock.h==g.month.h);
+        assert(g.clock.w==g.clock.h && g.clock.x+g.clock.w<=g.month.x);
+        for(int pins=0;pins<=g.dock_count;pins++) {
+            struct home s={.dock_limit=pins+1};
+            home_resize(&s,g,64,false);
+            int tray[TRAY_WORDS];
+            grid_tray(&s.g,pins,3,tray);
+            struct rect r=s.g.dock;
+            assert(tray[TRAY_APPS]<=3 && tray[TRAY_RTL]==rtl);
+            assert(r.x>=screen.left && r.x+r.w<=w-screen.right && r.y+r.h<=h-screen.bottom);
+            assert(r.w==(pins+1+tray[TRAY_APPS])*r.h);
+            assert(r.y>s.g.search.y+s.g.search.h);
+            assert(hit(&s,tray[0]+((rtl?0:tray[TRAY_APPS])+.5f)*r.h,r.y+r.h*.5f)==OPEN_LIBRARY);
+            struct command c[MAX_COMMANDS];
+            int n=render(&s,c,0);
+            for(int k=0;k<n;k++) if(c[k].kind==ICON && c[k].slot<pins) {
+                assert(c[k].x>=r.x && c[k].x+c[k].w<=r.x+r.w);
+                assert(hit(&s,c[k].x+c[k].w*.5f,c[k].y+c[k].h*.5f)==c[k].slot);
+            }
+        }
+    }
+}
 int main(void) {
+    tablet_workspace();
+    book_workspace();
     widget_layouts();
     grid_adjustments();
     icon_bounds();

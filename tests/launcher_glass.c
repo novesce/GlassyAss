@@ -143,6 +143,8 @@ static void material(void) {
             for (unsigned i = 0; i < sizeof diffusion / sizeof diffusion[0]; i++) {
                 p[2] = diffusion[i];
                 for (p[13] = 0; p[13] <= 100; p[13]++) {
+                    coating(p, 0x65323237);
+                    coating(p, 0x38fafafa);
                     coating(p, 0xab333333);
                     coating(p, 0x6dfafafa);
                 }

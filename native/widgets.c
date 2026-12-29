@@ -237,7 +237,10 @@ void widget_tile_paint(int kind, int mode, bool dark, int32_t ink, const float l
                        int32_t paint[TILE_WORDS]) {
     bool original = mode == LK_ORIGINAL;
     uint32_t start = kind == WIDGET_BATTERY ? 0xff186744 :
-                     kind == WIDGET_WEATHER ? 0xff2671c2 :
+                     kind == WIDGET_WEATHER || kind == WIDGET_FORECAST ? 0xff2671c2 :
+                     kind == WIDGET_ASSIST ? 0xff6446bd :
+                     kind == WIDGET_CALENDAR || kind == WIDGET_WEEK || kind == WIDGET_AGENDA ? 0xff322b38 :
+                     kind == WIDGET_APPS || kind == WIDGET_DIGITAL || kind == WIDGET_DIAL ? 0xff27364c :
                      kind == WIDGET_TODAY ? 0xff9a334c : 0xff393254;
     paint[TILE_START] = original ? start : 0;
     paint[TILE_END] = original ? 0xff161b2b : 0;
@@ -263,7 +266,7 @@ bool widget_tile_fit(float layout[TILE_FLOATS]) {
 }
 
 static bool hosted(int id) {
-    return id>0 || id==WIDGET_PHOTO || (id<=WIDGET_TODAY && id>=WIDGET_WEATHER);
+    return id>0 || id==WIDGET_PHOTO || (id<=WIDGET_TODAY && id>=WIDGET_LAST);
 }
 
 struct widget_request widget_requests(unsigned mask, uint32_t left, uint32_t right,
@@ -619,7 +622,7 @@ int widget_restore_plan(int left, int right, unsigned attached, unsigned failed,
         int id = i ? right : left;
         bool active = attached & (1u << i), retry = failed & (1u << i);
         int action, safe;
-        if (id <= WIDGET_TODAY && id >= WIDGET_WEATHER)
+        if (id <= WIDGET_TODAY && id >= WIDGET_LAST)
             action = safe = active ? WIDGET_REFRESH_TILE : WIDGET_LOAD_TILE;
         else {
             action = widget_restore(i, id, active, retry, present);
@@ -872,8 +875,8 @@ void widget_setup(const int32_t *look, float density, unsigned dirty, int32_t pl
             if (id == WIDGET_PHOTO) flags |= WO_PHOTO | (p[WS_FIT] ? WO_FIT : 0);
         }
         if (id == WIDGET_ZONE) flags |= WO_ZONE;
-        if (id == WIDGET_WEATHER) flags |= WO_WEATHER;
-        if (id <= WIDGET_TODAY && id >= WIDGET_WEATHER) flags |= WO_TEXT;
+        if (id == WIDGET_WEATHER || id == WIDGET_FORECAST) flags |= WO_WEATHER;
+        if (id <= WIDGET_TODAY && id >= WIDGET_LAST) flags |= WO_TEXT;
         p[WS_FLAGS] = flags;
         p[WS_CURVE] = gp_bits(s.curve);
         p[WS_DP] = s.inset;
@@ -903,4 +906,118 @@ void widget_grips(struct widget_view v, struct widget_cells cells, float out[WID
     static constexpr uint8_t points[] = {0,1, 4,1, 2,1, 0,5, 2,5, 0,3, 4,3, 2,3};
     static_assert(8 + gnu_countof(points) == WIDGET_GRIPS);
     for (unsigned i = 0; i < gnu_countof(points); ++i) out[8+i] = frame[points[i]];
+}
+
+// One small display list per widget resize or data change. Coordinates are
+// local pixels. Text refers to localized strings, icons to filtered apps.
+struct board { int32_t *out; int used; };
+
+static inline void primitive(struct board *b, int op, int id, float x, float y,
+                             float width, float height, int color, int weight) {
+    if (b->used > BOARD_WORDS - BOARD_STRIDE) return;
+    int32_t *p = b->out + b->used;
+    p[0] = op; p[1] = id; p[2] = lroundf(x); p[3] = lroundf(y);
+    p[4] = lroundf(width); p[5] = lroundf(height); p[6] = color; p[7] = weight;
+    b->used += BOARD_STRIDE;
+}
+static inline void board_text(struct board *b, int index, float x, float y, float w, float size, int ink, bool bold) {
+    primitive(b, BW_TEXT, index, x, y, w, fmaxf(1,size), ink, bold);
+}
+
+int widget_board(int kind, int w, int h, float d, int zoom, int count, const int32_t clock[4],
+                 int32_t out[BOARD_WORDS]) {
+    if (w < 1 || h < 1 || d <= 0 || !clock || !out) return 0;
+    struct board b = {out, 0};
+    float side = ga_min(w,h), cx = w*.5f, cy = h*.5f;
+    float z = ga_min(140,ga_max(65,zoom)) * .01f;
+    float font = fminf(16*d, side*.09f)*z;
+    constexpr int accent = (int)0xffff655e;
+    constexpr int white = -1;
+    constexpr int black = (int)0xff16171c;
+    if (kind == WIDGET_CALENDAR || kind == WIDGET_WEEK) {
+        bool week = kind == WIDGET_WEEK;
+        int first = ga_max(0,ga_min(6,clock[0])), days = ga_max(28,ga_min(31,clock[1]));
+        int today = ga_max(1,ga_min(days,clock[2]));
+        if (week) {
+            today = 1 + (first + today - 1) % 7;
+            first = 0;
+            days = 7;
+        }
+        int rows = (first+days+6)/7;
+        float dx = w*.89f/7, dy = h*.73f/(rows+1);
+        float size = fminf(dx*.67f,dy*.71f)*fminf(1.16f,z);
+        board_text(&b,0,cx,h*.135f,w*.87f,fminf(h*.135f,font*1.16f),accent,true);
+        for (int i=0;i<7;i++) {
+            float x = cx+(i-3)*dx;
+            board_text(&b,1+i,x,h*.22f+dy*.5f,dx,size*.83f,0,true);
+        }
+        for (int day=1;day<=days;day++) {
+            int slot=first+day-1;
+            float x=cx+(slot%7-3)*dx, y=h*.22f+dy*(slot/7+1.5f);
+            if (day==today) primitive(&b,BW_DISK,0,x,y,fminf(dx,dy)*.5f,0,accent,0);
+            board_text(&b,day+7,x,y,dx,size,day==today?white:0,day==today);
+        }
+    } else if (kind == WIDGET_WORLD || kind == WIDGET_DIAL) {
+        bool world=kind==WIDGET_WORLD;
+        int cols=!world?1:w>h*1.65f?4:2;
+        float width=(float)w/cols, height=world && cols==2?h*.5f:h;
+        float r=fminf(width*.405f,height*(world?.345f:.455f));
+        for(int i=0;i<(world?4:1);i++) {
+            float x=width*(i%cols+.5f), y=height*(i/cols+(world?.411f:.5f));
+            int mins=ga_max(0,clock[i])%1440;
+            bool night=world && (mins<360 || mins>=1080);
+            int ink=night?white:black;
+            primitive(&b,BW_DISK,i,x,y,r,0,night?black:white,0);
+            // Only the hands move. Four dials otherwise need 16 sin/cos
+            // pairs just to place their quarter-hour marks each update.
+            static constexpr float axis[15]={0,.5f,.8660254f,1,.8660254f,.5f,0,
+                -.5f,-.8660254f,-1,-.8660254f,-.5f,0,.5f,.8660254f};
+            float radius=r*(world?.83f:.791f);
+            for(int n=0;n<12;n+=world?3:1) {
+                float tx=x+radius*axis[n], ty=y-radius*axis[n+3];
+                if(world) primitive(&b,BW_DISK,i,tx,ty,fmaxf(1,r*.044f),0,ink,0);
+                else board_text(&b,n?n-1:11,tx,ty,r*.43f,r*.214f,ink,true);
+            }
+            for(int hand=0;hand<2;hand++) {
+                float a=mins*(float)(2*pi)/(hand?60:720), length=r*(hand?.67f:.46f);
+                primitive(&b,BW_HAND,i,x,y,x+sinf(a)*length,y-cosf(a)*length,ink,ga_max(1,(int)(r*(hand?.048f:.075f))));
+            }
+            primitive(&b,BW_DISK,i,x,y,fmaxf(1,r*.055f),0,accent,0);
+            if(world) {
+                board_text(&b,i,x,height*(i/cols+.879f),width*.93f,fminf(font,height*.123f),0,true);
+                primitive(&b,BW_ACTION,i,x-width*.5f,height*(i/cols),width,height,0,0);
+            }
+        }
+    } else if (kind==WIDGET_APPS) {
+        int cols=w>1.56f*h?4:2;
+        if(w<92*d) cols=1;
+        int rows=h<92*d?1:2;
+        int n=ga_min(count,cols*rows);
+        if(n<=0) board_text(&b,0,cx,cy,w*.9f,font,0,true);
+        float dx=(float)w/cols,dy=(float)h/rows;
+        for(int i=0;i<n;i++)
+            primitive(&b,BW_ICON,i,(i%cols)*dx,(i/cols)*dy,dx,dy,0,ga_max(1,(int)fminf(64*d,.733f*fminf(dx,dy))));
+    } else if (kind==WIDGET_FORECAST || kind==WIDGET_AGENDA) {
+        int n=ga_min(5,ga_min(count,ga_max(1,(int)(h/(28*d))-1)));
+        float step=.76f*h/(n+1), size=fminf(step*.62f,font);
+        board_text(&b,0,cx,h*.135f,w*.89f,size*1.15f,kind==WIDGET_AGENDA?accent:0,true);
+        for(int i=0;i<n;i++) {
+            float y=.239f*h+step*(i+.63f);
+            if(kind==WIDGET_FORECAST && count>1) {
+                board_text(&b,1+i*2,w*.237f,y,w*.34f,size,0,true);
+                board_text(&b,2+i*2,w*.657f,y,w*.55f,size,0,false);
+            } else board_text(&b,i+1,cx,y,w*.89f,size,0,i==0);
+        }
+    } else if (kind==WIDGET_ASSIST || kind==WIDGET_STYLE) {
+        board_text(&b,0,cx,h*.177f,w*.85f,font*1.13f,0,true);
+        int n=h>=120*d?2:1;
+        float dy=h*.67f/n;
+        for(int i=0;i<n;i++) {
+            float y=h*.294f+(i+.5f)*dy;
+            primitive(&b,BW_PILL,i,w*.07f,y-dy*.426f,w*.86f,dy*.852f,0x30a5acbf,0);
+            board_text(&b,i+1,cx,y,w*.8f,fminf(font,dy*.48f),0,true);
+            primitive(&b,BW_ACTION,i,0,y-dy*.5f,w,dy,0,0);
+        }
+    }
+    return b.used;
 }

@@ -28,7 +28,7 @@ static void profiles(void) {
         int32_t expected[41] = {
             1081, 2399, 51, 99, 5, 21, 7, (int)ceil(width) + 2 * (int)floor(9.f*d + .5),
             small[i & 7] >= 720 ? 2 : small[i & 7] >= 500 || input.width_dp >= 600 ? 1 : 0,
-            small[i & 7] >= 600 && input.hinge, input.rtl,
+            input.hinge, input.rtl,
             !input.labels ? -1 : input.flexible ? 0 : 1, 89, 3, bits,
             [19] = 2, 18, 9, [28] = 6, -5
         };

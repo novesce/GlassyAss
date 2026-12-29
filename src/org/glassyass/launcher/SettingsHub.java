@@ -39,7 +39,7 @@ final class SettingsHub {
         TRACK_ON = 10, TRACK_OFF = 11, DETAIL = 12, BADGE = 13, PREVIEW = 14, TABS = 15,
         TAB = 16, MANUAL_MODE = 17, PREVIEW_INK = 18;
     static final int MARGIN = 0, FUNCTION_WIDTH = 1, GRID_WIDTH = 2, GRID_HEIGHT = 3,
-        PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7, NAV_WIDTH = 8;
+        PITCH = 4, SHORT_EDGE = 5, COMPACT = 6, PIN_TRANSITION = 7, NAV_WIDTH = 8, SIDEBAR = 9;
     // Welcome and Home also construct a hub solely to query the launcher role.
     private int[] theme, layout, plan, px;
     private static final int ROW_PAD = 0, ROW_HEIGHT = 1, SWITCH_GAP = 2, TRACK_WIDTH = 3,
@@ -157,7 +157,7 @@ final class SettingsHub {
         block = null;
         if (theme == null) {
             theme = new int[19];
-            layout = new int[9];
+            layout = new int[SIDEBAR+1];
             plan = new int[FONT_RANGE + 1];
             rows = new int[BODY + ROW * 40];
         }
@@ -179,7 +179,6 @@ final class SettingsHub {
     TextView text(String title, int size, boolean bold) {
         TextView v = h.title(h.tr(title), size);
         v.setTextColor(ink);
-        v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, size);
         v.setTypeface(bold ? h.art.bold : h.art.font);
         return v;
     }
@@ -228,21 +227,47 @@ final class SettingsHub {
             scroll.post(() -> scroll.scrollTo(0, state.getInt("pageY")));
         }
     }
-    private void open(Page page) {
-        if (page == Page.GRID && h.surface.screenProfile == null) return;
-        h.close();
-        preparePage();
+    private Page selectedDetail;
+    private int prepareContents(Page page) {
         planPage(plan, page.ordinal(), h.density, layout[PIN_TRANSITION] != 0, functionsSelected,
             position, toolsPosition, h.themed);
         boolean root = plan[ROOT] != 0;
         boolean history = page == Page.SEARCH && h.prefs.getBoolean("recents", true);
         int mode = page == Page.APPEARANCE ? h.prefs.getInt("settingsMode", INITIAL) : INITIAL;
-        int end = planContents(rows, page.ordinal(), root && isDefaultHome(), h.themed,
+        return planContents(rows, page.ordinal(), root && isDefaultHome(), h.themed,
             root && h.prefs.getBoolean("styleSeen", false), root ? Updates.state(h).getInt("ready", 0) : 0,
             h.lite(), h.widgets, h.movingWallpaper, page == Page.UPDATES && Updates.official(h),
             history, history && !"[]".equals(h.prefs.getString("history", "[]")), dark, h.glass.enabled,
             mode, mode == AUTO ? h.prefs.getInt("settingsLight", LIGHT_START) : LIGHT_START,
             mode == AUTO ? h.prefs.getInt("settingsDark", DARK_START) : DARK_START, h.density);
+    }
+    private void open(Page page) {
+        if (page == Page.GRID && h.surface.screenProfile == null) return;
+        h.close();
+        preparePage();
+        boolean split = layout[SIDEBAR] > 0;
+        boolean root = page == Page.ROOT;
+        LinearLayout index = null;
+        if (split) {
+            // Bind the same navigation rows on both sides of a detail
+            // transition. Capture click actions before reusing the batch.
+            if (!root) {
+                menuIcons = new android.util.ArrayMap<>();
+                largeIcons = new android.util.ArrayMap<>();
+            }
+            int links = prepareContents(Page.ROOT);
+            index = stack = h.column();
+            stack.addView(text(Bindings.copy[rows[0]],28,true));
+            selectedDetail=page;
+            bind(Page.ROOT,links);
+            selectedDetail=null;
+            block=null;
+            if (!root) {
+                paintMenu();
+                menuIcons = largeIcons = null;
+            }
+        }
+        int end = prepareContents(page);
         String name = Bindings.copy[rows[0]];
         Bundle origin = page == Page.TEXT_SIZE ? sizeOrigin : null;
         Runnable backAction = origin != null ? () -> restore(origin)
@@ -258,9 +283,23 @@ final class SettingsHub {
             dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
         w.getDecorView().setSystemUiVisibility(flags);
         LinearLayout content = h.column();
+        LinearLayout container = split ? new LinearLayout(h) : content;
+        if (split) {
+            ScrollView rail = new SpringScroll(h);
+            rail.setVerticalScrollBarEnabled(false);
+            rail.setPadding(px[ROW_PAD],plan[TOP]+(root?0:h.dp(36)),px[ROW_PAD],h.dp(30));
+            rail.setClipToPadding(false);
+            rail.setBackgroundColor(dark?0xff17171b:0xffe8e8ed);
+            rail.addView(index);
+            container.addView(rail,layout[SIDEBAR],-1);
+            container.addView(content,new LinearLayout.LayoutParams(0,-1,1));
+            rail.setOnScrollChangeListener((v,x,y,a,b)->position=y);
+            int savedIndex=position;
+            rail.post(()->rail.scrollTo(0,savedIndex));
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             w.setDecorFitsSystemWindows(false);
-            content.setOnApplyWindowInsetsListener((v, i) -> {
+            container.setOnApplyWindowInsetsListener((v, i) -> {
                 android.graphics.Insets safe =
                     i.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
                 v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
@@ -317,26 +356,32 @@ final class SettingsHub {
         // that space in the scrollable child even for a nearly fitting list.
         scroll.setPadding(margin, plan[TOP], margin, root ? 0 : plan[BOTTOM]);
         stack = h.column();
-        if (root) stack.setPadding(0, 0, 0, plan[BOTTOM]);
         scroll.addView(stack);
-        if (root)
+        if (root && !split)
             navigation(content, scroll);
-        else
+        else {
             content.addView(scroll, -1, -1);
-        content.setLayoutDirection(h.language.direction);
+            if (root) {
+                functions(stack);
+                stack.setPadding(0,0,0,h.dp(36));
+                scroll.setOnScrollChangeListener((v,x,y,a,b)->toolsPosition=y);
+            }
+        }
+        container.setLayoutDirection(h.language.direction);
         int direction=h.language.direction==View.LAYOUT_DIRECTION_RTL ? -1 : 1;
         SpringMotion.enter(content,root ? 0 : direction*px[ENTER_X],root ? px[ENTER_Y] : 0,1,SpringMotion.CRISP);
-        dialog.setContentView(content);
+        dialog.setContentView(container);
         dialog.show();
         w.setLayout(-1, -1);
         if (root) {
-            int saved = plan[SAVED];
+            int saved = split ? toolsPosition : plan[SAVED];
             scroll.post(() -> scroll.scrollTo(0, saved));
         }
         dialog.setOnDismissListener(d -> {
             if (h.popup == dialog)
                 h.popup = null;
         });
+        if (root && split) { stack=index; return; }
         if (root) stack.addView(text(name, 28, true));
         if (page == Page.STYLE) h.prefs.edit().putBoolean("styleSeen", true).apply();
         bind(page, end);
@@ -357,6 +402,9 @@ final class SettingsHub {
         backdrop.addView(shade, -1, px[SHADE_HEIGHT]);
         TextView compact = text(functionsSelected ? "Functions" : "Settings", 14, true);
         compact.setGravity(Gravity.CENTER);
+        compact.setSingleLine();
+        compact.setEllipsize(TextUtils.TruncateAt.END);
+        compact.setBackgroundColor(background);
         compact.setAlpha(0);
         compact.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         backdrop.addView(compact, -1, px[SHADE_HEIGHT]);
@@ -366,7 +414,12 @@ final class SettingsHub {
         backdrop.addView(fade, new FrameLayout.LayoutParams(-1, px[FADE_HEIGHT], Gravity.BOTTOM));
 
         LinearLayout nav = new LinearLayout(h);
-        int pad = plan[NAV_PAD], height = plan[NAV_HEIGHT];
+        // Keep the icons centered when scaled captions need taller tabs.
+        // Reserve the extra height at the scroll end too.
+        int pad = plan[NAV_PAD];
+        int labelHeight = Math.max(px[NAV_LABEL], (int)Math.ceil(h.sp(12) * 1.35f));
+        int extra = labelHeight - px[NAV_LABEL], height = plan[NAV_HEIGHT] + extra;
+        stack.setPadding(0, 0, 0, plan[BOTTOM] + extra);
         FrameLayout.LayoutParams dock = new FrameLayout.LayoutParams(layout[NAV_WIDTH], height,
             Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         dock.bottomMargin = px[ROW_PAD];
@@ -391,7 +444,7 @@ final class SettingsHub {
         functions(functions);
         stack = settings;
 
-        View main = tab("Settings", true), tools = tab("Functions", false);
+        View main = tab("Settings", true, labelHeight), tools = tab("Functions", false, labelHeight);
         nav.addView(main, new LinearLayout.LayoutParams(0, -1, 1));
         nav.addView(tools, new LinearLayout.LayoutParams(0, -1, 1));
         main.setSelected(!functionsSelected);
@@ -523,10 +576,6 @@ final class SettingsHub {
         TextView name = text(title, 17, true);
         TextView des = text(detail, 13, false);
         des.setTextColor(muted);
-        name.setMaxLines(2);
-        des.setMaxLines(3);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        des.setEllipsize(TextUtils.TruncateAt.END);
         labels.addView(name, -1, -2);
         labels.addView(des, -1, -2);
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
@@ -546,7 +595,7 @@ final class SettingsHub {
         return path;
     }
 
-    private View tab(String label, boolean settings) {
+    private View tab(String label, boolean settings, int labelHeight) {
         TextView caption = text(label, 12, true);
         LinearLayout button = new LinearLayout(h);
         button.setOrientation(LinearLayout.VERTICAL);
@@ -601,10 +650,11 @@ final class SettingsHub {
         caption.setGravity(Gravity.CENTER);
         caption.setIncludeFontPadding(false);
         caption.setSingleLine();
+        caption.setEllipsize(TextUtils.TruncateAt.END);
         caption.setTextColor(colors);
         caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         // Keep a common baseline area so selection never displaces the icons.
-        LinearLayout.LayoutParams labelBox = new LinearLayout.LayoutParams(-1, px[NAV_LABEL]);
+        LinearLayout.LayoutParams labelBox = new LinearLayout.LayoutParams(-1, labelHeight);
         labelBox.topMargin = px[HAIRLINE];
         button.addView(caption, labelBox);
         return button;
@@ -643,6 +693,8 @@ final class SettingsHub {
         if (id.equals("language") || id.equals("label_size")) {
             boolean language = id.equals("language");
             TextView glyph = language ? text("文 A", 12, true) : text("Aa", 18, true);
+            // This is a fixed-size icon, independent of its accessible row label.
+            glyph.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, h.dp(language ? 12 : 18));
             glyph.setTextColor(Color.WHITE);
             glyph.setBackground(h.rounded(language ? 0xff3479ec : 0xff5552c5, 8));
             glyph.setGravity(Gravity.CENTER);
@@ -703,7 +755,8 @@ final class SettingsHub {
         divider(icon != null);
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(px[ROW_PAD], 0, px[ROW_PAD], 0);
+        int vertical = h.sp(16) > h.dp(16) ? px[INNER_GAP] : 0;
+        row.setPadding(px[ROW_PAD], vertical, px[ROW_PAD], vertical);
         row.setMinimumHeight(plan[icon == null ? TEXT_HEIGHT : style]);
         row.setBackground(
             new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null, new ColorDrawable(Color.WHITE)));
@@ -717,7 +770,7 @@ final class SettingsHub {
         if (badgeVisible) {
             LinearLayout line = new LinearLayout(h);
             line.setGravity(Gravity.CENTER_VERTICAL);
-            line.addView(name);
+            line.addView(name, new LinearLayout.LayoutParams(-2, -2, 1));
             TextView badge = text("New", 10, false);
             badge.setTextColor(Color.WHITE);
             badge.setPadding(px[BADGE_X], px[BADGE_Y], px[BADGE_X], px[BADGE_Y]);
@@ -752,7 +805,7 @@ final class SettingsHub {
     }
     private static Switch bindSwitch(Switch s, int[] theme, int[] px) {
         s.setMinHeight(px[ROW_HEIGHT]);
-        s.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
+        s.setTextSize(16);
         s.setTextColor(theme[0]);
         s.setPadding(px[ROW_PAD], 0, px[ROW_PAD], 0);
         s.setSwitchPadding(px[SWITCH_GAP]);
@@ -885,6 +938,11 @@ final class SettingsHub {
             case LINK:
                 item(label, page == Page.ROOT ? key : null, action(page, arg),
                     (value & 1) != 0 ? HERO : NORMAL, (value & 2) != 0);
+                if (selectedDetail != null && selectedDetail != Page.ROOT && arg==selectedDetail.ordinal()) {
+                    View selected=block.getChildAt(block.getChildCount()-1);
+                    selected.setSelected(true);
+                    selected.setBackground(h.rounded(theme[SELECTED],14));
+                }
                 break;
             case TOGGLE: toggle(label, key, arg, value != 0); break;
             case PROMPT: defaultPrompt(label, key); break;
@@ -976,7 +1034,8 @@ final class SettingsHub {
         TextView v = text(label, 16, true);
         v.setGravity(Gravity.CENTER);
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337f7f85), h.rounded(fill, 22), null));
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, px[ROW_HEIGHT], 1);
+        v.setMinHeight(px[ROW_HEIGHT]);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
         p.topMargin = px[ACTION_MARGIN];
         if (actions.getChildCount() > 0) p.setMarginStart(px[DETAIL_PAD]);
         actions.addView(v, p);
@@ -1052,7 +1111,15 @@ final class SettingsHub {
 
     private void toggle(String label, String key, int action, boolean value) {
         boolean live = action == LIVE || action == WIDGETS;
+        if (action == ROTATE) value = org.glassyass.launcher.legacy.Workspace.tablet(h);
         Switch toggle = option(label, key, live ? value : h.prefs.getBoolean(key, value));
+        if (action == ROTATE) {
+            Switch book=option("Duo layout", "duoLayout", Surface.duo(h));
+            book.setOnCheckedChangeListener((v,on)->{
+                h.prefs.edit().putBoolean("duoLayout",on).apply();
+                h.surface.layoutScene(true);
+            });
+        }
         if (action == WIDGETS) {
             toggle.setOnCheckedChangeListener((v, enabled) -> {
                 h.widgets = enabled;
@@ -1342,7 +1409,7 @@ final class SettingsHub {
         spacedSection();
         Switch toggle = option(name, "settingsMode", selected);
         toggle.setMinHeight(px[ROW_HEIGHT]);
-        toggle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14);
+        toggle.setTextSize(14);
         toggle.setOnCheckedChangeListener((v, enabled) -> setMode(enabled ? choice : theme[MANUAL_MODE]));
     }
 
@@ -1512,11 +1579,9 @@ final class SettingsHub {
             };
             row.setTypeface(h.art.font);
             row.setText(effects[i]);
-            row.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16);
+            row.setTextSize(16);
             row.setTextColor(ink);
             row.setPaddingRelative(marks[2], marks[3], marks[4], marks[3]);
-            row.setSingleLine();
-            row.setEllipsize(TextUtils.TruncateAt.END);
             row.setBackground(new RippleDrawable(ColorStateList.valueOf(0x447f7f85), null,
                 new ColorDrawable(Color.WHITE)));
             row.setSelected(marks[0] == i);

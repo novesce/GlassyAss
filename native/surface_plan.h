@@ -108,6 +108,7 @@ enum { TABLET_MOTION = 1, KEEP_SCENE = 2, REUSE_SKY = 4, COLD_SCENE = 8 };
 struct scene_options {
     bool themed, labels, lite, tiny, refresh, baking, optics;
     int palette, wallpaper_type, wallpaper_width, wallpaper_height;
+    float caption_scale;
 };
 void surface_scene(float density, const int32_t profile[SURFACE_PROFILE], const int32_t *look,
                    struct scene_options options, float out[SCENE_LAYOUT]);

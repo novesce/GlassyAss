@@ -250,16 +250,20 @@ JNIEXPORT jint JNICALL SLOTS(binding)(JNIEnv *, jclass, jint code, jboolean matc
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_WidgetTile_plan(JNIEnv *env, jclass,
         jint width, jint height, jfloat density, jint zoom, jint corner, jint kind, jint slot,
         jintArray look, jfloatArray out, jintArray paint) {
-    if ((unsigned)slot > 1 || !fits(env, look, LK_COUNT) || !fits(env, out, TILE_FLOATS) ||
+    if ((unsigned)slot >= 6 || !fits(env, look, LK_COUNT) || !fits(env, out, TILE_FLOATS) ||
         !fits(env, paint, TILE_WORDS)) return;
-    LookValues v;
-    (*env)->GetIntArrayRegion(env, look, 0, LK_COUNT, v);
-    int area = LK_LEFT + slot;
+    // Today cards use the built-in palette and need no theme snapshot.
     jfloat values[TILE_FLOATS];
     jint words[TILE_WORDS];
     widget_tile(width, height, density, zoom, corner, values);
-    widget_tile_paint(kind, look_surface(v, area)[LK_MODE], look_contrast(v, -1-area, 1),
-                      v[LK_WIDGET_INK], values, words);
+    if (slot >= 2) widget_tile_paint(kind, LK_ORIGINAL, true, 0, values, words);
+    else {
+        LookValues v;
+        (*env)->GetIntArrayRegion(env, look, 0, LK_COUNT, v);
+        int area = LK_LEFT + slot;
+        widget_tile_paint(kind, look_surface(v, area)[LK_MODE], look_contrast(v, -1-area, 1),
+                          v[LK_WIDGET_INK], values, words);
+    }
     (*env)->SetFloatArrayRegion(env, out, 0, TILE_FLOATS, values);
     (*env)->SetIntArrayRegion(env, paint, 0, TILE_WORDS, words);
 }
@@ -327,4 +331,14 @@ JNIEXPORT jint JNICALL SLOTS(frameChanges)(JNIEnv *env, jclass, jobject buffer, 
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_PhotoWidget_completion(
         JNIEnv *, jclass, jboolean restore, jboolean live, jboolean current, jboolean decoded) {
     return widget_photo_finish(restore, live, current, decoded);
+}
+
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_WidgetTile_board(JNIEnv *env, jclass,
+        jint kind,jint w,jint h,jfloat d,jint zoom,jint count,jintArray values,jintArray records) {
+    if (!fits(env,values,4) || !fits(env,records,BOARD_WORDS)) return 0;
+    jint data[4], out[BOARD_WORDS];
+    (*env)->GetIntArrayRegion(env,values,0,4,data);
+    int n=widget_board(kind,w,h,d,zoom,count,data,out);
+    if (n) (*env)->SetIntArrayRegion(env,records,0,n,out);
+    return n;
 }

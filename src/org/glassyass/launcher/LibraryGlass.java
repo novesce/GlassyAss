@@ -199,7 +199,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         rect = new Rect();
         image.setAlpha(opacity);
         if (launcher)
-            image.setColorFilter(new PorterDuffColorFilter(0x66000000, PorterDuff.Mode.SRC_ATOP));
+            image.setColorFilter(new PorterDuffColorFilter(0x38000000, PorterDuff.Mode.SRC_ATOP));
     }
 
     // The mesh and coating stay in place even at rest. Swapping each card
@@ -222,12 +222,11 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
                 if (finish!=null) finish.draw(canvas,face.left,face.top,face.width(),face.height(),radius);
             }
         } : new GradientDrawable();
-        pane.setColor(fallbackFill);
-        if (home.fast()) pane.setColor(Surface.FAST_CARD);
+        // Frost uses the same quiet tint as the normal untextured fallback.
+        pane.setColor(home.fast() ? Surface.FAST_CARD : fallbackFill);
         pane.setCornerRadius(radius);
-        pane.setStroke(Math.max(1, home.dp(.5f)), 0x55ffffff);
+        pane.setStroke(Math.max(1, home.dp(.5f)), 0x28ffffff);
         if (home.aero()) LiteFinish.coat(pane, false, home.density);
-        if (home.frost()) pane.setColor(home.night ? 0x783d4150 : 0x59f5f8ff);
         card.setBackground(pane);
         if (opacity != 0) cards[cardCount++] = card;
     }

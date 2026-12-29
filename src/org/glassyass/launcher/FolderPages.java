@@ -174,7 +174,7 @@ final class FolderPages extends HorizontalScrollView {
         android.content.res.Configuration config = h.getResources().getConfiguration();
         boolean landscape = config.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         boolean hinge = !landscape && config.smallestScreenWidthDp >= 600
-            && h.getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle");
+            && Surface.duo(h);
         Surface surface = h.surface;
         darkPanel = h.look.darkSurface(Look.FOLDERS,
             h.glass.hasLens() ? !surface.lightBackdrop() : h.night);
@@ -197,7 +197,6 @@ final class FolderPages extends HorizontalScrollView {
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         name = h.title(folder.name, 34);
         name.setTypeface(h.art.font);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 34);
         name.setTextColor(h.look.color(Look.FOLDER));
         name.setShadowLayer(layout[TITLE_BLUR], 0, layout[TITLE_DY], 0x99000000);
         name.setSingleLine();
@@ -376,7 +375,7 @@ final class FolderPages extends HorizontalScrollView {
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         field.setTypeface(h.art.font);
-        field.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 34);
+        field.setTextSize(34);
         field.setTextColor(h.night ? 0xffffffff : 0xff17181d);
         field.setGravity(Gravity.CENTER);
         field.setBackground(h.rounded(h.night ? 0xb93f3f3f : 0xe8fafafa, 16));

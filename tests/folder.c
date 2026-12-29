@@ -617,11 +617,12 @@ static void shortcut_menus(void) {
         assert(a[SM_LEFT] == 11 && a[SM_RIGHT] == 831 && a[SM_LIMIT] == 1137);
         assert(a[SM_TOP] == 23 && a[SM_BOTTOM] == 1160);
         assert(a[SM_COUNT] == (folder ? 4 : 5));
-        const int app[] = {SM_APP_INFO, SM_RENAME_APP, SM_EDIT_HOME, SM_REMOVE_APP, SM_MORE};
-        const int group[] = {SM_RENAME_FOLDER, SM_EDIT_HOME, SM_REMOVE_FOLDER, SM_MORE};
+        const int app[] = {SM_APP_INFO, SM_RENAME_APP, SM_EDIT_HOME, SM_MORE, SM_REMOVE_APP};
+        const int group[] = {SM_RENAME_FOLDER, SM_EDIT_HOME, SM_MORE, SM_REMOVE_FOLDER};
         for (int i = 0; i < a[SM_COUNT]; ++i) {
             const int32_t *row = a + SM_ROWS + i * SM_ROW_WORDS;
-            assert(row[0] == i + folder && row[1] == (folder ? group[i] : app[i]));
+            const int glyphs[] = {MG_INFO, MG_RENAME, MG_EDIT, MG_MORE, MG_REMOVE};
+            assert(row[0] == glyphs[i + folder] && row[1] == (folder ? group[i] : app[i]));
             uint32_t ink = row[0] == MG_REMOVE ? (dark ? 0xffff6961 : 0xffc62521)
                                                 : (dark ? 0xffffffff : 0xff161618);
             assert((uint32_t)row[2] == ink);

@@ -32,6 +32,11 @@ final class Surface extends View {
     final float d;
     int top, bottom, left, right, dockCount = 4, gridColumns = 4;
     int[] screenProfile;
+    private final int[] tray = new int[12];
+    static boolean duo(Home h) {
+        if(h.prefs.contains("duoLayout")) return h.prefs.getBoolean("duoLayout",false);
+        return h.getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle");
+    }
     int[] widgetPreview;
     int selectedWidget = -1;
     private static final int SCENE_BYTES = 192 * 32, FRAME_BYTES = SCENE_BYTES + 192 * 128;
@@ -147,7 +152,7 @@ final class Surface extends View {
         int offset, float density, float measuredSearch);
     private static native float[] sceneLayout(float d, int[] profile, int[] look, boolean themed,
         boolean labels, boolean lite, boolean tiny, boolean refresh, boolean baking, boolean optics,
-        int palette, int wallpaperType, int wallpaperWidth, int wallpaperHeight);
+        int palette, int wallpaperType, int wallpaperWidth, int wallpaperHeight, float captionScale);
     private static native void photoCover(int width, int height, int sw, int sh, float[] layout);
     private static native void datePlan(float week, float day, float month, int offset, int today, float[] out);
     private static final int CALENDAR_RADIUS = (7 + 31) * 3;
@@ -682,8 +687,7 @@ final class Surface extends View {
         final int[] style = host.glass.snapshot();
         android.content.res.Configuration config = getResources().getConfiguration();
         boolean night = host.night;
-        boolean unfolded = config.smallestScreenWidthDp >= 600
-            && host.getPackageManager().hasSystemFeature("android.hardware.sensor.hinge_angle");
+        boolean book = duo(host);
         searchType.setTextSize(host.dp(11.5f));
         opticalWeight(searchType, .012f);
         searchLabel = host.tr("Search");
@@ -691,7 +695,7 @@ final class Surface extends View {
         searchType.getTextBounds(searchLabel, 0, searchLabel.length(), glyphBounds);
         searchBaseline = -glyphBounds.exactCenterY();
         int[] profile = screenPlan(w, h, t, b, left, right, host.columns, config.smallestScreenWidthDp,
-            config.screenWidthDp, unfolded, getLayoutDirection() == LAYOUT_DIRECTION_RTL, host.labels,
+            config.screenWidthDp, book, getLayoutDirection() == LAYOUT_DIRECTION_RTL, host.labels,
             host.labels && host.prefs.getBoolean("flexible", true), host.percent, host.slots.mask(),
             host.prefs.getInt("transition", 1), pagingSlop, touchSlop, host.prefs.getInt("gridRows", 0),
             host.prefs.getInt("gridOffset", 0), d, searchType.measureText(searchLabel));
@@ -703,7 +707,11 @@ final class Surface extends View {
         for (int i = 0; i < folders.length; i++)
             if (host.items.get(i).folder())
                 folders[i] = 1;
-        Home.size(host.ptr, profile, d, folders.length, host.reduced, folders);
+        int previousTray = tray[3] + dockCount;
+        int suggestions = !book && config.smallestScreenWidthDp >= 600 ? host.slots.suggestedCount() : 0;
+        Home.size(host.ptr, profile, d, folders.length, host.reduced, folders, suggestions, tray, host.restoreAnchor);
+        if (folders.length>0) host.restoreAnchor=0;
+        if (tray[2] > 0 && previousTray != tray[3] + profile[16]) refresh = true;
         // Only the resolved built-in right slot uses this 256/512px plane.
         // Previously submitted bitmaps may still belong to a display list.
         if (profile[36] > 0 && !host.slots.active(1)) ensureMonth();
@@ -714,12 +722,13 @@ final class Surface extends View {
         System.arraycopy(profile, 21, libraryGrid, 0, 6);
         dockCount = profile[16];
         gridColumns = profile[17];
+        host.slots.tabletDock(tray, iconSize);
         // The background worker captures this layout's dimensions even when
         // the next rotation arrives before the current bake finishes.
         final boolean lite = host.lite(), frost = host.frost(), first = wallpaper == null;
         float[] layout = sceneLayout(d, profile, look.v, host.themed, host.labels, lite,
             host.powerBudget.tiny, refresh, baking, style[0] > 0 && style[1] > 0, palette, wallpaperType,
-            first ? 0 : wallpaper.getWidth(), first ? 0 : wallpaper.getHeight());
+            first ? 0 : wallpaper.getWidth(), first ? 0 : wallpaper.getHeight(), host.sp(13) / (13 * d));
         styleBits = (int) layout[23];
         applyInk();
         if (host.panels != null) host.panels.updateControlEdge();
@@ -782,6 +791,7 @@ final class Surface extends View {
         final Bitmap reuse = (flags & REUSE_SKY) != 0 ? wallpaper : null;
         final boolean cold = (flags & COLD_SCENE) != 0;
         int[] opticalProfile = profile.clone();
+        if (tray[2] > 0) opticalProfile[20] = tray[3];
         opticalProfile[13] = 0; // Widgets have their own surfaces.
         if (style[0] == GlassOptions.LAUNCHER && style[2] > 0)
             style[2] = (int) layout[6];
@@ -1703,6 +1713,7 @@ final class Surface extends View {
             if (moving)
                 c.restore();
         }
+        if (tray[8]>0) host.slots.todayFrame(plan.get(META+5));
         host.slots.finish();
         updateClock(!host.lite() && clockVisible && host.slots.getAlpha() > 0 && isShown() && hasWindowFocus());
     }

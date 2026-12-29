@@ -85,8 +85,7 @@ struct setting_page_plan setting_page_plan(int page, float d, bool pinned,
 }
 
 static struct setting_decoration decoration(bool hero, float d) {
-    // Round only after applying the corner fraction. TextView takes DIP
-    // directly, unlike the gap and GradientDrawable radius in pixels.
+    // Text sizes are passed to TextView in sp, unlike the gap and radius in pixels.
     return (struct setting_decoration){
         .gap = dp(port_settings_item_inset(hero), d), .title_dp = port_settings_item_size(hero),
         .radius = dp(port_settings_image_radius(hero), d),
