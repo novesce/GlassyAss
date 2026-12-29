@@ -66,7 +66,22 @@ static void painters(void) {
     }
 }
 
+// Protected text must not inherit a second, unblurred layer of Home.
+static void menu_tint(void) {
+    struct pane_view v = {.full_width=720, .full_height=1280, .image_width=720,
+                          .image_height=1280, .radius=48};
+    for (int strength = 0; strength <= 100; ++strength) {
+        struct pane_sample menu = {}, plain = {};
+        menu.optics[13] = plain.optics[13] = strength;
+        assert(pane_prepare(&menu, 428, 456, 2, 0, 0xcf1c1c1e, 168, v));
+        assert(pane_prepare(&plain, 428, 456, 2, 0, 0xcf1c1c1e, 0, v));
+        assert(menu.alpha == 255 && (uint32_t)menu.tint >> 24 >= 168);
+        assert(plain.alpha == 200 && menu.width == plain.width && menu.height == plain.height);
+    }
+}
+
 int main(void) {
+    menu_tint();
     layers();
     painters();
     for (int dim = -1; dim <= 32769; ++dim) {

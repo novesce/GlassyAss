@@ -198,6 +198,19 @@ public final class Home extends LauncherActivity {
     SharedPreferences prefs;
     Language language;
     String tr(String label) { return language.text(label); }
+
+    // Compact icon captions only. Search indexing, accessibility and user
+    // renames all retain the complete app name.
+    String iconCaption(Item item) {
+        if (item.mini && item.original.equals(item.name)) {
+            switch (item.component.getClassName()) {
+                // Android's own Settings can be on this same page.
+                case "HomeSettings": return tr("Launcher");
+                case "Controls": return tr("Controls");
+            }
+        }
+        return item.name;
+    }
     Look look;
     final Textures textures = new Textures();
     Surface surface;

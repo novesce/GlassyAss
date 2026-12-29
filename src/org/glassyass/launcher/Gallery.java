@@ -123,8 +123,8 @@ public final class Gallery extends LauncherActivity {
     }
 
     private Button arrow(boolean next, int shape, String description, Runnable action) {
-        Button b = button(next ? "›" : "‹", shape, action);
-        b.setTextSize(layout[ARROW_SP]);
+        Button b = button("", shape, action);
+        Mini.symbol(b, next ? R.drawable.mark_next : R.drawable.mark_back);
         b.setContentDescription(description);
         return b;
     }
@@ -748,7 +748,7 @@ public final class Gallery extends LauncherActivity {
                 labels.addView(v,-1,-2);
             }
             addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-            addView(Mini.label(Gallery.this,"›",26,layout[MUTED],false));
+            addView(Mini.indicator(Gallery.this,R.drawable.mark_next,layout[MUTED]),dp(15),dp(18));
         }
     }
 

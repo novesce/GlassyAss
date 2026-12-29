@@ -92,8 +92,9 @@ struct dial_layout dial_layout(int width, int height, float d, int pitch, int ic
     int divisor = (int)fmaxf(1, pixel(14 * d));
     return (struct dial_layout){
         .spacing = small ? .018f : .011f, .weight = small ? .018f : .012f,
-        .baseline = pixel(label * .37f),
-        .caption_width = themed ? fminf(available, fmaxf(1, icon + pixel(2 * d))) : available,
+        // Stay inside home.c's existing caption hit area, including descenders.
+        .baseline = pixel(label * .43f),
+        .caption_width = themed ? fminf(available, fmaxf(1, icon + pixel(16 * d))) : available,
         // Both insets are integer divisions, including on odd cell pitches.
         .widget_width = 2.f * pitch - 2.f * ((pitch - icon) / 2),
         .folder_unit = fminf(2, pitch / fmaxf(1, icon)),
@@ -234,7 +235,7 @@ static void pane_plan(const struct dial_view *v, const struct command *c, struct
             p->pane.crop[i] = pixel(p->pane.target[i] * (i % 2 ? sy : sx));
     }
     if (c->kind == SEARCH) {
-        float icon = pixel(10 * d), gap = pixel(2 * d);
+        float icon = pixel(SEARCH_LENS_DP * d), gap = pixel(SEARCH_GAP_DP * d);
         float left = x + (w - v->search_width) * .5f;
         float cx = left + icon * .405f, cy = p->cy - icon * .095f;
         p->pane.alpha = pixel(c->alpha * 255);

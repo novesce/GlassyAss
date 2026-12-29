@@ -45,14 +45,15 @@ final class ShortcutMenu extends FrameLayout {
         item = selected;
         Surface s = h.surface;
         System.arraycopy(bounds, 0, box, 0, 4);
+        boolean dark = h.look.darkSurface(Look.MENU, SettingsHub.isDark(h));
         menuPlan(box, h.density, s.getWidth(), s.getHeight(), s.left, s.top, s.right, s.bottom,
-            h.look.darkSurface(Look.MENU, SettingsHub.isDark(h)), h.glass.active(), item.folder());
+            dark, h.glass.active(), item.folder());
         LinearLayout rows = h.column();
         rows.setPadding(0, box[PADDING], 0, box[PADDING]);
         card = new SpringScroll(h);
         card.addView(rows, -1, -2);
         int radius = box[RADIUS];
-        card.setBackground(GlassPane.wallpaper(h, card, box[COLOR], radius, .2f));
+        card.setBackground(GlassPane.menu(h, card, box[COLOR], radius));
         card.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View view, Outline out) {
                 if (!reveal.isEmpty()) out.setRoundRect(reveal, radius);
@@ -67,7 +68,7 @@ final class ShortcutMenu extends FrameLayout {
         for (int i = 0, at = ROWS; i < box[COUNT]; i++) {
             LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, box[ROW]);
             row.setMargins(box[MARGIN_X], box[MARGIN_Y], box[MARGIN_X], box[MARGIN_Y]);
-            rows.addView(new Option(box[at++], box[at++]), row);
+            rows.addView(new Option(box[at++], box[at++], i == 0 ? 0 : dark ? 0x32ffffff : 0x2a3c3c43), row);
         }
         card.measure(MeasureSpec.makeMeasureSpec(box[WIDTH], MeasureSpec.EXACTLY),
                      MeasureSpec.makeMeasureSpec(box[LIMIT], MeasureSpec.AT_MOST));
@@ -80,13 +81,14 @@ final class ShortcutMenu extends FrameLayout {
     }
 
     private final class Option extends TextView implements OnClickListener {
-        private final int symbol, action, ink;
+        private final int symbol, action, ink, divider;
 
-        Option(int command, int color) {
+        Option(int command, int color, int rule) {
             super(ShortcutMenu.this.h);
             symbol = command & 255;
             action = command >>> 8;
             ink = color;
+            divider = rule;
             setTypeface(h.art.font);
             switch (action) {
                 case APP_INFO: setText(h.tr("App info")); break;
@@ -98,18 +100,25 @@ final class ShortcutMenu extends FrameLayout {
                 case MORE: setText(h.tr("More")); break;
             }
             setTextColor(ink);
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+            setIncludeFontPadding(false);
+            setFocusable(true);
             setSingleLine();
             setEllipsize(TextUtils.TruncateAt.END);
             setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             setPaddingRelative(box[PAD_START], 0, box[PAD_END], 0);
-            setBackground(new RippleDrawable(ColorStateList.valueOf(0x20000000), null,
+            setBackground(new RippleDrawable(ColorStateList.valueOf(0x507f7f85), null,
                 h.rounded(Color.WHITE, box[MASK_DP])));
             setOnClickListener(this);
         }
 
         @Override protected void onDraw(Canvas c) {
             super.onDraw(c);
+            if (divider != 0) {
+                pen.setStyle(Paint.Style.FILL);
+                pen.setColor(divider);
+                c.drawRect(getPaddingLeft(), 0, getWidth() - getPaddingRight(), 1, pen);
+            }
             c.save();
             boolean left = (box[LTR_LEFT] != 0) != (getLayoutDirection() == LAYOUT_DIRECTION_RTL);
             int inset = box[ICON_INSET];

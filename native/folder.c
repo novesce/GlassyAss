@@ -937,7 +937,7 @@ void edit_bar_plan(struct folder_screen s, int fallback_w, int fallback_h,
     out[EB_STROKE] = gnu_max(1, ga_dp(.5f, d));
     out[EB_INK] = dark ? 0xffffffff : 0xff000000;
     out[EB_MENU_FILL] = dark ? 0xf21c1c1e : 0xf2fbf9f9;
-    out[EB_MENU_WIDTH] = ga_dp(200, d);
+    out[EB_MENU_WIDTH] = ga_dp(214, d);
     out[EB_MENU_PAD] = ga_dp(6, d);
     out[EB_MENU_RADIUS] = ga_dp(24, d);
     out[EB_GAP] = ga_dp(8, d);
@@ -955,19 +955,22 @@ void shortcut_menu_plan(struct folder_screen s, bool dark, bool modern, bool fol
     out[SM_TOP] = s.top;
     out[SM_RIGHT] = s.left + width;
     out[SM_BOTTOM] = s.top + out[SM_LIMIT];
-    out[SM_WIDTH] = gnu_min(width, ga_dp(modern ? 200 : 184, d));
+    out[SM_WIDTH] = gnu_min(width, ga_dp(modern ? 214 : 206, d));
     out[SM_HEIGHT] = 0; // Filled after measuring the scrollable rows.
     out[SM_PADDING] = ga_dp(4, d);
-    out[SM_RADIUS] = ga_dp(modern ? 24 : 14, d);
-    out[SM_COLOR] = dark ? 0xf21c1c1e : 0xf2fbf9f9;
+    out[SM_RADIUS] = ga_dp(modern ? 24 : 18, d);
+    // Use a lighter wash over the sampled wallpaper. The non-glass
+    // fallback is over raw icons and needs higher opacity.
+    out[SM_COLOR] = modern ? (dark ? 0xcf1c1c1e : 0xcffbf9f9)
+                           : (dark ? 0xf21c1c1e : 0xf2fbf9f9);
     // HWUI can leave a rectangular hole in the elevation shadow. It
     // shows through a clear lens, which already supplies its own edge.
     out[SM_ELEVATION] = modern ? 0 : ga_dp(9, d);
     out[SM_START] = ga_dp(modern ? 36 : 12, d);
     out[SM_END] = ga_dp(modern ? 8 : 36, d);
-    out[SM_ROW] = ga_dp(modern ? 38 : 42, d);
+    out[SM_ROW] = ga_dp(44, d);
     out[SM_MARGIN_X] = modern ? ga_dp(8, d) : 0;
-    out[SM_MARGIN_Y] = modern ? ga_dp(2, d) : 0;
+    out[SM_MARGIN_Y] = 0;
     out[SM_LTR_LEFT] = modern;
     out[SM_ICON_INSET] = ga_dp(18, d);
     out[SM_MASK_DP] = modern ? 16 : 0;

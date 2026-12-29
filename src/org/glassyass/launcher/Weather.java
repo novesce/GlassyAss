@@ -193,6 +193,9 @@ public final class Weather extends LauncherActivity {
         String area=city.optString("admin1"),country=city.optString("country");
         return area.isEmpty() || area.equals(city.optString("name")) ? country : area+", "+country;
     }
+    // weather_symbol in native/mini.h
+    private static final int NIGHT_SKY = 1, PARTLY_NIGHT = 3;
+
     private void cities() {
         cancel();
         boolean entering=!selecting;
@@ -203,7 +206,9 @@ public final class Weather extends LauncherActivity {
         forecast=null;
         place=null;
         root.removeAllViews();
-        background(-1);
+        // Use the same native evening sky as the forecast while choosing a
+        // first city. No GPS request, synthetic temperature or running animation.
+        background(saved.isEmpty() ? NIGHT_SKY : -1);
         LinearLayout page=Mini.column(this);
         page.setPadding(dp(16),dp(12),dp(16),0);
         root.addView(page,-1,-1);
@@ -228,7 +233,9 @@ public final class Weather extends LauncherActivity {
         input.setHintTextColor(sizes[PAINT+1]);
         input.setSingleLine();
         input.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        input.setPadding(dp(16),0,dp(16),0);
+        input.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.search,0,0,0);
+        input.setCompoundDrawablePadding(dp(6));
+        input.setPaddingRelative(dp(14),0,dp(14),0);
         input.setBackground(Mini.glass(this,sizes[PAINT+2],24));
         LinearLayout.LayoutParams searchBox=new LinearLayout.LayoutParams(-1,dp(48));
         searchBox.setMargins(0,dp(14),0,dp(12));
@@ -260,8 +267,19 @@ public final class Weather extends LauncherActivity {
     }
     private void listCities() {
         results.removeAllViews();
-        if (saved.isEmpty()) notice("Choose a city to see its forecast. Searches and the selected city’s coordinates go to Open-Meteo. Your GPS location stays private.");
-        else {
+        if (saved.isEmpty()) {
+            int size = Math.min(dp(80), 256);
+            paint(symbols, 1 << PARTLY_NIGHT, size, size, false);
+            LinearLayout.LayoutParams hero = new LinearLayout.LayoutParams(dp(80), dp(80));
+            hero.gravity = Gravity.CENTER_HORIZONTAL;
+            hero.topMargin = dp(32);
+            results.addView(icon(PARTLY_NIGHT), hero);
+            TextView prompt = text("Choose a city", LOADING);
+            prompt.setTextSize(23);
+            prompt.setPadding(0, dp(10), 0, 0);
+            results.addView(prompt);
+            notice("Open-Meteo uses your search and the city’s coordinates for forecasts. Your GPS location stays private.");
+        } else {
             int n=saved.size();
             int end=LAYOUT_SIZE+n*CITY_FIELDS;
             double[] values=new double[sizes[end]];

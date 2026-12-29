@@ -70,8 +70,8 @@ static void layout(void) {
     phone.dock.y = 4; // vertical rail
     assert(dial_glass_top(&phone, 854) == 0);
     struct dial_layout l = dial_layout(1, 1, 2.5f, 201, 120, 24, true);
-    assert(l.spacing == .018f && l.weight == .018f && l.baseline == 9);
-    assert(l.caption_width == 125 && l.widget_width == 322 && l.folder_unit == 201.f / 120);
+    assert(l.spacing == .018f && l.weight == .018f && l.baseline == 10);
+    assert(l.caption_width == 160 && l.widget_width == 322 && l.folder_unit == 201.f / 120);
     assert(l.scale == 1 && l.small_width == 1 && l.control_height == 1 && l.shelf_width == 1);
     assert(l.backdrop_width == 1 && l.backdrop_height == 1);
     l = dial_layout(1080, 2412, 2.5f, 201, 90, 25, false);
@@ -290,7 +290,7 @@ static void overlays(void) {
     assert(p[0].pane.target[0] == 394 && p[0].pane.target[3] == 2000);
     assert(p[0].pane.crop[0] == 197 && p[0].pane.crop[3] == 1000);
     assert(p[0].pane.alpha == 128 && p[0].pane.lens == 8.75f);
-    assert(p[0].pane.text_x == 475 && p[0].pane.text_y == 1966);
+    assert(p[0].pane.text_x == 480 && p[0].pane.text_y == 1966);
     assert(!p[1].pane.small && p[1].pane.radius == 70 && p[1].pane.crop[0] == -1);
     assert(p[2].dot.alpha == 127 && p[2].dot.radius == 2.5f && p[2].cx == 125.5f);
     assert(p[3].drop.left == 100 && p[3].drop.bottom == 370 && p[3].drop.stroke == 7.5f);

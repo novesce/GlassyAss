@@ -125,7 +125,7 @@ bool weather_screen(float density,int out[WEATHER_SCREEN]) {
         {12|b,0xff70dcffu}, {18,soft}, {16,ink}, {14,soft}, {16|b,ink}, {17,ink}
     };
     static constexpr uint32_t paint[]={
-        0x30000000u, 0xffacacb2u, 0xff1c1c1eu, 0x30ffffffu, 0x36041c38u,
+        0x30000000u, 0xffc9d4e7u, 0xaa142442u, 0x30ffffffu, 0x36041c38u,
         ink, 0xff63d4f3u, 0xff8fe197u, 0xffffd655u, 0xffff9e27u, 0xff000000u
     };
     static_assert(gnu_countof(type)==WEATHER_TEXT_COUNT);

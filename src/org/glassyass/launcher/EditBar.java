@@ -61,7 +61,7 @@ final class EditBar extends FrameLayout {
     }
 
     private void control(String title, int side, OnClickListener listener) {
-        TextView button = h.title(title, 14);
+        TextView button = h.title(h.tr(title), 14);
         button.setTypeface(h.art.bold);
         button.setGravity(Gravity.CENTER);
         button.setIncludeFontPadding(false);
@@ -102,12 +102,12 @@ final class EditBar extends FrameLayout {
             return;
         LinearLayout menu = h.column();
         menu.setPadding(0, plan[MENU_PAD], 0, plan[MENU_PAD]);
-        menu.setBackground(GlassPane.wallpaper(h, menu, plan[MENU_FILL], plan[MENU_RADIUS], .2f));
+        menu.setBackground(GlassPane.menu(h, menu, plan[MENU_FILL], plan[MENU_RADIUS]));
         menu.setClipToOutline(true);
         PopupWindow popup = new PopupWindow(menu, plan[MENU_WIDTH], LayoutParams.WRAP_CONTENT, true);
         options = popup;
         popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        popup.setElevation(plan[ELEVATION]);
+        popup.setElevation(h.glass.active() ? 0 : plan[ELEVATION]);
         popup.setOutsideTouchable(true);
         popup.setAnimationStyle(0);
         // An outside tap closes the menu without reaching an icon beneath it.
@@ -165,8 +165,9 @@ final class EditBar extends FrameLayout {
         LinearLayout.LayoutParams image = new LinearLayout.LayoutParams(plan[ICON], plan[ICON]);
         image.setMarginStart(plan[GAP]);
         row.addView(symbol, image);
-        TextView text = h.title(label, 14);
-        text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        row.setMinimumHeight(h.dp(44));
+        TextView text = h.title(h.tr(label), 15);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         text.setTextColor(ink);
         text.setSingleLine();
         text.setEllipsize(android.text.TextUtils.TruncateAt.END);

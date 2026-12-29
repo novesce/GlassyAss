@@ -75,9 +75,11 @@ final class StyleSheet {
         labels.addView(name);
         if (subtitle != null) labels.addView(text(subtitle, 13, colors[3]));
         item.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView mark = text(selected ? "✓" : "›", 19, selected ? accent : colors[3]);
-        mark.setPadding(h.dp(8), 0, 0, 0);
-        item.addView(mark);
+        ImageView mark = Mini.indicator(h, selected ? R.drawable.mark_check : R.drawable.mark_next,
+            selected ? accent : colors[3]);
+        LinearLayout.LayoutParams indicator = new LinearLayout.LayoutParams(h.dp(18), h.dp(18));
+        indicator.setMarginStart(h.dp(8));
+        item.addView(mark, indicator);
         item.setSelected(selected);
         item.setFocusable(true);
         item.setOnClickListener(v -> click.run());

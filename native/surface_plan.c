@@ -528,8 +528,9 @@ void surface_cover(int width, int height, int sw, int sh, float out[4]) {
 }
 
 void surface_profile(struct surface_screen s, int32_t out[SURFACE_SCREEN]) {
-    float search = s.text_width + gp_round(10 * s.density) + gp_round(2 * s.density);
-    int padding = gp_round(6 * s.density);
+    float search = s.text_width + gp_round(SEARCH_LENS_DP * s.density)
+        + gp_round(SEARCH_GAP_DP * s.density);
+    int padding = gp_round(SEARCH_INSET_DP * s.density);
     bool tablet = s.smallest_dp >= 500 || s.width_dp >= 600;
     int32_t profile[SURFACE_SCREEN] = {
         s.width, s.height, s.top, s.bottom, s.left, s.right, s.columns,

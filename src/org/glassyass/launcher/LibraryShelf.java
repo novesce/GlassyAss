@@ -454,7 +454,7 @@ final class LibraryShelf extends SpringScroll {
         TextView text = label(h, name, 13);
         text.setTextSize(TypedValue.COMPLEX_UNIT_PX, h.surface.appLabelPx);
         text.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        text.setLetterSpacing(.06f);
+        text.setLetterSpacing(.01f);
         text.setPadding(0, layout[CAPTION_TOP], 0, 0);
         // Reserve the caption and inter-row gap together. FreeSans' full
         // font bounds otherwise add extra space on every subsequent row.
@@ -523,7 +523,7 @@ final class LibraryShelf extends SpringScroll {
                     TextView caption = (TextView) cell.getChildAt(1);
                     Item item = first + x < end ? apps.get(first + x) : null;
                     boolean active = item != null, wasActive = image.item != null;
-                    String title = active ? item.name : "";
+                    String title = active ? h.iconCaption(item) : "";
                     if (fresh || !TextUtils.equals(title, caption.getText())) {
                         int measured = active ? (int) Math.ceil(caption.getPaint().measureText(title)) : 0;
                         int inset = plan[padding + Math.max(0, Math.min(range, measured - narrow))];
@@ -799,12 +799,13 @@ final class LibraryShelf extends SpringScroll {
         bar.addView(field, new FrameLayout.LayoutParams(span, -1, Gravity.START));
         hint = label(h, h.tr("App Library"), 18);
         hint.setIncludeFontPadding(false);
-        hint.setLetterSpacing(.045f);
+        hint.setLetterSpacing(.01f);
+        hint.setTextColor(field.getCurrentTextColor());
         hint.setTranslationY(-h.density * .35f);
         // The shared search vector includes a transparent border. Expand
         // its artwork while keeping the same layout box and text origin.
         Drawable glyph = h.getDrawable(R.drawable.search).mutate();
-        glyph.setTint(Color.WHITE);
+        glyph.setTint(field.getCurrentTextColor());
         Drawable lens = new InsetDrawable(glyph, layout[LENS_X], layout[LENS_Y], layout[LENS_RIGHT], layout[LENS_Y]);
         lens.setBounds(0, 0, layout[LENS_WIDTH], layout[LENS_HEIGHT]);
         hint.setCompoundDrawablesRelative(lens, null, null, null);
@@ -835,7 +836,7 @@ final class LibraryShelf extends SpringScroll {
                 paint.getFillPath(cross, outline);
                 shape.op(outline, Path.Op.DIFFERENCE);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(Color.WHITE);
+                paint.setColor(field.getCurrentTextColor());
             }
             @Override
             protected void onDraw(Canvas canvas) {
@@ -877,8 +878,9 @@ final class LibraryShelf extends SpringScroll {
             message.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
             message.setPadding(layout[CLEAR_SIZE], layout[EMPTY_TOP], layout[CLEAR_SIZE], 0);
             message.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-            message.setTextColor(0xeeffffff);
+            message.setTextColor(h.look.color(Look.LIBRARY));
             Drawable symbol = h.getDrawable(R.drawable.search).mutate();
+            symbol.setTint(message.getCurrentTextColor());
             symbol.setBounds(0, 0, layout[EMPTY_SIZE], layout[EMPTY_SIZE]);
             message.setCompoundDrawables(null, symbol, null, null);
         }
@@ -887,7 +889,7 @@ final class LibraryShelf extends SpringScroll {
             public void afterTextChanged(Editable t) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {
                 boolean query = s.length() > 0;
-                hint.setTextColor(query ? Color.TRANSPARENT : Color.WHITE);
+                hint.setTextColor(query ? Color.TRANSPARENT : field.getCurrentTextColor());
                 int state = query ? QUERY : BROWSE;
                 clear.setVisibility(layout[state]);
                 field.setPaddingRelative(layout[FIELD_START], 0, layout[state + 1], 0);
@@ -1459,7 +1461,7 @@ final class LibraryShelf extends SpringScroll {
             line.addView(image, tile);
             name = label(h, "", 16);
             name.setIncludeFontPadding(false);
-            name.setLetterSpacing(.035f);
+            name.setLetterSpacing(.01f);
             name.setTranslationY(.4f * h.density);
             name.setPaddingRelative(layout[RESULT_TEXT], 0, layout[INSET], 0);
             line.addView(name, -1, -1);

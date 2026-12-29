@@ -186,6 +186,17 @@ final class GlassPane extends GradientDrawable
         if(!h.night) pane.minimumTint=194;
         return pane;
     }
+    // Popovers sit directly over sharp icons, often at the user's lowest
+    // tint strength. Keep the sampled wallpaper, never a second set of labels.
+    static GradientDrawable menu(Home h, View view, int fill, float radius) {
+        GlassPane pane = new GlassPane(h, view, null, fill, radius, .2f);
+        pane.minimumTint = 168;
+        // No wallpaper shader on first draw or in the low-memory fallback.
+        pane.setColor(pane.fill | 0xff000000);
+        if (h.glass.active() && !h.aero())
+            pane.setStroke(Math.max(1, h.dp(.5f)), 0x48ffffff);
+        return pane;
+    }
     static GradientDrawable wallpaper(Home h, View view, int color, float r, float depth) {
         return new GlassPane(h, view, null, color, r, depth);
     }

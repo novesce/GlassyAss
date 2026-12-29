@@ -598,7 +598,7 @@ static void controls(void) {
         assert(bar[EB_RIGHT] == 7 + (compact ? 25 : 35));
         assert(bar[EB_PAD_X] == 13 && bar[EB_PAD_Y] == 4 && bar[EB_STROKE] == 1);
         assert((uint32_t)bar[EB_FILL] == (dark ? launcher ? 0xbf27272c : 0xbf535356 : 0xb8ffffff));
-        assert(bar[EB_MENU_WIDTH] == 250 && bar[EB_GAP] == 10 && bar[EB_MARGIN] == 3);
+        assert(bar[EB_MENU_WIDTH] == 268 && bar[EB_GAP] == 10 && bar[EB_MARGIN] == 3);
         s.width = 0;
         s.width_dp = 600;
         edit_bar_plan(s, 1080, 2240, dark, launcher, bar);
@@ -627,9 +627,9 @@ static void shortcut_menus(void) {
             assert((uint32_t)row[2] == ink);
         }
         assert(a[SM_LTR_LEFT] == modern && a[SM_ICON_INSET] == 27);
-        assert(a[SM_WIDTH] == (modern ? 300 : 276) && a[SM_ROW] == (modern ? 57 : 63));
+        assert(a[SM_WIDTH] == (modern ? 321 : 309) && a[SM_ROW] == 66);
         assert(a[SM_START] == (modern ? 54 : 18) && a[SM_END] == (modern ? 12 : 54));
-        assert(a[SM_MARGIN_X] == (modern ? 12 : 0) && a[SM_MARGIN_Y] == (modern ? 3 : 0));
+        assert(a[SM_MARGIN_X] == (modern ? 12 : 0) && a[SM_MARGIN_Y] == 0);
         assert(a[SM_ELEVATION] == (modern ? 0 : 14));
     }
     s.width = s.height = 0;

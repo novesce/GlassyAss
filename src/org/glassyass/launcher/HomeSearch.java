@@ -27,7 +27,7 @@ import org.glassyass.launcher.Home.Item;
 
 // The Home overlay owns the backdrop, panel progress, safe area and initial focus.
 final class HomeSearch {
-    private static final int PRIMARY = 0xbfffffff, SECONDARY = 0x80ffffff, RULE = 0x1affffff;
+    private static final int PRIMARY = 0xf5ffffff, SECONDARY = 0xccffffff, RULE = 0x30ffffff;
     private static final int HIDE_IME = 1, SHOW_IME = 2;
     private static final LinearInterpolator LINEAR = new LinearInterpolator();
     private static native int stateBytes();
@@ -152,7 +152,7 @@ final class HomeSearch {
         bar.setClipToOutline(true);
         int tint = grid[7];
         int ink = h.look.color(Look.PEBBLE,glass ? Color.WHITE : Color.BLACK);
-        input = h.field("Search");
+        input = h.field(h.tr("Search"));
         input.setMinHeight(0);
         // The search field has a neutral wash over the wallpaper sample.
         // Keep it below the text and controls, independent of the shared lens.
@@ -169,7 +169,7 @@ final class HomeSearch {
         input.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         input.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
         input.setIncludeFontPadding(false);
-        input.setLetterSpacing(.022f);
+        input.setLetterSpacing(.005f);
         input.setTextColor(ink);
         input.setHintTextColor(tint);
         input.setPaddingRelative(px[START], 0, px[END], 0);
@@ -457,8 +457,8 @@ final class HomeSearch {
     }
 
     private TextView headingLabel(String value, int color) {
-        TextView text = label(value, 14, color);
-        text.setTypeface(h.art.bold);
+        TextView text = label(h.tr(value), color == PRIMARY ? 17 : 14, color);
+        text.setTypeface(color == PRIMARY ? h.art.bold : h.art.font);
         text.setIncludeFontPadding(false);
         return text;
     }
@@ -466,11 +466,18 @@ final class HomeSearch {
     private TextView heading(LinearLayout parent, String title, String button, boolean line) {
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, px[INSET], 0, px[INSET]);
-        row.addView(headingLabel(title, PRIMARY), new LinearLayout.LayoutParams(0, px[HEADING], 1));
+        row.setMinimumHeight(px[FIELD]);
+        TextView heading = headingLabel(title, PRIMARY);
+        if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        row.addView(heading, new LinearLayout.LayoutParams(0, px[HEADING], 1));
         TextView more = button == null ? null : headingLabel(button, SECONDARY);
-        if (more != null)
-            row.addView(more, -2, px[HEADING]);
+        if (more != null) {
+            more.setMinWidth(px[FIELD]);
+            more.setPaddingRelative(px[INSET], 0, 0, 0);
+            more.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+            more.setBackground(ripple(Color.TRANSPARENT, 16));
+            row.addView(more, -2, px[FIELD]);
+        }
         parent.addView(row, -1, -2);
         if (line)
             divider(parent, 0);
@@ -501,7 +508,7 @@ final class HomeSearch {
         if (first) firstIcon=source;
         row.addView(source,icon,icon);
         if (size!=0) {
-            TextView name=label(item.name,size,h.look.color(Look.RESULT));
+            TextView name=label(vertical ? h.iconCaption(item) : item.name,size,h.look.color(Look.RESULT));
             if ((flags&RELATIVE)!=0) {
                 name.setPaddingRelative(px[at+7],0,px[at+8],0);
                 row.addView(name,new LinearLayout.LayoutParams(0,-2,1));
@@ -542,7 +549,9 @@ final class HomeSearch {
             boolean two=px[GRID]>1;
             TextView more = heading(suggestions, "Suggestions", two ? "See more" : null, false);
             LinearLayout card = h.column();
-            card.setBackground(h.rounded(0x33efefef, 24));
+            GradientDrawable group = h.rounded(0x29efeff5, 24);
+            group.setStroke(px[STROKE], RULE);
+            card.setBackground(group);
             card.setClipToOutline(true);
             card.setPadding(0, 0, 0, px[CARD_BOTTOM]);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -569,7 +578,7 @@ final class HomeSearch {
                         // Reverse from the current height and velocity on a second tap.
                         boolean show = !more.isActivated();
                         more.setActivated(show);
-                        more.setText(show ? "See less" : "See more");
+                        more.setText(h.tr(show ? "See less" : "See more"));
                         row.setImportantForAccessibility(show ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                             : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
                         reveal.to(show ? 1 : 0);
@@ -640,8 +649,11 @@ final class HomeSearch {
     private int results(boolean previous, float textWidth) {
         content.removeAllViews();
         if (matches.isEmpty()) {
-            TextView empty = label("No app found", 14, Color.WHITE);
+            TextView empty = label(h.tr("No matching apps"), 17, PRIMARY);
             empty.setGravity(Gravity.CENTER);
+            empty.setCompoundDrawablesWithIntrinsicBounds(0, R.drawable.search, 0, 0);
+            empty.setCompoundDrawablePadding(px[INSET]);
+            empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             empty.setPadding(0, px[EMPTY], 0, px[EMPTY]);
             content.addView(empty, -1, -2);
             return -1;
@@ -650,7 +662,7 @@ final class HomeSearch {
             bar.getWidth(), input.getPaddingStart(), textWidth);
         LinearLayout title = h.column();
         title.setPadding(px[INSET], px[TITLE_TOP], px[INSET], px[ELEVATION]);
-        String button = expanded ? "Show Less  →" : "Show More  →";
+        String button = expanded ? "See less" : "See more";
         TextView more = heading(title, "Apps", rows[0] != 0 ? button : null, true);
         if (more!=null) more.setOnClickListener(v -> {
             expanded = rows[2] != 0;

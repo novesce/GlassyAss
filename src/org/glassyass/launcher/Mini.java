@@ -137,9 +137,28 @@ final class Mini {
         int px=radius>=0 && radius<OUTLINE ? p[radius] : dp(c,radius);
         return rounded(tint,px,p[OUTLINE],p[EDGE]);
     }
+    // Draw symbols independently of font metrics. Keep the button's own
+    // layout, ripple, accessible label and full touch target.
+    static void symbol(TextView button, int resource) {
+        Drawable glyph = button.getContext().getDrawable(resource).mutate();
+        glyph.setTint(button.getCurrentTextColor());
+        button.setText(null);
+        button.setForegroundGravity(Gravity.CENTER);
+        button.setForeground(glyph);
+    }
+    static ImageView indicator(Context c, int resource, int ink) {
+        ImageView v = new ImageView(c);
+        v.setImageResource(resource);
+        v.setColorFilter(ink);
+        v.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return v;
+    }
     static TextView button(Context c,String value,String name,Runnable click) {
         int[] p=style(c);
         TextView v=text(c,value,p[BUTTON_SP],p[INK],true);
+        if ("×".equals(value)) symbol(v, R.drawable.mark_close);
+        else if ("☷".equals(value)) symbol(v, R.drawable.mark_recent);
         v.setContentDescription(name);
         v.setMinWidth(p[BUTTON_SIZE]);
         v.setMinHeight(p[BUTTON_SIZE]);

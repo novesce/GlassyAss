@@ -28,13 +28,13 @@ struct prefs_theme prefs_theme(bool dark) {
         .ink = dark ? 0xffffffff : 0xff000000,
         .background = dark ? 0xff000000 : 0xfff2f1f6,
         .fill = dark ? 0xff1c1c1e : 0xffffffff,
-        .muted = 0xff8b8b8b,
-        .rule = dark ? 0x0dffffff : 0x5c3c3c43,
+        .muted = dark ? 0xffaeaeb6 : 0xff696970,
+        .rule = dark ? 0x30ffffff : 0x383c3c43,
         .fade = dark ? 0 : 0x00ffffff,
         .tint = dark ? 0x99212121 : 0x99ffffff,
         .pane = dark ? 0xff1d1d1d : 0xfffbf9f9,
         .stroke = dark ? 0x38ffffff : 0x99ffffff,
-        .selected = dark ? 0x0effffff : 0x0d000000,
+        .selected = dark ? 0x20ffffff : 0x12767680,
         .track_on = dark ? 0xff30d158 : 0xff34c759,
         .track_off = dark ? 0x33ffffff : 0x1a000000,
         .detail = dark ? 0xffc6c6c6 : 0xff5e5e5e,
@@ -61,10 +61,12 @@ struct prefs_layout prefs_layout(int width, int height, int horizontal_insets, i
     int space = gnu_clamp(h - dp(292, d), dp(176, d), dp(458, d));
     float scale = width > 0 && height > 0
         ? fminf((width - dp(52, d)) / (float)width, space / (float)height) : 0;
+    int margin = gnu_max(dp(16, d), (w - dp(640, d)) / 2);
+    int column = (w - 2 * margin - dp(16, d)) / 2;
     return (struct prefs_layout){
-        .margin = gnu_max(dp(16, d), (w - dp(640, d)) / 2),
+        .margin = margin,
         .nav_width = gnu_max(1, gnu_min(w, border + items + gnu_min(2, room - items))),
-        .function_width = gnu_max(dp(224, d), gnu_min(dp(640, d), w - dp(32, d)) - dp(42, d)),
+        .function_width = column >= dp(288, d) ? column : 0,
         .preview_width = gnu_max(1, (int)roundf(width * scale)),
         .preview_height = gnu_max(1, (int)roundf(height * scale)),
         .pitch = pitch > 0 ? pitch : dp(86, d),

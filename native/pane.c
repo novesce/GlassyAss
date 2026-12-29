@@ -64,7 +64,9 @@ bool pane_prepare(struct pane_sample *p, int w, int h, float d,
     // refracted highlights again or reveal the original Home through a folder.
     p->backing = nav && !launcher ? 15*k : 0;
     p->post_blur = source && !nav && !launcher;
-    p->alpha = !source && !(flags & PANE_RIM) && !folder ? 200 : 255;
+    // Contrast-protected menus and confirmations already contain the
+    // wallpaper. Mixing Home in again shows crisp text through the lens.
+    p->alpha = !minimum && !source && !(flags & PANE_RIM) && !folder ? 200 : 255;
     unsigned strength = gnu_clamp(p->optics[13], 0, 100);
     unsigned alpha = gnu_min(245u, (fill >> 24) * strength / 45);
     if (minimum > (int)alpha) alpha = gnu_min(minimum, 255);

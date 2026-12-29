@@ -743,21 +743,7 @@ final class Surface extends View {
             captionBaseline = layout[2] - glyphBounds.top;
             float width = layout[3];
             for (Home.Item it : host.items) {
-                String name = it.name;
-                if (!host.themed && it.component != null
-                    && it.component.getPackageName().equals(host.getPackageName())
-                    && captions.measureText(name) > width) {
-                    switch (it.component.getClassName()) {
-                        case "HomeSettings":
-                            name =
-                                captions.measureText("Home Settings") <= width ? "Home Settings" : "Launcher";
-                            break;
-                        case "Controls":
-                            name = "Controls";
-                            break;
-                    }
-                }
-                it.label = fitCaption(name, width);
+                it.label = fitCaption(host.iconCaption(it), width);
             }
             for (int i = 0; i < widgetTitles.length; i++)
                 widgetTitles[i] = fitCaption(host.slots.label(i), layout[17 + i]);

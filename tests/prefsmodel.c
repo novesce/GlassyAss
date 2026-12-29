@@ -33,13 +33,13 @@ static void appearance(void) {
     assert(dark.ink == 0xffffffff && light.ink == 0xff000000);
     assert(dark.background == 0xff000000 && light.background == 0xfff2f1f6);
     assert(dark.fill == 0xff1c1c1e && light.fill == 0xffffffff);
-    assert(dark.rule == 0x0dffffff && light.rule == 0x5c3c3c43);
-    assert(dark.muted == 0xff8b8b8b && light.muted == dark.muted);
+    assert(dark.rule == 0x30ffffff && light.rule == 0x383c3c43);
+    assert(dark.muted == 0xffaeaeb6 && light.muted == 0xff696970);
     assert(dark.fade == 0 && light.fade == 0x00ffffff);
     assert(dark.tint == 0x99212121 && light.tint == 0x99ffffff);
     assert(dark.pane == 0xff1d1d1d && light.pane == 0xfffbf9f9);
     assert(dark.stroke == 0x38ffffff && light.stroke == 0x99ffffff);
-    assert(dark.selected == 0x0effffff && light.selected == 0x0d000000);
+    assert(dark.selected == 0x20ffffff && light.selected == 0x12767680);
     assert(dark.track_on == 0xff30d158 && light.track_on == 0xff34c759);
     assert(dark.track_off == 0x33ffffff && light.track_off == 0x1a000000);
     assert(dark.detail == 0xffc6c6c6 && light.detail == 0xff5e5e5e);
@@ -65,8 +65,8 @@ static void layouts(void) {
                 assert(p.preview_width == fmax(1, rounded(w * scale)));
                 assert(p.preview_height == fmax(1, rounded(h * scale)));
                 assert(p.margin == fmax(rounded(16 * d), (w - 23 - rounded(640 * d)) / 2));
-                assert(p.function_width == fmax(rounded(224 * d),
-                    fmin(rounded(640 * d), w - 23 - rounded(32 * d)) - rounded(42 * d)));
+                int space = w - 23 - 2 * p.margin - rounded(16 * d);
+                assert(p.function_width == (space >= 2 * rounded(288 * d) ? space / 2 : 0));
                 assert(p.short_edge == (w < h ? w : h));
                 assert(p.nav_width == fmin(w - 23, 2 * (rounded(168 * d) + rounded(4 * d) + 1)));
                 assert(p.compact == (w <= h));

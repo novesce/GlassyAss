@@ -29,7 +29,7 @@ final class SettingsHub {
     private boolean dark, functionsSelected;
     private int ink, fill, background, muted, rule;
     LinearLayout stack, block;
-    private int position, toolsPosition, functionColumn;
+    private int position, toolsPosition;
     private FrameLayout toolbar;
     private Bundle sizeOrigin;
     private static final int INITIAL = -1, AUTO = 3;
@@ -202,7 +202,6 @@ final class SettingsHub {
             state.putBoolean("functions", functionsSelected);
             state.putInt("settingsY", position);
             state.putInt("toolsY", toolsPosition);
-            state.putInt("toolsX", functionColumn);
             state.putInt("pageY", scroll.getScrollY());
             return state;
         }
@@ -214,7 +213,6 @@ final class SettingsHub {
         functionsSelected = h.fromFunctions = state.getBoolean("functions");
         position = state.getInt("settingsY");
         toolsPosition = state.getInt("toolsY");
-        functionColumn = state.getInt("toolsX");
         Page page;
         try {
             page = Page.valueOf(state.getString("page", "ROOT"));
@@ -315,8 +313,11 @@ final class SettingsHub {
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
         int margin = layout[MARGIN];
-        scroll.setPadding(margin, plan[TOP], margin, plan[BOTTOM]);
+        // The floating tabs obscure the bottom of the viewport. Include
+        // that space in the scrollable child even for a nearly fitting list.
+        scroll.setPadding(margin, plan[TOP], margin, root ? 0 : plan[BOTTOM]);
         stack = h.column();
+        if (root) stack.setPadding(0, 0, 0, plan[BOTTOM]);
         scroll.addView(stack);
         if (root)
             navigation(content, scroll);
@@ -370,10 +371,10 @@ final class SettingsHub {
             Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         dock.bottomMargin = px[ROW_PAD];
         nav.setPadding(pad, pad, pad, pad);
-        nav.setElevation(px[NAV_LIFT]);
         nav.setClickable(true);
         int tint = theme[TINT];
         boolean glass = h.glass.enabled && h.blur() && h.glass.controls();
+        if (!glass) nav.setElevation(px[NAV_LIFT]);
         GradientDrawable pane = glass ? GlassPane.navigation(h, nav, backdrop, tint, height / 2f)
                                       : h.rounded(theme[PANE], 32);
         pane.setStroke(plan[NAV_STROKE], theme[STROKE]);
@@ -462,22 +463,28 @@ final class SettingsHub {
 
     private void functions(LinearLayout page) {
         page.addView(text("Functions", 28, true));
-        TextView heading = text("LAUNCHER FUNCTIONS", 14, true);
-        heading.setTextColor(muted);
-        heading.setPadding(0, px[HEADING_TOP], 0, px[INNER_GAP]);
-        page.addView(heading);
-        HorizontalScrollView strip = new SpringScroll.Row(h);
-        strip.setHorizontalScrollBarEnabled(false);
+        // Give the scroll view a single axis. The native width is zero
+        // when two full groups would leave too little room for labels.
         LinearLayout columns = new LinearLayout(h);
-        strip.addView(columns);
-        page.addView(strip, -1, -2);
-        strip.setOnScrollChangeListener((v, x, y, oldX, oldY) -> functionColumn = x);
-        if (functionsSelected)
-            strip.post(() -> strip.scrollTo(functionColumn, 0));
         int width = layout[FUNCTION_WIDTH];
-        LinearLayout first = h.column(), second = h.column();
-        columns.addView(first, width, -2);
-        columns.addView(second, width, -2);
+        boolean split = width > 0;
+        columns.setOrientation(split ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams list = new LinearLayout.LayoutParams(-1, -2);
+        list.topMargin = px[SECTION_GAP];
+        page.addView(columns, list);
+        LinearLayout first = h.column(), second = split ? h.column() : first;
+        columns.addView(first, split ? width : -1, -2);
+        if (split) {
+            LinearLayout.LayoutParams end = new LinearLayout.LayoutParams(width, -2);
+            end.setMarginStart(px[ROW_PAD]);
+            columns.addView(second, end);
+        }
+        first.setBackground(h.rounded(fill, 24));
+        first.setClipToOutline(true);
+        if (split) {
+            second.setBackground(h.rounded(fill, 24));
+            second.setClipToOutline(true);
+        }
         // miniIcon is the original shortcut-table icon even after a user
         // changes its artwork. First visible match in app order wins.
         android.util.ArrayMap<String, Home.Item> icons = new android.util.ArrayMap<>();
@@ -498,18 +505,26 @@ final class SettingsHub {
             String title, String detail, String icon, Runnable open) {
         LinearLayout row = new LinearLayout(h);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPaddingRelative(0, 0, px[ROW_PAD], 0);
+        if (column.getChildCount() > 0) {
+            View line = new View(h);
+            line.setBackgroundColor(rule);
+            LinearLayout.LayoutParams inset = new LinearLayout.LayoutParams(-1, 1);
+            inset.setMarginStart(px[ROW_PAD] + px[FUNCTION_INSET]);
+            column.addView(line, inset);
+        }
+        row.setPaddingRelative(px[ROW_PAD], px[INNER_GAP], px[ROW_PAD], px[INNER_GAP]);
+        row.setMinimumHeight(px[FUNCTION_HEIGHT]);
         Home.Item app = icons.get(icon);
         Home.Tile art = app == null ? null : h.new Tile();
         if (art != null) art.item = app;
         row.addView(art != null ? art : image(icon, HERO), plan[HERO+1], plan[HERO+1]);
         LinearLayout labels = h.column();
         labels.setPaddingRelative(px[INNER_GAP], 0, 0, 0);
-        TextView name = text(title, 18, true);
+        TextView name = text(title, 17, true);
         TextView des = text(detail, 13, false);
         des.setTextColor(muted);
-        name.setSingleLine();
-        des.setSingleLine();
+        name.setMaxLines(2);
+        des.setMaxLines(3);
         name.setEllipsize(TextUtils.TruncateAt.END);
         des.setEllipsize(TextUtils.TruncateAt.END);
         labels.addView(name, -1, -2);
@@ -519,13 +534,7 @@ final class SettingsHub {
             h.rounded(Color.WHITE, 14)));
         row.setOnClickListener(v -> open.run());
         SpringMotion.press(row,.04f);
-        column.addView(row, -1, px[FUNCTION_HEIGHT]);
-        View line = new View(h);
-        line.setBackgroundColor(rule);
-        LinearLayout.LayoutParams inset = new LinearLayout.LayoutParams(-1, px[HAIRLINE]);
-        inset.setMarginStart(px[FUNCTION_INSET]);
-        inset.setMarginEnd(px[ROW_PAD]);
-        column.addView(line, inset);
+        column.addView(row, -1, -2);
     }
 
     private static Path layerPath(float[] art) {
@@ -538,24 +547,20 @@ final class SettingsHub {
     }
 
     private View tab(String label, boolean settings) {
-        TextView caption = text(label, 12, false);
-        LinearLayout button = new LinearLayout(h) {
-            @Override public void setSelected(boolean selected) {
-                super.setSelected(selected);
-                caption.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, selected ? 14 : 12);
-            }
-        };
+        TextView caption = text(label, 12, true);
+        LinearLayout button = new LinearLayout(h);
         button.setOrientation(LinearLayout.VERTICAL);
         button.setGravity(Gravity.CENTER);
         button.setFocusable(true);
-        button.setContentDescription(label);
+        button.setContentDescription(caption.getText());
         StateListDrawable pill = new StateListDrawable();
         pill.addState(new int[] {android.R.attr.state_selected},
             h.rounded(theme[SELECTED], 28));
         pill.addState(new int[0], new ColorDrawable(Color.TRANSPARENT));
         button.setBackground(pill);
+        int selected = h.look.color(Look.ACCENT, dark ? 0xff64b5ff : 0xff005bc1);
         ColorStateList colors = new ColorStateList(new int[][] {{android.R.attr.state_selected}, {}},
-            new int[] {h.look.color(Look.ACCENT), ink});
+            new int[] {selected, ink});
         int local = h.getResources().getIdentifier(settings ? "local_ic_settings_nav" : "local_ic_function_nav",
             "drawable", h.getPackageName());
         View icon;
@@ -572,7 +577,7 @@ final class SettingsHub {
             @Override protected void onDraw(Canvas c) {
                 c.translate(getWidth() / 2f, getHeight() / 2f);
                 c.scale(h.density, h.density);
-                paint.setColor(isSelected() ? h.look.color(Look.ACCENT) : ink);
+                paint.setColor(isSelected() ? selected : ink);
                 if (settings) {
                     paint.setStyle(Paint.Style.STROKE);
                     int k = GEAR_ART;
@@ -608,7 +613,9 @@ final class SettingsHub {
         if (title != null) {
             TextView t = text(title, 14, false);
             t.setTextColor(muted);
-            t.setPadding(px[ROW_PAD], px[stack.getChildCount() == 0 ? INNER_GAP : SECTION_GAP], 0, px[INNER_GAP]);
+            t.setPaddingRelative(px[ROW_PAD], px[stack.getChildCount() == 0 ? INNER_GAP : SECTION_GAP],
+                0, px[INNER_GAP]);
+            if (Build.VERSION.SDK_INT >= 28) t.setAccessibilityHeading(true);
             stack.addView(t);
         }
         block = h.column();
@@ -620,7 +627,7 @@ final class SettingsHub {
         if (block.getChildCount() == 0)
             return;
         View line = new View(h);
-        line.setBackgroundColor(icon ? 0x3c3c435c : rule);
+        line.setBackgroundColor(rule);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1);
         lp.setMarginStart(plan[icon ? ICON_INSET : TEXT_INSET]);
         block.addView(line, lp);
@@ -727,10 +734,7 @@ final class SettingsHub {
             labels.addView(desc);
         }
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView arrow = text(h.language.direction == View.LAYOUT_DIRECTION_RTL ? "‹" : "›", 24, false);
-        arrow.setTextColor(muted);
-        arrow.setGravity(Gravity.CENTER);
-        row.addView(arrow, px[ROW_PAD], -2);
+        row.addView(Mini.indicator(h, R.drawable.mark_next, muted), px[ROW_PAD], px[ROW_PAD]);
         row.setOnClickListener(v -> action.run());
         block.addView(row, -1, -2);
     }

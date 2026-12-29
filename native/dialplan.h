@@ -4,6 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Shared by measurement and drawing. Each metric rounds independently.
+enum { SEARCH_LENS_DP = 10, SEARCH_GAP_DP = 4, SEARCH_INSET_DP = 9 };
+
 // Each second has stepped hour/minute, sweeping hour/minute and seconds.
 // The round widget, bitmap widget and adaptive icon use different pairs.
 enum { DIAL_ANGLES = 5, DIAL_MINUTE = 60 * DIAL_ANGLES, DIAL_DATE = 3 + 31 };

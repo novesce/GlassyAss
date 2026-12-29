@@ -13,7 +13,7 @@ static int32_t ink(const float *p) {
     return i;
 }
 
-// Independent copies of the old Android profile and paint choices.
+// Verify measurement and rounding independently of the native draw plan.
 static void profiles(void) {
     const int small[] = {0, 499, 500, 599, 600, 719, 720, 840};
     for (int i = 0; i < 8192; ++i) {
@@ -22,11 +22,11 @@ static void profiles(void) {
             small[i & 7], i & 8 ? 600 : 599, i & 16, i & 32, i & 64, i & 128,
             89, 3, 2, 18, 9, 6, -5, d, (i % 67) * 1.125f};
         if (i & 256) input.density = d = nextafterf(d, 0);
-        float width = input.text_width + (int)floor(10.f*d + .5) + (int)floor(2.f*d + .5);
+        float width = input.text_width + (int)floor(10.f*d + .5) + (int)floor(4.f*d + .5);
         int32_t actual[SURFACE_SCREEN], bits;
         memcpy(&bits, &width, sizeof bits);
         int32_t expected[41] = {
-            1081, 2399, 51, 99, 5, 21, 7, (int)ceil(width) + 2 * (int)floor(6.f*d + .5),
+            1081, 2399, 51, 99, 5, 21, 7, (int)ceil(width) + 2 * (int)floor(9.f*d + .5),
             small[i & 7] >= 720 ? 2 : small[i & 7] >= 500 || input.width_dp >= 600 ? 1 : 0,
             small[i & 7] >= 600 && input.hinge, input.rtl,
             !input.labels ? -1 : input.flexible ? 0 : 1, 89, 3, bits,

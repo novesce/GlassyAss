@@ -725,7 +725,7 @@ final class FolderPages extends HorizontalScrollView {
             Home.Tile tile = h.new Tile();
             tile.item = item;
             cell.addView(tile, side, side);
-            TextView text = h.title(item.name, 13);
+            TextView text = h.title(h.iconCaption(item), 13);
             text.setTextSize(TypedValue.COMPLEX_UNIT_PX, h.surface.appLabelPx);
             text.setIncludeFontPadding(false);
             text.setTextColor(ink);
