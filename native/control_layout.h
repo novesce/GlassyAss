@@ -214,7 +214,7 @@ int control_art(struct control_art *art);
 
 // Fixed part offsets, then the extent and the live slot rectangles.
 enum { CC_EXTENT=347, CC_LAYOUT_WORDS=CC_EXTENT+1+4*(CC_SHORTCUT+12) };
-int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet, int count);
+int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet, int count, int target);
 
 // The glyph directory is shared by every panel, preview and picker. Each
 // occupied bucket points at a length, binding word, exact name and

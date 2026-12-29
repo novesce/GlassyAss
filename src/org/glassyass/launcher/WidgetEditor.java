@@ -77,7 +77,8 @@ final class WidgetEditor extends View {
             surface.widgetPreview = preview;
             surface.layoutScene(false);
         }
-        dialog = new Dialog(h, android.R.style.Theme_Material_NoActionBar);
+        EditorPalette palette = new EditorPalette(h);
+        dialog = new Dialog(h, palette.theme());
         h.popup = dialog;
         Window w = dialog.getWindow();
         w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -90,7 +91,7 @@ final class WidgetEditor extends View {
         FrameLayout root = new FrameLayout(h);
         root.addView(this, -1, -1);
         LinearLayout controls = h.column();
-        controls.setBackground(h.rounded(0xf320222c, 24));
+        controls.setBackground(h.rounded(palette.card,24));
         hint = h.title("", 13);
         hint.setGravity(Gravity.CENTER);
         hint.setMaxLines(1);
@@ -120,7 +121,8 @@ final class WidgetEditor extends View {
         if (!rail) controls.addView(actions);
         action(actions, "Cancel", dialog::dismiss);
         if (tools[3] != 0) action(actions, "Swap", () -> edit(SWAP, 0, null, null));
-        action(actions, "Done", this::commit).setTextColor(0xff89f5d9);
+        action(actions, "Done", this::commit).setTextColor(palette.accent);
+        palette.style(controls);
         int gravity = rail ? Gravity.CENTER_VERTICAL | (tools[0] < 0 ? Gravity.LEFT : Gravity.RIGHT)
                            : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         FrameLayout.LayoutParams bar = new FrameLayout.LayoutParams(tools[1], -2, gravity);

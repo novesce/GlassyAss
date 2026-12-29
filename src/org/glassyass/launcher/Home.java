@@ -1480,6 +1480,10 @@ public final class Home extends LauncherActivity {
             b.setOnClickListener(v -> run.run());
         return b;
     }
+    AlertDialog.Builder editorAlert() {
+        return new AlertDialog.Builder(owner(), SettingsHub.isDark(this)
+            ? android.R.style.Theme_Material_Dialog_Alert : android.R.style.Theme_Material_Light_Dialog_Alert);
+    }
     void close() {
         if (legacy != null) return;
         dismissShortcuts();
@@ -1527,8 +1531,12 @@ public final class Home extends LauncherActivity {
         sheet(content, tall, focus, false);
     }
     void sheet(LinearLayout content, boolean tall, EditText focus, boolean floating) {
+        sheet(content,tall,focus,floating,null);
+    }
+    void sheet(LinearLayout content, boolean tall, EditText focus, boolean floating, EditorPalette palette) {
         close();
-        Dialog dialog = popup = new Dialog(owner(), android.R.style.Theme_Material_NoActionBar);
+        Dialog dialog = popup = new Dialog(owner(), palette == null
+            ? android.R.style.Theme_Material_NoActionBar : palette.theme());
         Window win = dialog.getWindow();
         win.setBackgroundDrawable(new ColorDrawable(0));
         win.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
@@ -1544,9 +1552,9 @@ public final class Home extends LauncherActivity {
         content.setClickable(true);
         if (plan[SHEET_STROKE] != 0) {
             GradientDrawable g = new GradientDrawable();
-            g.setColor(0xfc191c25);
+            g.setColor(palette == null ? 0xfc191c25 : palette.paper);
             g.setCornerRadius(plan[SHEET_RADIUS]);
-            g.setStroke(plan[SHEET_STROKE], 0x52ffffff);
+            g.setStroke(plan[SHEET_STROKE], palette == null ? 0x52ffffff : palette.rule);
             content.setBackground(g);
             int pad = plan[SHEET_PAD];
             content.setPadding(pad, pad, pad, pad);
@@ -1894,8 +1902,9 @@ public final class Home extends LauncherActivity {
         ScrollView scroll = new SpringScroll(this);
         scroll.addView(box);
         outer.addView(scroll);
-        sheet(outer, false, null);
-        outer.setBackground(GlassPane.wallpaper(this, outer, 0xc3202028, controls[30], .2f));
+        EditorPalette palette = new EditorPalette(this);
+        palette.sheet(outer,false,null);
+        outer.setBackground(GlassPane.wallpaper(this, outer, palette.dark ? 0xc3202028 : 0xe8fafafd, controls[30], .2f));
     }
 
     private void renameRow(LinearLayout box, Item it, int pos, String text) {
@@ -1968,7 +1977,7 @@ public final class Home extends LauncherActivity {
                     close();
                 });
             }
-            sheet(dock, false, null);
+            new EditorPalette(this).sheet(dock,false,null);
             break;
         case EDIT:
             close();
@@ -2107,7 +2116,7 @@ public final class Home extends LauncherActivity {
         toggle(box, "Blur effects", "blur", prefs.getBoolean("blur", true));
         toggle(box, "Add new apps to Home", "add", prefs.getBoolean("add", true));
         toggle(box, "Auto Arrange Home Screen", "arrange", prefs.getBoolean("arrange", false));
-        sheet(sheet, true, null);
+        new EditorPalette(this).sheet(sheet,true,null);
     }
     private static final int REQUEST_HOME = 273;
     void chooseDefault() {

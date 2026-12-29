@@ -264,6 +264,7 @@ final class PanelHost extends FrameLayout {
             zero = ZeroPage.attach(h, content);
         }
         h.slots.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        h.surface.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         addView(backdrop, -1, -1);
         addView(panel, -1, -1);
         cacheCanvas();
@@ -460,6 +461,7 @@ final class PanelHost extends FrameLayout {
             search = null;
             searchShown = false;
             h.slots.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            h.surface.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
             h.surface.requestFocus();
             h.surface.invalidate();
             invalidate();

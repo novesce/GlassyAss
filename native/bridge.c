@@ -234,6 +234,15 @@ static struct command *commands(JNIEnv *env, jobject buf) {
         return nullptr;
     return (*env)->GetDirectBufferAddress(env, buf);
 }
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_accessibilityPlan(
+        JNIEnv *env, jclass cl, jlong ptr, jint hosted, jintArray target) {
+    if (!ptr || !target) return 0;
+    jint snapshot[HOME_NODE_WORDS];
+    int words = home_nodes(STATE, hosted, snapshot);
+    if (words > (*env)->GetArrayLength(env,target)) return 0;
+    if (words) (*env)->SetIntArrayRegion(env,target,0,words,snapshot);
+    return words;
+}
 JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Surface_contact(
         JNIEnv *env, jclass cl, jlong ptr, jint type, jfloat x, jfloat y, jlong ms,
         jint speed, jobject buf, jint count, jintArray pair) {

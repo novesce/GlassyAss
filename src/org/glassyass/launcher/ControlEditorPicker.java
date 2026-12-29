@@ -21,8 +21,13 @@ final class ControlEditorPicker extends Dialog {
     private final Choices choices = new Choices();
     private float start;
 
+    private final EditorPalette palette;
     ControlEditorPicker(ControlEditor owner, int position) {
-        super(owner.h, android.R.style.Theme_Material_NoActionBar);
+        this(owner,position,new EditorPalette(owner.h));
+    }
+    private ControlEditorPicker(ControlEditor owner, int position, EditorPalette palette) {
+        super(owner.h,palette.theme());
+        this.palette = palette;
         editor = owner;
         h = owner.h;
         Window w = getWindow();
@@ -35,12 +40,12 @@ final class ControlEditorPicker extends Dialog {
         LinearLayout box = h.column();
         box.setGravity(Gravity.CENTER_HORIZONTAL);
         float r = h.dp(36);
-        android.graphics.drawable.GradientDrawable bg = h.rounded(0xf0222633, 36);
+        android.graphics.drawable.GradientDrawable bg = h.rounded(palette.paper,36);
         bg.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});
         box.setBackground(bg);
         FrameLayout handle = new FrameLayout(h);
         View bar = new View(h);
-        bar.setBackground(h.rounded(0x80ffffff, 4));
+        bar.setBackground(h.rounded(palette.muted,4));
         handle.addView(bar, new FrameLayout.LayoutParams(h.dp(36), h.dp(5), Gravity.CENTER));
         handle.setContentDescription("Close picker");
         handle.setOnClickListener(v -> dismiss());
@@ -53,13 +58,13 @@ final class ControlEditorPicker extends Dialog {
                 box.setTranslationY(0);
             return false;
         });
-        box.addView(handle, -1, h.dp(32));
+        box.addView(handle, -1, h.dp(48));
         LinearLayout search = new LinearLayout(h);
         search.setGravity(Gravity.CENTER_VERTICAL);
-        search.setBackground(h.rounded(0x33efefef, 24));
+        search.setBackground(h.rounded(palette.selected,24));
         ImageView magnifier = new ImageView(h);
         magnifier.setImageResource(android.R.drawable.ic_menu_search);
-        magnifier.setColorFilter(0xbfffffff);
+        magnifier.setColorFilter(palette.muted);
         int pad = h.dp(10);
         magnifier.setPadding(pad, pad, pad, pad);
         search.addView(magnifier, h.dp(42), h.dp(42));
@@ -71,16 +76,17 @@ final class ControlEditorPicker extends Dialog {
         query.setTypeface(h.art.font);
         query.setTextSize(14);
         query.setHint("Search");
-        query.setTextColor(Color.WHITE);
-        query.setHintTextColor(0xbfffffff);
+        query.setTextColor(palette.ink);
+        query.setHintTextColor(palette.muted);
         query.setOnEditorActionListener((v,a,e) -> { hideKeyboard(); return true; });
         search.addView(query, new LinearLayout.LayoutParams(0, -1, 1));
         clear = h.title("×", 20);
         clear.setGravity(Gravity.CENTER);
+        clear.setTextColor(palette.ink);
         clear.setContentDescription("Clear search");
         clear.setOnClickListener(v -> query.setText(""));
-        search.addView(clear, h.dp(44), -1);
-        LinearLayout.LayoutParams field = new LinearLayout.LayoutParams(-1, h.dp(44));
+        search.addView(clear, h.dp(48), -1);
+        LinearLayout.LayoutParams field = new LinearLayout.LayoutParams(-1, h.dp(48));
         field.setMargins(h.dp(20), 0, h.dp(20), h.dp(20));
         box.addView(search, field);
         FrameLayout results = new FrameLayout(h);
@@ -104,6 +110,7 @@ final class ControlEditorPicker extends Dialog {
         results.addView(grid, -1, -1);
         TextView empty = h.title("No shortcuts found", 14);
         empty.setGravity(Gravity.CENTER);
+        empty.setTextColor(palette.muted);
         results.addView(empty, -1, h.dp(140));
         grid.setEmptyView(empty);
         box.addView(results, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -144,11 +151,11 @@ final class ControlEditorPicker extends Dialog {
                     }
                 };
                 image.setScaleType(ImageView.ScaleType.FIT_XY);
-                image.setBackground(h.rounded(0x33efefef, 128));
+                image.setBackground(h.rounded(palette.dark ? palette.selected : 0xff54545c,128));
                 cell.addView(image, -1, -2);
                 TextView name = h.title("", 12);
                 name.setGravity(Gravity.CENTER);
-                name.setTextColor(0xbfffffff);
+                name.setTextColor(palette.muted);
                 name.setSingleLine();
                 name.setEllipsize(TextUtils.TruncateAt.END);
                 name.setPadding(0, h.dp(4), 0, 0);

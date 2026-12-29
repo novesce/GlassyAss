@@ -128,6 +128,9 @@ void home_resize(struct home *, struct grid, int, bool);
 int input(struct home *, int, float, float, int64_t);
 int render(struct home *, struct command *, int64_t);
 int hit(struct home *, float, float);
+// page, page count, followed by (action, left, top, right, bottom) records.
+enum { HOME_NODE_FIELDS = 5, HOME_NODE_WORDS = 2 + MAX_COMMANDS * HOME_NODE_FIELDS };
+int home_nodes(const struct home *, unsigned hosted, int32_t out[HOME_NODE_WORDS]);
 int home_edges(const struct home *);
 bool animating(const struct home *);
 void paint_art(uint32_t *pixels, int width, int height, int palette);

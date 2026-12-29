@@ -45,11 +45,14 @@ static void geometry(void) {
     for (int dpi=80; dpi<=960; ++dpi) {
         float density=dpi/160.f;
         int width=dpi%2 ? 1280 : 720, height=2000-width;
-        struct control_edit_grid old=control_edit_grid(width,height,width<height ? width : height,
-            dpi%3, floor((double)(60*density)+.5), floor((double)(44*density)+.5),
-            floor((double)(16*density)+.5));
+        int tap = (int)floor(48*density+.5);
         struct control_edit_grid plan=control_editor_layout(width,height,dpi%3,density);
-        assert(!memcmp(&old,&plan,sizeof old));
+        struct control_board controls=control_board(&plan,height,tap);
+        assert(plan.left>=0 && plan.left+2*plan.large+plan.gap<=width-tap);
+        assert(controls.remove==tap && plan.height==plan.add+tap);
+        if (width>=7*tap) assert(plan.small>=tap);
+        assert(controls.slots[8].y+plan.small+tap<=plan.add);
+        assert(controls.slots[4].y>=controls.slots[0].y+plan.small+tap);
     }
     struct control_edit_grid g = control_edit_grid(400, 900, 400, false, 60, 44, 16);
     assert(g.small == 72 && g.large == 160 && g.gap == 16);
@@ -63,9 +66,9 @@ static void geometry(void) {
         assert(g.left >= 0 && g.top >= 60 && g.left + 4*g.small + 3*g.gap <= width);
         assert(g.tiles == g.top + 2*(g.large + g.gap));
         assert(g.add == g.tiles + 3*g.small + 2*g.gap + 16);
-        struct control_board b = control_board(&g, width*2);
+        struct control_board b = control_board(&g, width*2, 0);
         assert(b.height == (g.height > width*2 ? g.height : width*2));
-        assert(b.padding == (int)(g.small*.22f) && b.remove == (int)(g.small*.35f));
+        assert(b.padding == (int)(g.small*.22f) && b.remove == 0);
         for (int i=0; i<12; ++i) {
             assert(b.slots[i].x == g.left + i%4*(g.small+g.gap));
             assert(b.slots[i].y == g.tiles + i/4*(g.small+g.gap));

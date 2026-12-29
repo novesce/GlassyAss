@@ -461,7 +461,7 @@ final class Artwork {
         files.setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_upload, 0, 0, 0);
         files.setCompoundDrawablePadding(h.dp(12));
         if (!h.themed) {
-            h.sheet(outer, false, null);
+            new EditorPalette(h).sheet(outer,false,null);
             return;
         }
         // The native table starts with no override and ends with the live calendar.
@@ -492,6 +492,6 @@ final class Artwork {
                 });
             });
         }
-        h.sheet(outer, true, null);
+        new EditorPalette(h).sheet(outer,true,null);
     }
 }

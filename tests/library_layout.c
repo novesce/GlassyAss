@@ -58,8 +58,9 @@ static void geometry(void) {
                 if ((int)measured > widest) widest = (int)measured;
             }
             int pitch = m[LIB_RAIL_PITCH], ascent = m[LIB_RAIL_ASCENT], gutter = m[LIB_HEADING_PAD];
-            assert(library_rail(labels, n, pitch, ascent, gutter) == widest + gutter);
-            assert(labels[0] == widest / 2.f && labels[1] == gutter + widest / 2.f);
+            int width = library_rail(labels, n, pitch, ascent, gutter);
+            assert(width >= pitch && width >= widest + gutter);
+            assert(labels[0] == width * .5f && labels[1] == labels[0]);
             for (int i = 0; i < n; ++i) assert(labels[2 + i] == i * pitch + ascent);
         }
     }

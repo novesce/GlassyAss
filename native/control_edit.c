@@ -29,18 +29,35 @@ struct control_edit_grid control_edit_grid(int width, int height, int short_side
 }
 
 struct control_edit_grid control_editor_layout(int width, int height, bool tablet, float density) {
-    return control_edit_grid(width, height, port_control_board_short_side(width, height), tablet,
-                             ga_dp(60, density), ga_dp(44, density), ga_dp(16, density));
+    const int tap = ga_dp(48,density);
+    // The board scrolls. Never shrink tiles just to fit an extra row;
+    // reserve independent space for the page rail and each remove action.
+    int usable = gnu_max(1,width-tap);
+    int side = port_control_board_short_side(usable,height);
+    struct control_edit_grid g = control_edit_grid(usable, height, side, tablet,
+                                                    ga_dp(60,density),tap,ga_dp(16,density));
+    if (g.small < tap) {
+        int preferred = gnu_min(usable, (tap*100+17)/18);
+        g = control_edit_grid(usable, preferred*3, preferred, false,
+                              ga_dp(60,density),tap,ga_dp(16,density));
+    }
+    // The scrolling board begins below the fixed Android toolbar.
+    int offset = ga_dp(12,density) - g.top;
+    g.top += offset;
+    g.tiles += offset;
+    g.add += offset + 3*tap;
+    g.height = g.add + tap;
+    return g;
 }
 
-struct control_board control_board(const struct control_edit_grid *g, int available) {
+struct control_board control_board(const struct control_edit_grid *g, int available, int tap) {
     struct control_board b = {.padding = (int)(g->small * .22f),
-                              .remove = (int)(g->small * .35f),
+                              .remove = tap,
                               .height = available > g->height ? available : g->height};
     int step = g->small + g->gap;
     for (int i = 0; i < CONTROL_SLOTS; ++i) {
         b.slots[i].x = g->left + i % CONTROL_COLUMNS * step;
-        b.slots[i].y = g->tiles + i / CONTROL_COLUMNS * step;
+        b.slots[i].y = g->tiles + i / CONTROL_COLUMNS * (step + tap);
     }
     return b;
 }

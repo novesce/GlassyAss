@@ -23,7 +23,7 @@ import org.glassyass.launcher.ControlGlyphs.Actions;
 
 final class ControlPanel {
     private static final int MUSIC = AudioManager.STREAM_MUSIC;
-    private static native void layout(int[] parts, int width, int height, boolean tablet, int count);
+    private static native void layout(int[] parts, int width, int height, boolean tablet, int count, int target);
     private static native int sample(ByteBuffer state, int active, int battery, int timeoutMs,
         int volume, int maximum, boolean playing, long position, long duration);
     private static native int samplePlayback(ByteBuffer state, int active, int battery, int timeoutMs,
@@ -202,7 +202,7 @@ final class ControlPanel {
         snapshot.putInt(PENDING,0);
         Configuration cfg = h.getResources().getConfiguration();
         String[] items = ControlEditor.items(h);
-        layout(parts,w,ht,cfg.smallestScreenWidthDp >= 600,items.length);
+        layout(parts,w,ht,cfg.smallestScreenWidthDp >= 600,items.length,dialog == null ? 0 : h.dp(48));
         landscape = parts[WIDE] != 0;
         small = parts[SLOTS+4*4+2]; // rotation slot width
         nextSlot = dialog == null ? SLOTS+4 : SLOTS;
@@ -491,9 +491,13 @@ final class ControlPanel {
     }
     private ImageView radio(int i, int side, int padding, int on, TextView detail) {
         ImageView v=icon(Actions.id(i),side);
-        pad(v,padding);
         GradientDrawable bg=h.rounded(0x30ffffff,100);
-        v.setBackground(bg);
+        // Reserve a larger tap area than the visible circle. Keep the
+        // colored discs clear of each other and the rounded glass rim.
+        if (detail == null && side >= h.dp(44))
+            v.setBackground(new InsetDrawable(bg,h.dp(4)));
+        else v.setBackground(bg);
+        pad(v,padding);
         RadioUpdate[] copies = detail==null ? compact : details;
         copies[i] = index -> {
             boolean enabled=index==1;
@@ -663,6 +667,14 @@ final class ControlPanel {
         static final int[] values=presets();
     }
     private static final int PAGE_COUNT=3;
+    static void addPageButton(Home h, LinearLayout rail, ImageView glyph, String name, View.OnClickListener action) {
+        FrameLayout button = new FrameLayout(h);
+        glyph.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        button.addView(glyph,new FrameLayout.LayoutParams(h.dp(14),h.dp(14),Gravity.CENTER));
+        button.setContentDescription(name);
+        button.setOnClickListener(action);
+        rail.addView(button,h.dp(48),h.dp(48));
+    }
     static void selectPage(LinearLayout rail, View[] pages, int index) {
         int[] values=Presets.values;
         int at=values[Presets.RAIL_START+index];
@@ -672,8 +684,9 @@ final class ControlPanel {
                 dot.setSelected(values[at++]!=0);
                 dot.setAlpha(Float.intBitsToFloat(values[at++]));
                 float scale=Float.intBitsToFloat(values[at++]);
-                dot.setScaleX(scale);
-                dot.setScaleY(scale);
+                View glyph = ((FrameLayout)dot).getChildAt(0);
+                glyph.setScaleX(scale);
+                glyph.setScaleY(scale);
             } else at+=3;
             int access=values[at++];
             if (pages!=null && pages[i]!=null) pages[i].setImportantForAccessibility(access);
@@ -683,6 +696,7 @@ final class ControlPanel {
     private final class Meter extends SeekBar {
         final boolean sound;
         final int gauge;
+        final int corner = h.dp(100);
         final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         final ControlGlyphs mark;
         final int slop = ViewConfiguration.get(h).getScaledTouchSlop();
@@ -728,7 +742,15 @@ final class ControlPanel {
         }
         @Override protected synchronized void onDraw(Canvas c) {
             int n=getProgress();
-            c.drawRect(0,parts[gauge+9+n],parts[gauge+7],parts[gauge+8],fill);
+            // clipToOutline is not honored by the software canvas. Clip
+            // the level, then fill the same capsule as the glass surface.
+            if (n > 0) {
+                int saved = c.save();
+                c.clipRect(0,parts[gauge+9+n],getWidth(),getHeight());
+                float radius = Math.min(corner,Math.min(getWidth(),getHeight())*.5f);
+                c.drawRoundRect(0,0,getWidth(),getHeight(),radius,radius,fill);
+                c.restoreToCount(saved);
+            }
             mark.setLevel(n);
             mark.draw(c);
         }
@@ -807,9 +829,7 @@ final class ControlPanel {
                 }
                 if(rail==null) continue;
                 ImageView tag=icon(icons[i],h.dp(13));
-                tag.setContentDescription(names[i]);
-                tag.setOnClickListener(v -> go(index));
-                rail.addView(tag,h.dp(13)+parts[ICON_H],h.dp(13)+2*gap);
+                addPageButton(h,rail,tag,names[i],v -> go(index));
             }
             selectPage(rail,pages,state==null ? 0 : selected());
         }

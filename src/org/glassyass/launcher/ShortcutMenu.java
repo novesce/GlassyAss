@@ -149,6 +149,7 @@ final class ShortcutMenu extends FrameLayout {
     void open() {
         h.panels.addView(this, -1, -1);
         h.slots.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        h.surface.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         requestFocus();
         if (android.os.Build.VERSION.SDK_INT >= 28) setAccessibilityPaneTitle(item.name);
         transition(1);
@@ -173,6 +174,7 @@ final class ShortcutMenu extends FrameLayout {
         if (h.shortcuts == this) {
             h.shortcuts = null;
             h.slots.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            h.surface.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
             h.panels.removeView(this);
         }
     }

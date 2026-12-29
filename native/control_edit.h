@@ -36,7 +36,7 @@ struct control_board {
     int padding, remove, height;
     struct { int x, y; } slots[CONTROL_SLOTS];
 };
-struct control_board control_board(const struct control_edit_grid *g, int available);
+struct control_board control_board(const struct control_edit_grid *g, int available, int tap);
 
 // The picker and recorder keep their Android objects in their original order.
 // Text is packed in UTF-16, with exclusive ends, including empty labels.

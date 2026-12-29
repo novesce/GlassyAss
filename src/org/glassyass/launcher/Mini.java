@@ -258,14 +258,18 @@ final class Mini {
         });
     }
     static android.app.Dialog full(Home h, View page, int background) {
+        return full(h,page,background,false);
+    }
+    static android.app.Dialog full(Home h, View page, int background, boolean light) {
         h.close();
-        android.app.Dialog dialog = new android.app.Dialog(h.owner(),android.R.style.Theme_Material_NoActionBar);
+        android.app.Dialog dialog = new android.app.Dialog(h.owner(),light ?
+            android.R.style.Theme_Material_Light_NoActionBar : android.R.style.Theme_Material_NoActionBar);
         h.popup = dialog;
         Window w = dialog.getWindow();
         w.setBackgroundDrawable(new ColorDrawable(background));
         FrameLayout root = new FrameLayout(h);
         root.addView(page,MATCH_PARENT,MATCH_PARENT);
-        insets(w,root,false);
+        insets(w,root,light);
         w.setWindowAnimations(0);
         SpringMotion.sheet(page);
         dialog.setContentView(root);

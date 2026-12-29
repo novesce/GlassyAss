@@ -131,17 +131,25 @@ JNIEXPORT jint JNICALL SHELF(searchPlan)(JNIEnv *env, jclass, jfloatArray out, j
     return frame.width;
 }
 
-JNIEXPORT void JNICALL SHELF(indexPlan)(JNIEnv *env, jclass, jfloatArray out, jint count,
-        jint available, jint full, jint pitch, jint inset) {
+JNIEXPORT void JNICALL SHELF(indexPlan)(JNIEnv *env, jclass, jfloatArray out, jfloatArray labels,
+        jint available, jint full, jint pitch, jint inset, jfloat baseline) {
+    int count = (*env)->GetArrayLength(env,labels) - LIB_BASELINES;
+    if (count < 0 || (*env)->GetArrayLength(env,out) < 4) return;
     struct sections_rail rail = sections_measure(count, available, full, pitch, inset);
     jfloat plan[4];
     library_index(plan, &rail, pitch, count);
-    (*env)->SetFloatArrayRegion(env, out, 0, 4, plan);
+    (*env)->SetFloatArrayRegion(env,out,0,4,plan);
+    jfloat *data = (*env)->GetPrimitiveArrayCritical(env,labels,nullptr);
+    if (!data) return;
+    float center = rail.step * .5f + baseline * plan[2];
+    for (int i=0;i<count;++i) data[LIB_BASELINES+i] = i*rail.step + center;
+    (*env)->ReleasePrimitiveArrayCritical(env,labels,data,0);
 }
 
 JNIEXPORT jlong JNICALL SHELF(railAction)(JNIEnv *, jclass, jint action, jfloat y,
-        jfloat origin, jfloat step, jint count, jint last, jint ascent, jint pitch) {
-    int hit = sections_touch(action, y - origin, step, count, last, ascent, pitch);
+        jfloat origin, jfloat step, jint count, jint last, jint pitch) {
+    // The entire row, including its inter-letter whitespace, is live.
+    int hit = sections_touch(action, y - origin, step, count, last, pitch, pitch);
     return library_rail_action(hit, last);
 }
 

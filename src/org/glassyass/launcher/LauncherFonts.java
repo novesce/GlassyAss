@@ -92,13 +92,13 @@ final class LauncherFonts {
         if(font!=null) sheet.row("Use "+name,null,false,()->use(h,slot));
         else sheet.note("This font is unavailable.");
         sheet.row("Back to fonts",null,false,()->open(h));
-        sheet.row("Remove font",null,false,()->new AlertDialog.Builder(h.owner())
+        sheet.row("Remove font",null,false,()->h.editorAlert()
             .setTitle("Remove "+name+"?").setNegativeButton("Cancel",null)
             .setPositiveButton("Remove",(d,i)->{
                 h.prefs.edit().remove("fontFile."+slot).remove("fontName."+slot).apply();
                 file(h,key).delete();
                 if(h.prefs.getInt(KEY,-1)==slot) use(h,-1); else open(h);
-            }).show()).setTextColor(0xffff453a);
+            }).show()).setTextColor(SettingsHub.isDark(h) ? 0xffff453a : 0xffb01320);
         sheet.show();
     }
     static void result(Home h,int result,Intent data) {

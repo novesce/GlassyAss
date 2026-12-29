@@ -46,7 +46,7 @@ final class WidgetBoard {
         else if(kind==THEME) new Customize(home).show();
         else if(kind==ASSIST) home.safe(new Intent(Intent.ACTION_ASSIST));
         else if(kind==AGENDA && !permitted())
-            new AlertDialog.Builder(home.owner()).setTitle("Show calendar events?")
+            home.editorAlert().setTitle("Show calendar events?")
                 .setMessage("Upcoming Events reads the next seven days from your calendars. Event titles and times appear on Home.")
                 .setNegativeButton("Cancel",null)
                 .setPositiveButton("Continue",(dialog,which)->home.requestPermissions(new String[]{CALENDAR},READ_EVENTS)).show();
@@ -168,7 +168,7 @@ final class WidgetBoard {
     private String zoneKey(int i) { return "widgetCity"+tile.index+"."+i; }
     private void city(int i) {
         String[] cities=new TreeSet<>(ZoneId.getAvailableZoneIds()).toArray(new String[0]);
-        new AlertDialog.Builder(home.owner()).setTitle("Choose city")
+        home.editorAlert().setTitle("Choose city")
             .setItems(cities,(dialog,index)->{
                 home.prefs.edit().putString(zoneKey(i),cities[index]).apply();
                 refresh(true);

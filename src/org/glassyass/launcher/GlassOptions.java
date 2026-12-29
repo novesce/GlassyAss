@@ -172,8 +172,6 @@ final class GlassOptions {
         label.setPadding(editor[LABEL_PAD], editor[TOP], 0, 0);
         box.addView(label);
         SeekBar bar = new SeekBar(h);
-        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(0xff0a84ff));
-        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
         bar.setMax(100);
         bar.setProgress(values[key]);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -210,10 +208,11 @@ final class GlassOptions {
         sw.setText(name);
         sw.setChecked(checked);
         sw.setOnCheckedChangeListener(change);
-        if (rounded) sw.setBackground(h.rounded(0xff1c1c1e,18));
-        return SettingsHub.styleSwitch(h,sw,theme);
+        if (rounded) sw.setBackground(h.rounded(theme[2],18));
+        return sw;
     }
     void panel() {
+        EditorPalette palette = new EditorPalette(h);
         PowerBudget budget = h.powerBudget;
         int[] panel = new int[1 + LEVELS + 2*9];
         String explanation = planPanel(state[PRESET], enabled, state[MODE_SELECTED] != 0, values[0],
@@ -221,12 +220,18 @@ final class GlassOptions {
         LinearLayout outer = h.column(), box = h.column();
         LinearLayout heading = new LinearLayout(h);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        TextView name = Mini.text(h,"Themes",34,Color.WHITE,true);
+        TextView name = Mini.text(h,"Themes",34,palette.ink,true);
         name.setGravity(Gravity.START);
         heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        if (panel[0] > 1) heading.addView(Mini.button(h,"Reset","Reset Liquid Ass",() -> recipe(-1)));
+        if (panel[0] > 1) heading.addView(h.button(h.tr("Reset"),() -> recipe(-1)));
         heading.addView(new Space(h),h.dp(8),1);
-        heading.addView(Mini.button(h,"×","Close themes", h::close));
+        TextView close = h.button("×",h::close);
+        close.setContentDescription(h.tr("Close themes"));
+        close.setMinWidth(h.dp(48));
+        close.setMinHeight(h.dp(48));
+        heading.addView(close);
+        palette.style(heading);
+        Mini.symbol(close,R.drawable.mark_close);
         heading.setPadding(0,0,0,h.dp(14));
         outer.addView(heading);
         preview = new View(h) {
@@ -238,7 +243,7 @@ final class GlassOptions {
                 h.surface.draw(c);
             }
         };
-        preview.setBackground(h.rounded(0xff1c1c1e,22));
+        preview.setBackground(h.rounded(palette.card,22));
         preview.setClipToOutline(true);
         outer.addView(preview, -1, editor[PREVIEW]);
         ScrollView scroll = new SpringScroll(h);
@@ -260,24 +265,20 @@ final class GlassOptions {
         detail.setSingleLine(false);
         detail.setPadding(h.dp(5), h.dp(10), h.dp(5), h.dp(14));
         box.addView(detail);
-        h.row(box, "Use Legacy Home", () -> new android.app.AlertDialog.Builder(h.owner())
+        h.row(box, "Use Legacy Home", () -> h.editorAlert()
                 .setTitle("Use Legacy Home?")
                 .setMessage("Get a simpler Home with a four-app dock. Your regular layout stays saved. Swipe up and tap Regular Home to return.")
                 .setPositiveButton("Switch", (dialog, which) -> h.useLegacy(true))
                 .setNegativeButton("Cancel", null).show());
-        if (panel[0] > 1) bindOptions(box, panel);
+        if (panel[0] > 1) bindOptions(box, panel, palette.colors);
+        palette.style(box);
         outer.setPadding(h.dp(18),h.dp(10),h.dp(18),h.dp(6));
-        Mini.full(h,outer,0xff000000);
+        Mini.full(h,outer,palette.paper,!palette.dark);
     }
 
-    private void bindOptions(LinearLayout box, int[] panel) {
-        int[] theme = new int[18];
-        SettingsHub.readMode(h,theme);
-        // The live wallpaper preview sits on an always-dark surface.
-        theme[0]=Color.WHITE;
-        theme[11]=0x44ffffff;
+    private void bindOptions(LinearLayout box, int[] panel, int[] theme) {
         LinearLayout options = h.column();
-        options.setBackground(h.rounded(0xff1c1c1e,22));
+        options.setBackground(h.rounded(theme[2],22));
         box.addView(options);
         for (int at = 1; at < panel[0];) {
             int op = panel[at++];

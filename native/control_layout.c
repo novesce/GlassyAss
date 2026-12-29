@@ -801,11 +801,45 @@ int control_art(struct control_art *art) {
     return at;
 }
 
-int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet, int count) {
+int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet, int count, int target) {
     if (count < 0 || count > 12) return 0;
     struct control_grid g = control_grid(w,h,tablet,count);
+    // Reserve the page switcher before packing the grid. Leave the glyphs
+    // at their original optical size and use the gaps for input.
+    target = gnu_clamp(target,0,gnu_min(g.width,g.height)/4);
+    if (!g.landscape && target > g.x)
+        g.x = gnu_max(0,w - target - 2*g.big - g.gap);
     struct control_parts p = control_parts(&g);
     struct control_details d = control_details(&g,&p);
+    int transfer = 0;
+    if (target) {
+        // Give the three transport buttons equal room without pushing the
+        // two-column connectivity group or the rail out of the viewport.
+        transfer = gnu_min(gnu_max(0,3*target-g.big),gnu_max(0,g.big-2*target-g.gap/2));
+        p.keys.w = p.track.w = g.big + transfer;
+        p.keys.h = gnu_max(p.keys.h,gnu_min(target,g.big/2));
+        p.keys.y = g.big - p.keys.h - g.gap/2;
+        int half = (g.big-transfer)/2;
+        for (int j=0;j<CC_RADIOS;++j) {
+            struct control_radio *a = &p.radio[j];
+            if (a->interactive) {
+                int side = gnu_min(half,gnu_max(a->side,target));
+                a->pad += (side-a->side)/2;
+                a->side = side;
+                a->x = (j%2)*half + (half-side)/2;
+                a->y = (j/2)*(g.big/2) + (g.big/2-side)/2;
+            } else {
+                // Center the noninteractive symbols in the fourth quadrant.
+                int size = gnu_min(a->side,gnu_max(1,(half-g.gap/2)/2));
+                a->x = half + (half-2*size)/2 + (j == 4 ? size : 0);
+                a->y = g.big*3/4 - size + (j == 5 ? size : 0);
+                a->side = size;
+            }
+        }
+        p.radio_side = gnu_max(target,p.radio_side);
+        d.volume_h = gnu_max(target,d.volume_h);
+        p.settings.h = gnu_max(target,p.settings.h);
+    }
     static_assert(sizeof p == 84*4 && sizeof p+sizeof d == CC_EXTENT*4);
     static_assert(offsetof(struct control_details,normal)==(127-84)*4 &&
                   offsetof(struct control_details,expanded)==(237-84)*4 &&
@@ -830,6 +864,14 @@ int control_panel_layout(int32_t out[CC_LAYOUT_WORDS], int w, int h, bool tablet
     int total = port_control_layout_slot_count(count);
     for (int slot=0; slot<total; ++slot) {
         struct control_rect r = control_rect(&g,slot);
+        if (slot == CC_EDIT && target > r.w) {
+            int top = g.landscape ? 0 : control_rect(&g,CC_STATUS).h;
+            int size = gnu_min(target,gnu_max(r.w,g.y-top));
+            r.x = g.landscape ? w-size-g.gap : r.x+r.w-size;
+            r.y = top + gnu_max(0,(g.y-top-size)/2);
+            r.w = r.h = size;
+        } else if (slot == CC_NETWORK) r.w -= transfer;
+        else if (slot == CC_MUSIC) { r.x -= transfer; r.w += transfer; }
         int i = port_control_slot_offset(slot);
         slots[i] = r.x;
         slots[port_offset_1(i)] = r.y;

@@ -882,7 +882,7 @@ final class LibraryShelf extends SpringScroll {
         grid.setTag(index);
         grid.setVerticalScrollBarEnabled(false);
         grid.setOverScrollMode(OVER_SCROLL_NEVER);
-        grid.setPaddingRelative(layout[LIST_START], layout[LIST_TOP], layout[LIST_END], end);
+        grid.setPaddingRelative(layout[LIST_START], layout[LIST_TOP], index.railWidth, end);
         FrameLayout.LayoutParams railBounds = new FrameLayout.LayoutParams(-2, -1, Gravity.END);
         railBounds.topMargin = fieldBottom;
         body.addView(index, railBounds);
@@ -909,6 +909,8 @@ final class LibraryShelf extends SpringScroll {
                 clear.setVisibility(layout[state]);
                 field.setPaddingRelative(layout[FIELD_START], 0, layout[state + 1], 0);
                 index.setVisibility(layout[state + 2]);
+                grid.setPaddingRelative(layout[LIST_START], layout[LIST_TOP],
+                    query ? layout[LIST_END] : index.railWidth, end);
                 grid.setSelection(0);
                 if (empty instanceof TextView && query && list.getCount() == 0) {
                     SpannableStringBuilder text = new SpannableStringBuilder("No Results for “");
@@ -1332,10 +1334,11 @@ final class LibraryShelf extends SpringScroll {
     }
 
     private static native long railAction(int action, float y, float origin, float step,
-        int count, int last, int ascent, int pitch);
+        int count, int last, int pitch);
     private static native int railLabels(float[] labels, int pitch, int ascent, int gutter);
     private static native void measureRail(float[] out, int count, int available, int full, int pitch, int inset);
-    private static native void indexPlan(float[] out, int count, int available, int full, int pitch, int inset);
+    private static native void indexPlan(float[] out, float[] labels, int available, int full,
+        int pitch, int inset, float baseline);
     private static native int touchRail(int action, float y, float step, int count, int last, int ascent, int pitch);
     private static native int jumpRail(int[] positions, int current, boolean next);
 
@@ -1359,7 +1362,7 @@ final class LibraryShelf extends SpringScroll {
             headings = new String[positions.length];
             labels = new float[2 + positions.length];
             paint.setTypeface(h.art.font);
-            paint.setTextSize(h.density * 10.75f);
+            paint.setTextSize(h.density * 12f);
             paint.setTextAlign(Paint.Align.CENTER);
             paint.setColor(Color.WHITE);
             pitch = layout[RAIL_PITCH];
@@ -1372,8 +1375,42 @@ final class LibraryShelf extends SpringScroll {
                 labels[at++] = paint.measureText(headings[i]);
             }
             railWidth = railLabels(labels, pitch, ascent, layout[HEADING_PAD]);
-            setContentDescription("Jump to letter");
+            setContentDescription(h.tr("Jump to letter"));
             setFocusable(positions.length != 0);
+            setClickable(positions.length != 0);
+            setLongClickable(positions.length != 0);
+        }
+        // Short taps and drags still jump directly. A hold, keyboard activation
+        // or a screen-reader click offers full-size rows for dense alphabets.
+        private final Runnable choose = () -> performLongClick();
+        private android.app.AlertDialog picker;
+        @Override public boolean performClick() {
+            if (!isShown() || headings.length == 0 || picker != null) return false;
+            super.performClick();
+            picker = h.editorAlert().setTitle(h.tr("Jump to letter"))
+                .setItems(headings, (dialog, i) -> jump(i))
+                .setOnDismissListener(dialog -> picker = null).show();
+            return true;
+        }
+        @Override public boolean performLongClick() {
+            if (!performClick()) return false;
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            return true;
+        }
+        @Override protected void onDetachedFromWindow() {
+            removeCallbacks(choose);
+            if (picker != null) picker.dismiss();
+            super.onDetachedFromWindow();
+        }
+        private void jump(int section) {
+            if (section < 0 || section >= positions.length) return;
+            int row = positions[section];
+            if (row < 0 || row >= grid.getCount()) return;
+            // GridView can have no selected position in touch mode. Forcing
+            // AbsListView's specific layout then requests adapter row -1.
+            grid.smoothScrollBy(0,0);
+            grid.setSelection(row);
+            setContentDescription(h.tr("Jump to letter") + ", " + headings[section]);
         }
         String heading(int position) {
             int i = Arrays.binarySearch(positions, position);
@@ -1383,8 +1420,10 @@ final class LibraryShelf extends SpringScroll {
         public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
             super.onInitializeAccessibilityNodeInfo(info);
             info.setScrollable(positions.length > 1);
-            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
-            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+            if (positions.length > 1) {
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+            }
         }
         @Override
         public boolean performAccessibilityAction(int action, android.os.Bundle args) {
@@ -1395,8 +1434,7 @@ final class LibraryShelf extends SpringScroll {
             int row = jumpRail(positions, grid.getFirstVisiblePosition(), next);
             if (row < 0)
                 return false;
-            grid.setSelectionFromTop(row, 0);
-            setContentDescription("Jump to letter, " + heading(row));
+            jump(Arrays.binarySearch(positions,row));
             return true;
         }
         @Override
@@ -1406,7 +1444,10 @@ final class LibraryShelf extends SpringScroll {
             int available = MeasureSpec.getSize(height);
             int full = Math.max(available, h.surface.getHeight() - screenTop);
             if (measuredFull != full) {
-                indexPlan(rail, positions.length, available, full, pitch, layout[RAIL_INSET]);
+                paint.setTextSize(h.density * 12f);
+                indexPlan(rail,labels,available,full,pitch,layout[RAIL_INSET],
+                    -.5f * (paint.ascent() + paint.descent()));
+                paint.setTextSize(h.density * 12f * rail[2]);
                 measuredFull = full;
             }
             setMeasuredDimension(resolveSize(railWidth, w), available);
@@ -1415,22 +1456,24 @@ final class LibraryShelf extends SpringScroll {
         protected void onDraw(Canvas c) {
             c.save();
             c.translate(labels[getLayoutDirection() == LAYOUT_DIRECTION_RTL ? 1 : 0], rail[1]);
-            c.scale(rail[2], rail[2]);
             int at = 2;
             for (String heading : headings) c.drawText(heading, 0, labels[at++], paint);
             c.restore();
         }
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            if (!listing || getVisibility() != VISIBLE)
-                return false;
-            long action = railAction(e.getActionMasked(), e.getY(), rail[1], rail[0],
-                positions.length, last, ascent, pitch);
+            int kind = e.getActionMasked();
+            if (kind != MotionEvent.ACTION_MOVE) removeCallbacks(choose);
+            if (!listing || getVisibility() != VISIBLE) return false;
+            long action = railAction(kind, e.getY(), rail[1], rail[0],
+                positions.length, last, pitch);
             if (action < 0) return false;
             last = (int) action;
             if (action >>> 32 != 0) {
-                grid.smoothScrollBy(0, 0);
-                grid.setSelectionFromTop(positions[last], 0);
+                if (kind == MotionEvent.ACTION_DOWN)
+                    postDelayed(choose,ViewConfiguration.getLongPressTimeout());
+                else removeCallbacks(choose);
+                jump(last);
                 performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             }
             return true;

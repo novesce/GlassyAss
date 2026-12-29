@@ -42,9 +42,11 @@ void library_metrics(struct library_screen s, int32_t out[LIB_METRICS]) {
     out[LIB_HEADING_PAD] = ga_dp(6, d);
     out[LIB_HEADING_HEIGHT] = ga_dp(34.5f, d);
     out[LIB_RULE] = gnu_max(1, ga_dp(.5f, d));
-    out[LIB_RAIL_PITCH] = ga_dp(13.5f, d);
-    out[LIB_RAIL_ASCENT] = out[LIB_RAIL_PITCH] - ga_dp(2, d);
-    out[LIB_RAIL_INSET] = ga_dp(.7f, d);
+    // Index rows expand into free space. Keep text independent of row
+    // spacing so smaller alphabets don't turn into oversized glyphs.
+    out[LIB_RAIL_PITCH] = ga_dp(48, d);
+    out[LIB_RAIL_ASCENT] = out[LIB_RAIL_PITCH] / 2 + ga_dp(4, d);
+    out[LIB_RAIL_INSET] = 0;
     out[LIB_PULL] = ga_dp(100, d);
     out[LIB_FIELD_START] = ga_dp(38, d);
     out[LIB_FIELD_CLEAR] = ga_dp(32, d);
@@ -229,9 +231,9 @@ int library_rail(float *rail, int count, int pitch, int ascent, int gutter) {
             widest = gnu_max(widest, measured >= 0x1p31f ? INT32_MAX : (int)measured);
         rail[port_shelf_label_baseline_slot(i)] = port_library_index_baseline(i, pitch, ascent);
     }
-    rail[LIB_RAIL_LTR] = port_library_index_right_center(widest);
-    rail[LIB_RAIL_RTL] = port_library_index_left_center(gutter, widest);
-    return port_library_index_width(widest, gutter);
+    int width = gnu_max(pitch, port_library_index_width(widest, gutter));
+    rail[LIB_RAIL_LTR] = rail[LIB_RAIL_RTL] = width * .5f;
+    return width;
 }
 
 int64_t library_rail_action(int hit, int last) {
@@ -382,7 +384,8 @@ void library_search(float *out, const struct shelf_search *frame, float progress
 void library_index(float *out, const struct sections_rail *rail, int pitch, int count) {
     out[0] = rail->step;
     out[1] = rail->origin;
-    out[2] = port_shelf_rail_scale(rail->step, pitch);
+    // Shrink only when a label itself would overlap the next one.
+    out[2] = fminf(1.f, rail->step / fmaxf(1.f, pitch * .28f));
     out[3] = rail->step * count;
 }
 

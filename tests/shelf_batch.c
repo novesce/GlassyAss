@@ -113,7 +113,7 @@ int main(void) {
         assert(out[0] == 1-t && out[1] == t && out[2] == -t);
         assert(out[3] == 1-t && out[4] == (t >= 1));
         library_index(out, &(struct sections_rail){t, 3}, 31, 55);
-        assert(out[0] == t && out[1] == 3 && out[2] == t/31 && out[3] == t*55);
+        assert(out[0] == t && out[1] == 3 && out[2] == t/(31*.28f) && out[3] == t*55);
     }
     puts("shelf batch tests passed");
 }

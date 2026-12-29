@@ -148,7 +148,9 @@ final class ControlEditor {
         }
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(board, -1, -2);
-        pages.addView(scroll, -1, -1);
+        FrameLayout.LayoutParams content = new FrameLayout.LayoutParams(-1,-1);
+        content.topMargin = h.dp(58);
+        pages.addView(scroll,content);
         pages.addView(new ControlEditorPreview(h, 1, null), -1, -1);
         pages.addView(new ControlEditorPreview(h, 2, null), -1, -1);
         h.controlBackground.attach(root);
@@ -157,11 +159,7 @@ final class ControlEditor {
         for (int i = 0; i < symbols.length; i++) {
             int target = i;
             ImageView dot = glyph(h, symbols[i]);
-            int pad = h.dp(9);
-            dot.setPadding(pad, h.dp(15), pad, h.dp(15));
-            dot.setContentDescription(ControlEditorPreview.DESCRIPTIONS[i]);
-            dot.setOnClickListener(v -> page(target));
-            indicators.addView(dot, h.dp(31), h.dp(44));
+            ControlPanel.addPageButton(h,indicators,dot,ControlEditorPreview.DESCRIPTIONS[i],v -> page(target));
         }
         root.addView(indicators, new FrameLayout.LayoutParams(-2, -2, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
         page(0);
@@ -196,9 +194,9 @@ final class ControlEditor {
         button.setBackground(h.rounded(Presets.values[Presets.HEADER_COLOR+index], 32));
         button.setContentDescription(description);
         button.setOnClickListener(v -> run.run());
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(h.dp(40), h.dp(40),
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(h.dp(48), h.dp(48),
             Gravity.TOP | (save ? Gravity.END : Gravity.START));
-        lp.topMargin = h.dp(9);
+        lp.topMargin = h.dp(5);
         lp.leftMargin = lp.rightMargin = h.dp(16);
         root.addView(button, lp);
     }
@@ -239,7 +237,7 @@ final class ControlEditor {
             done();
             return;
         }
-        child = new AlertDialog.Builder(h.owner(), android.R.style.Theme_Material_Dialog_Alert)
+        child = h.editorAlert()
             .setTitle("Unsaved Edits")
             .setMessage("You have unsaved edits. Do you want to save before leaving?")
             .setPositiveButton("Save Edits", (d, i) -> save())
@@ -275,6 +273,7 @@ final class ControlEditor {
                 continue;
             }
             slot.setBackground(h.rounded(0x33efefef, 100));
+            board.sizeTile(slot);
             if (kind == ADD) {
                 slot.setContentDescription("Add Control");
                 slot.setOnClickListener(v -> pick(count));
@@ -287,9 +286,9 @@ final class ControlEditor {
         slot.setContentDescription(null);
         GradientDrawable edge = h.rounded(0x18ffffff, 100);
         edge.setStroke(h.dp(2), 0xff999999);
-        slot.setBackground(edge);
+        slot.setBackground(null);
         ImageView tile = glyph(h, id);
-        tile.setBackground(h.rounded(0x22ffffff, 100));
+        tile.setBackground(edge);
         tile.setContentDescription(name + ", replace control");
         tile.setOnClickListener(v -> pick(index));
         tile.setOnLongClickListener(v -> v.startDragAndDrop(ClipData.newPlainText("", ""),
@@ -312,8 +311,7 @@ final class ControlEditor {
             }
         });
         slot.addView(tile, -1, -1);
-        TextView remove = text("−", 17);
-        remove.setBackground(h.rounded(0xff999999, 50));
+        TextView remove = text("⊖", 23);
         remove.setIncludeFontPadding(false);
         remove.setContentDescription("Remove " + name);
         remove.setOnClickListener(v -> edit(REMOVE, index, 0));
@@ -368,18 +366,24 @@ final class ControlEditor {
             }
             add.setTypeface(h.art.bold);
             add.setOnClickListener(v -> pick(count));
-            addView(add, -1, h.dp(44));
+            addView(add, -1, h.dp(48));
         }
         // Slot dimensions change only on resize or when a new tile is bound.
         void sizeTile(FrameLayout slot) {
+            boolean occupied = slot.getChildCount() != 0;
+            slot.getLayoutParams().height = grid[2] + (occupied ? grid[REMOVE_SIZE] : 0);
+            if (!occupied) return;
             int pad = grid[PAD];
+            slot.getChildAt(0).getLayoutParams().height = grid[2];
             slot.getChildAt(0).setPadding(pad, pad, pad, pad);
             LayoutParams minus = (LayoutParams)slot.getChildAt(1).getLayoutParams();
-            minus.width = minus.height = grid[REMOVE_SIZE];
+            minus.width = grid[2];
+            minus.height = grid[REMOVE_SIZE];
+            minus.topMargin = grid[2];
         }
         @Override protected void onMeasure(int w, int height) {
-            int width = MeasureSpec.getSize(w), available = pages.getHeight();
-            if (available <= 0) available = Math.max(h.surface.getHeight(), MeasureSpec.getSize(height));
+            int width = MeasureSpec.getSize(w), available = scroll.getHeight();
+            if (available <= 0) available = Math.max(1,h.surface.getHeight()-h.dp(58));
             boolean tablet = getResources().getConfiguration().smallestScreenWidthDp >= 600;
             if (width != lastWidth || available != lastHeight || tablet != lastTablet || lastDensity != h.density) {
                 preview.prepare(geometry(grid, preview.commands, width, available, tablet, h.density));

@@ -153,7 +153,7 @@ static void layouts(void) {
         struct control_grid g = control_grid(w,970,w%2,n);
         struct control_parts p = control_parts(&g);
         struct control_details d = control_details(&g,&p);
-        int end = control_panel_layout(out,w,970,w%2,n);
+        int end = control_panel_layout(out,w,970,w%2,n,0);
         assert(!memcmp(out,&p,sizeof p) && !memcmp(out+84,&d,sizeof d));
         for (int i=0; i<4; ++i) {
             assert(d.bar[i].bottom==d.bars_h && d.bar[i].radius==2);
@@ -177,6 +177,21 @@ static void layouts(void) {
             assert(!memcmp(out+j,&r,sizeof r));
         }
         assert(j == end);
+    }
+    // A 360 dp phone, 320 dpi. Every compact transport, radio and edit
+    // target fits beside the indicator strip with no overlapping taps.
+    int32_t phone[CC_LAYOUT_WORDS];
+    assert(control_panel_layout(phone,720,1184,false,9,96) > 0);
+    const int32_t *rect = phone+CC_EXTENT+1;
+    assert(rect[CC_EDIT*4+2] >= 96 && rect[CC_EDIT*4+3] >= 96);
+    assert(rect[CC_EDIT*4+1] >= rect[3]);
+    assert(rect[CC_EDIT*4+1]+rect[CC_EDIT*4+3] <= rect[CC_NETWORK*4+1]);
+    assert(rect[CC_MUSIC*4]+rect[CC_MUSIC*4+2] <= 720-96);
+    assert(phone[14] >= 3*96 && phone[15] >= 96);
+    for (int i=0;i<3;++i) {
+        const int32_t *radio = phone+42+7*i;
+        assert(radio[3] >= 96 && radio[1] >= 0 && radio[2] >= 0);
+        assert(radio[1]+radio[3] <= rect[CC_NETWORK*4+2]);
     }
 }
 

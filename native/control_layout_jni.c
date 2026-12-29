@@ -12,9 +12,9 @@ static_assert(offsetof(struct control_parts, wide) == 20 * 4 &&
               sizeof(struct control_parts) == 84 * 4, "ControlPanel part offsets");
 
 JNIEXPORT void JNICALL API(layout)(JNIEnv *env, jclass, jintArray out, jint w, jint h,
-                                    jboolean tablet, jint count) {
+                                    jboolean tablet, jint count, jint target) {
     jint words[CC_LAYOUT_WORDS];
-    int n = control_panel_layout(words,w,h,tablet,count);
+    int n = control_panel_layout(words,w,h,tablet,count,target);
     if (n) (*env)->SetIntArrayRegion(env,out,0,n,words);
 }
 

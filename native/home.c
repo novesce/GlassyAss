@@ -444,6 +444,46 @@ static struct rect icon(const struct home *s, int i, int p) {
     int a = s->g.icon;
     return (struct rect){r.x + inset(r.w, a), r.y + inset(r.h, a), a, a};
 }
+static inline int node_box(int32_t *out, int n, int action, struct rect box) {
+    if (n > HOME_NODE_WORDS - HOME_NODE_FIELDS || box.w <= 0 || box.h <= 0) return n;
+    out[n++] = action;
+    out[n++] = (int)box.x;
+    out[n++] = (int)box.y;
+    out[n++] = (int)(box.x + box.w);
+    out[n++] = (int)(box.y + box.h);
+    return n;
+}
+
+// One snapshot per layout or page change. Use the destination page even
+// during a spring so the accessibility tree never contains two partial pages.
+int home_nodes(const struct home *s, unsigned hosted, int32_t out[HOME_NODE_WORDS]) {
+    if (!s || !out || !s->g.capacity || !s->pages) return 0;
+    const struct grid *g = &s->g;
+    int page = s->goal, n = 2;
+    out[0] = page;
+    out[1] = s->pages;
+    if (!page) {
+        unsigned widgets = g->widgets & ~hosted;
+        if (widgets & LEFT_WIDGET) n = node_box(out,n,OPEN_CLOCK,g->clock);
+        if (widgets & RIGHT_WIDGET) n = node_box(out,n,OPEN_MONTH,g->month);
+    }
+    const int end = gnu_min(s->count,first(s,page+1));
+    float shift = fmaxf(0,caption_height(g->label) - inset(g->cell_h,g->icon));
+    for (int i = first(s,page); i < end; ++i) {
+        struct rect box = cell(s,i,page);
+        box.x -= (page - s->page) * g->pager.stride;
+        box.y += shift;
+        box.h = fminf(box.h,g->search.y - box.y);
+        n = node_box(out,n,i,box);
+    }
+    n = node_box(out,n,OPEN_SEARCH,g->search);
+    // Android views provide their own nodes for hosted widgets, suggested
+    // apps and the tablet library button. Only include real pins here.
+    for (int i = 0; i < g->dock_count; ++i)
+        n = node_box(out,n,i,dock_cell(g,i,g->dock_count));
+    return n;
+}
+
 int hit(struct home *s, float x, float y) {
     const struct grid *g = &s->g;
     if (inside(g->dock, x, y)) {

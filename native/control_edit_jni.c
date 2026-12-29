@@ -3,6 +3,7 @@
 #include "lock_controls.h"
 #include "ported.h"
 #include "gnu23.h"
+#include "launcher_math.h"
 #include <jni.h>
 #include <string.h>
 #define API(f) Java_org_glassyass_launcher_ControlEditor_##f
@@ -20,7 +21,7 @@ static jint preview(JNIEnv *env, jintArray out, const struct control_edit_grid *
 JNIEXPORT jint JNICALL API(geometry)(JNIEnv *env, jclass, jintArray out, jintArray commands,
         jint width, jint height, jboolean tablet, jfloat density) {
     struct control_edit_grid g = control_editor_layout(width,height,tablet,density);
-    struct control_board b = control_board(&g,height);
+    struct control_board b = control_board(&g,height,ga_dp(48,density));
     jint result[35] = {g.left, g.top, g.small, g.large, g.gap, g.tiles, g.add, g.height,
                        b.padding, b.remove, b.height};
     for (int i=0; port_control_board_has_slot(i); ++i) {

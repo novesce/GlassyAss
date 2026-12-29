@@ -26,7 +26,7 @@ public final class IconEditor extends Activity {
     static void open(Home h, Home.Item item, boolean files) {
         h.owner().startActivityForResult(new Intent(h, IconEditor.class)
             .putExtra("component", item.key).putExtra("name", item.name)
-            .putExtra("files", files).putExtra("night", h.night), REQUEST);
+            .putExtra("files", files).putExtra("night", SettingsHub.isDark(h)), REQUEST);
     }
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -186,7 +186,7 @@ public final class IconEditor extends Activity {
             FrameLayout frame = new FrameLayout(this);
             frame.addView(view, 768, 768);
             ProgressBar busy = new ProgressBar(this);
-            busy.setBackgroundColor(0xff444444);
+            busy.setBackgroundColor(getIntent().getBooleanExtra("night",true) ? 0xff444444 : 0xfff2f1f6);
             frame.addView(busy, -1, -1);
             setContentView(frame, new ViewGroup.LayoutParams(dp(72), dp(72)));
             view.postDelayed(() -> { if (view == vector) finishVector(null); }, 8000);

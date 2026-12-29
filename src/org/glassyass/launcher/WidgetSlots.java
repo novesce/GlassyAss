@@ -312,7 +312,7 @@ final class WidgetSlots extends FrameLayout {
             }
         }
     }
-    private void sheet(LinearLayout box, boolean tall) {
+    private EditorPalette sheet(LinearLayout box, boolean tall) {
         if (!tall) {
             // Keep all slot actions reachable in landscape and with large text.
             ScrollView scroll = new SpringScroll(home);
@@ -320,8 +320,10 @@ final class WidgetSlots extends FrameLayout {
             box = home.column();
             box.addView(scroll);
         }
-        home.sheet(box, tall, null);
-        box.setBackground(GlassPane.wallpaper(home, box, 0xce202027, home.dp(30), .1f));
+        EditorPalette palette = new EditorPalette(home);
+        palette.sheet(box,tall,null);
+        box.setBackground(GlassPane.wallpaper(home, box, palette.dark ? 0xce202027 : 0xedfafafd, home.dp(30), .1f));
+        return palette;
     }
     private void row(LinearLayout box, String title, Runnable action) {
         TextView item = home.row(box, title, action);
@@ -421,7 +423,7 @@ final class WidgetSlots extends FrameLayout {
     private static final String[] INSETS = {"Match surface", "None", "4 dp", "8 dp", "12 dp", "16 dp"};
     private void choice(StyleSheet page, int index, String title, String key, int record, String[] choices) {
         int at = index * STRIDE + record, checked = settings[at];
-        page.row(title, choices[checked], false, () -> new AlertDialog.Builder(home.owner()).setTitle(title)
+        page.row(title, choices[checked], false, () -> home.editorAlert().setTitle(title)
             .setSingleChoiceItems(choices, checked, (d, i) -> {
                 d.dismiss();
                 update(index, home.prefs.edit().putInt(key + index, settings[at + 1 + i]));
@@ -436,9 +438,10 @@ final class WidgetSlots extends FrameLayout {
         page.section(label(index));
         page.row("Name",label(index),false,()->{
             EditText text=home.field("Use original name");
+            new EditorPalette(home).style(text);
             text.setText(home.prefs.getString("widgetLabel"+index,""));
             text.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(36)});
-            new AlertDialog.Builder(home.owner()).setTitle("Widget name").setView(text)
+            home.editorAlert().setTitle("Widget name").setView(text)
                 .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
                     String name=text.getText().toString().trim();
                     update(index,home.prefs.edit().putString("widgetLabel"+index,name.isEmpty()?null:name));
@@ -458,7 +461,9 @@ final class WidgetSlots extends FrameLayout {
                     names[n++]=name;
                     zoneIds.put(name,zone);
                 }
-                android.widget.ArrayAdapter<String> adapter=new ArrayAdapter<>(home,
+                EditorPalette palette = new EditorPalette(home);
+                android.widget.ArrayAdapter<String> adapter=new ArrayAdapter<>(
+                    new android.view.ContextThemeWrapper(home,palette.theme()),
                     android.R.layout.simple_list_item_1,names);
                 EditText search=home.field("Search cities or regions");
                 ListView results=new ListView(home);
@@ -476,7 +481,7 @@ final class WidgetSlots extends FrameLayout {
                     public void afterTextChanged(Editable s) { adapter.getFilter().filter(s); }
                     public void onTextChanged(CharSequence s,int start,int before,int count) {}
                 });
-                home.sheet(panel,true,null);
+                palette.sheet(panel,true,null);
             });
         if (slots[index]==WidgetTile.WORLD) page.note("Tap any clock to change its city.");
         if (slots[index]==WidgetTile.AGENDA) page.note("Tap Upcoming Events to allow calendar access. Only visible events from the next seven days are used.");
@@ -581,7 +586,7 @@ final class WidgetSlots extends FrameLayout {
             }
             outer.addView(slots);
         }
-        sheet(outer, true);
+        sheet(outer, true).watch(rows);
         // Loading other apps' labels can require package and resource I/O.
         home.icons.execute(() -> {
             ArrayList<Choice> choices = new ArrayList<>();

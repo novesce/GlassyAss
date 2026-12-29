@@ -1118,7 +1118,40 @@ static void tablet_workspace(void) {
         }
     }
 }
+static void accessible_workspace(void) {
+    int32_t nodes[HOME_NODE_WORDS];
+    struct home empty = {};
+    assert(!home_nodes(&empty, 0, nodes));
+    for (int kind = 0; kind < 3; ++kind) for (int rtl = 0; rtl < 2; ++rtl) {
+        struct display screen = {.tablet=kind!=0,.folded_out=kind==2,.rtl=rtl,.top=32,.bottom=44};
+        struct grid g = grid_profile(kind ? 860 : 360,790,1,screen,true,100);
+        struct home s = {.dock_limit=4};
+        home_resize(&s,g,119,true);
+        grid_tray(&s.g,s.g.dock_count,2,nullptr);
+        int apps = 0;
+        for (int page = 0; page < s.pages; ++page) {
+            s.page = s.goal = page;
+            int n = home_nodes(&s,RIGHT_WIDGET,nodes);
+            assert(nodes[0] == page && nodes[1] == s.pages);
+            assert(n <= HOME_NODE_WORDS && (n-2)%HOME_NODE_FIELDS == 0);
+            int pins = 0, search = 0, clock = 0;
+            for (int i = 2; i < n; i += HOME_NODE_FIELDS) {
+                int id = nodes[i], left = nodes[i+1], top = nodes[i+2];
+                int right = nodes[i+3], bottom = nodes[i+4];
+                assert(left < right && top < bottom);
+                assert(hit(&s,(left+right)*.5f,(top+bottom)*.5f) == id);
+                if (id == OPEN_SEARCH) ++search;
+                else if (id == OPEN_CLOCK) ++clock;
+                else if (id >= 0 && id < s.g.dock_count) ++pins;
+                else assert(id == s.g.dock_count + apps++);
+            }
+            assert(search == 1 && pins == 3 && clock == !page);
+        }
+        assert(apps == s.count-s.g.dock_count);
+    }
+}
 int main(void) {
+    accessible_workspace();
     tablet_workspace();
     book_workspace();
     widget_layouts();

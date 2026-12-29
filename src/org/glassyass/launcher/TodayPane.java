@@ -49,7 +49,7 @@ final class TodayPane extends SpringScroll {
         if(cards[i]!=null) stack.removeView(cards[i]);
         WidgetTile tile=cards[i]=new WidgetTile(home,2+i,kind);
         tile.setOnLongClickListener(v->{
-            new AlertDialog.Builder(home.owner()).setTitle("Choose a Today widget")
+            home.editorAlert().setTitle("Choose a Today widget")
                 .setItems(NAMES,(dialog,index)->{
                     home.prefs.edit().putInt("todayCard"+i,TODAY-index).apply();
                     install(i,TODAY-index);

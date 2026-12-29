@@ -33,7 +33,9 @@ final class Catalog {
         ScrollView scroll = new SpringScroll(h);
         scroll.addView(rows);
         box.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        h.sheet(box, true, null);
+        EditorPalette palette = new EditorPalette(h);
+        palette.sheet(box,true,null);
+        palette.watch(rows);
         return rows;
     }
     // Confirmations have two text levels and may contain nested action rows.
@@ -53,7 +55,7 @@ final class Catalog {
     }
     private void confirmation(LinearLayout box, TextView heading, TextView detail,
                               TextView destructive, int darkFill) {
-        boolean dark=h.look.darkSurface(Look.MENU,h.night);
+        boolean dark=h.look.darkSurface(Look.MENU,SettingsHub.isDark(h));
         heading.setTextColor(dark ? Home.INK : 0xff14151b);
         detail.setTextColor(dark ? Home.INK : 0xff343641);
         actions(box,dark);
@@ -108,7 +110,7 @@ final class Catalog {
             return true;
         });
         h.row(box, h.tr("Save"), apply);
-        h.sheet(box, false, text);
+        new EditorPalette(h).sheet(box,false,text);
     }
     void renameApp(Item item) {
         edit("Change app name", item.name, () -> rename(item, null), name -> rename(item, name));

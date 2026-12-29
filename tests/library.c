@@ -35,9 +35,9 @@ static void metrics(void) {
             assert(out[LIB_INSET] == dp(12, d) && out[LIB_CAPTION_TOP] == dp(3, d));
             assert(out[LIB_HEADING_HEIGHT] == dp(34.5f, d) && out[LIB_HEADING_PAD] == dp(6, d));
             assert(out[LIB_RULE] == (dp(.5f, d) > 1 ? dp(.5f, d) : 1));
-            assert(out[LIB_RAIL_PITCH] == dp(13.5f, d));
-            assert(out[LIB_RAIL_ASCENT] == dp(13.5f, d) - dp(2, d));
-            assert(out[LIB_RAIL_INSET] == dp(.7f, d) && out[LIB_PULL] == dp(100, d));
+            assert(out[LIB_RAIL_PITCH] == dp(48, d));
+            assert(out[LIB_RAIL_ASCENT] == dp(48, d) / 2 + dp(4, d));
+            assert(out[LIB_RAIL_INSET] == 0 && out[LIB_PULL] == dp(100, d));
             assert(out[LIB_FIELD_HEIGHT] == dp(44, d) && out[LIB_FIELD_START] == dp(38, d));
             assert(out[LIB_FIELD_CLEAR] == dp(32, d) && out[LIB_CLEAR_SIZE] == dp(16, d));
             assert(out[LIB_EMPTY_SIZE] == dp(54, d) && out[LIB_CATEGORY_BOTTOM] == dp(74, d));

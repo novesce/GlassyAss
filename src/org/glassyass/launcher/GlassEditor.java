@@ -62,7 +62,7 @@ final class GlassEditor {
     }
     static void open(Home h, Runnable returnTo) {
         h.close();
-        boolean dark = h.night;
+        boolean dark = SettingsHub.isDark(h);
         class Sheet extends Dialog {
             GlassEditor editor;
             Sheet() { super(h.owner(), dark ? android.R.style.Theme_Material_NoActionBar

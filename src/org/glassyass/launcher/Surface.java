@@ -477,7 +477,7 @@ final class Surface extends View {
             dialData[2*i - 1] = glyphBounds.exactCenterY();
         }
         faces = dialPlan(dialData);
-        setContentDescription("Home. Activate to search apps.");
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         syncTime();
     }
     private Bitmap monthImage;
@@ -723,6 +723,7 @@ final class Surface extends View {
         dockCount = profile[16];
         gridColumns = profile[17];
         host.slots.tabletDock(tray, iconSize);
+        if (access != null) access.changed(true);
         // The background worker captures this layout's dimensions even when
         // the next rotation arrives before the current bake finishes.
         final boolean lite = host.lite(), frost = host.frost(), first = wallpaper == null;
@@ -998,6 +999,18 @@ final class Surface extends View {
             canvas.restore();
         }
     }
+    private HomeAccessibility access;
+    private static native int accessibilityPlan(long ptr, int hosted, int[] out);
+    int readTargets(int[] out) {
+        return accessibilityPlan(host.ptr, hostedSlots(), out);
+    }
+    @Override public HomeAccessibility getAccessibilityNodeProvider() {
+        if (access == null) access = new HomeAccessibility(this);
+        return access;
+    }
+    @Override public boolean dispatchHoverEvent(MotionEvent e) {
+        return getAccessibilityNodeProvider().explore(e) || super.dispatchHoverEvent(e);
+    }
     void event(int type, float x, float y, long time) {
         event(type,x,y,time,0);
     }
@@ -1016,14 +1029,19 @@ final class Surface extends View {
                 host.catalog.removeFromHome(pressedItem);
             action = -1;
         }
+        if (type == 0) sourceFolder = null;
+        activate(action);
+        if (access != null && (type == 2 || type == 3 || (type >= 5 && type <= 9)))
+            access.changed(type == 8 || type == 9);
+    }
+    void activate(int action) {
         if (action >= 0 && action < host.items.size() && host.items.get(action).folder()) {
             int[] box = folderBox;
             box[0] = box[1] = 0;
             Home.launchPlan(bytes, commandCount, action, getWidth(), getHeight(), false, true, box);
             folderBounds.set(box[0], box[1], box[2], box[3]);
             sourceFolder = folderBounds.isEmpty() ? null : host.items.get(action);
-        } else if (type == 0)
-            sourceFolder = null;
+        }
         if (action != -1)
             host.action(action, pair);
         repeatUntilNs = 0;
