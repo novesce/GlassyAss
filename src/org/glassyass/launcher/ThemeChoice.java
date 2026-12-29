@@ -92,23 +92,26 @@ final class ThemeChoice {
         return !optional(palette) ? "" : slot < 10 ? "wallpapers"
             : slot < 13 ? "backgrounds" : "intro-" + (slot - 13);
     }
-    static Bitmap wallpaper(Home h, int palette, boolean thumbnail) {
+    static File wallpaperFile(Home h, int palette) {
         ThemePacks.Pack pack = ThemePacks.find(owner(palette));
         if (pack == null) return null;
         for (String key : pack.assets.keySet()) {
             if (palette(pack, key) != palette) continue;
-            File file = pack.file(h.getFilesDir(), key);
-            if (file == null) return null;
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            if (thumbnail) o.inSampleSize = 8;
-            else if (h.lite()) {
-                o.inJustDecodeBounds = true;
-                BitmapFactory.decodeFile(file.getPath(),o);
-                o.inJustDecodeBounds = false;
-                o.inSampleSize = 1 << PowerBudget.shift(o.outWidth, o.outHeight, h.powerBudget.tiny);
-            }
-            return BitmapFactory.decodeFile(file.getPath(),o);
+            return pack.file(h.getFilesDir(), key);
         }
         return null;
+    }
+    static Bitmap wallpaper(Home h, int palette, boolean thumbnail) {
+        File file = wallpaperFile(h, palette);
+        if (file == null) return null;
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        if (thumbnail) o.inSampleSize = 8;
+        else if (h.lite()) {
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(file.getPath(),o);
+            o.inJustDecodeBounds = false;
+            o.inSampleSize = 1 << PowerBudget.shift(o.outWidth, o.outHeight, h.powerBudget.tiny);
+        }
+        return BitmapFactory.decodeFile(file.getPath(),o);
     }
 }

@@ -36,6 +36,10 @@ JNIEXPORT jint JNICALL POWER(detect)(JNIEnv *, jclass, jboolean low, jint heap, 
     return power_profile(mode, heap, low, emulator, selected);
 }
 
+JNIEXPORT jint JNICALL Java_org_glassyass_launcher_Wallpapers_size(JNIEnv *, jclass, jint w, jint h, jint limit) {
+    return (jint)wallpaper_size(w, h, limit);
+}
+
 JNIEXPORT jint JNICALL POWER(shift)(JNIEnv *env, jclass cls, jint w, jint h, jboolean tiny) {
     return wallpaper_shift(w, h, tiny);
 }

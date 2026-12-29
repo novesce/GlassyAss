@@ -218,7 +218,7 @@ void material_filter(float out[static 20], int mode, uint32_t tint) {
 
 // The lens already contains the image. Apply a thin wash over it, keeping
 // the opaque fallback separate so loading a pane never obscures the optics.
-void home_colors(int32_t out[static HOME_COLORS], bool night, bool light_photo, unsigned fill) {
+void home_colors(int32_t out[static HOME_COLORS], bool night, bool light_photo, unsigned fill, bool system_lens) {
     fill=gnu_min(fill,100u);
     uint32_t tint=night?0x00555555:0x00efefef;
     out[HOME_RIM]=(int32_t)(tint | (night?0x40000000u:0x33000000u));
@@ -226,9 +226,13 @@ void home_colors(int32_t out[static HOME_COLORS], bool night, bool light_photo, 
     out[HOME_FOLDER]=(int32_t)(tint | ((night?36u:24u)*fill/45 << 24));
     out[HOME_DOCK]=night?0x2c8a8789:0x33efefef;
     out[HOME_PILL]=night?0x3d858588:0x33efefef;
-    out[HOME_FLAT]=(int32_t)(night?0xec22232bu:0xecfcfcffu);
+    // Android composites system wallpaper outside our window. When no
+    // sample can be refracted, use a neutral tint that matches the ink.
+    out[HOME_FLAT]=(int32_t)(system_lens ? (light_photo ? 0x80ffffffu : 0x66191b25u)
+                                          : (night ? 0xec22232bu : 0xecfcfcffu));
     out[HOME_FROST]=(int32_t)(night?0x783b4050u:0x59f5f8ffu);
-    out[HOME_INK]=(int32_t)(light_photo?0xff16171bu:0xffffffffu);
+    // Home labels stay white. Wallpaper brightness controls their shadow.
+    out[HOME_INK]=-1;
 }
 
 
@@ -247,11 +251,13 @@ void home_ink(int32_t out[static INK_COUNT], const int32_t base[static HOME_COLO
     out[INK_SEARCH] = v[LK_PEBBLE] ?: ink;
     out[INK_DOT] = v[LK_DOT] ?: ink;
     int shadow = v[LK_SHADOW];
-    uint32_t shade = v[LK_SHADE] ?: (t.light && !v[LK_INK] ? -1 : (int32_t)0xff000000);
-    out[INK_SHADOW] = shadow ? (int32_t)((shade & 0xffffff) |
-                         (shadow == 1 ? 0xa0000000u : 0xee000000u)) : 0;
-    float radius = t.density * (shadow == 1 ? 1.1f : shadow == 2 ? 2.4f : 4.f);
-    float offset = t.density * .45f;
+    // A centered 10px black halo on bright backgrounds, unless the user
+    // chose their own ink, shadow color or shadow strength.
+    bool halo = t.light && shadow == 1 && !v[LK_INK] && !v[LK_SHADE];
+    uint32_t alpha = halo ? 0xff000000u : shadow == 1 ? 0xa0000000u : 0xee000000u;
+    out[INK_SHADOW] = shadow ? (int32_t)((v[LK_SHADE] & 0xffffff) | alpha) : 0;
+    float radius = halo ? 10.f : t.density * (shadow == 1 ? 1.1f : shadow == 2 ? 2.4f : 4.f);
+    float offset = halo ? 0 : t.density * .45f;
     memcpy(out+INK_RADIUS, &radius, sizeof radius);
     memcpy(out+INK_OFFSET, &offset, sizeof offset);
     unsigned strength = gnu_clamp(t.fill, 0, 100);

@@ -9,16 +9,28 @@ struct card_part {
     uint8_t first, bands;
     uint16_t line;
 };
+// One shared perimeter, independent of the clipped rows of the optics grid.
+// Each sample pairs the opaque inner edge with its transparent neighbour.
+enum { CARD_EDGE = 256 };
+struct card_edge {
+    float radius;
+    int count, indices, capacity;
+    float xy[4 * CARD_EDGE], uv[4 * CARD_EDGE];
+    int16_t triangles[9 * CARD_EDGE];
+};
 struct card_mesh {
     // Software coverage validation list, slot + 1, zero terminated unless full.
     // First 16 bytes of the direct buffer, read without another JNI call.
     uint8_t verify[CARD_BATCH];
+    int valid;
+    int32_t local[CARD_BATCH * 2];
+    struct card_edge edge;
     float xy[CARD_FLOATS], uv[CARD_FLOATS];
     int16_t triangles[CARD_INDICES];
     int enter[CARD_GRID], leave[CARD_GRID];
     struct card_part part[CARD_BATCH];
-    int32_t local[CARD_BATCH * 2], slot[CARD_BATCH];
-    int side, valid;
+    int32_t slot[CARD_BATCH];
+    int side;
     int enter_x[CARD_GRID], leave_x[CARD_GRID];
     uint32_t clipped[CARD_BATCH]; // Two triangle bits per offscreen column.
     bool reduced; // The published prefix can have holes even without icon coverage.

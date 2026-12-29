@@ -224,6 +224,7 @@ public final class Home extends LauncherActivity {
     float density;
     int columns, palette, percent;
     boolean night, fromFunctions, movingWallpaper;
+    boolean settingWallpaper;
     void refreshMode() {
         boolean next = SettingsHub.isDark(this);
         if (night == next) return;
@@ -592,7 +593,7 @@ public final class Home extends LauncherActivity {
         surface.syncTime();
         // Insets, size, settings and inventory changes own relayout. A
         // normal return from an app must preserve already rendered folders.
-        if (oldMotion != reduced || (!fast() && surface.wallpaper == null))
+        if (oldMotion != reduced || (!fast() && palette != Wallpapers.SYSTEM && surface.wallpaper == null))
             surface.layoutScene(false);
     }
     @Override
@@ -2089,16 +2090,8 @@ public final class Home extends LauncherActivity {
         if (art.starters)
             art.starters(this, box);
         toggle(box, "Moving wallpaper", "movingWallpaper", movingWallpaper);
-        row(box, tr("Choose a photo"), () -> {
-            Intent photo = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                               .addCategory(Intent.CATEGORY_OPENABLE)
-                               .setType("image/*");
-            try {
-                owner().startActivityForResult(photo, 11);
-            } catch (ActivityNotFoundException ex) {
-                Toast.makeText(this, "No image picker", Toast.LENGTH_SHORT).show();
-            }
-        });
+        row(box, "Wallpaper & lock screen    ›", () -> Wallpapers.open(this));
+        row(box, tr("Choose a photo"), () -> Wallpapers.choose(this));
         row(box, "Liquid Ass    ›", glass::panel);
         group(box, "Icon size", new String[] {"80%", "90%", "100%", "110%", "120%"}, 5, optionValues, i -> {
             percent = i;
@@ -2196,7 +2189,7 @@ public final class Home extends LauncherActivity {
             return;
         if ((code != 11 && code != 911) || result != RESULT_OK || data == null || data.getData() == null)
             return;
-        String destination = code == 911 ? "control-image" : "wallpaper";
+        String destination = code == 911 ? "control-image" : Wallpapers.STAGED;
         Uri uri = data.getData();
         optics.execute(() -> {
             try {
@@ -2229,10 +2222,7 @@ public final class Home extends LauncherActivity {
                     if (ptr != 0) {
                         if (code == 911)
                             controlBackground.changed(this);
-                        else {
-                            palette = -1;
-                            applyOptions();
-                        }
+                        else Wallpapers.preview(this, Wallpapers.PICKED);
                     }
                 });
             } catch (IOException | RuntimeException | OutOfMemoryError ex) {

@@ -3,13 +3,63 @@
 #include "launcher_glass.h"
 #include <assert.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 static void setup(struct card_mesh *m, int mode, float radius) {
     int p[] = {mode, 100, 25, 50, 16, 28, 3, 2, 22, 0, 9, 4, 4, 45, 50, 0, 63, 0, 0};
     assert(library_mesh(m->side, radius, 2, p, CARD_GRID, m->xy, m->uv, m->triangles) >= 0);
+    m->edge.radius = radius;
     cards_prepare(m);
+}
+
+static double area(const float *xy, const int16_t *faces, int indices, int vertices) {
+    double sum = 0;
+    for (int i = 0; i < indices; i += 3) {
+        for (int j = 0; j < 3; ++j) assert(faces[i+j] >= 0 && faces[i+j] < vertices);
+        const float *a = xy + 2*faces[i], *b = xy + 2*faces[i+1], *c = xy + 2*faces[i+2];
+        double cross = (double)(b[0]-a[0])*(c[1]-a[1]) - (double)(b[1]-a[1])*(c[0]-a[0]);
+        assert(cross >= -.001);
+        sum += cross * .5;
+    }
+    return sum;
+}
+
+static void silhouette(int side, float radius, int mode) {
+    struct card_mesh m = {.side = side};
+    setup(&m, mode, radius);
+    const struct card_edge *e = &m.edge;
+    assert(e->count > 4 * CARD_GRID && e->count <= CARD_EDGE);
+    assert(e->indices == 9 * e->count - 12 * CARD_GRID);
+    // Sample both edges of the coverage ramp and its 50% contour against
+    // the analytic round rect, including the last-to-first closing chord.
+    double half = side * .5, r = fmin(radius, half), polygon = 0;
+    for (int i = 0; i < e->count; ++i) {
+        const float *p = e->xy + 4*i, *q = e->xy + 4*((i+1) % e->count);
+        polygon += ((double)p[2]*q[3] - (double)p[3]*q[2]) * .5;
+        for (int j = 0; j <= 8; ++j) for (int k = 0; k <= 2; ++k) {
+            double t = j / 8., a = k / 2.;
+            double x = (1-t)*((1-a)*p[0]+a*p[2]) + t*((1-a)*q[0]+a*q[2]);
+            double y = (1-t)*((1-a)*p[1]+a*p[3]) + t*((1-a)*q[1]+a*q[3]);
+            double d = hypot(fmax(0, fabs(x-half)-half+r), fmax(0, fabs(y-half)-half+r)) - r;
+            assert(d <= a - .5 + .001 && d >= a - .5 - .126);
+        }
+    }
+    // No overlaps, cracks or reversed triangles at the chord/strip join.
+    double filled = area(m.xy, m.triangles, CARD_INDICES, CARD_ROW * CARD_ROW)
+                  + area(e->xy, e->triangles, e->indices, 2 * e->count);
+    assert(fabs(filled - polygon) < .01);
+    for (int j = 0; j < CARD_ROW; ++j) for (int i = 0; i < CARD_ROW; ++i) {
+        if (i && i < CARD_GRID && j && j < CARD_GRID) continue;
+        int k = 2 * (j * CARD_ROW + i), matches = 0;
+        for (int s = 0; s < 4 * e->count; s += 4)
+            if (e->xy[s] == m.xy[k] && e->xy[s+1] == m.xy[k+1]) {
+                assert(e->uv[s] == m.uv[k] && e->uv[s+1] == m.uv[k+1]);
+                ++matches;
+            }
+        assert(matches == 1);
+    }
 }
 
 // Compare the native retained batches to a full scan and reconstruction
@@ -266,6 +316,11 @@ static void coverage(void) {
 }
 
 int main(void) {
+    silhouette(432, 165 * .474f, LAUNCHER_GLASS);
+    silhouette(223, 40.5f, 2);
+    silhouette(449, 97.5f, 5);
+    silhouette(96, 48, LAUNCHER_GLASS);
+    silhouette(119, 29.75f, LAUNCHER_GLASS);
     slide();
     coverage();
     horizontal(0);

@@ -4,6 +4,18 @@
 #include <stdint.h>
 #include <stddef.h>
 
+// Pack two 16-bit dimensions for a procedural wallpaper. Work in 64 bits
+// before scaling, even if a malformed size reaches the native boundary.
+[[nodiscard, gnu::const]] static inline uint32_t wallpaper_size(int w, int h, int limit) {
+    if (w <= 0 || h <= 0 || limit <= 0 || limit > 4096) return 0;
+    int edge = gnu_max(w, h);
+    if (edge > limit) {
+        w = gnu_max(1, (int)(((int64_t)w * limit + edge / 2) / edge));
+        h = gnu_max(1, (int)(((int64_t)h * limit + edge / 2) / edge));
+    }
+    return ((uint32_t)w << 16) | (uint32_t)h;
+}
+
 // Page displacement already includes the finger, fling and settle phases.
 // Scale the existing bitmap uniformly, limit travel on long desktops and
 // never expose an edge when a finger pulls past the first or last page.

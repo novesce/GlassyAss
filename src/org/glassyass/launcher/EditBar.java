@@ -118,7 +118,7 @@ final class EditBar extends FrameLayout {
         option(menu, pen, "Add Widget", EditMotion.WIDGET, this::widgetSlots);
         option(menu, pen, "Customize", EditMotion.GRID, () -> new Customize(h).show());
         option(menu, pen, "Mini Apps", EditMotion.GRID, () -> new SettingsHub(h).miniApps());
-        option(menu, pen, "Edit Wallpaper", EditMotion.WALLPAPER, h::appearance);
+        option(menu, pen, "Edit Wallpaper", EditMotion.WALLPAPER, () -> Wallpapers.open(h));
         if (Mini.motion(h)) {
             popup.setExitTransition(new android.transition.Visibility() {
                 @Override

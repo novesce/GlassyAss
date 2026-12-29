@@ -3,11 +3,108 @@
 #include "gnu23.h"
 #include "ported.h"
 #include <math.h>
+#include <stddef.h>
 #include <string.h>
+
+// Walk the original boundary clockwise. Keep every join with the 12x12
+// mesh exact, even where a single chord straddles the circular/flat join.
+struct knot {
+    int index;
+    float cx, cy, nx, ny;
+};
+
+static struct knot boundary(const struct card_mesh *m, int i, float r) {
+    int j = i % CARD_GRID;
+    int k = (int[]){j, CARD_GRID + j * CARD_ROW, CARD_ROW * CARD_ROW - 1 - j,
+                    (CARD_GRID - j) * CARD_ROW}[i / CARD_GRID];
+    float x = m->xy[2*k], y = m->xy[2*k+1];
+    // Cosine samples can miss a tangent by a few ulps (e.g. r = side/4).
+    // Snap before splitting so we don't emit a second, coincident join.
+    if (fabsf(x - r) < .001f) x = r;
+    if (fabsf(y - r) < .001f) y = r;
+    if (fabsf(x - (m->side-r)) < .001f) x = m->side-r;
+    if (fabsf(y - (m->side-r)) < .001f) y = m->side-r;
+    float cx = gnu_clamp(x, r, m->side - r), cy = gnu_clamp(y, r, m->side - r);
+    return (struct knot){2*k, cx, cy, (x-cx)/r, (y-cy)/r};
+}
+
+static void perimeter(struct card_mesh *m) {
+    // Direct-buffer layout shared with LibraryGlass.Edge.
+    static_assert(offsetof(struct card_mesh, valid) == 16);
+    static_assert(offsetof(struct card_mesh, local) == 20);
+    static_assert(offsetof(struct card_mesh, edge) == 148);
+    static_assert(offsetof(struct card_edge, count) == 4);
+    static_assert(offsetof(struct card_edge, xy) == 16);
+    struct card_edge *e = &m->edge;
+    e->count = e->indices = 0;
+    e->capacity = CARD_EDGE;
+    float r = fminf(e->radius, m->side * .5f);
+    if (r <= .5f || m->side < 32) return;
+
+    // Limit chord error to 1/8 px at normal sizes. Even at the angular
+    // floor, 48 original points + 8 tangencies + 2pi/.035 fit CARD_EDGE.
+    float step = fmaxf(.035f, 1.f / sqrtf(r + .5f));
+    struct knot ring[4 * CARD_GRID];
+    int anchors[4 * CARD_GRID];
+    for (int i = 0; i < 4 * CARD_GRID; ++i) ring[i] = boundary(m, i, r);
+    for (int i = 0; i < 4 * CARD_GRID; ++i) {
+        struct knot a = ring[i], b = ring[(i+1) % (4 * CARD_GRID)];
+        float angle = atan2f(a.nx*b.ny - a.ny*b.nx, a.nx*b.nx + a.ny*b.ny);
+        float straight = hypotf(b.cx - a.cx, b.cy - a.cy);
+        int arcs = (int)ceilf(fmaxf(0, angle) / step);
+        int segments = arcs + (straight > 0);
+        if (segments <= 0 || segments > CARD_EDGE - e->count) {
+            e->count = e->indices = 0;
+            return;
+        }
+        anchors[i] = 4 * e->count;
+        bool line_first = straight > 0 && (a.nx == 0 || a.ny == 0);
+        int start = 2 * e->count;
+        for (int j = 0; j < segments; ++j) {
+            float nx = a.nx, ny = a.ny, cx = a.cx, cy = a.cy, t = 0;
+            if (j) {
+                float theta = angle * (j - line_first) / arcs;
+                float c = cosf(theta), s = sinf(theta);
+                nx = a.nx*c - a.ny*s;
+                ny = a.ny*c + a.nx*s;
+                if (line_first) { cx = b.cx; cy = b.cy; }
+                t = (theta*r + (line_first ? straight : 0)) / (angle*r + straight);
+            }
+            int k = 4 * e->count++;
+            float x = cx + (r - .5f)*nx, y = cy + (r - .5f)*ny;
+            e->xy[k] = x; e->xy[k+1] = y;
+            e->xy[k+2] = x + nx; e->xy[k+3] = y + ny;
+            // Share the original optical samples with the mesh. Interpolate
+            // displacement along each arc, including the added fan vertices.
+            for (int axis = 0; axis < 2; ++axis) {
+                int u = a.index + axis, v = b.index + axis;
+                float ray = m->uv[u];
+                if (j) ray += t * (m->uv[v] - ray) + (axis ? cy + r*ny : cx + r*nx)
+                              - (m->xy[u] + t * (m->xy[v] - m->xy[u]));
+                e->uv[k+axis] = ray;
+                e->uv[k+axis+2] = ray + (axis ? ny : nx);
+            }
+            int p = k / 2, q = i == 4 * CARD_GRID - 1 && j == segments - 1 ? 0 : p + 2;
+            // White -> transparent vertex modulation supplies coverage even
+            // on Canvas backends that rasterize triangles without AA. Fill
+            // the circular segment between the inset chord and this strip.
+            int16_t faces[] = {p, p+1, q+1, q+1, q, p, start, p, q};
+            int count = j ? 9 : 6;
+            memcpy(e->triangles + e->indices, faces, count * sizeof *faces);
+            e->indices += count;
+        }
+    }
+    for (int i = 0; i < 4 * CARD_GRID; ++i) {
+        int index = ring[i].index, k = anchors[i];
+        m->xy[index] = e->xy[k];
+        m->xy[index+1] = e->xy[k+1];
+    }
+}
 
 // Both edges of a horizontal band bow at the rounded corners. Derive
 // conservative bounds from the actual mesh once, including those vertices.
 void cards_prepare(struct card_mesh *m) {
+    perimeter(m);
     m->valid = 0;
     m->reduced = false;
     m->verify[0] = 0;

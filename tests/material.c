@@ -22,7 +22,7 @@ static void ink_plans(void) {
             .palette=mask%5, .fill=mask%101, .accent=mask%35, .density=2.8125f};
         v[LK_SHADOW] = mask % 4;
         v[LK_INK] = mask&128 ? (int32_t)0xffbbaadd : 0;
-        home_colors(base, t.night, t.light, t.fill);
+        home_colors(base, t.night, t.light, t.fill, false);
         home_ink(ink, base, v, t);
         bool solid = t.render_mode==FAST || (t.render_mode==FULL &&
                      (!t.lens || (t.reduced && !t.launcher)));
@@ -117,14 +117,32 @@ int main(void) {
     samples();
     layers();
     ink_plans();
-    int32_t colors[HOME_COLORS];
+    assert(wallpaper_size(1080, 2400, 480) == (216u << 16 | 480u));
+    assert(wallpaper_size(2400, 1080, 3072) == (2400u << 16 | 1080u));
+    assert(wallpaper_size(1, INT32_MAX, 320) == (1u << 16 | 320u));
+    assert(!wallpaper_size(0, 1080, 480) && !wallpaper_size(100, 100, 8193));
+    int32_t colors[HOME_COLORS], ink[INK_COUNT];
+    LookValues defaults;
+    assert(look_edit(defaults, LK_PRESET, 0, 0, 0));
+    for (int night = 0; night < 2; ++night) {
+        struct home_theme theme = {.light=true, .night=night, .density=2.75f};
+        home_colors(colors, night, false, 45, true);
+        assert((uint32_t)colors[HOME_FLAT] == 0x66191b25);
+        home_colors(colors, night, true, 45, true);
+        assert((uint32_t)colors[HOME_FLAT] == 0x80ffffff);
+        home_ink(ink, colors, defaults, theme);
+        float radius;
+        memcpy(&radius, ink + INK_RADIUS, sizeof radius);
+        assert(ink[INK_CAPTION] == -1 && (uint32_t)ink[INK_SHADOW] == 0xff000000);
+        assert(radius == 10.f && !ink[INK_OFFSET]);
+    }
     for (unsigned fill=0;fill<=100;fill++) {
-        home_colors(colors,false,true,fill);
+        home_colors(colors,false,true,fill,false);
         assert((uint32_t)colors[HOME_RIM]==0x33efefef);
-        assert((uint32_t)colors[HOME_INK]==0xff16171b);
+        assert(colors[HOME_INK]==-1);
         assert(((uint32_t)colors[HOME_FOLDER]>>24)==24*fill/45);
         assert(((uint32_t)colors[HOME_CELL]>>24)==51*fill/45);
-        home_colors(colors,true,false,fill);
+        home_colors(colors,true,false,fill,false);
         assert((uint32_t)colors[HOME_RIM]==0x40555555);
         assert(colors[HOME_INK]==-1);
         assert(((uint32_t)colors[HOME_FOLDER]>>24)==36*fill/45);

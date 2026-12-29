@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicReference;
 final class Surface extends View {
     static final int FAST_BG = 0xff0a142c, FAST_CARD = 0xff263958;
     private Bitmap fastSky;
+    private int fastRequest, fastWidth, fastHeight;
+    private DeviceWallpaper deviceWallpaper;
     Bitmap previewSky() { return host.fast() ? fastSky : wallpaper; }
     ColorFilter iconFilter;
     private Coating folderFinish;
@@ -96,7 +98,7 @@ final class Surface extends View {
     }
     private static native boolean lightPhoto(Bitmap image);
     private boolean bright;
-    private static native void planColors(int[] out, boolean night, boolean light, int fill);
+    private static native void planColors(int[] out, boolean night, boolean light, int fill, boolean systemLens);
     // Mirrors the HOME_* plan in material.h. No color calculation per draw.
     static final int DOCK_TINT=0, PILL_TINT=1, FOLDER_TINT=2, CELL_TINT=3, FLAT_TINT=4,
         FROST_TINT=5, RIM_TINT=6, PHOTO_INK=7;
@@ -108,7 +110,7 @@ final class Surface extends View {
         int fill, int accent, float density);
     boolean lightBackdrop() { return bright && host.look.v[Look.WASH] < 40; }
     private int captionInk=Color.WHITE, searchInk=Color.WHITE, dotInk=Color.WHITE;
-    private void photoContrast(boolean light) {
+    void photoContrast(boolean light) {
         if (bright==light) return;
         bright=light;
         releasePages();
@@ -128,9 +130,14 @@ final class Surface extends View {
         brushPlan(brushes, host.look.v, Look.colors, homeColors, ink, styleBits, host.powerBudget.mode,
             host.night, host.glass.hasLens(), style[18] != 0);
     }
+    void styleFolderCaption(android.widget.TextView text) {
+        text.setTextColor(captionInk);
+        text.setShadowLayer(Float.intBitsToFloat(ink[BLUR]), 0, Float.intBitsToFloat(ink[OFFSET]), ink[SHADOW]);
+    }
     private void applyInk() {
         boolean darkInk=lightBackdrop();
-        planColors(homeColors, host.night, darkInk, host.glass.values[13]);
+        planColors(homeColors, host.night, darkInk, host.glass.values[13],
+            deviceWallpaper != null && host.glass.hasLens());
         bindMaterial(material);
         captionInk = ink[CAPTION];
         searchInk = ink[SEARCH];
@@ -659,6 +666,37 @@ final class Surface extends View {
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         layoutScene(true);
     }
+    void reloadWallpaper() {
+        wallpaperType = -2;
+        layoutScene(true);
+    }
+
+    private void fastBackground(int palette, int width, int height, int request) {
+        host.optics.execute(() -> {
+            try {
+                Bitmap photo = Wallpapers.image(host, palette, width, height, 320);
+                if (photo == null) return;
+                int dim = Wallpapers.size(width, height, 320);
+                int w = dim >>> 16, h = dim & 65535;
+                float[] crop = new float[4];
+                photoCover(w, h, photo.getWidth(), photo.getHeight(), crop);
+                Bitmap sky = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                Canvas c = new Canvas(sky);
+                c.drawColor(FAST_BG);
+                c.drawBitmap(photo, null, new RectF(crop[0], crop[1], crop[2], crop[3]),
+                    new Paint(Paint.FILTER_BITMAP_FLAG));
+                photo.recycle();
+                boolean light = lightPhoto(sky);
+                host.ui.post(() -> {
+                    if (host.ptr == 0 || request != fastRequest) { sky.recycle(); return; }
+                    fastSky = sky;
+                    photoContrast(light);
+                    invalidate();
+                });
+            } catch (RuntimeException | OutOfMemoryError ignored) { /* Keep the small fallback. */ }
+        });
+    }
+
     void layoutScene(boolean refresh) {
         repeatUntilNs = 0;
         int w = getWidth(), h = getHeight(), t = top, b = bottom;
@@ -682,8 +720,17 @@ final class Surface extends View {
         digitalWidth = 0;
         iconFilter = Coating.filter(look);
         iconPaint.setColorFilter(iconFilter);
-        if ((host.palette >= 0 && !ThemeChoice.optional(host.palette)) || host.fast()) bright = false;
         final int palette = host.palette;
+        boolean system = palette == Wallpapers.SYSTEM;
+        if (system && deviceWallpaper == null) {
+            bright = true;
+            deviceWallpaper = new DeviceWallpaper(host);
+        } else if (!system && deviceWallpaper != null) {
+            deviceWallpaper.stop();
+            deviceWallpaper = null;
+            bright = false;
+        }
+        if (palette >= 0 && palette < Artwork.STARTER) bright = false;
         final int[] style = host.glass.snapshot();
         android.content.res.Configuration config = getResources().getConfiguration();
         boolean night = host.night;
@@ -759,10 +806,13 @@ final class Surface extends View {
                 widgetTitles[i] = fitCaption(host.slots.label(i), layout[17 + i]);
         }
         invalidate();
-        if (host.fast()) {
-            // A single 56 KiB opaque background, independent of screen size.
-            // No wallpaper job, blur pyramid or icon rim in Fast mode.
-            if (fastSky == null) {
+        if (system || host.fast()) {
+            // System wallpaper lives behind the window. Fast mode retains
+            // just one small image, with no glass planes or blur pyramid.
+            if (system) {
+                fastSky = null;
+                ++fastRequest;
+            } else if (fastSky == null) {
                 BitmapFactory.Options options = new BitmapFactory.Options();
                 options.inScaled = false;
                 options.inPreferredConfig = Bitmap.Config.RGB_565;
@@ -776,7 +826,13 @@ final class Surface extends View {
             wallpaper = glass = softened = controlBlur = null;
             iconRim = null;
             frostPaint.setShader(null);
-            wallpaperType = -2;
+            if (!system && (wallpaperType != palette || fastWidth != w || fastHeight != h)) {
+                fastWidth = w;
+                fastHeight = h;
+                fastBackground(palette, w, h, ++fastRequest);
+            }
+            wallpaperType = palette;
+            host.glass.paneCache.clear();
             libraryAlpha = 0;
             bindMaterial(style);
             host.panels.backgroundChanged();
@@ -784,6 +840,8 @@ final class Surface extends View {
             return;
         }
         fastSky = null;
+        fastWidth = fastHeight = 0;
+        ++fastRequest;
         if ((flags & KEEP_SCENE) != 0) return;
         baking = true;
         host.glass.paneCache.clear();
@@ -1612,7 +1670,9 @@ final class Surface extends View {
         if ((signals & HAPTIC) != 0) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         if (!host.panels.overlayVisible()) {
             Bitmap sky = previewSky();
-            if (sky != null) {
+            if (deviceWallpaper != null) {
+                deviceWallpaper.pan(plan.get(META + 17), plan.get(META + 18));
+            } else if (sky != null) {
                 plan.position(META + 6);
                 bounds.set(plan.get(), plan.get(), plan.get(), plan.get());
                 paint.setColor(Color.WHITE);
@@ -1756,6 +1816,10 @@ final class Surface extends View {
     }
     @Override
     protected void onDetachedFromWindow() {
+        if (deviceWallpaper != null) {
+            deviceWallpaper.stop();
+            deviceWallpaper = null;
+        }
         nextFrame(-1);
         vsyncNs = 0;
         updateClock(false);

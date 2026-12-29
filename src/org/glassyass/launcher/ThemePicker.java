@@ -52,7 +52,7 @@ final class ThemePicker {
             page.section("Current choices");
             if (!icons.isEmpty()) page.row("Restore original icons", null, false, () -> selectIcons(""));
             if (preset >= 0) page.row("Remove icon style", null, false, () -> selectPreset(-1));
-            if (!wallpaper.isEmpty()) page.row("Restore previous wallpaper", null, false, () -> wall(-1));
+            if (!wallpaper.isEmpty()) page.row("Restore previous wallpaper", null, false, () -> Wallpapers.restore(h));
         }
         page.show();
         h.icons.execute(() -> {
@@ -314,7 +314,7 @@ final class ThemePicker {
             preview.addView(right,new LinearLayout.LayoutParams(0,-1,1.25f));
             page.list.addView(preview,-1,h.dp(242));
             int id = ThemeChoice.palette(pack,"wallpaper");
-            page.row("Use wallpaper",null,id == h.palette,() -> wall(id));
+            page.row("Use wallpaper",null,id == h.palette,() -> Wallpapers.preview(h, id));
         } else {
             page.section("Choose a wallpaper");
             for (String key : pack.assets.keySet()) {
@@ -322,21 +322,9 @@ final class ThemePicker {
                 String label = key.replace('-',' ');
                 if (key.equals("default")) label = "Default wallpaper";
                 label = Character.toUpperCase(label.charAt(0)) + label.substring(1);
-                page.row(label,null,id == h.palette,() -> wall(id),photo(pack,key,112,true));
+                page.row(label,null,id == h.palette,() -> Wallpapers.preview(h, id),photo(pack,key,112,true));
             }
         }
-        if (active(pack)) page.row("Restore previous wallpaper",null,false,() -> wall(-1));
-    }
-
-    private void wall(int next) {
-        SharedPreferences.Editor edit = h.prefs.edit();
-        if (next < 0) {
-            next = h.prefs.getInt(ThemeChoice.BEFORE,4);
-            edit.remove(ThemeChoice.BEFORE);
-        } else if (!ThemeChoice.optional(h.palette)) edit.putInt(ThemeChoice.BEFORE, h.palette);
-        h.palette = next;
-        edit.putInt("palette",next).apply();
-        h.surface.layoutScene(true);
-        h.close();
+        if (active(pack)) page.row("Restore previous wallpaper",null,false,() -> Wallpapers.restore(h));
     }
 }

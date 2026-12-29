@@ -73,7 +73,7 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         int padding, float shift, int covered, int height, boolean visible);
     private static native int meshBytes();
     private static native long mesh(ByteBuffer state, int side, float radius, float density,
-        int[] settings, int color, int strength, boolean launcher);
+        int[] settings, int color, int strength, boolean launcher, boolean legacy);
     private static native long batch(ByteBuffer state, IntBuffer positions, int first,
         int dx, int dy, int width, int height, float[] vertices, float[] coords, short[] faces);
     private static native int frameBytes();
@@ -154,6 +154,68 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
     private boolean fused;
     private final int fallbackFill;
     private final Coating finish;
+    private final Edge edge;
+
+    // Direct-buffer prefix of card_mesh. Only the origins change after setup.
+    // The border follows whole cards, independently of interior band/face culling.
+    private static final class Edge {
+        static final int COUNT = 16, ORIGINS = 20, SAMPLES = 152,
+            INDICES = 156, CAPACITY = 160, POINTS = 164;
+        final float[] xy, uv, vertices, coords;
+        final int[] colors, origins;
+        final short[] faces;
+        final int indices;
+        int valid;
+
+        Edge(ByteBuffer state, int groups) {
+            int slots = Math.min(groups, 16);
+            int floats = 4 * state.getInt(SAMPLES);
+            indices = state.getInt(INDICES);
+            int stride = 4 * Float.BYTES * state.getInt(CAPACITY);
+            xy = new float[floats];
+            uv = new float[floats];
+            state.position(POINTS).asFloatBuffer().get(xy);
+            state.position(POINTS + stride).asFloatBuffer().get(uv);
+            faces = new short[slots * indices];
+            state.position(POINTS + 2 * stride).asShortBuffer().get(faces, 0, indices);
+            state.rewind();
+            for (int i = 1; i < slots; ++i)
+                for (int j = 0; j < indices; ++j)
+                    faces[i * indices + j] = (short)(faces[j] + i * (floats / 2));
+            origins = new int[2 * slots];
+            vertices = new float[slots * floats];
+            coords = new float[vertices.length];
+            // Some Canvas releases validate colors against the float count.
+            colors = new int[vertices.length];
+            for (int i = 0; i < vertices.length / 2; i += 2) {
+                colors[i] = Color.WHITE;
+                colors[i+1] = 0x00ffffff;
+            }
+        }
+
+        void update(ByteBuffer state) {
+            int count = state.getInt(COUNT);
+            for (int i = 0; i < count; ++i) {
+                int x = state.getInt(ORIGINS + 8*i), y = state.getInt(ORIGINS + 8*i + 4);
+                if (i < valid && origins[2*i] == x && origins[2*i+1] == y) continue;
+                origins[2*i] = x;
+                origins[2*i+1] = y;
+                for (int j = 0, k = i * xy.length; j < xy.length; j += 2, k += 2) {
+                    vertices[k] = xy[j] + x;
+                    vertices[k+1] = xy[j+1] + y;
+                    coords[k] = uv[j] + x;
+                    coords[k+1] = uv[j+1] + y;
+                }
+            }
+            valid = count;
+        }
+
+        void draw(Canvas canvas, Paint image) {
+            if (valid > 0)
+                canvas.drawVertices(Canvas.VertexMode.TRIANGLES, valid * xy.length, vertices, 0,
+                    coords, 0, colors, 0, faces, 0, valid * indices, image);
+        }
+    }
 
     LibraryGlass(Home h, LibraryShelf v, int size, int groups, int color) {
         super(h);
@@ -170,12 +232,14 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
         legacy = Build.VERSION.SDK_INT < 29 && (h.powerBudget.direct || h.surface.isHardwareAccelerated());
         int[] style = h.glass.snapshot();
         ByteBuffer meshState = style[0] <= 0 || style[1] <= 0 || (finish != null && finish.replaces())
-            ? null : ByteBuffer.allocateDirect(meshBytes());
+            ? null : ByteBuffer.allocateDirect(meshBytes()).order(ByteOrder.nativeOrder());
         long plan = meshState == null ? 0 : mesh(meshState, size, radius, h.density, style, color,
-            h.glass.values[13], launcher);
+            h.glass.values[13], launcher, legacy);
         opacity = (int) plan & 255;
         blurred = (plan & 256) != 0;
         fallbackFill = plan == 0 ? color : (int) (plan >>> 32);
+        edge = plan != 0 && groups > 0 && meshState.getInt(Edge.SAMPLES) > 0
+            ? new Edge(meshState, groups) : null;
         if (plan == 0) {
             state = frame = null;
             setWillNotDraw(true);
@@ -393,7 +457,9 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
             scale == 1 && shelf.steady() && home.surface.iconFilter == null;
         long result;
         float ty;
-        if (top >= minTop && top <= maxTop && left == batchLeft && flat == batchFlat && eligible == batchCovered) {
+        boolean reuse = top >= minTop && top <= maxTop && left == batchLeft
+            && flat == batchFlat && eligible == batchCovered;
+        if (reuse) {
             result = retained;
             ty = -(float)top - shelfY;
         } else {
@@ -447,6 +513,10 @@ final class LibraryGlass extends LinearLayout implements ViewTreeObserver.OnPreD
                 if (indices > 0)
                     canvas.drawVertices(Canvas.VertexMode.TRIANGLES, floats, vertices, 0, coords, 0,
                         null, 0, faces, 0, indices, image);
+                if (edge != null) {
+                    if (!reuse) edge.update(state);
+                    edge.draw(canvas, image);
+                }
             }
             int first = (int) (result >>> 32);
             if (first == 0) break;

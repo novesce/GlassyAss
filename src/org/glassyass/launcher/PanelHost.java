@@ -127,6 +127,7 @@ final class PanelHost extends FrameLayout {
             return;
         area.set(0, 0, getWidth(), getHeight());
         Bitmap background = h.surface.wallpaper;
+        if (background == null && h.palette == Wallpapers.SYSTEM) return;
         if (background == null)
             c.drawColor(layout[style() + BACKGROUND]);
         else

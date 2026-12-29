@@ -707,6 +707,7 @@ final class FolderPages extends HorizontalScrollView {
         strip.addView(stack, child, new LinearLayout.LayoutParams(width, height));
         int inset = layout[LABEL_INSET], top = layout[LABEL_TOP], ink = folderInk();
         boolean shadow = h.glass.hasLens();
+        boolean glassCaption = shadow && h.look.get(Look.FOLDERS, Look.MODE) == Look.ORIGINAL;
         float radius = Float.intBitsToFloat(layout[SHADOW_RADIUS]);
         float dy = Float.intBitsToFloat(layout[SHADOW_DY]);
         for (int i = 0, at = GRID; i < populated; i++) {
@@ -727,9 +728,11 @@ final class FolderPages extends HorizontalScrollView {
             TextView text = h.title(h.iconCaption(item), 13);
             text.setTextSize(TypedValue.COMPLEX_UNIT_PX, h.surface.appLabelPx);
             text.setIncludeFontPadding(false);
-            text.setTextColor(ink);
-            if (shadow)
-                text.setShadowLayer(radius, 0, dy, layout[LABEL_SHADOW]);
+            if (glassCaption) h.surface.styleFolderCaption(text);
+            else {
+                text.setTextColor(ink);
+                if (shadow) text.setShadowLayer(radius, 0, dy, layout[LABEL_SHADOW]);
+            }
             if (!h.labels) {
                 text.setVisibility(INVISIBLE);
                 cell.setContentDescription(item.name);

@@ -253,6 +253,7 @@ final class GlassOptions {
         h.row(box, h.tr("Liquid Glass") + "    ›", () -> GlassEditor.open(h, this::panel));
         h.row(box, "Surface finishes & colors", () -> new Customize(h).materials());
         h.row(box, "Optional themes & icons    ›", () -> ThemePicker.open(h));
+        h.row(box, h.tr("Wallpaper") + "    ›", () -> Wallpapers.open(h));
         TextView section=h.title("Liquid Ass",21);
         section.setPadding(h.dp(3),h.dp(18),0,h.dp(10));
         box.addView(section);

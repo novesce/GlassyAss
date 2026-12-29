@@ -94,10 +94,10 @@ JNIEXPORT void JNICALL Java_org_glassyass_launcher_Coating_compileSamples(
 
 JNIEXPORT void JNICALL Java_org_glassyass_launcher_Surface_planColors(
         JNIEnv *env,[[maybe_unused]] jclass cls,jintArray result,jboolean night,
-        jboolean light,jint fill) {
+        jboolean light,jint fill,jboolean system_lens) {
     if (!result || (*env)->GetArrayLength(env,result)!=HOME_COLORS) return;
     jint colors[HOME_COLORS];
-    home_colors(colors,night,light,fill<0?0:(unsigned)fill);
+    home_colors(colors,night,light,fill<0?0:(unsigned)fill,system_lens);
     (*env)->SetIntArrayRegion(env,result,0,HOME_COLORS,colors);
 }
 

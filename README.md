@@ -257,13 +257,26 @@ Android controls the system bars and window manager.
   and five page effects.
   Restoring the layout replaces the manual order after confirmation. The
   launcher settings tile and Android's Settings app are separate.
+- Go to **Themes → Wallpaper** or hold an empty space on Home and choose
+  **Edit → Edit Wallpaper**. **Use system wallpaper** follows Android's
+  current Home background, including live wallpapers. On Samsung, open
+  **Samsung wallpapers** to choose a phone wallpaper, then select **Use
+  system wallpaper** if GlassyAss is still showing a local image. The system
+  draws this background behind the window. GlassyAss uses translucent
+  surfaces when it can't sample the underlying image for refraction.
+- **Reapply wallpaper** (or **Last GlassyAss wallpaper** when following
+  Android) opens a preview. Choose **GlassyAss only** to leave your phone
+  wallpapers alone. **Home screen**, **Lock screen** and **Home and lock
+  screens** each ask for confirmation. Setting Home also selects the image
+  in GlassyAss. Setting just the lock screen leaves Home alone. This works
+  with saved photos, built-in backgrounds and installed theme wallpapers.
 - **Settings → Appearance → Home Screen → Moving wallpaper** follows your
   swipe between Home pages. It starts off. Turning it on slightly enlarges
   the image so you never see the edge. Reduce Motion and a single Home page
-  keep the image still. The setting leaves Android's wallpaper unchanged.
+  keep the image still. System wallpapers decide how to respond to page offsets.
   Imported photos retain their brightness. For intentional shading use
-  **Customize → Colors → Wash strength**. Home chooses a contrasting label
-  color unless you set your own.
+  **Customize → Colors → Wash strength**. Home labels default to white with a
+  centered shadow on bright backgrounds. Custom ink and shadow settings take priority.
 - **Settings → Rendering** (also in **Themes**) lets you choose
   **Auto**, **Full**, **Frost**, **Aero** or **Fast**. Auto selects Legacy at
   1 GiB or less of reported RAM, or when RAM is unknown and the heap
@@ -272,9 +285,9 @@ Android controls the system bars and window manager.
   Other low-RAM devices, phones with one or two configured CPUs and Android
   8–9 devices with up to 3 GiB use classic Frost. All other devices default
   to Full. You can override Auto at any time.
-- Fast keeps the regular layout with opaque surfaces, a small static sky
-  and up to 64-pixel icon images. It skips custom wallpaper loading, optics
-  and blur. Your wallpaper stays saved.
+- Fast keeps the regular layout with opaque surfaces and up to 64-pixel
+  icon images. Local wallpapers use a single background up to 320 pixels on
+  its longer side. This mode skips the glass and blur passes.
 - Frost shares one downsampled wallpaper blur. Aero uses a blue-green gloss
   without blur. Both skip live refraction, app icon rims, second-hand updates
   and extra transition effects. They cap the wallpaper texture at 393,216
@@ -560,6 +573,9 @@ In Full mode on Android 10 and later, App Library cards share one wallpaper text
 mesh. They sample the central ray at the current scroll position, using
 the same material during a fling and at rest. This approximates the full
 renderer’s dispersion and avoids a second rendering pass when scrolling stops.
+The outline follows a separate rounded perimeter. A one-pixel coverage
+ramp smooths the edge, including on renderers that don't antialias triangle
+edges. The perimeter and texture coordinates are shared across cards.
 
 For timing diagnostics, enable `adb shell setprop log.tag.GlassyLoad DEBUG`
 before launching a fresh process. Use `adb logcat -s GlassyLoad:D` to inspect

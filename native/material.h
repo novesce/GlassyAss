@@ -55,7 +55,7 @@ void material_samples(const int32_t *src, unsigned area, int count, float densit
 // Fixed-size theme plan, recomputed when the wallpaper or settings change.
 enum { HOME_DOCK, HOME_PILL, HOME_FOLDER, HOME_CELL, HOME_FLAT, HOME_FROST,
        HOME_RIM, HOME_INK, HOME_COLORS };
-void home_colors(int32_t out[static HOME_COLORS], bool night, bool light_photo, unsigned fill);
+void home_colors(int32_t out[static HOME_COLORS], bool night, bool light_photo, unsigned fill, bool system_lens);
 
 // Resolve text, shadows and fixed pane coats at layout / glass publication.
 // The geometry in dialplan.c changes on a swipe. The paints here do not.

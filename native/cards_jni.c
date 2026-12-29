@@ -44,7 +44,7 @@ JNIEXPORT jint JNICALL API(meshBytes)(JNIEnv *, jclass) {
 }
 
 JNIEXPORT jlong JNICALL API(mesh)(JNIEnv *env, jclass, jobject buffer, jint side,
-        jfloat radius, jfloat density, jintArray settings, jint color, jint strength, jboolean launcher) {
+        jfloat radius, jfloat density, jintArray settings, jint color, jint strength, jboolean launcher, jboolean legacy) {
     struct card_mesh *m = state(env, buffer);
     if (!m || !settings || (*env)->GetArrayLength(env, settings) != 19)
         return 0;
@@ -53,6 +53,7 @@ JNIEXPORT jlong JNICALL API(mesh)(JNIEnv *env, jclass, jobject buffer, jint side
     float mix = library_mesh(side, radius, density, p, CARD_GRID, m->xy, m->uv, m->triangles);
     if (mix >= 0) {
         m->side = side;
+        m->edge.radius = legacy ? 0 : radius;
         cards_prepare(m);
     }
     // Low byte is the opacity. The upper word contains the signed ARGB

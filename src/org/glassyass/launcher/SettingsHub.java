@@ -916,7 +916,7 @@ final class SettingsHub {
         case RENDERING: return h.glass::panel;
         case RELOAD: return () -> { h.close(); h.scan(); };
         case RESTORE: return h::restoreLayout;
-        case WALLPAPER: return h::appearance;
+        case WALLPAPER: return () -> Wallpapers.open(h);
         case CALCULATOR: return () -> h.safe(new Intent(h, Calculator.class));
         case PACKS: return () -> InstalledIcons.open(h);
         case FONTS: return () -> LauncherFonts.open(h);
