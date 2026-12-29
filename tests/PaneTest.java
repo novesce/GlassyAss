@@ -4,7 +4,7 @@ package org.glassyass.launcher;
 import java.lang.reflect.Method;
 import java.util.Random;
 
-// Compare the actual binary packet with GlassPane at 9ffbf16. Exact
+// Check the binary packet used by GlassPane. Exact
 // float bits matter at half-pixel boundaries, especially after a resize.
 final class PaneTest {
     public static void main(String[] args) throws Exception {
@@ -21,7 +21,8 @@ final class PaneTest {
             int offset = 6 + 19 * (!blur ? 1 : backdrop ? 2 : 0), flags = i & 31;
             int w = random.nextInt(4096) + 2, h = random.nextInt(4096) + 2;
             float d = (random.nextInt(25) + 3) * .25f;
-            int fill = random.nextInt(), min = (i & 32) != 0 ? 194 : 0;
+            int fill = random.nextInt();
+            int min = (i & 32) == 0 ? 0 : ((i & 2048) == 0 ? 168 : 194);
             int tint = random.nextInt(101), diffusion = random.nextInt(102) - 1;
             boolean launcher = (i & 64) != 0, reduce = (i & 128) != 0;
             boolean source = (flags & 4) != 0, nav = (flags & 8) != 0;
@@ -57,7 +58,10 @@ final class PaneTest {
             assert out[23] == Float.floatToIntBits(k*d);
             assert out[24] == Float.floatToIntBits(nav && !launcher ? 15*k : 0);
             assert out[25] == (source && !nav && !launcher ? 1 : 0);
-            assert out[26] == (!source && (flags & 16)==0 && !folder ? 200 : 255);
+            // Menus and confirmations must cover the sharp Home layer. The
+            // separate tint below still lets the filtered wallpaper show.
+            boolean translucent = min == 0 && !source && (flags & 16) == 0 && !folder;
+            assert out[26] == (translucent ? 200 : 255);
             int alpha = Math.max(min, Math.min(245, (fill >>> 24)*tint/45));
             assert out[27] == ((fill & 0xffffff) | (alpha << 24));
             assert out[28] == out[19] + 2 * out[21];
